@@ -15,8 +15,6 @@ public interface ISettingsSection
     /// </summary>
     string? ConnectionGroup => null;
 
-    /// <summary>Whether the Settings index lists the section. An unlisted section keeps its route.</summary>
-    bool Listed => true;
     RenderFragment<PaneViewContext> Content { get; }
     IReadOnlyList<PaneDetailRoute> DetailRoutes => [];
     UserFeatureRequirement ConfiguredWhen { get; }
@@ -39,7 +37,6 @@ public abstract class SettingsSectionView<TControl> : ControlPaneView<TControl>,
 {
     public virtual string Summary => "";
     public virtual string? ConnectionGroup => null;
-    public virtual bool Listed => true;
     public abstract UserFeatureRequirement ConfiguredWhen { get; }
     public virtual IReadOnlyList<PaneDetailRoute> DetailRoutes => [];
     public virtual IEnumerable<PaneControl> SetupActions => [];

@@ -67,12 +67,13 @@ hardcoding URLs or connection strings in the app.
 ## Configure optional integrations
 
 Server configuration makes an integration available; it does not grant permission to run for a user.
-Each owner opts in under **Settings → Connections → Services you can turn on**. Existing connections, feeds, and places do not
-imply consent. GitHub Copilot and embeddings are separate choices.
+Each owner opts in under **Settings → Connections**, in the group that uses the service. Existing
+connections, feeds and places do not imply consent. GitHub Copilot and embeddings are separate choices
+under **AI and assistance**.
 
 ### Try Tasks, Mail, and Calendar without connecting an account
 
-In Development (including local Aspire), open **Settings → Connections → Services you can turn on** and, under **Test provider**, turn on
+In Development (including local Aspire), open **Settings → Connections → Development samples → Test provider** and turn on
 **Sample Tasks**, **Sample Mail**, or **Sample Calendar** independently. In the corresponding
 pane, refresh **Test provider (sample account)**. Tasks includes open and completed examples with
 date-only and timed deadlines. Mail includes a populated Inbox with synthetic message details.
@@ -86,7 +87,7 @@ Development, even if the database was previously used in Development.
 
 ### Try Weather without a live forecast service
 
-In Development, turn on **Sample Weather** under **Test provider** in **Settings → Connections → Services you can turn on**.
+In Development, turn on **Sample Weather** in **Settings → Connections → Development samples → Test provider**.
 Open **Weather** and choose **Sample Weather Place**. It shows synthetic current conditions and
 hourly and daily forecasts in your preferred units, located in Seattle with times in Pacific time. No live provider configuration or calls are
 needed. Radar and alerts are not covered. The read-only sample is not a saved place or a default.
@@ -94,7 +95,7 @@ Turning Sample Weather off hides it without changing your real places or prefere
 
 ### Try News without an external feed
 
-In Development, turn on **Sample News** in the **Test provider** section under **Settings → Connections → Services you can turn on**.
+In Development, turn on **Sample News** in **Settings → Connections → Development samples → Test provider**.
 **Sample News (Test provider)** appears alongside your other News sources. In **News**, select
 **Refresh** to load three fictional stories and select any story to read its local excerpt.
 Sample stories have no external links, are not sent to AI summaries, and require no URL, login,

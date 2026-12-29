@@ -10,6 +10,14 @@ public sealed class WeatherConnections : IConnectionGroup
     public string Title => "Weather places";
     public string Icon => "☀";
     public IReadOnlyList<ChangeTopic> ChangeTopics => [WeatherPaneView.SavedPlacesChanged, WeatherPaneView.PreferencesChanged];
+    public bool ClaimsService(IntegrationProvider provider) => provider.Capabilities.Any(capability =>
+        capability == typeof(IForecastFeature) || capability == typeof(IWeatherPlaceSearch) ||
+        capability == typeof(IAlertFeature) || capability == typeof(IRadarFeature));
+
+    public ConnectionAttention? ServiceAttention(IntegrationProviderChoice choice, ConnectionGroupRows? connections) =>
+        connections is { Rows.Count: > 0 } && WeatherPlacesSection.IsWeatherCompanion(choice.Provider)
+            ? new(choice.Configured ? "Off" : "Not configured", "Radar and alerts are unavailable for saved weather places.")
+            : null;
     public ConnectionDetail AddAction => new("Save a weather place",
         [new OwnedConnectionControl<WeatherPlacesSettingsTab>("add-weather-place", new(ConnectionDetailKind.Add))]);
     public ConnectionDetail GroupDetail => new("Weather settings",

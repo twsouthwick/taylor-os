@@ -14,10 +14,10 @@ using NSubstitute;
 using TayOs.Components;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Accounts;
+using TayOs.Components.Panes.AgentRuns;
 using TayOs.Components.Panes.Appearance;
 using TayOs.Components.Panes.News;
 using TayOs.Components.Panes.Onboarding;
-using TayOs.Components.Panes.Providers;
 using TayOs.Components.Panes.Today;
 using TayOs.Components.Panes.Weather;
 using TayOs.Data;
@@ -68,7 +68,7 @@ public sealed class TodaySetupBrowserTests
     [InlineData(1280, "fluent")]
     [InlineData(390, "cupertino")]
     [InlineData(1280, "cupertino")]
-    public async Task ProviderSetupAndSettingsNavigationWorkWithKeyboard(int width, string style)
+    public async Task ConnectionServiceSetupWorksWithKeyboardInSplitViewAndSheet(int width, string style)
     {
         var designs = new FakeDesignStyles();
         designs.Save(Guid.Parse(FixtureAuthentication.Owner), style);
@@ -77,92 +77,43 @@ public sealed class TodaySetupBrowserTests
         await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
         var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 850 } });
         var origin = new Uri(app.Urls.Single());
-        await page.GotoAsync(new Uri(origin, "/settings/providers").AbsoluteUri);
+        await page.GotoAsync(new Uri(origin, "/settings/connections").AbsoluteUri);
         await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
         await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
         var sections = page.GetByRole(AriaRole.Navigation, new() { Name = "Settings sections" });
-        // Until #848 retires Providers, it's reached from Connections rather than the Settings index.
-        var connections = sections.GetByRole(AriaRole.Link, new() { Name = "Connections" });
         await Expect(sections.GetByRole(AriaRole.Link, new() { Name = "Providers", IncludeHidden = true })).ToHaveCountAsync(0);
-        if (width <= 896)
-            await AssertPhoneNavigationAsync();
-        else
-        {
-            await Expect(connections).ToHaveAttributeAsync("aria-current", "true");
-            await Expect(page.GetByRole(AriaRole.Navigation, new() { Name = "Breadcrumb" }))
-                .ToHaveTextAsync(new System.Text.RegularExpressions.Regex(@"^\s*Settings\s*›\s*Connections\s*›\s*Providers\s*$"));
-        }
-
-        var samples = page.GetByRole(AriaRole.Region, new() { Name = "Development samples" });
-        var row = samples.Locator(".provider-row");
-        await Expect(row).ToContainTextAsync("Fixture samples");
-        // Providers have no on/off switch; the sample choices are the provider's setup.
-        await Expect(samples.GetByRole(AriaRole.Switch)).ToHaveCountAsync(5);
-        await Expect(page.GetByRole(AriaRole.Switch, new() { Name = "Fixture samples" })).ToHaveCountAsync(0);
-        var firstFeature = samples.GetByRole(AriaRole.Switch, new() { Name = "Sample tasks" });
-        await firstFeature.FocusAsync();
-        await Expect(firstFeature).ToBeFocusedAsync();
-        await page.Keyboard.PressAsync("Tab");
-        await Expect(samples.GetByRole(AriaRole.Switch, new() { Name = "Sample mail" })).ToBeFocusedAsync();
-        var bounds = (await row.BoundingBoxAsync())!;
+        var assistance = page.GetByRole(AriaRole.Region, new() { Name = "AI and assistance", Exact = true });
+        var service = assistance.GetByRole(AriaRole.Link, new() { Name = "Fixture assistant Off" });
+        var bounds = (await service.BoundingBoxAsync())!;
         Assert.True(bounds.Width >= 44 && bounds.Height >= 44);
-        Assert.True((await firstFeature.Locator("..").BoundingBoxAsync())!.X > bounds.X);
+        await service.PressAsync("Enter");
+        await Expect(page).ToHaveURLAsync(new Uri(origin, "/settings/connections/assistance/~s~fixture-assistant").AbsoluteUri);
+        var detailPane = page.Locator(".pane-layout__detail");
+        var toggle = detailPane.GetByRole(AriaRole.Switch, new() { Name = "Fixture assistant" });
+        await Expect(toggle).ToBeVisibleAsync();
+        await toggle.PressAsync("Space");
+        await Expect(toggle).ToHaveAttributeAsync("aria-checked", "true");
+        await Expect(detailPane.GetByRole(AriaRole.Status)).ToContainTextAsync("Fixture assistant is set up.");
         await AssertNoGapsAsync(page, width);
-        if (width <= 896)
-        {
-            var groups = page.Locator(".provider-group");
-            var first = (await groups.First.BoundingBoxAsync())!;
-            var last = (await groups.Last.BoundingBoxAsync())!;
-            Assert.True(last.Y + last.Height - first.Y < 2 * 850);
-        }
-        else
-        {
-            var maxWidth = await page.EvaluateAsync<double>("48 * parseFloat(getComputedStyle(document.documentElement).fontSize)");
-            Assert.True((await samples.BoundingBoxAsync())!.Width <= maxWidth + 1);
-            await page.SetViewportSizeAsync(896, 850);
-            await AssertPhoneNavigationAsync();
-        }
-
-        var weatherGroup = page.GetByRole(AriaRole.Region, new() { Name = "Weather", Exact = true });
-        await weatherGroup.GetByRole(AriaRole.Link, new() { Name = "Manage weather places" }).PressAsync("Enter");
-        await Expect(page).ToHaveURLAsync(new Uri(origin, "/settings/connections/weather").AbsoluteUri);
-
-        // Weather places and News sources are Connections groups, not Settings index entries.
-        await page.SetViewportSizeAsync(width, 850);
-        await Expect(sections.GetByRole(AriaRole.Link, new() { Name = "Weather places", IncludeHidden = true })).ToHaveCountAsync(0);
-        await Expect(sections.GetByRole(AriaRole.Link, new() { Name = "News sources", IncludeHidden = true })).ToHaveCountAsync(0);
         if (width > 896)
         {
-            // A selected connection takes the whole Settings width, so its detail sits beside the list.
             await Expect(sections).ToBeHiddenAsync();
             await Expect(page.Locator(".pane-layout__detail:popover-open")).ToHaveCountAsync(0);
             var list = (await page.Locator(".connections").BoundingBoxAsync())!;
             var detail = (await page.Locator(".pane-layout__detail").BoundingBoxAsync())!;
             Assert.True(detail.X >= list.X + list.Width);
         }
-        await CloseConnectionAsync(page, width);
+        else
+            await Expect(page.GetByRole(AriaRole.Dialog, new() { Name = "Fixture assistant" })).ToBeVisibleAsync();
+        if (width <= 896)
+            await page.Keyboard.PressAsync("Escape");
+        else
+            await CloseConnectionAsync(page, width);
         await Expect(page).ToHaveURLAsync(new Uri(origin, "/settings/connections").AbsoluteUri);
-        if (width > 896)
-            await Expect(sections).ToBeVisibleAsync();
-        var services = page.Locator("main").GetByRole(AriaRole.Link, new() { Name = "Services you can turn on" });
-        await services.PressAsync("Enter");
-        await Expect(page).ToHaveURLAsync(new Uri(origin, "/settings/providers").AbsoluteUri);
-        await Expect(page.GetByRole(AriaRole.Region, new() { Name = "News", Exact = true })
-            .GetByRole(AriaRole.Link, new() { Name = "Manage feeds and lists" })).ToHaveAttributeAsync("href", "./settings/connections/news");
-
-        async Task AssertPhoneNavigationAsync()
-        {
-            var back = page.Locator("main .settings-back");
-            await Expect(sections).ToBeHiddenAsync();
-            await Expect(page.GetByRole(AriaRole.Navigation, new() { Name = "Breadcrumb" })).ToBeHiddenAsync();
-            await Expect(back).ToHaveTextAsync(new System.Text.RegularExpressions.Regex(@"Connections\s*$"));
-            await back.PressAsync("Enter");
-            await Expect(page).ToHaveURLAsync(new Uri(origin, "/settings/connections").AbsoluteUri);
-            await Expect(sections).ToBeHiddenAsync();
-            await page.Locator("main").GetByRole(AriaRole.Link, new() { Name = "Services you can turn on" }).PressAsync("Enter");
-            await Expect(page).ToHaveURLAsync(new Uri(origin, "/settings/providers").AbsoluteUri);
-            await Expect(sections).ToBeHiddenAsync();
-        }
+        var samples = page.GetByRole(AriaRole.Region, new() { Name = "Development samples", Exact = true });
+        await samples.GetByRole(AriaRole.Link, new() { Name = "Fixture samples", Exact = false }).PressAsync("Enter");
+        await Expect(detailPane.GetByRole(AriaRole.Switch)).ToHaveCountAsync(5);
+        await Expect(detailPane.GetByRole(AriaRole.Switch, new() { Name = "Fixture samples" })).ToHaveCountAsync(0);
     }
 
     [BrowserTheory]
@@ -473,12 +424,7 @@ public sealed class TodaySetupBrowserTests
             .AddScoped<ConnectionGroups>().AddSingleton<IConnectionGroup, AccountConnectionGroup>()
             .AddSingleton<IConnectionGroup, WeatherConnections>().AddSingleton<IConnectionGroup, NewsConnections>();
         if (fixture.ShowProviderSettings)
-        {
-            builder.Services.AddSettingsSection<ProvidersSection>()
-                .AddSingleton<IProviderGroup, AccountsSection.Group>()
-                .AddScoped<IProviderGroup, WeatherPlacesSection.Group>()
-                .AddSingleton<IProviderGroup, NewsSourcesSection.Group>();
-        }
+            builder.Services.AddSingleton<IConnectionGroup, AgentRunsPaneInputs.AssistanceConnections>();
         var calendars = Substitute.For<ICalendarPaneSource>();
         calendars.ReadAsync(Arg.Any<CancellationToken>()).Returns(_ => fixture.Calendars);
         var inbox = Substitute.For<ITodayPaneInbox>();
@@ -554,6 +500,12 @@ public sealed class TodaySetupBrowserTests
             Description = "Sample tasks, mail, calendar, news, and weather.",
             DevelopmentOnly = true
         };
+        private static readonly IntegrationProvider Assistant = new("fixture-assistant", "Fixture assistant")
+        {
+            Description = "Helps with fixture agent runs.",
+            Capabilities = [typeof(Microsoft.Extensions.AI.IChatClient)],
+            RequiresSetup = true
+        };
         private CancellationTokenSource _placeChanges = new();
 
         public bool ShowProviderSettings { get; init; }
@@ -593,6 +545,13 @@ public sealed class TodaySetupBrowserTests
                 choices.AddRange(Enumerable.Range(1, 6).Select(i => new IntegrationProviderChoice(
                     new($"example-{i}", $"Example provider {i}") { Description = "Reads a source you select." }, true)));
                 choices.Add(new(Samples, true));
+                choices.Add(new(Assistant, false));
+                providers.SetEnabledAsync(Assistant.Id, Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(call =>
+                {
+                    var index = choices.FindIndex(choice => choice.Provider == Assistant);
+                    choices[index] = choices[index] with { Enabled = call.Arg<bool>() };
+                    return Task.CompletedTask;
+                });
                 var features = Substitute.For<IIntegrationProviderFeatures>();
                 features.ListAsync(Arg.Any<CancellationToken>()).Returns(new[] { "tasks", "mail", "calendar", "news", "weather" }
                     .Select(name => new IntegrationFeatureChoice(name, $"Sample {name}", false)).ToArray());

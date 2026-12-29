@@ -14,10 +14,6 @@
     overflow-wrap: anywhere;
 }
 
-.provider-switch__description {
-    font-size: .875rem;
-}
-
 .provider-switch input {
     appearance: none;
     display: grid;

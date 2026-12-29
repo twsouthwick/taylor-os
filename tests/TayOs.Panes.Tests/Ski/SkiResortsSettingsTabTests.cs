@@ -2,7 +2,6 @@ using Bunit;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using TayOs.Components.Panes;
-using TayOs.Components.Panes.Providers;
 using TayOs.Components.Panes.Ski;
 using TayOs.Mountains;
 using TayOs.Services;
@@ -125,7 +124,7 @@ public sealed class SkiResortsSettingsTabTests
     }
 
     [Fact]
-    public async Task ATurnedOffSearchProviderLinksToProviders()
+    public async Task ATurnedOffSearchProviderLinksToConnections()
     {
         var inputs = new SkiInputsFake { Search = new("Open-Meteo", false) };
         await using var context = CreateContext(inputs);
@@ -133,8 +132,8 @@ public sealed class SkiResortsSettingsTabTests
         var tab = context.Render<SkiResortsSettingsTab>();
 
         var off = tab.Find("[data-state=ski-search-off]");
-        Assert.Contains("Turn on Open-Meteo", off.TextContent);
-        Assert.Equal("./settings/providers", off.QuerySelector("a")!.GetAttribute("href"));
+        Assert.Contains("Check Open-Meteo", off.TextContent);
+        Assert.Equal("./settings/connections", off.QuerySelector("a")!.GetAttribute("href"));
         Assert.Empty(tab.FindAll("#ski-query"));
     }
 
@@ -160,7 +159,7 @@ public sealed class SkiResortsSettingsTabTests
         failures.IsTransient(Arg.Any<Exception>()).Returns(call => call.Arg<Exception>() is TimeoutException);
         context.Services.AddLogging().AddSingleton<ISkiSettingsInputs>(inputs)
             .AddSingleton(failures)
-            .AddSingleton(new PaneRoutes([new SettingsPaneView([new TayOs.Components.Panes.Settings.ConnectionsSection(), new SkiResortsSection(), new ProvidersSection()])]))
+            .AddSingleton(new PaneRoutes([new SettingsPaneView([new TayOs.Components.Panes.Settings.ConnectionsSection(), new SkiResortsSection()])]))
             .AddSingleton<IOwnerChanges>(new FakeOwnerChanges(OwnerId));
         context.AddCurrentUser(OwnerId);
         return context;

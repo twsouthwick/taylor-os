@@ -67,7 +67,7 @@ public interface IUserProviders
 }
 
 public sealed class ProviderDisabledException(string providerName)
-    : Exception($"{providerName} isn't set up. Set it up in Settings under Providers before trying again.")
+    : Exception($"{providerName} isn't available. Check its setup in Settings under Connections before trying again.")
 {
     public string ProviderName { get; } = providerName;
 }

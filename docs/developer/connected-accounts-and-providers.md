@@ -128,6 +128,11 @@ provider ID.
 
 ### Adding a provider assembly
 
+In **Settings → Connections**, owners manage a provider in the group that uses it. Set
+`IntegrationProvider.RequiresSetup` only for services that need a separate opt-in. Their detail can
+show additional keyed `IIntegrationProviderFeatures`, including features that must be resumed.
+These switches do not change connected-account permissions, credentials or server configuration.
+
 Use the [provider feature API quick reference](features-and-chains.md#provider-feature-api-quick-reference)
 to choose and register a link for your host.
 

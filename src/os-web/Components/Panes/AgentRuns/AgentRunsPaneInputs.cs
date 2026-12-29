@@ -9,18 +9,18 @@ internal static class AgentRunsPaneInputs
 {
     internal static IServiceCollection AddAgentRunsPaneInputs(this IServiceCollection services)
     {
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IProviderGroup, ProviderGroup>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IConnectionGroup, AssistanceConnections>());
         return services.HasJob(AgentJobKinds.Run)
             ? services.AddPaneView<AgentRunsPaneView>()
             : services;
     }
 
-    private sealed class ProviderGroup : IProviderGroup
+    internal sealed class AssistanceConnections : ServiceConnectionGroup
     {
-        public string Id => "assistance";
-        public string Title => "AI and assistance";
-        public string Description => "Use AI for agent runs, summaries, and search.";
-        public bool Claims(IntegrationProvider provider) => provider.Capabilities.Any(capability =>
+        public override string Id => "assistance";
+        public override string Title => "AI and assistance";
+        public override string Icon => "✦";
+        public override bool ClaimsService(IntegrationProvider provider) => provider.Capabilities.Any(capability =>
             capability == typeof(IChatClient) || typeof(IEmbeddingGenerator).IsAssignableFrom(capability));
     }
 }

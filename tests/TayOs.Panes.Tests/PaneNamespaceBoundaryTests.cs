@@ -10,7 +10,6 @@ using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Messages;
 using TayOs.Components.Panes.News;
 using TayOs.Components.Panes.Onboarding;
-using TayOs.Components.Panes.Providers;
 using TayOs.Components.Panes.Settings;
 using TayOs.Components.Panes.Tasks;
 using TayOs.Components.Panes.Today;
@@ -37,7 +36,7 @@ public sealed class PaneNamespaceBoundaryTests
     private static readonly IReadOnlySet<string> Panes = new HashSet<string>(StringComparer.Ordinal)
     {
         "Today", "Calendar", "Tasks", "Mail", "News", "Messages", "Workstreams", "AgentRuns", "CopilotSessions", "Accounts", "Weather", "Traffic", "Ski",
-        "Settings", "Appearance", "Providers", "Onboarding",
+        "Settings", "Appearance", "Onboarding",
     };
 
     private static readonly IReadOnlySet<string> FixturePanes = new HashSet<string>(StringComparer.Ordinal) { "Alpha", "Beta" };
@@ -81,7 +80,6 @@ public sealed class PaneNamespaceBoundaryTests
     [InlineData("News", typeof(NewsPaneView), typeof(NewsTab))]
     [InlineData("News", typeof(NewsSourcesSection), typeof(NewsSourcesSettingsTab))]
     [InlineData("Onboarding", typeof(OnboardingPaneView), typeof(OnboardingTab))]
-    [InlineData("Providers", typeof(ProvidersSection), typeof(ProvidersTab))]
     [InlineData("Settings", typeof(SettingsPaneView), typeof(SettingsTab))]
     [InlineData("Ski", typeof(SkiPaneView), typeof(SkiTab))]
     [InlineData("Ski", typeof(SkiResortsSection), typeof(SkiResortsSettingsTab))]

@@ -42,6 +42,14 @@ public sealed class PaneRouteParameter
             destination => format(destination) is { Length: > 0 } value ? EncodeText(value, literals) : null, literals);
     }
 
+    // The marker cannot appear in a canonical encoded text segment.
+    internal static PaneRouteParameter WithPrefixedText(PaneRouteParameter text, string prefix, PaneRouteParameter alternate) =>
+        new(text.Name, (segment, destination) => segment.StartsWith(prefix, StringComparison.Ordinal)
+            ? alternate.Bind(segment[prefix.Length..], destination)
+            : text.Bind(segment, destination),
+            destination => alternate.Format(destination) is { } value ? prefix + value : text.Format(destination),
+            text.Reserved);
+
     private const char EncodedTextPrefix = '~';
     private static readonly UTF8Encoding StrictUtf8 = new(false, throwOnInvalidBytes: true);
 
