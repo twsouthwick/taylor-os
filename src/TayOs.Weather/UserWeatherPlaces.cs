@@ -27,6 +27,8 @@ internal sealed class WeatherPlaceUserLink : IFeatureProvider<IUserFeatureContex
         user.Features.Set<IWeatherPlaces>(ActivatorUtilities.CreateInstance<WeatherPlaceStore>(context.Services, user));
         user.Features.Set<IDailyWeather>(new DailyWeatherReader(user));
         user.Features.Set<IUserWeatherPlaces>(new UserWeatherPlaces(user, context.Services));
+        user.SetAgentToolScope<WeatherForecastSource>(() => new WeatherForecastScope(user));
+        user.SetAgentToolScope<WeatherAlertSource>(() => new WeatherAlertScope(user));
         return next();
     }
 }
