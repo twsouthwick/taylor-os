@@ -1,0 +1,28 @@
+.avalanche-danger {
+    overflow-wrap: anywhere;
+}
+
+.avalanche-danger h4,
+.avalanche-danger p {
+    margin: 0 0 0.3rem;
+}
+
+.avalanche-danger__forecast + .avalanche-danger__forecast {
+    margin-top: 0.75rem;
+}
+
+.avalanche-danger__swatch {
+    display: inline-block;
+    width: 0.85em;
+    height: 0.85em;
+    border: 1px solid currentColor;
+    border-radius: 50%;
+    background: var(--avalanche-color);
+    margin-inline-end: 0.25em;
+}
+
+.avalanche-danger a {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--touch-target);
+}
