@@ -22,7 +22,7 @@
         }
         @foreach (var marker in Model.Markers)
         {
-            var saved = marker.Cameras.Count(camera => Model.Saved.Contains(camera.CameraId));
+            var saved = marker.Cameras.Count(camera => Model.Saved.Contains(TrafficCameraKeys.Of(camera)));
             var label = Label(marker, saved);
             var selected = marker.Id == Model.SelectedId;
             <button @key="marker.Id" type="button" class="traffic-map-pin" aria-label="@label" title="@label"

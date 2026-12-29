@@ -31,7 +31,7 @@ public sealed class TrafficCameraBrowseLayoutTests
                 [new("1", "Washington State Ferries: South Terminal Upper Approach holding lane before the waterfront pedestrian crossing"),
                     new("2", "North terminal")],
                 camera => new PaneButton(camera.CameraId == "1" ? "Add" : "Saved", default)
-                    { Disabled = camera.CameraId == "2" })));
+                    { Disabled = camera.CameraId == "2" }) { SourceName = _ => "Fixture cams" }));
         var html = PaneLayoutPage.Html($"""<main style="padding: 0 30px">{picker.Markup}{list.Markup}</main>""", design: design);
 
         using var playwright = await Playwright.CreateAsync();
@@ -44,12 +44,18 @@ public sealed class TrafficCameraBrowseLayoutTests
         await Expect(page.GetByRole(AriaRole.Combobox, new() { Name = "Camera group" })).ToBeVisibleAsync();
         await Expect(page.GetByRole(AriaRole.Button, new() { Name = "Add", Exact = true })).ToBeEnabledAsync();
         await Expect(page.GetByRole(AriaRole.Button, new() { Name = "Saved", Exact = true })).ToBeDisabledAsync();
+        await Expect(page.GetByText("Fixture cams").First).ToBeVisibleAsync();
+        if (Environment.GetEnvironmentVariable("TAYOS_LAYOUT_SCREENSHOTS") is { Length: > 0 } screenshots)
+            await page.ScreenshotAsync(new() { Path = Path.Combine(screenshots, $"traffic-browse-{design}-{width}.png"), FullPage = true });
         Assert.True(await page.EvaluateAsync<bool>("""
             () => document.documentElement.scrollWidth <= innerWidth &&
                   [...document.querySelectorAll('.traffic-group-row')].every(row => {
+                      const bounds = row.getBoundingClientRect();
                       const name = row.querySelector('strong').getBoundingClientRect();
+                      const source = row.querySelector('small').getBoundingClientRect();
                       const action = row.querySelector('button').getBoundingClientRect();
-                      return name.right <= action.left && action.right <= row.getBoundingClientRect().right;
+                      return name.right <= action.left && source.right <= action.left && action.right <= bounds.right &&
+                          name.top >= bounds.top && source.bottom <= bounds.bottom && name.bottom <= source.top;
                   })
             """));
     }

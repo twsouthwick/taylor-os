@@ -22,7 +22,7 @@ public sealed class TrafficCamerasSettingsTabTests
     public async Task AnUnavailableCatalogStillAllowsRemovalWithoutSearching()
     {
         var inputs = new TrafficInputsFake { Enabled = false, SupportsBrowsing = true };
-        inputs.Saved.Add(new(1, "8205", Summit.Name, false));
+        inputs.Saved.Add(Row(1, "8205", Summit.Name, false));
         await using var context = CreateContext(inputs);
 
         var tab = context.Render<TrafficCamerasSettingsTab>();
@@ -78,7 +78,7 @@ public sealed class TrafficCamerasSettingsTabTests
 
         await tab.Find($"button[aria-label='Add {EastSummit.Name}']").ClickAsync(new());
 
-        Assert.Equal([EastSummit.CameraId], inputs.Saved.Select(camera => camera.CatalogId));
+        Assert.Equal([EastSummit.CameraId], inputs.Saved.Select(camera => camera.CameraId));
         Assert.Contains($"Added {EastSummit.Name}.", tab.Find("[data-state=traffic-write-notice]").TextContent);
         Assert.Contains(EastSummit.Name, tab.Find("[aria-labelledby=traffic-saved-title]").TextContent);
         Assert.True(tab.Find($"button[aria-label='{EastSummit.Name} is saved']").HasAttribute("disabled"));
@@ -91,7 +91,7 @@ public sealed class TrafficCamerasSettingsTabTests
     {
         var inputs = new TrafficInputsFake { SupportsBrowsing = true };
         for (var index = 1; index < ITrafficCameras.MaxCameras; index++)
-            inputs.Saved.Add(new(index, $"{index}", $"Camera {index}", false));
+            inputs.Saved.Add(Row(index, $"{index}", $"Camera {index}", false));
         inputs.Catalog.AddRange([Summit, EastSummit]);
         await using var context = CreateContext(inputs);
         var tab = context.Render<TrafficCamerasSettingsTab>();
@@ -147,9 +147,9 @@ public sealed class TrafficCamerasSettingsTabTests
         var nearby = new TrafficCameraListing("near", "Nearby crossing") { Location = new(35, -105.9) };
         var distant = new TrafficCameraListing("far", "Distant crossing") { Location = new(35, -99) };
         inputs.Catalog.AddRange([summit, east, nearby, distant, new("none", "Not geocoded")]);
-        inputs.Saved.Add(new(1, summit.CameraId, summit.Name, false));
+        inputs.Saved.Add(Row(1, summit.CameraId, summit.Name, false));
         for (var index = 2; index < ITrafficCameras.MaxCameras; index++)
-            inputs.Saved.Add(new(index, index.ToString(), $"Camera {index}", false));
+            inputs.Saved.Add(Row(index, index.ToString(), $"Camera {index}", false));
         await using var context = CreateContext(inputs);
         var tab = context.Render<TrafficCamerasSettingsTab>();
 
@@ -215,7 +215,7 @@ public sealed class TrafficCamerasSettingsTabTests
         {
             Nearby = [new(1, "Home", [new(Summit, 1.2), new(EastSummit, 4.5)]), new(2, "Away", [])],
         };
-        inputs.Saved.Add(new(1, Summit.CameraId, Summit.Name, false));
+        inputs.Saved.Add(Row(1, Summit.CameraId, Summit.Name, false));
         await using var context = CreateContext(inputs);
         var tab = context.Render<TrafficCamerasSettingsTab>();
 
@@ -229,7 +229,7 @@ public sealed class TrafficCamerasSettingsTabTests
         await tab.Find($"button[aria-label='Add {EastSummit.Name}']").ClickAsync(new());
 
         Assert.True(tab.Find($"button[aria-label='{EastSummit.Name} is saved']").HasAttribute("disabled"));
-        Assert.Single(inputs.Saved, row => row.CatalogId == EastSummit.CameraId);
+        Assert.Single(inputs.Saved, row => row.CameraId == EastSummit.CameraId);
         Assert.Equal(0, inputs.LocationReads);
 
         inputs.Nearby = [];
@@ -244,7 +244,7 @@ public sealed class TrafficCamerasSettingsTabTests
         var savedReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var nearbyReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var inputs = new TrafficInputsFake { SupportsBrowsing = true, SavedReady = savedReady.Task, NearbyReady = nearbyReady.Task };
-        inputs.Saved.Add(new(1, Summit.CameraId, Summit.Name, false));
+        inputs.Saved.Add(Row(1, Summit.CameraId, Summit.Name, false));
         inputs.Catalog.Add(EastSummit);
         await using var context = CreateContext(inputs);
         var tab = context.Render<TrafficCamerasSettingsTab>();
@@ -297,7 +297,7 @@ public sealed class TrafficCamerasSettingsTabTests
     {
         var inputs = new TrafficInputsFake();
         for (var index = 1; index <= ITrafficCameras.MaxCameras; index++)
-            inputs.Saved.Add(new(index, $"{index}", $"Camera {index}", false));
+            inputs.Saved.Add(Row(index, $"{index}", $"Camera {index}", false));
         inputs.Catalog.Add(Summit);
         await using var context = CreateContext(inputs);
         var tab = context.Render<TrafficCamerasSettingsTab>();
@@ -319,10 +319,109 @@ public sealed class TrafficCamerasSettingsTabTests
     }
 
     [Fact]
+    public async Task SearchShowsEachCamerasSourceAndNotesSourcesThatAreOffOrUnavailable()
+    {
+        var inputs = new TrafficInputsFake();
+        inputs.OtherSources.AddRange([new("fixture", "Fixture cams", true), new("off", "Paused cams", false)]);
+        inputs.Catalog.Add(Summit);
+        inputs.OtherCatalog.Add(Summit with { Source = "fixture" });
+        inputs.Unavailable.Add("Flaky cams");
+        inputs.Saved.AddRange([Row(1, Summit.CameraId, Summit.Name, false), new(2, "retired", "1", "Old camera", false)]);
+        await using var context = CreateContext(inputs);
+        var tab = context.Render<TrafficCamerasSettingsTab>();
+
+        Assert.Contains("The Paused cams camera catalog isn't available on this server.",
+            tab.Find("[data-state=traffic-source-off-off]").TextContent);
+        Assert.Empty(tab.FindAll("[data-state=traffic-provider-off]"));
+        var saved = tab.FindAll("[aria-labelledby=traffic-saved-title] li");
+        Assert.Contains("WSDOT", saved[0].TextContent);
+        Assert.Contains("Source unavailable", saved[1].TextContent);
+        Assert.Contains("Searches the WSDOT and Fixture cams camera lists.", tab.Find("#traffic-search-help").TextContent);
+
+        await tab.Find("#traffic-query").InputAsync("summit");
+        await tab.Find("form").SubmitAsync();
+
+        Assert.Contains("The Flaky cams camera list is temporarily unavailable. Cameras from other sources are shown.",
+            tab.Find("[data-state=traffic-search-partial]").TextContent);
+        var results = tab.FindAll("[aria-labelledby=traffic-results-title] li");
+        Assert.Equal(2, results.Count);
+        Assert.Contains("WSDOT", results[0].TextContent);
+        Assert.True(results[0].QuerySelector($"button[aria-label='{Summit.Name} is saved']")!.HasAttribute("disabled"));
+        Assert.Contains("Fixture cams", results[1].TextContent);
+        await tab.Find($"button[aria-label='Add {Summit.Name}']").ClickAsync(new());
+
+        Assert.Equal([("wsdot", Summit.CameraId), ("retired", "1"), ("fixture", Summit.CameraId)],
+            inputs.Saved.Select(camera => (camera.Source, camera.CameraId)));
+
+        await tab.Find("button[aria-label='Remove Old camera']").ClickAsync(new());
+        Assert.Equal([2L], inputs.Removed);
+    }
+
+    [Fact]
+    public async Task ChangingTheEnabledSourcesClearsSearchResultsAndRereadsNearbyCameras()
+    {
+        var inputs = new TrafficInputsFake();
+        inputs.OtherSources.Add(new("fixture", "Fixture cams", true));
+        inputs.Catalog.Add(Summit);
+        inputs.OtherCatalog.Add(Summit with { Source = "fixture" });
+        await using var context = CreateContext(inputs);
+        var tab = context.Render<TrafficCamerasSettingsTab>();
+        tab.WaitForAssertion(() => Assert.Equal(1, inputs.NearbyReads));
+        await tab.Find("#traffic-query").InputAsync("summit");
+        await tab.Find("form").SubmitAsync();
+        Assert.Equal(2, tab.FindAll("[aria-labelledby=traffic-results-title] li").Count);
+
+        inputs.OtherSources[0] = new("fixture", "Fixture cams", false);
+        var changes = Assert.IsType<FakeOwnerChanges>(context.Services.GetRequiredService<IOwnerChanges>());
+        changes.Publish(OwnerId, IUserProviders.Changed);
+
+        tab.WaitForAssertion(() =>
+        {
+            Assert.NotNull(tab.Find("[data-state=traffic-source-off-fixture]"));
+            Assert.Empty(tab.FindAll("[aria-labelledby=traffic-results-title]"));
+            Assert.Equal(2, inputs.NearbyReads);
+        });
+    }
+
+    [Fact]
+    public async Task ASelectedGroupsFailureNamesOnlyItsSource()
+    {
+        var inputs = new TrafficInputsFake { SupportsBrowsing = true, GroupUnavailable = true };
+        inputs.OtherSources.Add(new("fixture", "Fixture cams", true));
+        await using var context = CreateContext(inputs);
+        var tab = context.Render<TrafficCamerasSettingsTab>();
+
+        await tab.FindAll("button").Single(button => button.TextContent.Trim() == "Browse by route").ClickAsync(new());
+        await tab.Find("#traffic-camera-group").ChangeAsync("fixture:north");
+
+        var error = tab.Find("[data-state=traffic-browse-error]").TextContent;
+        Assert.Contains("Fixture cams's camera list is temporarily unavailable", error);
+        Assert.DoesNotContain("WSDOT", error);
+    }
+
+    [Fact]
+    public async Task ASavedCamerasDetailExplainsThatItsSourceIsOff()
+    {
+        var inputs = new TrafficInputsFake();
+        inputs.OtherSources.Add(new("off", "Paused cams", false));
+        inputs.Saved.AddRange([Row(1, Summit.CameraId, Summit.Name, false),
+            new(2, "off", "7", "Paused camera", false) { ResumeRequired = true, SourceName = "Paused cams" }]);
+        await using var context = CreateContext(inputs);
+
+        var tab = context.Render<TrafficCamerasSettingsTab>(parameters => parameters
+            .Add(pane => pane.ConnectionDetailSelection, new ConnectionSelection(ConnectionDetailKind.Row, "2")));
+
+        Assert.Contains("The Paused cams camera catalog isn't available on this server.",
+            tab.Find("[data-state=traffic-source-off-off]").TextContent);
+        Assert.NotNull(tab.Find("[data-state=traffic-source-off-off] a"));
+        Assert.Empty(tab.FindAll("button[aria-label='Resume Paused camera']"));
+    }
+
+    [Fact]
     public async Task ADelistedCameraIsMarkedAndCanStillBeRemoved()
     {
         var inputs = new TrafficInputsFake();
-        inputs.Saved.AddRange([new(1, "8205", Summit.Name, false), new(2, "1234", "Retired camera", true)]);
+        inputs.Saved.AddRange([Row(1, "8205", Summit.Name, false), Row(2, "1234", "Retired camera", true)]);
         await using var context = CreateContext(inputs);
         var tab = context.Render<TrafficCamerasSettingsTab>();
 
@@ -335,6 +434,11 @@ public sealed class TrafficCamerasSettingsTabTests
         Assert.Equal([2L], inputs.Removed);
         Assert.DoesNotContain("No longer listed", tab.Markup);
     }
+
+    private const string Source = "wsdot";
+
+    private static TrafficCameraRow Row(long id, string cameraId, string name, bool noLongerListed) =>
+        new(id, Source, cameraId, name, noLongerListed) { SourceName = "WSDOT" };
 
     private static BunitContext CreateContext(TrafficInputsFake inputs)
     {
@@ -370,62 +474,82 @@ public sealed class TrafficCamerasSettingsTabTests
         public TaskCompletionSource NearbyStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public IReadOnlyList<TrafficNearbyPlace> Nearby { get; set; } = [];
         public bool CatalogUnavailable { get; set; }
+        public bool GroupUnavailable { get; init; }
         public Exception? SearchFailure { get; set; }
         public bool ForceLimit { get; set; }
         public List<TrafficCameraRow> Saved { get; } = [];
         public List<TrafficCameraListing> Catalog { get; } = [];
+        public List<TrafficSource> OtherSources { get; } = [];
+        public List<TrafficCameraListing> OtherCatalog { get; } = [];
+        public List<string> Unavailable { get; } = [];
         public List<string> Queries { get; } = [];
         public List<long> Removed { get; } = [];
 
         public async Task<TrafficSettingsData> ReadAsync(CancellationToken ct)
         {
             await SavedReady.WaitAsync(ct);
-            return new(ProviderName, Enabled, [.. Saved]) { SupportsBrowsing = SupportsBrowsing };
+            return new([.. ProviderName is { } name ? [new(Source, name, Enabled) { SupportsBrowsing = SupportsBrowsing }] : Array.Empty<TrafficSource>(),
+                .. OtherSources], [.. Saved]);
         }
 
-        public Task<IReadOnlyList<TrafficCameraGroup>> ListGroupsAsync(CancellationToken ct)
+        public Task<TrafficResults<TrafficCameraGroup>> ListGroupsAsync(CancellationToken ct)
         {
             GroupReads++;
             if (CatalogUnavailable)
                 throw new TrafficCatalogUnavailableException();
-            return Task.FromResult<IReadOnlyList<TrafficCameraGroup>>([new("fixture-route", "I-90", 2), new("fallback", "Other", 3)]);
+            return Task.FromResult(Results<TrafficCameraGroup>(GroupUnavailable
+                ? [new("wsdot:route", "I-90", 2), new("fixture:north", "North", 1)]
+                : [new("fixture-route", "I-90", 2), new("fallback", "Other", 3)]));
         }
 
         public Task<IReadOnlyList<TrafficCameraListing>> ListGroupAsync(string groupId, CancellationToken ct) =>
-            Task.FromResult<IReadOnlyList<TrafficCameraListing>>(groupId == "fixture-route" ? Catalog : []);
+            GroupUnavailable ? throw new TrafficCatalogUnavailableException()
+                : Task.FromResult<IReadOnlyList<TrafficCameraListing>>(groupId == "fixture-route" ? Tagged(Catalog) : []);
 
-        public Task<IReadOnlyList<TrafficCameraListing>> ListLocatedAsync(CancellationToken ct)
+        public Task<TrafficResults<TrafficCameraListing>> ListLocatedAsync(CancellationToken ct)
         {
             LocationReads++;
-            return Task.FromResult<IReadOnlyList<TrafficCameraListing>>(Catalog);
+            return Task.FromResult(Results(Tagged(Catalog)));
         }
 
-        public async Task<IReadOnlyList<TrafficNearbyPlace>> ListNearbyAsync(CancellationToken ct)
+        public async Task<TrafficResults<TrafficNearbyPlace>> ListNearbyAsync(CancellationToken ct)
         {
             NearbyReads++;
             NearbyStarted.TrySetResult();
             await NearbyReady.WaitAsync(ct);
-            return Nearby;
+            return Results<TrafficNearbyPlace>([.. Nearby.Select(place => place with
+            {
+                Cameras = [.. place.Cameras.Select(entry => entry with { Camera = entry.Camera with { Source = Source } })],
+            })]);
         }
 
-        public Task<IReadOnlyList<TrafficCameraListing>> SearchAsync(string query, CancellationToken ct)
+        public Task<TrafficResults<TrafficCameraListing>> SearchAsync(string query, CancellationToken ct)
         {
             Queries.Add(query);
             if (SearchFailure is { } failure)
                 throw failure;
             if (CatalogUnavailable)
                 throw new TrafficCatalogUnavailableException();
-            return Task.FromResult<IReadOnlyList<TrafficCameraListing>>(
-                [.. Catalog.Where(camera => camera.Name.Contains(query, StringComparison.OrdinalIgnoreCase))]);
+            return Task.FromResult(Results<TrafficCameraListing>([.. Tagged(Catalog).Concat(OtherCatalog)
+                .Where(camera => camera.Name.Contains(query, StringComparison.OrdinalIgnoreCase))]));
         }
+
+        private TrafficResults<T> Results<T>(IReadOnlyList<T> items) => new(items, [.. Unavailable]);
+
+        private static IReadOnlyList<TrafficCameraListing> Tagged(IEnumerable<TrafficCameraListing> cameras) =>
+            [.. cameras.Select(camera => camera with { Source = Source })];
 
         public Task<AddTrafficCameraResult> AddAsync(TrafficCameraListing camera, CancellationToken ct)
         {
-            if (Saved.Any(saved => saved.CatalogId == camera.CameraId))
+            if (Saved.Any(saved => saved.Source == camera.Source && saved.CameraId == camera.CameraId))
                 return Task.FromResult(AddTrafficCameraResult.AlreadySaved);
             if (ForceLimit || Saved.Count >= ITrafficCameras.MaxCameras)
                 return Task.FromResult(AddTrafficCameraResult.LimitReached);
-            Saved.Add(new(_nextId++, camera.CameraId, camera.Name, false));
+            Saved.Add(Row(_nextId++, camera.CameraId, camera.Name, false) with
+            {
+                Source = camera.Source,
+                SourceName = OtherSources.FirstOrDefault(source => source.Id == camera.Source)?.Name ?? "WSDOT",
+            });
             return Task.FromResult(AddTrafficCameraResult.Added);
         }
 

@@ -11,8 +11,12 @@ namespace TayOs.Data;
 /// <summary>
 /// Builds a user for the owner explicitly supplied by the opener, through the <see cref="IUserFeatureContext"/> chain.
 /// </summary>
-internal sealed class TayOsUserHost(IServiceProvider services, IEnumerable<IntegrationProvider> providers)
+internal sealed class TayOsUserHost(IServiceProvider services, IEnumerable<IntegrationProvider> providers,
+    IEnumerable<IntegrationProviderHostSetting> hostSettings)
 {
+    private readonly IReadOnlySet<string> _unconfigured = hostSettings.Where(setting => !setting.Configured)
+        .Select(setting => setting.ProviderId).ToHashSet(StringComparer.Ordinal);
+
     public async Task<ITayOsUser> BuildAsync(Guid id, CancellationToken ct)
     {
         var features = services.GetRequiredService<FeatureHostLifetime>().CreateFeatures();
@@ -24,7 +28,7 @@ internal sealed class TayOsUserHost(IServiceProvider services, IEnumerable<Integ
 
         var user = new BuiltUser(id, changes, features);
         features.Set<IUserProviders>(new UserProviders(user, providers.ToDictionary(provider => provider.Id, StringComparer.Ordinal),
-            services.GetRequiredService<IOwnerChangePublisher>()));
+            services.GetRequiredService<IOwnerChangePublisher>(), _unconfigured));
         if (services.GetService<IFeatureChain<IUserFeatureContext>>() is { } chain)
         {
             await chain.AddFeaturesAsync(new Context(user, services), ct);

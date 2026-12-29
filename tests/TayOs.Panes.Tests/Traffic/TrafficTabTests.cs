@@ -49,6 +49,32 @@ public sealed class TrafficTabTests
         Assert.Empty(tab.FindAll("video"));
     }
 
+    [Fact]
+    public async Task EachCameraShowsItsOwnSourcesCreditAndOffOrRetiredSourcesAreNoted()
+    {
+        var inputs = new TrafficInputsFake();
+        inputs.OtherSources.AddRange([new("fixture", "Fixture cams", true), new("off", "Paused cams", false)]);
+        var fixtureCredit = new TrafficImageCredit("Images from Fixture cams", new("https://fixture.example/cameras"));
+        inputs.Cameras.AddRange([
+            new(1, "Summit", Available("/traffic/cameras/images/a", Now)),
+            new(2, "Border", TrafficSnapshot.NotListed) { SourceName = "Fixture cams", Credit = fixtureCredit },
+            new(3, "Retired", TrafficSnapshot.Unavailable) { SourceName = null, Credit = null },
+        ]);
+        await using var context = CreateContext(inputs);
+
+        var tab = context.Render<TrafficTab>();
+
+        Assert.Contains("The Paused cams camera service isn't available on this server",
+            tab.Find("[data-state=traffic-source-off-off]").TextContent);
+        var cards = tab.FindAll(".traffic-camera");
+        Assert.Equal("Camera image provided by WSDOT", cards[0].QuerySelector(".traffic-camera__credit a")!.TextContent.Trim());
+        Assert.Equal("https://fixture.example/cameras", cards[1].QuerySelector(".traffic-camera__credit a")!.GetAttribute("href"));
+        Assert.Equal("Fixture cams", cards[1].QuerySelector(".traffic-camera__source")!.TextContent);
+        Assert.Contains("No longer listed by Fixture cams.", cards[1].TextContent);
+        Assert.Null(cards[2].QuerySelector(".traffic-camera__credit"));
+        Assert.Contains("This camera's source is no longer available.", cards[2].QuerySelector("[data-state=traffic-snapshot-no-source]")!.TextContent);
+    }
+
     [Theory]
     [InlineData(600, false)]
     [InlineData(601, true)]
@@ -215,12 +241,18 @@ public sealed class TrafficTabTests
         public List<TrafficCameraSnapshot> Cameras { get; } = [];
         public int Reads { get; private set; }
 
+        public List<TrafficSource> OtherSources { get; } = [];
+
         public Task<TrafficPaneData> ReadAsync(CancellationToken ct)
         {
             Reads++;
+            List<TrafficSource> sources = [.. OtherSources];
+            if (ProviderName is { } name)
+                sources.Insert(0, new("wsdot", name, Enabled));
             return Task.FromResult(Enabled
-                ? new TrafficPaneData(ProviderName, true, Credit, [.. Cameras])
-                : new TrafficPaneData(ProviderName, false, null, []));
+                ? new TrafficPaneData(sources, [.. Cameras.Select(camera => camera.SourceName is null && camera.Credit is null
+                    && camera.Name != "Retired" ? camera with { SourceName = ProviderName, Credit = Credit } : camera)])
+                : new TrafficPaneData(sources, []));
         }
     }
 }
