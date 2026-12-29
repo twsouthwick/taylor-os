@@ -47,6 +47,38 @@ public sealed class TrafficCamerasSettingsTabTests
     }
 
     [Fact]
+    public async Task OwnersTurnNearbyCamerasOnSkiResortsOnAndOffHere()
+    {
+        var inputs = new TrafficInputsFake { NearbyResortCameras = false };
+        await using var context = CreateContext(inputs);
+        var tab = context.Render<TrafficCamerasSettingsTab>();
+
+        var choice = tab.Find("#traffic-nearby-resorts");
+        Assert.Equal("switch", choice.GetAttribute("role"));
+        Assert.False(choice.HasAttribute("checked"));
+        Assert.Contains("Show nearby traffic cameras on ski resorts", tab.Find(".traffic-nearby-resorts").TextContent);
+
+        await tab.InvokeAsync(() => tab.Find("#traffic-nearby-resorts").Change(true));
+
+        Assert.True(inputs.NearbyResortCameras);
+        Assert.True(tab.Find("#traffic-nearby-resorts").HasAttribute("checked"));
+        Assert.Contains("Ski resorts now show nearby traffic cameras.", tab.Find("[data-state=traffic-write-notice]").TextContent);
+
+        await tab.InvokeAsync(() => tab.Find("#traffic-nearby-resorts").Change(false));
+        Assert.False(inputs.NearbyResortCameras);
+    }
+
+    [Fact]
+    public async Task WithoutSkiResortsThereIsNoNearbyResortChoice()
+    {
+        await using var context = CreateContext(new TrafficInputsFake());
+
+        var tab = context.Render<TrafficCamerasSettingsTab>();
+
+        Assert.Empty(tab.FindAll("#traffic-nearby-resorts"));
+    }
+
+    [Fact]
     public async Task WithoutARegisteredCatalogTheTabShowsTheProviderAsOff()
     {
         var inputs = new TrafficInputsFake { ProviderName = null, Enabled = false };
@@ -466,6 +498,7 @@ public sealed class TrafficCamerasSettingsTabTests
         public string? ProviderName { get; init; } = "WSDOT";
         public bool Enabled { get; init; } = true;
         public bool SupportsBrowsing { get; init; }
+        public bool? NearbyResortCameras { get; set; }
         public int GroupReads { get; private set; }
         public int LocationReads { get; private set; }
         public int NearbyReads { get; private set; }
@@ -489,7 +522,7 @@ public sealed class TrafficCamerasSettingsTabTests
         {
             await SavedReady.WaitAsync(ct);
             return new([.. ProviderName is { } name ? [new(Source, name, Enabled) { SupportsBrowsing = SupportsBrowsing }] : Array.Empty<TrafficSource>(),
-                .. OtherSources], [.. Saved]);
+                .. OtherSources], [.. Saved]) { NearbyResortCameras = NearbyResortCameras };
         }
 
         public Task<TrafficResults<TrafficCameraGroup>> ListGroupsAsync(CancellationToken ct)
@@ -557,6 +590,12 @@ public sealed class TrafficCamerasSettingsTabTests
         {
             Removed.Add(id);
             return Task.FromResult(Saved.RemoveAll(camera => camera.Id == id) > 0);
+        }
+
+        public Task SetNearbyResortCamerasAsync(bool show, CancellationToken ct)
+        {
+            NearbyResortCameras = show;
+            return Task.CompletedTask;
         }
 
         public Task<bool> ResumeAsync(long id, CancellationToken ct)
