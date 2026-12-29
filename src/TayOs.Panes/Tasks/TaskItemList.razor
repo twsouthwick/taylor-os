@@ -5,21 +5,34 @@
     <ul class="task-items">
         @foreach (var row in Model.Rows)
         {
-            <li @key="row.Key" class="task-items__row">
-                <button type="button" class="task-items__title" aria-label="@($"View notes for {row.Title}")"
-                        aria-current="@(row.Key == Model.Selected ? "true" : null)"
-                        @onclick="() => Model.Open.InvokeAsync(row.Key)">@row.Title</button>
-                @if (row.Status is { } status)
-                {
-                    @if (status.Tone == StatusTone.Neutral)
+            var selected = row.Key == Model.Selected;
+            <li @key="row.Key" class="@RowClass(row, selected)">
+                <span class="task-items__check" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                         stroke-linecap="round" stroke-linejoin="round" focusable="false">
+                        <circle cx="12" cy="12" r="9" />
+                        @if (row.Completed)
+                        {
+                            <path d="m8 12.5 2.75 2.75L16 10" />
+                        }
+                    </svg>
+                </span>
+                <span class="task-items__body">
+                    <button type="button" class="task-items__title" aria-label="@($"View notes for {row.Title}")"
+                            aria-current="@(selected ? "true" : null)"
+                            @onclick="() => Model.Open.InvokeAsync(row.Key)">@row.Title</button>
+                    @if (row.Status is { } status)
                     {
-                        <span class="task-items__status">@status.Text</span>
+                        @if (status.Tone == StatusTone.Neutral)
+                        {
+                            <span class="task-items__status">@status.Text</span>
+                        }
+                        else
+                        {
+                            <span class="task-items__status"><StatusChip Tone="status.Tone">@status.Text</StatusChip></span>
+                        }
                     }
-                    else
-                    {
-                        <span class="task-items__status"><StatusChip Tone="status.Tone">@status.Text</StatusChip></span>
-                    }
-                }
+                </span>
             </li>
         }
     </ul>
@@ -27,4 +40,7 @@
 
 @code {
     private RenderFragment HeaderActions => @<PaneActionGroup Actions="Model.HeaderActions" />;
+
+    private static string RowClass(TaskItemRow row, bool selected) =>
+        "task-items__row" + (selected ? " task-items__row--selected" : "") + (row.Completed ? " task-items__row--completed" : "");
 }

@@ -1,35 +1,44 @@
-.task-lists-heading,
-.task-account h3,
-.task-account p {
-    margin: 0;
-    overflow-wrap: anywhere;
-}
-
 .task-account {
-    margin-block-start: 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    min-width: 0;
 }
 
-.task-account-header {
+.task-account__header {
     display: flex;
     align-items: center;
+    justify-content: space-between;
     flex-wrap: wrap;
-    gap: .375rem;
+    gap: 0.25rem 0.5rem;
+    padding-inline-start: 0.6rem;
 }
 
-.task-account ul {
-    list-style: none;
-    margin: .375rem 0 0;
-    padding: 0;
-}
-
-.task-account li button {
-    width: 100%;
-    min-height: var(--touch-target);
-    text-align: start;
+.task-account__name {
+    flex: 1 1 8rem;
+    margin: 0;
+    min-width: 0;
+    font-size: 0.875rem;
+    font-weight: 700;
     overflow-wrap: anywhere;
 }
 
-.task-account li button[aria-pressed="true"] {
-    font-weight: 700;
-    border-color: currentColor;
+/* The account name wraps instead of squeezing the refresh or reconnect command. */
+.task-account__header ::deep .pane-action {
+    flex-shrink: 0;
+    overflow-wrap: normal;
+    white-space: nowrap;
+}
+
+.task-account__status {
+    margin: 0;
+    padding-inline: 0.6rem;
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+    overflow-wrap: anywhere;
+}
+
+.task-account ::deep .pane-rail-item {
+    min-height: var(--touch-target);
+    overflow-wrap: anywhere;
 }
