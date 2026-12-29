@@ -143,9 +143,6 @@ public sealed record PaneUnavailable(string Title, string? SetupHref, string? Se
     public string? Icon { get; init; }
 }
 
-/// <summary>A legacy path prefix that only matches incoming links; generated links use the canonical route.</summary>
-public sealed record PaneRouteAlias(string Segment, string? Section = null, IReadOnlyList<PaneDetailRoute>? DetailRoutes = null);
-
 /// <summary>Matches and generates app-relative URLs from the registered panes.</summary>
 public sealed class PaneRoutes
 {
@@ -154,7 +151,7 @@ public sealed class PaneRoutes
     private readonly IPaneView? _default;
     private readonly IPaneView? _setup;
 
-    private sealed record RouteEntry(string PaneId, bool HasRoot, string? Section, IReadOnlyList<PaneDetailRoute> Details);
+    private sealed record RouteEntry(string PaneId, bool HasRoot, IReadOnlyList<PaneDetailRoute> Details);
 
     public PaneRoutes(IEnumerable<IPaneView> panes)
     {
@@ -164,11 +161,7 @@ public sealed class PaneRoutes
         _setup = views.SingleOrDefault(pane => pane.IsSetupLanding);
 
         foreach (var pane in views)
-        {
-            AddRoute(pane.RouteSegment, new(pane.Id, pane.HasRootRoute, null, pane.DetailRoutes));
-            foreach (var alias in pane.RouteAliases)
-                AddRoute(alias.Segment, new(pane.Id, true, alias.Section, alias.DetailRoutes ?? []));
-        }
+            AddRoute(pane.RouteSegment, new(pane.Id, pane.HasRootRoute, pane.DetailRoutes));
     }
 
     private void AddRoute(string segment, RouteEntry entry)
@@ -208,7 +201,7 @@ public sealed class PaneRoutes
         if (segments.Any(segment => !IsSafeSegment(segment)) || !_bySegment.TryGetValue(segments[0], out var entry))
             return null;
 
-        var destination = new PaneDestination(entry.PaneId, entry.Section);
+        var destination = new PaneDestination(entry.PaneId);
         if (segments.Length == 1 && setupLandingHidden && entry.PaneId == _setup?.Id)
             return defaultPaneConfirmed switch
             {

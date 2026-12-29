@@ -246,7 +246,7 @@ public sealed class DesignStyleBrowserTests
         using var playwright = await Playwright.CreateAsync();
         await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
         var page = await OpenAsync(browser, origin, Alice, new() { Width = width, Height = 850 });
-        var address = new Uri(origin, $"/agent-runs/runs/{run:D}/nodes/5").AbsoluteUri;
+        var address = new Uri(origin, $"/agents/runs/{run:D}/nodes/5").AbsoluteUri;
         await page.GotoAsync(address);
         await ReadyAsync(page);
 
