@@ -20,6 +20,7 @@ internal sealed partial class DriveBCCameraCatalog(IHttpClientFactory clients, T
         Description = "British Columbia highway camera snapshots",
         Capabilities = [typeof(ITrafficCameraCatalog)],
         SetupCapabilities = [typeof(ITrafficCameraCatalog)],
+        RequiresSetup = true,
     };
 
     internal const string Client = "drivebc-cameras";

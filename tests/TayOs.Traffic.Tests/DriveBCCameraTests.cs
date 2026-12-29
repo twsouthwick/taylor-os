@@ -82,6 +82,8 @@ public sealed class DriveBCCameraTests
         var catalog = Catalog(services);
         Assert.Equal("DriveBC", catalog.Provider.DisplayName);
         Assert.Contains(typeof(ITrafficCameraCatalog), catalog.Provider.SetupCapabilities);
+        Assert.True(catalog.Provider.RequiresSetup);
+        Assert.Contains(catalog.Provider, services.GetServices<IntegrationProvider>());
         var reader = Reader(services);
         var disabled = new TestUser(false, "1043");
 
