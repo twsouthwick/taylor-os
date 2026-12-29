@@ -42,9 +42,18 @@ internal sealed record AgentDefinitionSnapshot(string Id, string Revision, strin
     public string? BuiltInTitle { get; init; }
     public string? BuiltInFingerprint { get; init; }
     public string? PrivateTitle { get; init; }
+    public AgentSubagentSnapshot[] Subagents { get; init; } = [];
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool CardOutput { get; init; }
+
+    internal bool MatchesNode(AgentDefinitionSnapshot other) =>
+        this with { Tools = other.Tools, Subagents = other.Subagents } == other && Tools.SequenceEqual(other.Tools);
+
+    internal bool MatchesTree(AgentDefinitionSnapshot other) =>
+        MatchesNode(other) && Subagents.Length == other.Subagents.Length
+        && Subagents.Zip(other.Subagents).All(pair => pair.First.FunctionName == pair.Second.FunctionName
+            && pair.First.Description == pair.Second.Description && pair.First.Definition.MatchesTree(pair.Second.Definition));
 }
 
 /// <summary>The schedule revision and due instant a cron run was dispatched for.</summary>
@@ -60,17 +69,63 @@ internal sealed record AgentRunInput(Guid SnapshotId, AgentDefinitionSnapshot De
 
     internal bool IsValid => SnapshotId != Guid.Empty && Enum.IsDefined(Trigger)
         && (Schedule is null || (Trigger == AgentRunTrigger.Cron && Schedule.ScheduleId != Guid.Empty && Schedule.Revision > 0))
-        && Definition is not null && IsReference(Definition.Id, 128) && IsReference(Definition.Revision, 128)
-        && !string.IsNullOrWhiteSpace(Definition.Instructions) && Definition.Instructions.Length <= 16_000
-        && (Definition.PrivateTitle is null || (Definition.BuiltInTitle is null && IsReference(Definition.PrivateTitle, 160)))
-        && (Definition.BuiltInTitle is null ? Definition.BuiltInFingerprint is null
-            : IsReference(Definition.BuiltInTitle, 160) && Definition.BuiltInFingerprint is { Length: 64 })
-        && Definition.Tools is { Length: <= 16 } && Definition.Tools.All(selection => selection is not null
-            && IsReference(selection.Id, 128) && IsValidTarget(selection.Target))
-        && Definition.Tools.Select(selection => selection.Id).Distinct(StringComparer.Ordinal).Count() == Definition.Tools.Length
+        && IsValidTree(Definition)
         && (Authorization is null || Authorization.Matches(Definition.Tools));
 
-    internal static bool IsValidTarget(AgentRunTarget target) => target switch
+    private static bool IsValidTree(AgentDefinitionSnapshot root)
+    {
+        var path = new HashSet<string>(StringComparer.Ordinal);
+        var count = 0;
+        return Visit(root, 0);
+
+        bool Visit(AgentDefinitionSnapshot? node, int depth)
+        {
+            if (node is null || !IsReference(node.Id, 128) || !IsReference(node.Revision, 128)
+                || string.IsNullOrWhiteSpace(node.Instructions) || node.Instructions.Length > 16_000
+                || node.Subagents is not { Length: <= AgentSubagents.MaxDirect }
+                || node.Tools is not { Length: <= 16 } || node.Tools.Any(selection => selection is null
+                    || !IsReference(selection.Id, 128) || !IsValidTarget(selection.Target))
+                || node.Tools.Select(selection => selection.Id).Distinct(StringComparer.Ordinal).Count() != node.Tools.Length)
+            {
+                return false;
+            }
+            var isPrivate = node.Id.StartsWith(SavedPrivateAgent.IdPrefix, StringComparison.Ordinal);
+            if (isPrivate ? !IsReference(node.PrivateTitle, 160) || node.BuiltInTitle is not null
+                    || !AgentSubagents.TryParsePrivatePin(node.Id, node.Revision, out _)
+                : node.PrivateTitle is not null || node.Subagents.Length != 0
+                    || (node.BuiltInTitle is null ? depth != 0 : !IsReference(node.BuiltInTitle, 160)))
+            {
+                return false;
+            }
+            if (node.BuiltInTitle is null ? node.BuiltInFingerprint is not null
+                : node.BuiltInFingerprint is not { Length: 64 } || !node.BuiltInFingerprint.All(char.IsAsciiHexDigit))
+            {
+                return false;
+            }
+            if (node.Subagents.Length == 0)
+            {
+                return !path.Contains(node.Id);
+            }
+            if (depth >= AgentSubagents.MaxDepth || !path.Add(node.Id))
+            {
+                return false;
+            }
+            var names = AgentSubagents.FunctionNames(node.Tools);
+            foreach (var child in node.Subagents)
+            {
+                if (child is null || ++count > AgentSubagents.MaxTotal
+                    || AgentSubagents.CheckLink(child.FunctionName, child.Description, names) is not null
+                    || !Visit(child.Definition, depth + 1))
+                {
+                    return false;
+                }
+            }
+            path.Remove(node.Id);
+            return true;
+        }
+    }
+
+    internal static bool IsValidTarget(AgentRunTarget? target) => target switch
     {
         AgentAccountTarget account => IsReference(account.Alias, 64),
         AgentCalendarTarget calendar => IsReference(calendar.AccountAlias, 64) && IsReference(calendar.CalendarId, 512),
@@ -80,7 +135,7 @@ internal sealed record AgentRunInput(Guid SnapshotId, AgentDefinitionSnapshot De
         _ => false
     };
 
-    private static bool IsReference(string? value, int maxLength) =>
+    internal static bool IsReference(string? value, int maxLength) =>
         !string.IsNullOrWhiteSpace(value) && value.Length <= maxLength && !value.Any(char.IsControl);
 }
 
@@ -135,16 +190,33 @@ internal sealed class AgentRunService(IAgentOrchestratorService jobs, IAgentRunS
 internal sealed class AgentRunAdmission(BuiltInAgentCatalog definitions, IJobStateStore jobs, AgentWorkflows workflows)
     : IJobAdmissionPolicy, IJobRetryPolicy
 {
+    private const int MaxSingleRequestLength = 256_000;
+    // The default JSON encoder can use six characters per UTF-16 code unit in instructions, descriptions and sources.
+    private const int MaxTreeRequestLength = MaxSingleRequestLength + AgentSubagents.MaxTotal * 171_000;
+
     public JobKind Kind => AgentJobKinds.Run;
 
     public async Task<bool> CanRetryAsync(Guid originalJobId, TayOsDbContextBase db, CancellationToken ct)
     {
-        var platform = db;
         var original = await jobs.Query(db).SingleAsync(job => job.Id == originalJobId, ct);
-        return AgentRunStore.ReadInput(original, jobs) is { Definition: var definition } input
-            && (!definition.Id.StartsWith(SavedPrivateAgent.IdPrefix, StringComparison.Ordinal)
-                || await PrivateAgentStore.IsActiveAsync(platform, definition.Id, ct))
-            && (input.Schedule is not { } slot             || await AgentScheduleStore.AdmitRetryAsync(platform, slot, original.ExecutionId, jobs, ct));
+        if (AgentRunStore.ReadInput(original, jobs) is not { } input)
+        {
+            return false;
+        }
+        if (input.Definition.Id.StartsWith(SavedPrivateAgent.IdPrefix, StringComparison.Ordinal))
+        {
+            try
+            {
+                await PrivateAgentStore.RequireAvailableAsync(input.Definition, db, definitions, ct);
+                AgentSubagents.RequireExecutionAvailable(input.Definition);
+            }
+            catch (JobFailedException error) when (error.ErrorCode is "agent_definition_unavailable" or "agent_definition_stale"
+                or AgentSubagents.UnavailableCode or AgentSubagents.ExecutionUnavailableCode)
+            {
+                return false;
+            }
+        }
+        return input.Schedule is not { } slot || await AgentScheduleStore.AdmitRetryAsync(db, slot, original.ExecutionId, jobs, ct);
     }
 
     public Task<JobAdmissionDecision> AdmitAsync(ITayOsUser user, TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct) =>
@@ -169,6 +241,7 @@ internal sealed class AgentRunAdmission(BuiltInAgentCatalog definitions, IJobSta
         if (input.Definition.Id.StartsWith(SavedPrivateAgent.IdPrefix, StringComparison.Ordinal))
         {
             await agents.PrivateStore.RequireCurrentAsync(input.Definition, db, ct);
+            AgentSubagents.RequireExecutionAvailable(input.Definition);
         }
         if (request.ConnectionAlias is not null)
         {
@@ -208,13 +281,16 @@ internal sealed class AgentRunAdmission(BuiltInAgentCatalog definitions, IJobSta
 
     internal static AgentRunInput Read(TabWorkRequest request)
     {
-        if (request.Detail is { Length: <= 256_000 } json)
+        if (request.Detail is { Length: <= MaxTreeRequestLength } json)
         {
             try
             {
                 if (JsonSerializer.Deserialize<AgentRunInput>(json) is { IsValid: true, HostedInferenceApproved: true } input)
                 {
-                    return input;
+                    if (input.Definition.Subagents.Length > 0 || json.Length <= MaxSingleRequestLength)
+                    {
+                        return input;
+                    }
                 }
             }
             catch (JsonException)

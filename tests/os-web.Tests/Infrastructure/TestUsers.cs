@@ -11,6 +11,7 @@ using TayOs.Data;
 using TayOs.Feeds;
 using TayOs.Jobs;
 using TayOs.Models;
+using TayOs.Pages;
 using TayOs.Plugins;
 using TayOs.Services;
 
@@ -98,6 +99,7 @@ internal static class TestUsers
     {
         var user = Features(owner);
         user.Features.Set<IUserChanges>(new UserChanges(changes));
+        user.Features.Set<IUserPageLayouts>(new DefaultPageLayouts());
         context.Services.AddCascadingValue(_ => user);
         return user;
     }
@@ -105,6 +107,13 @@ internal static class TestUsers
     internal sealed class UserChanges(IOwnerChanges changes) : IUserChanges
     {
         public IChangeToken Watch(ChangeTopic topic) => changes.Watch(topic);
+    }
+
+    internal sealed class DefaultPageLayouts : IUserPageLayouts
+    {
+        public Task<PageLayout?> GetAsync(string pageId, CancellationToken ct) => Task.FromResult<PageLayout?>(null);
+        public Task SaveAsync(string pageId, PageLayout layout, CancellationToken ct) => throw new NotSupportedException();
+        public Task ResetAsync(string pageId, CancellationToken ct) => throw new NotSupportedException();
     }
 
     /// <summary>Runs the registered user links on <paramref name="user"/>, as opening the user would, and returns it.</summary>

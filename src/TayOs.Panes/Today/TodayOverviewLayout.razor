@@ -1,4 +1,6 @@
-@* The shared shell owns the region elements; scope these layout rules to the Today highlights. *@
+@inherits PaneControlComponent
+
+@* The shared shell owns the region elements; these rules are only mounted for the legacy overview. *@
 <style>
     .pane-layout__main:has(> .pane-controls .today-overview) {
         container: today-overview / inline-size;

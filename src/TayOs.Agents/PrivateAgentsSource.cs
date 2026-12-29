@@ -28,7 +28,7 @@ internal sealed class PrivateAgents(PrivateAgentStore store, AgentRunToolBinding
 
         var byId = toolChoices.ToDictionary(tool => tool.Id, StringComparer.Ordinal);
         var cards = new List<PrivateAgentCard>();
-        foreach (var agent in await store.ListAsync(ct))
+        foreach (var (agent, subagents) in await store.ListWithSubagentsAsync(ct))
         {
             var unavailable = new List<string>();
             if (!agent.Archived)
@@ -46,8 +46,9 @@ internal sealed class PrivateAgents(PrivateAgentStore store, AgentRunToolBinding
                 [.. agent.Configuration.Tools.Select(tool => new PrivateAgentToolDraft(tool.Id, tool.Required,
                     tool.Target is { } selected ? AgentTargetValues.Value(selected) : null) { AllowImages = tool.AllowImages })])
             {
-                CardOutput = agent.Configuration.CardOutput
-            }, agent.Archived, unavailable));
+                CardOutput = agent.Configuration.CardOutput,
+                Subagents = [.. subagents.Select(node => node.Reference)]
+            }, agent.Archived, unavailable) { Subagents = subagents });
         }
         return new(cards, toolChoices, await choices.BlockerAsync(ct));
     }
@@ -121,8 +122,79 @@ internal sealed class PrivateAgents(PrivateAgentStore store, AgentRunToolBinding
         }
         await store.SaveAsync(draft.Id, draft.Revision, new(name, draft.Instructions, [.. configuration])
         {
-            CardOutput = draft.CardOutput
+            CardOutput = draft.CardOutput,
+            Subagents = await ResolveSubagentsAsync(draft.Subagents, catalog, ct)
         }, ct);
+    }
+
+    private async Task<PinnedSubagent[]> ResolveSubagentsAsync(IReadOnlyList<AgentSubagentDraft> drafts,
+        IReadOnlyDictionary<string, AgentToolRegistration> catalog, CancellationToken ct)
+    {
+        if (drafts is not { Count: <= AgentSubagents.MaxDirect })
+        {
+            throw AgentSubagents.Invalid($"An agent can have at most {AgentSubagents.MaxDirect} direct subagents.");
+        }
+        var pins = new List<PinnedSubagent>();
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var draft in drafts)
+        {
+            if (draft is null)
+            {
+                throw AgentSubagents.Invalid("Choose a target for each subagent.");
+            }
+            if (AgentSubagents.CheckLink(draft.FunctionName, draft.Description, names) is { } error)
+            {
+                throw AgentSubagents.Invalid(error);
+            }
+            if (!AgentRunInput.IsReference(draft.AgentId, 128) || !AgentRunInput.IsReference(draft.Revision, 128)
+                || draft.Sources is null)
+            {
+                throw AgentSubagents.Invalid($"Choose a pinned definition for '{draft.FunctionName}'.");
+            }
+            if (draft.AgentId.StartsWith(SavedPrivateAgent.IdPrefix, StringComparison.Ordinal))
+            {
+                if (!AgentSubagents.TryParsePrivatePin(draft.AgentId, draft.Revision, out _)
+                    || draft.BuiltInFingerprint is not null || draft.Sources.Count != 0)
+                {
+                    throw AgentSubagents.Invalid($"Choose a private revision for '{draft.FunctionName}' without separate sources.");
+                }
+                pins.Add(new(draft.FunctionName, draft.Description, draft.AgentId, draft.Revision, null, []));
+                continue;
+            }
+
+            var definition = builtIns.GetPin(draft.FunctionName, draft.AgentId, draft.Revision, draft.BuiltInFingerprint);
+            if (draft.Sources.Count > definition.Tools.Length
+                || draft.Sources.Keys.Any(id => !definition.Tools.Any(tool => tool.Id == id)))
+            {
+                throw AgentSubagents.Invalid($"Choose only sources listed for the pinned version of '{draft.FunctionName}'.");
+            }
+            var selections = new List<AgentRunToolSelection>();
+            foreach (var requirement in definition.Tools)
+            {
+                if (draft.Sources.TryGetValue(requirement.Id, out var source))
+                {
+                    if (string.IsNullOrEmpty(source))
+                    {
+                        throw AgentSubagents.Invalid($"Choose a source for '{draft.FunctionName}'.");
+                    }
+                    var tool = catalog.GetValueOrDefault(requirement.Id) ?? throw AgentRunToolBindings.ToolUnavailable();
+                    if (choices.Scope(tool)?.IsNamed == true && source.Contains("://", StringComparison.Ordinal))
+                    {
+                        throw AgentSubagents.Invalid($"Enter a plugin source key, not an endpoint, for '{draft.FunctionName}'.");
+                    }
+                    var target = await choices.ResolveAsync(tool, source, ct);
+                    if (!AgentRunInput.IsValidTarget(target))
+                    {
+                        throw AgentSubagents.Invalid($"A selected source for '{draft.FunctionName}' is invalid.");
+                    }
+                    var selection = new AgentRunToolSelection(tool.Id, target);
+                    await tools.ValidateSelectionAsync(selection, ct);
+                    selections.Add(selection);
+                }
+            }
+            pins.Add(new(draft.FunctionName, draft.Description, draft.AgentId, draft.Revision, draft.BuiltInFingerprint, [.. selections]));
+        }
+        return [.. pins];
     }
 
     public Task ArchiveAsync(Guid id, int revision, CancellationToken ct) => ShowErrorsAsync(async () =>
