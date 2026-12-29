@@ -17,6 +17,8 @@ public interface ITrafficSettingsInputs
 
     Task<IReadOnlyList<TrafficCameraGroup>> ListGroupsAsync(CancellationToken ct);
     Task<IReadOnlyList<TrafficCameraListing>> ListGroupAsync(string groupId, CancellationToken ct);
+    Task<IReadOnlyList<TrafficCameraListing>> ListLocatedAsync(CancellationToken ct);
+    Task<IReadOnlyList<TrafficNearbyPlace>> ListNearbyAsync(CancellationToken ct);
 
     Task<AddTrafficCameraResult> AddAsync(TrafficCameraListing camera, CancellationToken ct);
     Task<bool> RemoveAsync(long id, CancellationToken ct);
@@ -45,10 +47,32 @@ public sealed record TrafficSearchControl(string Query, bool Busy, string Provid
     EventCallback Submit);
 
 public sealed record TrafficBrowseControl(bool Browsing, bool Busy, IReadOnlyList<TrafficCameraGroup>? Groups,
-    string? GroupId, EventCallback<bool> ModeChanged, EventCallback<string> GroupChanged);
+    string? GroupId, EventCallback<bool> ModeChanged, EventCallback<string> GroupChanged)
+{
+    public bool SupportsBrowsing { get; init; } = true;
+    public bool Mapping { get; init; }
+    public EventCallback ShowMap { get; init; }
+}
 
 public sealed record TrafficGroupControl(TrafficCameraGroup Group, IReadOnlyList<TrafficCameraListing> Cameras,
     Func<TrafficCameraListing, PaneButton> AddAction);
+
+public sealed record TrafficNearbyPlace(long Id, string Name, IReadOnlyList<TrafficNearbyCamera> Cameras)
+{
+    public const int RadiusKm = 25;
+    public const int MaxCameras = 10;
+}
+
+public sealed record TrafficNearbyCamera(TrafficCameraListing Camera, double DistanceKm);
+
+public sealed record TrafficMapControl(IReadOnlyList<TrafficMapMarker> Markers,
+    IReadOnlyList<(double X, double Y, double Width)> Outlines, IReadOnlySet<string> Saved, string LevelLabel,
+    string? SelectedId, PaneListControl? Selection, EventCallback<string> Select, EventCallback Back);
+
+public sealed record TrafficMapMarker(double X, double Y, IReadOnlyList<TrafficCameraListing> Cameras, bool CanZoom)
+{
+    public string Id => Cameras[0].CameraId;
+}
 
 /// <summary>The owner's saved cameras with their current snapshots, for the Traffic pane.</summary>
 public interface ITrafficPaneInputs

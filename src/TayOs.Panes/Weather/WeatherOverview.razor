@@ -23,8 +23,8 @@
     </ul>
     @if (_interactive && !_outlineFailed && Model.Places.Count > 0)
     {
-        var map = new WeatherOverviewMap(Model.Places);
-        var groups = map.Groups(Model.Places);
+        var map = new MapProjection(Model.Places.Select(Location).ToArray());
+        var groups = map.Groups(Model.Places, Location);
         <div class="weather-overview__map" role="group" aria-label="Map of saved places">
             @foreach (var outline in map.Outlines())
             {
@@ -35,13 +35,14 @@
             @foreach (var group in groups)
             {
                 var (x, y) = (group.X, group.Y);
-                var place = group.Places[0];
+                var place = group.Items[0];
+                var id = place.Location.Id;
                 var labelBelow = y < 35 ? "true" : null;
                 var labelSide = y >= 65 ? (x >= 50 ? "left" : "right") : null;
                 var position = FormattableString.Invariant($"left:{x:F4}%;top:{y:F4}%");
-                if (group.Places.Count == 1)
+                if (group.Items.Count == 1)
                 {
-                    <button @key="group.Id" type="button" class="weather-overview__pin" aria-label="@Label(place)"
+                    <button @key="id" type="button" class="weather-overview__pin" aria-label="@Label(place)"
                             title="@Label(place)" data-alert-severity="@place.AlertSeverity"
                             data-label-below="@labelBelow" data-label-side="@labelSide" style="@position"
                             @onclick="() => Model.Select.InvokeAsync(place.Location.Id)">
@@ -55,19 +56,19 @@
                 else
                 {
                     var severity = Severity(group);
-                    <button @key="group.Id" type="button" class="weather-overview__pin weather-overview__pin--cluster"
-                            aria-label="@ClusterLabel(group)" title="@ClusterLabel(group)" aria-expanded="@(_openCluster == group.Id ? "true" : "false")"
+                    <button @key="id" type="button" class="weather-overview__pin weather-overview__pin--cluster"
+                            aria-label="@ClusterLabel(group)" title="@ClusterLabel(group)" aria-expanded="@(_openCluster == id ? "true" : "false")"
                             aria-controls="weather-overview-cluster" data-alert-severity="@severity"
-                            style="@position" @onclick="() => ToggleCluster(group.Id)">
-                        <span class="weather-overview__dot" aria-hidden="true">@group.Places.Count</span>
+                            style="@position" @onclick="() => ToggleCluster(id)">
+                        <span class="weather-overview__dot" aria-hidden="true">@group.Items.Count</span>
                     </button>
                 }
             }
         </div>
-        @if (groups.FirstOrDefault(group => group.Id == _openCluster && group.Places.Count > 1) is { } open)
+        @if (groups.FirstOrDefault(group => group.Items[0].Location.Id == _openCluster && group.Items.Count > 1) is { } open)
         {
             <ul id="weather-overview-cluster" class="weather-overview__cluster" aria-label="@ClusterLabel(open)">
-                @foreach (var place in open.Places)
+                @foreach (var place in open.Items)
                 {
                     <li @key="place.Location.Id">
                         <button type="button" class="weather-overview__cluster-place" @onclick="() => Model.Select.InvokeAsync(place.Location.Id)">
@@ -110,10 +111,13 @@
 
     private void ToggleCluster(long id) => _openCluster = _openCluster == id ? null : id;
 
-    private static AlertSeverity? Severity(WeatherOverviewGroup group) => group.Places.Max(place => place.AlertSeverity);
+    private static (double Latitude, double Longitude) Location(WeatherOverviewPlace place) =>
+        (place.Location.Latitude, place.Location.Longitude);
 
-    private static string ClusterLabel(WeatherOverviewGroup group) =>
-        $"{group.Places.Count} places nearby: {string.Join(", ", group.Places.Select(place => place.Name))}"
+    private static AlertSeverity? Severity(MapCluster<WeatherOverviewPlace> group) => group.Items.Max(place => place.AlertSeverity);
+
+    private static string ClusterLabel(MapCluster<WeatherOverviewPlace> group) =>
+        $"{group.Items.Count} places nearby: {string.Join(", ", group.Items.Select(place => place.Name))}"
         + (Severity(group) is { } severity ? $", {severity} alert" : "");
 
     private static string TemperatureLabel(WeatherOverviewPlace place) =>

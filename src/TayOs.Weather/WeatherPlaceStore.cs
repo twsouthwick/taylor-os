@@ -10,7 +10,7 @@ namespace TayOs.Weather;
 internal sealed class WeatherPlaceStore(ITayOsUser user, IOwnerChangePublisher changes) : IWeatherPlaces
 {
     /// <summary>Published after a saved place is added, renamed, removed or made the default, so place hosts are rebuilt.</summary>
-    internal static ChangeTopic PlacesChanged { get; } = new("weather.places");
+    internal static ChangeTopic PlacesChanged => IUserWeatherPlaces.Changed;
 
     public async Task<IReadOnlyList<SavedWeatherPlace>> ListAsync(CancellationToken ct)
     {
