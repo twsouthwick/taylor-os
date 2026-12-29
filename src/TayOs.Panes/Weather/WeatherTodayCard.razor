@@ -10,7 +10,7 @@
 @inject Microsoft.JSInterop.IJSRuntime Js
 
 @* Without a saved place, Today offers Weather setup instead of this card. *@
-@if (!_loading && _failure is null && !_hasPlaces)
+@if (RendersNothing)
 {
     return;
 }
@@ -203,8 +203,11 @@
         }
     }
 
+    protected override bool RendersNothing => !_loading && _failure is null && !_hasPlaces;
+
     protected override void OnAfterRender(bool firstRender)
     {
+        base.OnAfterRender(firstRender);
         if (!firstRender) return;
         _ = UpdateFreshnessAsync();
         _ = ReadLocaleUnitAsync();

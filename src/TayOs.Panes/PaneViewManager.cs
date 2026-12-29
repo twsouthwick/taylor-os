@@ -1,16 +1,62 @@
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Primitives;
+using TayOs.Models;
 using TayOs.Services;
 
 namespace TayOs.Components.Panes;
 
-public sealed record PaneVisibilitySnapshot(IReadOnlySet<string> HiddenPanes, bool DefaultPaneConfirmed);
+public sealed record PaneVisibilitySnapshot(IReadOnlySet<string> HiddenPanes, bool DefaultPaneConfirmed)
+{
+    /// <summary>The owner's navigation entries from <see cref="IPaneEntrySource"/> panes, in registration then source order.</summary>
+    public IReadOnlyList<PaneEntry> Entries { get; init; } = [];
+
+    /// <summary>The first entry shown in navigation, which the root path opens before the default pane.</summary>
+    public PaneDestination? Landing => Entries.FirstOrDefault(entry => entry.InNavigation)?.Destination;
+}
+
+/// <summary>
+/// An owner's own navigation entry, such as a saved page. It opens a destination of the pane that supplied it and comes
+/// before the registered panes in navigation.
+/// </summary>
+public sealed record PaneEntry(string Id, string Title, string Icon, PaneDestination Destination)
+{
+    /// <summary>Whether navigation lists the entry. An unlisted entry stays reachable at its route.</summary>
+    public bool InNavigation { get; init; } = true;
+}
+
+/// <summary>A pane that adds the owner's own entries to navigation.</summary>
+public interface IPaneEntrySource
+{
+    /// <summary>Published when the owner's entries change.</summary>
+    ChangeTopic EntriesChanged { get; }
+
+    Task<IReadOnlyList<PaneEntry>> ReadEntriesAsync(ITayOsUser user, CancellationToken ct);
+}
 
 public sealed class PaneViewManager(IEnumerable<IPaneView> panes)
 {
-    public IReadOnlyList<DashboardTab> Compose(PaneViewContext context, IReadOnlySet<string>? hiddenPanes = null)
+    public IReadOnlyList<DashboardTab> Compose(PaneViewContext context, IReadOnlySet<string>? hiddenPanes = null,
+        IReadOnlyList<PaneEntry>? entries = null)
     {
         context = context with { HiddenPanes = hiddenPanes };
-        return panes.Where(pane => hiddenPanes?.Contains(pane.Id) != true).Select(pane => new DashboardTab
+        var visible = panes.Where(pane => hiddenPanes?.Contains(pane.Id) != true).ToArray();
+        var hosts = visible.ToDictionary(pane => pane.Id, StringComparer.Ordinal);
+        var entryTabs = (entries ?? []).Where(entry => hosts.ContainsKey(entry.Destination.PaneId)).Select(entry =>
+        {
+            var host = hosts[entry.Destination.PaneId];
+            return new DashboardTab
+            {
+                Id = $"{host.Id}:{entry.Id}",
+                Title = entry.Title,
+                Icon = entry.Icon,
+                Destination = entry.Destination,
+                InNavigation = entry.InNavigation,
+                ShowsWorkQueue = host.ShowsWorkQueue,
+                KeysContentByItem = host.KeysContentByItem,
+                ControlPage = new(host.Content, context)
+            };
+        });
+        return entryTabs.Concat(visible.Select(pane => new DashboardTab
         {
             Id = pane.Id,
             Title = pane.Title,
@@ -18,16 +64,31 @@ public sealed class PaneViewManager(IEnumerable<IPaneView> panes)
             Group = pane.Group,
             TabGroup = pane.TabGroup,
             ShowsWorkQueue = pane.ShowsWorkQueue,
+            KeysContentByItem = pane.KeysContentByItem,
             ControlPage = new(pane.Content, context)
-        }).ToArray();
+        })).ToArray();
     }
 
-    /// <param name="previous">The owner's last snapshot, which a pane hidden once its requirement holds keeps after a failed read.</param>
+    /// <summary>Changes when the user's features or any pane's entries change.</summary>
+    public IChangeToken Watch(ITayOsUser user)
+    {
+        var sources = panes.OfType<IPaneEntrySource>().ToArray();
+        if (sources.Length == 0)
+            return user.ChangeToken;
+        var changes = user.Changes;
+        return new CompositeChangeToken([user.ChangeToken, .. sources.Select(source => changes.Watch(source.EntriesChanged))]);
+    }
+
+    /// <param name="previous">
+    /// The owner's last snapshot. A pane hidden once its requirement holds keeps it after a failed read, and a source keeps
+    /// its entries after a failed read.
+    /// </param>
     public async Task<PaneVisibilitySnapshot> ReadVisibilityAsync(ITayOsUser user, IPaneFailures failures, ILogger logger,
         PaneVisibilitySnapshot? previous, CancellationToken ct)
     {
         var hidden = new HashSet<string>(StringComparer.Ordinal);
         var defaultConfirmed = false;
+        var entries = new List<PaneEntry>();
         foreach (var pane in panes)
         {
             var available = pane.Visibility.Requirement is { } requirement
@@ -38,8 +99,25 @@ public sealed class PaneViewManager(IEnumerable<IPaneView> panes)
                 hidden.Add(pane.Id);
             if (pane.IsDefaultRoute)
                 defaultConfirmed = available is true;
+            if (pane is IPaneEntrySource source)
+                entries.AddRange(await ReadEntriesAsync(pane.Id, source, user, failures, logger, previous, ct));
         }
-        return new(hidden, defaultConfirmed);
+        return new(hidden, defaultConfirmed) { Entries = entries };
+    }
+
+    private static async Task<IEnumerable<PaneEntry>> ReadEntriesAsync(string paneId, IPaneEntrySource source, ITayOsUser user,
+        IPaneFailures failures, ILogger logger, PaneVisibilitySnapshot? previous, CancellationToken ct)
+    {
+        try
+        {
+            return (await source.ReadEntriesAsync(user, ct)).Where(entry => entry.Destination.PaneId == paneId).ToArray();
+        }
+        catch (Exception exception) when (failures.IsTransient(exception) || failures.IsSavedDataUnavailable(exception))
+        {
+            logger.LogWarning("Navigation entries for {PaneId} couldn't be read ({FailureType}); keeping the last ones.",
+                paneId, exception.GetType().Name);
+            return previous?.Entries.Where(entry => entry.Destination.PaneId == paneId) ?? [];
+        }
     }
 
     public IEnumerable<PaneControl> TodayControls() => panes.SelectMany(pane => pane.TodayControls);
