@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -22,6 +23,7 @@ public sealed class AgentRunsTab : ControlPane
 
     private AgentRunsView _view;
     private PaneDestination? _destination;
+    private int _selectedRunNode;
     private FocusRequest? _detailFocus;
     private FocusRequest? _privateFocus;
     private FocusRequest? _privateEditorFocus;
@@ -56,12 +58,19 @@ public sealed class AgentRunsTab : ControlPane
             : null;
         if (id is not { } run)
         {
+            _selectedRunNode = 0;
             _history.Deselect();
             CloseDetail();
             return Task.CompletedTask;
         }
 
+        var sameRun = _view == AgentRunsView.History && _history.Selected == run;
         _view = AgentRunsView.History;
+        _selectedRunNode = int.TryParse(destination?.SubItemId, NumberStyles.None, CultureInfo.InvariantCulture, out var node) ? node : 0;
+        if (sameRun)
+        {
+            return Task.CompletedTask;
+        }
         ShowDetail();
         return _history.Selected == run ? Task.CompletedTask : _history.SelectAsync(run);
     }
@@ -111,6 +120,7 @@ public sealed class AgentRunsTab : ControlPane
                         ShowDetail();
                         return Task.CompletedTask;
                     }
+                    _selectedRunNode = 0;
                     ShowDetail();
                     return history.SelectAsync(id);
                 }),
@@ -127,6 +137,19 @@ public sealed class AgentRunsTab : ControlPane
                 OnCancel = Handle<Guid>(history.CancelAsync),
                 OnBack = DetailBack,
             });
+        if (history.Detail is { Tree: { } root, Run: var run })
+        {
+            yield return PaneControl.For<RunTree, RunTreeData>("run-tree", PaneRegion.Detail,
+                new(run, root, _selectedRunNode, Handle<int>(node =>
+                {
+                    if (node != _selectedRunNode && Navigates)
+                    {
+                        return Navigation!.Navigate.InvokeAsync(AgentRunsPaneView.RunNode(run.Id, node));
+                    }
+                    _selectedRunNode = node;
+                    return Task.CompletedTask;
+                })));
+        }
     }
 
     private IEnumerable<PaneControl> BuiltInControls(BuiltInAgentsState state)
@@ -350,6 +373,7 @@ public sealed class AgentRunsTab : ControlPane
             _detailFocus = new();
         }
         _view = AgentRunsView.History;
+        _selectedRunNode = 0;
         ShowDetail();
         // Select first, so the route change for the same run keeps the queued notice.
         var follow = _history.FollowAsync(run, queued);

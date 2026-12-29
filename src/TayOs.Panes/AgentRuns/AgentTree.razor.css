@@ -72,6 +72,19 @@
     border-inline-start: var(--selected-indicator-width) solid var(--accent);
 }
 
+.agent-tree__item[aria-selected] > .agent-tree__node {
+    cursor: pointer;
+}
+
+.agent-tree__item[aria-selected="true"] > .agent-tree__node {
+    border-color: var(--accent);
+}
+
+.agent-tree__item[data-working="true"] > .agent-tree__node {
+    border-inline-start: var(--selected-indicator-width) solid var(--accent);
+    background: var(--state-hover-accent);
+}
+
 .agent-tree__chevron {
     display: inline-grid;
     place-items: center;

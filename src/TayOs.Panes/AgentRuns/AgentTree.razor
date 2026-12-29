@@ -3,6 +3,10 @@
 <AgentRunsRegion Label="@Model.Label">
     <div class="agent-tree">
         <h4>@Model.Label</h4>
+        @if (Model.OnSelect.HasDelegate)
+        {
+            <span class="visually-hidden" role="status" aria-live="polite" aria-atomic="true">@(Model.WorkingTitle is { } title ? $"Working: {title}" : "")</span>
+        }
         <ul role="tree" class="agent-tree__tree" aria-label="@Model.Label" @ref="_tree">
             @Item(new(Model.Root, null, 1, 1, 1))
         </ul>
@@ -17,7 +21,10 @@
         var branch = node.Children.Count > 0;
         var open = branch && !_collapsed.Contains(node.Key);
         var active = node.Key == _active;
-        return @<li @key="node.Key" role="treeitem" class="agent-tree__item" data-status="@StatusId(node.Status)"
+        var run = node.Run;
+        return @<li @key="node.Key" role="treeitem" class="agent-tree__item" data-status="@(run is null ? StatusId(node.Status) : run.Status.StatusId())"
+                    data-working="@(run?.Working == true ? "true" : null)"
+                    aria-selected="@(run is null ? null : node.Key == Model.Selected ? "true" : "false")"
                     aria-labelledby="@($"{id}-title {id}-facts {id}-status")" aria-describedby="@($"{id}-details")"
                     aria-level="@row.Level" aria-posinset="@row.Position" aria-setsize="@row.SetSize"
                     aria-expanded="@(branch ? (open ? "true" : "false") : null)"
@@ -26,7 +33,7 @@
                     @onclick="() => Activate(row)" @onclick:stopPropagation="true"
                     @onkeydown="args => KeyDown(row, args)" @onkeydown:stopPropagation="true">
             <div class="agent-tree__node">
-                <span class="agent-tree__chevron" aria-hidden="true">
+                <span class="agent-tree__chevron" aria-hidden="true" @onclick="() => ActivateChevron(row)" @onclick:stopPropagation="true">
                     @if (branch)
                     {
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
@@ -39,11 +46,31 @@
                     <span class="agent-tree__outline">@Outline(row)</span>
                     <span class="agent-tree__heading">
                         <strong id="@($"{id}-title")" class="agent-tree__title">@node.Title</strong>
-                        <span id="@($"{id}-status")"><StatusChip Tone="@Tone(node.Status)">@StatusText(node.Status)</StatusChip></span>
+                        <span id="@($"{id}-status")">
+                            @if (run is null)
+                            {
+                                <StatusChip Tone="@Tone(node.Status)">@StatusText(node.Status)</StatusChip>
+                            }
+                            else
+                            {
+                                <StatusChip Tone="@run.Status.Tone()">@run.Status.StatusLabel()</StatusChip>
+                                @if (run.Working)
+                                {
+                                    <span>Working now</span>
+                                }
+                            }
+                        </span>
                     </span>
                     <span id="@($"{id}-facts")" class="agent-tree__facts">@(node.BuiltIn ? "Built-in agent" : "Private agent"), @node.Revision</span>
                     <span id="@($"{id}-details")" class="agent-tree__details">
-                        <span class="agent-tree__sources">@(node.Sources.Count == 0 ? "No sources" : $"Sources: {string.Join("; ", node.Sources)}")</span>
+                        @if (run is null)
+                        {
+                            <span class="agent-tree__sources">@(node.Sources.Count == 0 ? "No sources" : $"Sources: {string.Join("; ", node.Sources)}")</span>
+                        }
+                        else
+                        {
+                            <span>@run.Calls.Count @(run.Calls.Count == 1 ? "call" : "calls")</span>
+                        }
                         @if (node.Reason is { } reason)
                         {
                             <span class="agent-tree__reason">@reason</span>

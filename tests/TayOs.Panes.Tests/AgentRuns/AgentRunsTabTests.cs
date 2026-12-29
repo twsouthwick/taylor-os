@@ -479,6 +479,87 @@ public sealed class AgentRunsTabTests
         status, Now.AddMinutes(-5), Now.AddMinutes(-4), Now, Now, false, status.ToString());
 
     [Fact]
+    public async Task LinkedNodeTracksOwnerProgressAndShowsRepeatedCallsOnlyWithTheirPublishedDetails()
+    {
+        var owner = Guid.NewGuid();
+        var run = Run(WorkItemStatus.Running) with { CompletedAt = null };
+        var child = new AgentRunNode(1, "Research", true, "v1", AgentRunCallStatus.Running) { Working = true };
+        var first = new AgentRunCall(AgentRunCallStatus.Completed, Now.AddMinutes(-2), Now.AddMinutes(-1), 1)
+        {
+            ToolCalls = 2, Sources = [new("Source A")], OutputExcerpt = "<script>first</script>"
+        };
+        var second = new AgentRunCall(AgentRunCallStatus.Running, Now, null, 0) { OutputExcerpt = "Second excerpt." };
+        child = child with { Calls = [first, second] };
+        var root = new AgentRunNode(0, "Briefing", false, "2", AgentRunCallStatus.Running)
+        {
+            Children = [child, new(2, "Optional", false, "1", AgentRunCallStatus.NotCalled)]
+        };
+        var detail = new AgentRunDetail(run, null, null) { Tree = root };
+        var source = Substitute.For<IAgentRunHistory>();
+        source.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
+        source.ReadAsync(run.Id, Arg.Any<CancellationToken>()).Returns(_ => detail);
+        await using var ui = CreateContext(source, owner, out var changes);
+        var navigated = new List<PaneDestination>();
+        var destination = AgentRunsPaneView.RunNode(run.Id, child.Id);
+        var tab = RenderAt(ui, owner, destination, navigated);
+        const string calls = "[aria-label='Selected agent calls']";
+
+        Assert.Contains("Research", tab.Find("[role=treeitem][aria-selected=true]").TextContent);
+        Assert.Equal("Working: Research", tab.Find("[aria-live=polite].visually-hidden").TextContent);
+        Assert.Contains("2 calls", tab.Find("[data-working=true]").TextContent);
+        Assert.Contains("Not called", tab.FindAll("[role=treeitem]")[2].TextContent);
+        Assert.DoesNotContain("first", tab.Find(calls).TextContent);
+        Assert.DoesNotContain("Source A", tab.Find(calls).TextContent);
+        Assert.DoesNotContain("Tool calls", tab.Find(calls).TextContent);
+
+        detail = detail with
+        {
+            Run = run with { Status = WorkItemStatus.Completed },
+            Tree = root with
+            {
+                Status = AgentRunCallStatus.Completed,
+                Children = [child with
+                {
+                    Status = AgentRunCallStatus.Completed, Working = false,
+                    Calls = [first, second with { Status = AgentRunCallStatus.Completed, CompletedAt = Now }]
+                }, root.Children[1]]
+            }
+        };
+        changes.Publish(owner, ChangeTopic.Jobs);
+        tab.WaitForAssertion(() => Assert.Equal(["<script>first</script>", "Second excerpt."],
+            tab.FindAll($"{calls} .run-tree-excerpt").Select(element => element.TextContent)));
+        Assert.Empty(tab.FindAll($"{calls} script"));
+        Assert.Contains("Source A", tab.Find(calls).TextContent);
+        tab.FindAll("[role=treeitem]")[2].KeyDown("Enter");
+        Assert.Equal(AgentRunsPaneView.RunNode(run.Id, 2), Assert.Single(navigated));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FailedRunShowsTheErrorWithoutPublishingCallOutput(bool singleNode)
+    {
+        var run = Run(WorkItemStatus.Failed) with { Message = "The run lost access to an approved source." };
+        var failed = new AgentRunNode(0, "Briefing", false, "2", AgentRunCallStatus.Failed)
+        {
+            Calls = [new(AgentRunCallStatus.Failed, Now.AddMinutes(-1), Now, 1) { OutputExcerpt = "Do not render this." }]
+        };
+        var root = singleNode ? failed : failed with { Children = [failed with { Id = 1, Title = "Research" }] };
+        var source = Substitute.For<IAgentRunHistory>();
+        source.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
+        source.ReadAsync(run.Id, Arg.Any<CancellationToken>()).Returns(new AgentRunDetail(run, null, null) { Tree = root });
+        var owner = Guid.NewGuid();
+        await using var ui = CreateContext(source, owner, out _);
+        var tab = RenderAt(ui, owner, AgentRunsPaneView.RunNode(run.Id, singleNode ? 0 : 1), []);
+
+        Assert.Equal(singleNode ? 1 : 2, tab.FindAll("[role=treeitem]").Count);
+        var calls = tab.Find("[aria-label='Selected agent calls']");
+        Assert.Contains(run.Message, calls.TextContent);
+        Assert.DoesNotContain("Do not render this.", calls.TextContent);
+        Assert.Contains("Current outcome", tab.Find("[aria-label='Run details']").TextContent);
+    }
+
+    [Fact]
     public async Task CopiesBuiltInSourceSelectionsAndAllowsEditingThePrivateDraft()
     {
         var owner = Guid.NewGuid();
