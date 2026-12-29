@@ -113,6 +113,71 @@ public sealed class SkiTabTests
         Assert.Equal("Crystal Mountain: Avalanche danger high", today.Find(".ski-today li").TextContent);
     }
 
+    [Fact]
+    public async Task TodayExpiresAnAvalancheRatingAndRefreshesPassesWithoutLeavingThePage()
+    {
+        var resort = Resort(1, "Crystal Mountain", null, null);
+        resort.Features.AddKeyed<IAvalancheDangerFeature>("fixture", TodayDanger(AvalancheDangerLevel.High, end: Today.AddMinutes(2)));
+        var roads = Substitute.For<IPassConditionsFeature>();
+        roads.ReadAsync(Arg.Any<CancellationToken>()).Returns(new PassConditionsReport([]));
+        resort.Features.Set(roads);
+        await using var context = CreateContext(new SkiInputsFake { Resorts = { resort } });
+        var clock = (FakeTimeProvider)context.Services.GetRequiredService<TimeProvider>();
+
+        var today = RenderTodayContribution(context);
+        Assert.Contains("Avalanche danger high", today.Find(".ski-today li").TextContent);
+        await today.InvokeAsync(() => clock.Advance(TimeSpan.FromMinutes(2)));
+        today.WaitForAssertion(() => Assert.Empty(today.FindAll(".ski-today")));
+
+        roads.ReadAsync(Arg.Any<CancellationToken>()).Returns(new PassConditionsReport([TodayPass(PassRestrictionKind.Closed)]));
+        await today.InvokeAsync(() => clock.Advance(TimeSpan.FromMinutes(8)));
+        today.WaitForAssertion(() => Assert.Equal("Crystal Mountain: Stevens Pass closed", today.Find(".ski-today li").TextContent));
+    }
+
+    [Theory]
+    [InlineData(22)]
+    [InlineData(null)]
+    public async Task TodayDoesNotHighlightOldOrUndatedSnowDepthGains(int? day)
+    {
+        var resort = Resort(1, "Crystal Mountain", null, null);
+        var depth = Substitute.For<ISnowDepthFeature>();
+        depth.ReadSnowDepthAsync(Arg.Any<CancellationToken>())
+            .Returns(new SnowDepthReport(day is { } date ? new(2026, 12, date) : null, 120, null, 40, null));
+        resort.Features.Set(depth);
+        await using var context = CreateContext(new SkiInputsFake { Resorts = { resort } });
+
+        Assert.Empty(RenderTodayContribution(context).FindAll(".ski-today"));
+    }
+
+    [Fact]
+    public async Task TodayDoesNotRestoreARemovedResortWhenTheInitialReadFinishesLate()
+    {
+        var resort = Resort(1, "Removed", null, null);
+        var pending = new TaskCompletionSource<SnowForecast?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var forecast = Substitute.For<ISnowForecastFeature>();
+        forecast.ReadAsync(Arg.Any<CancellationToken>()).Returns(pending.Task);
+        resort.Features.Set(forecast);
+        var inputs = new SkiInputsFake { Resorts = { resort } };
+        await using var context = CreateContext(inputs);
+
+        var today = RenderTodayContribution(context);
+        Assert.Single(forecast.ReceivedCalls());
+        var retained = Resort(2, "Retained", null, null);
+        AddTodayTrigger(retained, "forecast");
+        inputs.Resorts.Clear();
+        inputs.Resorts.Add(retained);
+        var changes = context.Services.GetRequiredService<FakeOwnerChanges>();
+        await today.InvokeAsync(() => changes.Publish(OwnerId, ISkiResorts.Resort(1)));
+        today.WaitForAssertion(() => Assert.Contains("Retained", today.Find(".ski-today li").TextContent));
+        var renders = today.FindComponent<SkiTodayCard>().RenderCount;
+        pending.SetResult(new(Today, Today, Today.AddDays(1), 50, null, [], null));
+        today.WaitForAssertion(() =>
+        {
+            Assert.True(today.FindComponent<SkiTodayCard>().RenderCount > renders);
+            Assert.Contains("Retained", today.Find(".ski-today li").TextContent);
+        });
+    }
+
     private static IRenderedComponent<PaneControlShell> RenderTodayContribution(BunitContext context) =>
         context.Render<PaneControlShell>(p => p.Add(x => x.Title, "Today")
             .Add(x => x.Context, new PaneViewContext([], null, default, default, OwnerId: OwnerId))

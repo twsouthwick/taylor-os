@@ -25,9 +25,13 @@
 @code {
     private const double NotableSnowCentimetres = 15;
     private const AvalancheDangerLevel NotableDanger = AvalancheDangerLevel.Considerable;
+    private const int SnowDepthReportingLagDays = 2;
+    private static readonly TimeSpan RefreshInterval = TimeSpan.FromMinutes(10);
     private readonly CancellationTokenSource _lifetime = new();
+    private CancellationTokenSource? _validity;
     private IReadOnlyList<Highlight> _highlights = [];
     private SkiElevationUnit? _unitChoice, _localeUnit;
+    private int _loadVersion;
 
     protected override bool RendersNothing => _highlights.Count == 0;
 
@@ -36,8 +40,15 @@
         if (User?.Features.Get<ISkiPaneInputs>() is not { } inputs)
             return;
 
-        Watch([ISkiResorts.Changed, .. inputs.ReloadTopics], () => LoadAsync(inputs));
+        Watch([ISkiResorts.Changed, .. inputs.ReloadTopics], async () =>
+        {
+            ClearHighlights();
+            StateHasChanged();
+            await LoadAsync(inputs);
+        });
         await LoadAsync(inputs);
+        if (!_lifetime.IsCancellationRequested)
+            _ = RefreshAsync(inputs, _lifetime.Token);
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -55,23 +66,89 @@
     private async Task LoadAsync(ISkiPaneInputs inputs)
     {
         var ct = _lifetime.Token;
-        _highlights = [];
+        var version = ++_loadVersion;
         try
         {
             var resorts = await inputs.ListAsync(ct);
-            _unitChoice = resorts.Count == 0 ? null : await inputs.ReadUnitAsync(ct);
+            var unitChoice = resorts.Count == 0 ? null : await inputs.ReadUnitAsync(ct);
             var readings = await Task.WhenAll(resorts.Select(resort => ReadAsync(resort, ct)));
-            ct.ThrowIfCancellationRequested();
-            _highlights = [.. readings.Where(reading => reading.IsNotable)];
+            if (ct.IsCancellationRequested || version != _loadVersion)
+                return;
+            ClearHighlights();
+            _unitChoice = unitChoice;
+            UpdateHighlights(readings);
+            _validity = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            _ = UpdateValidityAsync(readings, _validity.Token);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception ex) when (Failures.IsTransient(ex) || Failures.IsSavedDataUnavailable(ex))
         {
             Logger.LogWarning("Cannot load Today ski highlights ({FailureType}).", ex.GetType().Name);
+            if (!ct.IsCancellationRequested && version == _loadVersion)
+                ClearHighlights();
         }
     }
 
-    private async Task<Highlight> ReadAsync(ISkiResort resort, CancellationToken ct)
+    private async Task RefreshAsync(ISkiPaneInputs inputs, CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(RefreshInterval, Clock);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(ct))
+            {
+                await LoadAsync(inputs);
+                if (!ct.IsCancellationRequested)
+                    StateHasChanged();
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            await DispatchExceptionAsync(ex);
+        }
+    }
+
+    private async Task UpdateValidityAsync(IReadOnlyList<Reading> readings, CancellationToken ct)
+    {
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                var now = Clock.GetUtcNow();
+                var next = readings.SelectMany(reading => reading.Transitions)
+                    .Where(time => time > now).Cast<DateTimeOffset?>().Min();
+                if (next is not { } transition)
+                    return;
+                var delay = transition - now;
+                await Task.Delay(delay <= TimeSpan.FromDays(1) ? delay : TimeSpan.FromDays(1), Clock, ct);
+                if (ct.IsCancellationRequested)
+                    return;
+                UpdateHighlights(readings);
+                StateHasChanged();
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            await DispatchExceptionAsync(ex);
+        }
+    }
+
+    private void UpdateHighlights(IReadOnlyList<Reading> readings)
+    {
+        var now = Clock.GetUtcNow();
+        _highlights = [.. readings.Select(reading => reading.Highlight(now)).Where(highlight => highlight.IsNotable)];
+    }
+
+    private void ClearHighlights()
+    {
+        _validity?.Cancel();
+        _validity?.Dispose();
+        _validity = null;
+        _highlights = [];
+    }
+
+    private async Task<Reading> ReadAsync(ISkiResort resort, CancellationToken ct)
     {
         var features = resort.Features;
         var forecast = ReadConditionAsync<SnowForecast?>(
@@ -84,15 +161,9 @@
             .Select(feature => ReadConditionAsync(feature.ReadAsync, ct)));
         await Task.WhenAll(forecast, depth, passes, danger);
         var (snow, measured, roads) = (await forecast, await depth, await passes);
-        var now = Clock.GetUtcNow();
-        var rating = (await danger).OfType<IReadOnlyList<AvalancheDanger>>().SelectMany(reports => reports)
-            .Where(report => report.Level >= NotableDanger && report.IsCurrent(now))
-            .OrderByDescending(report => report.Level).FirstOrDefault();
-        var restrictions = (roads?.Passes ?? []).Where(pass => !pass.IsStale).SelectMany(DescribeRestrictions);
-        return new(resort.Id, resort.Name,
-            snow is { Next24Hours: >= NotableSnowCentimetres } && snow.ValidUntil > now ? snow.Next24Hours : null,
-            measured?.DepthChange24Hours is >= NotableSnowCentimetres ? measured.DepthChange24Hours : null,
-            rating?.Level, [.. restrictions]);
+        return new(resort.Id, resort.Name, snow, measured,
+            [.. (await danger).OfType<IReadOnlyList<AvalancheDanger>>().SelectMany(reports => reports)],
+            [.. (roads?.Passes ?? []).Where(pass => !pass.IsStale).SelectMany(DescribeRestrictions)]);
     }
 
     private async Task<T?> ReadConditionAsync<T>(Func<CancellationToken, Task<T>>? read, CancellationToken ct)
@@ -125,9 +196,47 @@
 
     protected override void Dispose(bool disposing)
     {
+        ClearHighlights();
         _lifetime.Cancel();
         _lifetime.Dispose();
         base.Dispose(disposing);
+    }
+
+    private sealed record Reading(long Id, string Name, SnowForecast? Snow, SnowDepthReport? Depth,
+        IReadOnlyList<AvalancheDanger> Danger, IReadOnlyList<string> Restrictions)
+    {
+        public IEnumerable<DateTimeOffset> Transitions
+        {
+            get
+            {
+                if (Snow is { Next24Hours: >= NotableSnowCentimetres } forecast)
+                    yield return forecast.ValidUntil;
+                if (Depth is { DepthChange24Hours: >= NotableSnowCentimetres, ObservedOn: { } day }
+                    && day.DayNumber < DateOnly.MaxValue.DayNumber - SnowDepthReportingLagDays)
+                    yield return new(day.AddDays(SnowDepthReportingLagDays + 1), TimeOnly.MinValue, TimeSpan.Zero);
+                foreach (var rating in Danger.Where(rating => rating.Level >= NotableDanger))
+                {
+                    if (rating.ValidFrom is { } start && rating.ValidTo is { } end)
+                    {
+                        yield return start;
+                        yield return end;
+                    }
+                }
+            }
+        }
+
+        public Highlight Highlight(DateTimeOffset now)
+        {
+            var today = DateOnly.FromDateTime(now.UtcDateTime);
+            // Daily station reports can lag and use a different local calendar day.
+            var depth = Depth is { DepthChange24Hours: >= NotableSnowCentimetres, ObservedOn: { } day }
+                && today.DayNumber - day.DayNumber is >= 0 and <= SnowDepthReportingLagDays ? Depth.DepthChange24Hours : null;
+            var rating = Danger.Where(report => report.Level >= NotableDanger && report.IsCurrent(now))
+                .OrderByDescending(report => report.Level).FirstOrDefault();
+            return new(Id, Name,
+                Snow is { Next24Hours: >= NotableSnowCentimetres } && Snow.ValidUntil > now ? Snow.Next24Hours : null,
+                depth, rating?.Level, Restrictions);
+        }
     }
 
     private sealed record Highlight(long Id, string Name, double? Snowfall, double? DepthIncrease,
