@@ -29,7 +29,7 @@ public sealed class SkiTabTests
 
         var empty = tab.Find("[data-state=ski-empty]");
         Assert.Contains("No ski resorts yet.", empty.TextContent);
-        Assert.Equal("./settings/ski-resorts", empty.QuerySelector("a")!.GetAttribute("href"));
+        Assert.Equal("./settings/connections/ski-resorts/add", empty.QuerySelector("a")!.GetAttribute("href"));
         Assert.Empty(tab.FindAll(".ski-resort"));
     }
 
@@ -226,7 +226,7 @@ public sealed class SkiTabTests
         context.Services.AddLogging().AddSingleton<ISkiPaneInputs>(inputs)
             .AddSingleton(failures)
             .AddSingleton<TimeProvider>(new FakeTimeProvider())
-            .AddSingleton(new PaneRoutes([new SettingsPaneView([new SkiResortsSection()])]))
+            .AddSingleton(new PaneRoutes([new SettingsPaneView([new TayOs.Components.Panes.Settings.ConnectionsSection(), new SkiResortsSection()])]))
             .AddSingleton(changes)
             .AddSingleton<IOwnerChanges>(changes);
         foreach (var region in regions)

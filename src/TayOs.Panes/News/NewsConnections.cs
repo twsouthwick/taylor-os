@@ -18,6 +18,10 @@ public sealed class NewsConnections : IConnectionGroup
     public IReadOnlyList<PaneControl> RowDetail(string itemId) =>
         [new OwnedConnectionControl<NewsSourcesSettingsTab>($"feed-{itemId}", new(ConnectionDetailKind.Row, itemId))];
 
+    // Following a feed can ask for a private feed's credentials, and a feed's detail holds its sign-in and edit forms.
+    public PaneDetailPresentation Presentation(ConnectionSelection selection) =>
+        selection.Kind == ConnectionDetailKind.Group ? PaneDetailPresentation.Sheet : PaneDetailPresentation.TallSheet;
+
     public async Task<ConnectionGroupRows> ReadAsync(ITayOsUser user, PaneViewContext context, CancellationToken ct)
     {
         var feeds = await user.ReadFeedsAsync(ct);

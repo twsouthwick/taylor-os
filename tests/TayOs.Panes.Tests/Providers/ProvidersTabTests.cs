@@ -142,32 +142,6 @@ public sealed class ProvidersTabTests
     }
 
     [Fact]
-    public async Task GroupCardsLinkTheirNestedSections()
-    {
-        await using var ui = CreateUi(Environments.Production);
-        ui.Services.AddSingleton<IProviderGroup>(new Group("Places", provider => provider.Id == "search"))
-            .AddSingleton<IProviderGroup>(new Group("Feeds", _ => false))
-            .AddSingleton<ISettingsSection>(new Section("places", "Saved places", "Places"))
-            .AddSingleton<ISettingsSection>(new Section("feeds", "Followed feeds", "Feeds"))
-            .AddSingleton<ISettingsSection>(new Section("top", "Top level", null));
-        var choices = Substitute.For<IUserProviders>();
-        choices.ListAsync(Arg.Any<CancellationToken>()).Returns([new(new("search", "Place search"), false)]);
-        RegisterUser(ui, choices);
-
-        var tab = ui.Render<ProvidersTab>();
-        var places = tab.Find("section#provider-goal-Places[aria-label='Places']");
-        Assert.NotNull(Row(tab, "Place search"));
-        var link = Assert.Single(places.QuerySelectorAll(".provider-group__sections a"));
-        Assert.Equal("./settings/places", link.GetAttribute("href"));
-        Assert.Equal("Saved places", tab.Find($"#{link.GetAttribute("aria-labelledby")}").TextContent);
-        Assert.Equal("Saved places summary", tab.Find($"#{link.GetAttribute("aria-describedby")}").TextContent);
-        var feeds = tab.Find("section#provider-goal-Feeds");
-        Assert.Empty(feeds.QuerySelectorAll(".provider-row"));
-        Assert.Equal("./settings/feeds", Assert.Single(feeds.QuerySelectorAll("a")).GetAttribute("href"));
-        Assert.Empty(tab.FindAll("a[href='./settings/top']"));
-    }
-
-    [Fact]
     public async Task TrafficGroupsCameraProvidersAndLinksToSavedCameras()
     {
         await using var ui = CreateUi(Environments.Production);
@@ -201,13 +175,9 @@ public sealed class ProvidersTabTests
         Assert.Contains("Not configured on this server.", unconfigured.TextContent);
         Assert.Empty(unconfigured.QuerySelectorAll("button, a"));
         Assert.Equal("Other service", tab.Find("section[aria-label='Other providers'] .provider-row strong").TextContent);
-        var nested = Assert.Single(traffic.QuerySelectorAll(".provider-group__sections a"));
-        Assert.Contains("Traffic cameras", nested.TextContent);
-        Assert.Equal("./settings/traffic-cameras", nested.GetAttribute("href"));
-
         var next = tab.Find($"{region} > a");
         Assert.Equal("Choose cameras", next.TextContent.Trim());
-        Assert.Equal("./settings/traffic-cameras", next.GetAttribute("href"));
+        Assert.Equal("./settings/connections/traffic-cameras/add", next.GetAttribute("href"));
     }
 
     private static IElement Row(IRenderedComponent<ProvidersTab> tab, string name) =>
@@ -235,17 +205,6 @@ public sealed class ProvidersTabTests
             user.Features.Set(choices);
             return user;
         });
-
-    private sealed class Section(string id, string title, string? group) : ISettingsSection
-    {
-        public string Id => id;
-        public string Title => title;
-        public string Icon => "•";
-        public string Summary => $"{title} summary";
-        public string? ProviderGroup => group;
-        public Microsoft.AspNetCore.Components.RenderFragment<PaneViewContext> Content => _ => _ => { };
-        public UserFeatureRequirement ConfiguredWhen => UserFeatureRequirement.Never;
-    }
 
     private sealed record Group(string Title, Func<IntegrationProvider, bool> Predicate, string? Link = null) : IProviderGroup
     {

@@ -19,6 +19,10 @@ public sealed class TrafficConnections : IConnectionGroup
     public IReadOnlyList<PaneControl> RowDetail(string itemId) =>
         [new OwnedConnectionControl<TrafficCamerasSettingsTab>($"camera-{itemId}", new(ConnectionDetailKind.Row, itemId))];
 
+    // Choosing cameras searches and browses the catalog, which needs the room.
+    public PaneDetailPresentation Presentation(ConnectionSelection selection) =>
+        selection.Kind == ConnectionDetailKind.Row ? PaneDetailPresentation.Sheet : PaneDetailPresentation.TallSheet;
+
     public async Task<ConnectionGroupRows> ReadAsync(ITayOsUser user, PaneViewContext context, CancellationToken ct)
     {
         var data = await user.Features.GetRequiredFeature<ITrafficSettingsInputs>().ReadAsync(ct);

@@ -31,6 +31,7 @@ using TayOs.Weather;
 using TayOs.Provider.Noaa;
 using TayOs.Provider.OpenMeteo;
 using TayOs.Provider.Wsdot;
+using TayOs.Provider.DriveBC;
 using TayOs.Provider.AvalancheOrg;
 using TayOs.Traffic;
 using TayOs.Mountains;
@@ -45,6 +46,7 @@ public sealed partial class ProviderBoundaryTests
     private static readonly Type[] ProviderEntryPoints =
         [typeof(CalDavExtensions), typeof(GoogleExtensions), typeof(IcsExtensions), typeof(MicrosoftExtensions), typeof(RssExtensions),
             typeof(OpenMeteoExtensions), typeof(NoaaExtensions), typeof(TestProviderExtensions), typeof(WsdotExtensions),
+            typeof(DriveBCExtensions),
             typeof(AvalancheOrgExtensions)];
     private static readonly Type[] ModuleEntryPoints =
         [typeof(MailModule), typeof(CalendarModule), typeof(NewsModule), typeof(AgentsModule), typeof(WeatherModule), typeof(TasksModule), typeof(TodayModule),
@@ -270,7 +272,7 @@ public sealed partial class ProviderBoundaryTests
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = Environments.Development });
         builder.TayOs.AddJobs().AddAI().AddAgents().AddNews()
             .AddMail().AddCalendar().AddWeather().AddTasks().AddToday().AddTraffic().AddMountains().AddMicrosoft().AddGoogle().AddRss().AddOpenMeteo()
-            .AddNoaa().AddWsdot().AddAvalancheOrg();
+            .AddNoaa().AddWsdot().AddDriveBC().AddAvalancheOrg();
         builder.Configuration["ConnectionStrings:taylordb"] = "Host=127.0.0.1;Database=unused";
         builder.Services.AddLogging();
         builder.TayOs.AddPostgres();

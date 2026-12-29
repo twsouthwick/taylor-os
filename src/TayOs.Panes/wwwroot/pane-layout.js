@@ -1,7 +1,8 @@
 const places = new WeakMap();
 
 function grid(layout) {
-    return layout.querySelector(":scope > .pane-layout__grid");
+    // A pane that left the page before its queued call ran has no layout element.
+    return layout?.querySelector(":scope > .pane-layout__grid") ?? null;
 }
 
 // The stylesheet sets --pane-stacked inside the container query that stacks list and detail.

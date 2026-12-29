@@ -1,0 +1,39 @@
+.connection-detail-head {
+    display: grid;
+    gap: var(--space-1);
+    margin-block-end: var(--space-3);
+    overflow-wrap: anywhere;
+}
+
+.connection-detail-head p {
+    margin: 0;
+}
+
+.connection-detail-head__group {
+    color: var(--accent);
+    font-size: 0.75rem;
+    font-weight: var(--subheading-weight);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+}
+
+.connection-detail-head__title {
+    margin: 0;
+}
+
+.connection-detail-head__text {
+    color: var(--text-muted);
+}
+
+.connection-detail-head__attention {
+    padding: var(--space-2) var(--space-3);
+    border-inline-start: 3px solid var(--warning);
+    border-radius: var(--radius-small);
+    background: color-mix(in srgb, var(--warning) 8%, var(--surface));
+    color: var(--warning);
+}
+
+/* The sheet's own heading names the detail, so only the context stays. */
+.pane-layout__detail:popover-open .connection-detail-head__title {
+    display: none;
+}
