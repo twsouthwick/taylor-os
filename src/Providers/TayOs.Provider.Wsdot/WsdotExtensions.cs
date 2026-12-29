@@ -1,6 +1,7 @@
 using System.Net;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using TayOs.Mountains;
 using TayOs.Plugins;
 using TayOs.Services;
 using TayOs.Traffic;
@@ -15,7 +16,7 @@ public static class WsdotExtensions
         /// Adds WSDOT's public highway camera catalog as an <see cref="ITrafficCameraCatalog"/>, an opt-in provider. The
         /// catalog is shared across owners, refreshed at most once a day, and lists only cameras whose snapshots WSDOT hosts.
         /// Also adds the <see cref="ITrafficSnapshotReader"/> for saved cameras, whose validated snapshots the dashboard serves
-        /// from a shared cache.
+        /// from a shared cache. Nearby mountain pass conditions are a separate owner opt-in.
         /// </summary>
         public ITayOsBuilder AddWsdot()
         {
@@ -52,8 +53,16 @@ public static class WsdotExtensions
                 })
                 .ConfigurePrimaryHttpMessageHandler(PublicImageCache.CreateHandler)
                 .RemoveAllLoggers();
+
+            services.TryAddSingleton<WsdotPassFeed>();
+            services.AddHttpClient(WsdotPassFeed.Client)
+                .ConfigurePrimaryHttpMessageHandler(PublicImageCache.CreateHandler)
+                .RemoveAllLoggers();
+
             return builder.AddCachedImageReader<WsdotSnapshotImages>()
-                .AddIntegrationProvider(WsdotCameraCatalog.Registration);
+                .AddIntegrationProvider(WsdotCameraCatalog.Registration)
+                .AddIntegrationProvider(WsdotPassConditionsLink.Registration)
+                .AddFeatureProvider<ISkiResortFeatureContext, WsdotPassConditionsLink>();
         }
     }
 }

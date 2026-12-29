@@ -19,11 +19,13 @@ internal static class SkiPaneInputs
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISkiResortCardRegion, SnowRegion>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISkiResortCardRegion, SkiSnowDepthCardRegion>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISkiResortCardRegion, SkiSnowDepthSetupCardRegion>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<ISkiResortCardRegion, PassRegion>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISkiResortCardRegion, AvalancheDangerRegion>());
         return services.AddSettingsSection<SkiResortsSection>().AddPaneView<SkiPaneView>();
     }
 
     private sealed class SnowRegion() : SkiResortCardRegion<ISnowForecastFeature, SnowForecastRegion>("snow-forecast");
+    private sealed class PassRegion() : SkiResortCardRegion<IPassConditionsFeature, PassConditionsRegion>("pass-conditions");
 
     internal sealed class Link : IFeatureProvider<IUserFeatureContext>
     {
