@@ -23,13 +23,13 @@
         },
         {
             "name": "delivery_board_orchestrator",
-            "description": "Claim or release this repository's main delivery orchestrator role. Route only delivery of ready tracking issues to the orchestrator; scoping, stories, mockups and design decisions belong in a separate session. Claim defaults to the calling session. If another session holds the role, route ready issues to it, or set force only after confirming the holder is archived.",
+            "description": "Claim or release this repository's main delivery orchestrator role. Route only delivery of ready tracking issues to the orchestrator; scoping, stories, mockups and design decisions belong in a separate session. Claim defaults to the calling session. If another session holds the role, route ready issues to it; it takes over delivery and archives finished filing sessions it can. Set force only after confirming the holder is archived.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "action": { "type": "string", "enum": ["claim", "release"] },
                     "sessionId": { "type": "string", "description": "Session to make the orchestrator. Defaults to the calling session." },
-                    "name": { "type": "string", "description": "Display name of the orchestrator session." },
+                    "name": { "type": "string", "description": "Display name of the orchestrator session. Always \"Delivery Orchestrator\"." },
                     "force": { "type": "boolean", "description": "Take over or release a role held by another session. Only use after confirming that session is archived or the user asked." }
                 },
                 "required": ["action"],

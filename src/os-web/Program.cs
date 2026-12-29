@@ -3,6 +3,7 @@ using TayOs.Components;
 using TayOs.Data;
 using TayOs.Provider.CalDav;
 using TayOs.Provider.Google;
+using TayOs.Provider.Ibi511;
 using TayOs.Provider.Ics;
 using TayOs.Models;
 using TayOs.Provider.Rss;
@@ -48,6 +49,7 @@ internal static class DashboardHost
             .AddNrcs()
             .AddWsdot()
             .AddDriveBC()
+            .AddIbi511()
             .AddAvalancheOrg()
             .AddTripCheck()
             .AddTestProvider();

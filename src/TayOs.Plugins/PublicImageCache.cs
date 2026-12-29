@@ -25,6 +25,9 @@ public sealed record PublicImageCacheOptions(string SourceName, IReadOnlySet<str
 
     public TimeSpan FailureLifetime { get; init; } = TimeSpan.FromSeconds(60);
 
+    /// <summary>Identifies a provider's valid raster placeholder, which is treated as unavailable rather than stored.</summary>
+    public Func<CachedImage, bool>? IsPlaceholder { get; init; }
+
     /// <summary>How long a replaced image stays readable by key, so a page that rendered it before a refresh still loads it.</summary>
     public TimeSpan ImageLifetime { get; init; } = TimeSpan.FromMinutes(15);
 }
@@ -152,7 +155,10 @@ public sealed class PublicImageCache : ICachedImageReader, IDisposable
                 ?? throw new InvalidDataException("The image exceeds the size limit.");
             var contentType = ImageSignature.Sniff(bytes)
                 ?? throw new InvalidDataException("The image isn't a supported raster format.");
-            return Store(url, new CachedImage(bytes, contentType), response, received, now + reuse, previous);
+            var cached = new CachedImage(bytes, contentType);
+            if (_options.IsPlaceholder?.Invoke(cached) == true)
+                return Fail(url, "placeholder");
+            return Store(url, cached, response, received, now + reuse, previous);
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or OperationCanceledException)
         {
