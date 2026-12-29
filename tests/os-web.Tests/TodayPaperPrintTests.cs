@@ -17,6 +17,7 @@ using TayOs.Services.Weather;
 using TayOs.Today;
 using UglyToad.PdfPig;
 using Xunit;
+using static TayOs.Tests.TodayPaperTests;
 
 namespace TayOs.Tests;
 
@@ -87,18 +88,20 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
         // Required content is checked block by block against the words the PDF actually printed inside each block.
         if (edition.Lead is PaperCorrespondence lead)
             Assert.Equal(Squash(lead.Facts.Subject), Assert.Single(await PrintedAsync(page, sheet, "[data-fit-id='mail-0'] > h2")));
-        Assert.Equal(edition.Agenda.Items.Select(item => Squash(item.Event.Title)), await PrintedAsync(page, sheet, ".print-appointment h3"));
+        Assert.Equal(edition.Sections.SelectMany(section => section.Content.Items).OfType<PaperAppointment>()
+            .Select(item => Squash(item.Event.Title)), await PrintedAsync(page, sheet, ".print-appointment h3"));
 
         // Every nominated full message is either printed whole or labeled as a summary, never cut short. The second one
         // carries a long unbroken reference, which must wrap inside its column rather than run off the sheet.
         if (sample != "sparse")
             Assert.Contains(Squash(Unbroken), Assert.Single(await PrintedAsync(page, sheet, "[data-fit-id='mail-1'] .print-full-text")));
-        foreach (var (story, index) in edition.Correspondence.Items.Select((story, index) => (story, index)))
+        foreach (var story in edition.Sections.SelectMany(section => section.Content.Items).OfType<PaperCorrespondence>())
         {
             if (story.FullText is not { State: PaperFullTextState.Loaded, Text: var body })
                 continue;
-            var block = $"[data-fit-id='mail-{index}']";
-            if (fit.Summarized.Contains($"mail-{index}"))
+            var id = PaperPrint.Id(edition, story);
+            var block = $"[data-fit-id='{id}']";
+            if (fit.Summarized.Contains(id))
             {
                 Assert.Empty(await PrintedAsync(page, sheet, $"{block} .print-full-text"));
                 var summary = Assert.Single(await PrintedAsync(page, sheet, $"{block} .print-variant-summary"));
@@ -138,8 +141,8 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
                 Assert.NotEmpty(fit.Dropped);
                 Assert.Empty(fit.Summarized);
                 // Calendar names and locations go from the latest event first.
-                var trimmed = fit.Details.Select(id => int.Parse(id["agenda-detail-".Length..])).ToArray();
-                Assert.Equal(trimmed.OrderByDescending(index => index), trimmed);
+                var trimmed = fit.Details.Select(id => Assert.IsType<PaperAppointment>(PaperPrint.Find(edition, id)).Event.Start).ToArray();
+                Assert.Equal(trimmed.OrderDescending(), trimmed);
                 break;
             case "oversized":
                 // Only the message that can't fit even alone is shortened; the other stays whole.
@@ -153,9 +156,12 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
     [InlineData(PaperLayout.DeskEdition)]
     public async Task ExplainsWhyRequiredContentCannotFitAndPrintsNoPartialEdition(PaperLayout layout)
     {
-        var edition = Sample("busy", layout) with
+        var sample = Sample("busy", layout);
+        PaperEditionSection schedule = new(Schedule,
+            new(Enumerable.Range(0, 70).Select(i => Appointment($"Required meeting {i}", Now.AddMinutes(i * 5))).ToArray(), []));
+        var edition = sample with
         {
-            Agenda = new(Enumerable.Range(0, 70).Select(i => Appointment($"Required meeting {i}", Now.AddMinutes(i * 5))).ToArray(), [])
+            Sections = sample.Sections.Select(section => section.Descriptor == Schedule ? schedule : section).ToArray(),
         };
         var (page, fit) = await ComposeAsync(edition);
 
@@ -172,11 +178,13 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
     }
 
     [BrowserTheory]
-    [InlineData(375, PaperLayout.FrontPage)]
-    [InlineData(768, PaperLayout.DeskEdition)]
-    [InlineData(1280, PaperLayout.FrontPage)]
-    [InlineData(1920, PaperLayout.DeskEdition)]
-    public async Task ShowsBoundedTaskSectionOnScreenAndOnOneLegalSheet(int width, PaperLayout layout)
+    [InlineData(375, PaperLayout.FrontPage, "material")]
+    [InlineData(1280, PaperLayout.DeskEdition, "material")]
+    [InlineData(375, PaperLayout.DeskEdition, "fluent")]
+    [InlineData(1280, PaperLayout.FrontPage, "fluent")]
+    [InlineData(375, PaperLayout.FrontPage, "cupertino")]
+    [InlineData(1280, PaperLayout.DeskEdition, "cupertino")]
+    public async Task ShowsBoundedTaskSectionOnScreenAndOnOneLegalSheet(int width, PaperLayout layout, string design)
     {
         var tasks = new PaperEditionSection(new("tasks", "Tasks", 40, KeepAll: true), new(
             [new PaperArticle("Return the library books", "Overdue (Dec 19) · Personal · Errands"),
@@ -184,24 +192,25 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
              new PaperArticle(new string('A', 80), $"Due today · {new string('B', 40)} · {new string('C', 40)}"),
              new PaperArticle("Pick up supplies", "Due today · Personal · Errands")],
             [new(PaperSourceState.Failed, "Saved tasks are unavailable for some accounts.")]) { MoreCount = 3 });
-        var edition = Sample("typical", layout) with { Sections = [tasks] };
-        var (page, fit) = await ComposeAsync(edition, width);
+        var sample = Sample("typical", layout);
+        var edition = sample with { Sections = [.. sample.Sections, tasks] };
+        var (page, fit) = await ComposeAsync(edition, width, design);
         try
         {
             Assert.Equal(PaperPrintFit.Fits, fit.State);
             Assert.Equal(0, await page.EvaluateAsync<int>(ClippedRequiredElements));
             Assert.True(await page.EvaluateAsync<bool>("() => document.documentElement.scrollWidth <= innerWidth"));
             Assert.True(await page.GetByRole(AriaRole.Heading, new() { Name = "Tasks", Exact = true }).IsVisibleAsync());
+            Assert.True(await page.Locator("article.paper").GetByText("Meeting 0: planning review", new() { Exact = true }).IsVisibleAsync());
             Assert.True(await page.GetByText("3 more", new() { Exact = true }).First.IsVisibleAsync());
-            await page.ScreenshotAsync(new() { FullPage = true, Path = Path.Combine(Artifacts(), $"tasks-{width}-screen.png") });
-            var pdf = await PrintAsync(page, $"tasks-{width}");
+            await page.ScreenshotAsync(new() { FullPage = true, Path = Path.Combine(Artifacts(), $"tasks-{design}-{width}-screen.png") });
+            var pdf = await PrintAsync(page, $"tasks-{design}-{width}");
             using var document = PdfDocument.Open(pdf);
             var text = Squash(string.Concat(Assert.Single(document.GetPages()).GetWords().Select(word => word.Text)));
             Assert.Contains(Squash("Return the library books"), text);
             Assert.Contains(Squash("Studio · Print queue"), text);
             Assert.Contains(Squash("3 more"), text);
             Assert.Contains(Squash("Saved tasks are unavailable for some accounts."), text);
-            await page.ScreenshotAsync(new() { FullPage = true, Path = Path.Combine(Artifacts(), $"tasks-{width}-print-view.png") });
         }
         finally
         {
@@ -209,11 +218,11 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
         }
     }
 
-    private async Task<(IPage Page, PaperPrintFit Fit)> ComposeAsync(TodayPaperEdition edition, int width = 1280)
+    private async Task<(IPage Page, PaperPrintFit Fit)> ComposeAsync(TodayPaperEdition edition, int width = 1280, string design = "taylor")
     {
-        var html = await RenderAsync(edition);
+        var html = await RenderAsync(edition, design);
         var page = await _browser!.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 1000 } });
-        await page.RouteAsync("https://paper.test/**", route => Serve(route, html));
+        await page.RouteAsync("**/*", route => new Uri(route.Request.Url).Host == "paper.test" ? Serve(route, html) : route.AbortAsync());
         await page.GotoAsync("https://paper.test/today/paper");
         var json = await page.EvaluateAsync<JsonElement>(
             "async () => (await import('/_content/TayOs.Panes/today-paper.js')).fit(document.querySelector('.paper-print'))");
@@ -286,7 +295,7 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
         project, new DirectoryInfo(AppContext.BaseDirectory).Name, "scopedcss", "projectbundle", $"{assembly}.bundle.scp.css");
 
     // Renders the real reader component inside the real app layout, so printing must hide the app chrome too.
-    private static async Task<string> RenderAsync(TodayPaperEdition edition)
+    private static async Task<string> RenderAsync(TodayPaperEdition edition, string design)
     {
         var services = new ServiceCollection()
             .AddLogging()
@@ -317,7 +326,7 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
         });
         return $$"""
             <!DOCTYPE html>
-            <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><base href="/">
+            <html lang="en" data-design="{{design}}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><base href="/">
             <link rel="stylesheet" href="themes.css"><link rel="stylesheet" href="designs.css"><link rel="stylesheet" href="app.css">
             <link rel="stylesheet" href="panes-scoped.css"><link rel="stylesheet" href="host-scoped.css">
             </head><body>{{body}}</body></html>
@@ -347,9 +356,9 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
         return (sample switch
         {
             "sparse" => new(Now, Pacific, null,
-                new([Appointment("Dentist", Now.AddHours(1))], []),
-                new([Mail("Library hold ready", "Your hold is ready for pickup until Friday.")], []),
-                new([], [new(PaperSourceState.Stale, "The saved News digest window ended at least a day ago.")]), null)
+                [new(Schedule, new([Appointment("Dentist", Now.AddHours(1))], [])),
+                 new(Inbox, new([Mail("Library hold ready", "Your hold is ready for pickup until Friday.")], [])),
+                 new(Reports, new([], [new(PaperSourceState.Stale, "The saved News digest window ended at least a day ago.")]))], null)
             {
                 Curation = curation
             },
@@ -377,7 +386,8 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
              new($"Supporting statement {i} with more context about the decision and what changes for residents next month.", [$"a{i}"])],
             [new($"a{i}", $"https://ledger.example.com/{i}", "Civic Ledger", i % 2 == 0)], false)).ToArray();
         var agenda = Enumerable.Range(0, events).Select(i => Appointment($"Meeting {i}: planning review", Now.AddMinutes(30 * i))).ToArray();
-        return new(Now, Pacific, null, new(agenda, []), new(items, []), new(stories, []), lead) { Curation = curation };
+        return new(Now, Pacific, null,
+            [new(Schedule, new(agenda, [])), new(Inbox, new(items, [])), new(Reports, new(stories, []))], lead) { Curation = curation };
     }
 
     private static string Body(int paragraphs) => string.Join("\n\n", Enumerable.Range(0, paragraphs).Select(i =>
