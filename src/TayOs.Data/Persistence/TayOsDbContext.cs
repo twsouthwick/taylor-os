@@ -29,6 +29,8 @@ internal sealed class TayOsDbContext(
 
     internal DbSet<PageLayoutRecord> PageLayouts => Set<PageLayoutRecord>();
 
+    internal DbSet<CustomPageRecord> CustomPages => Set<CustomPageRecord>();
+
     public DbSet<AccountConnection> AccountConnections => Set<AccountConnection>();
 
 
@@ -66,6 +68,7 @@ internal sealed class TayOsDbContext(
         modelBuilder.ApplyConfiguration(new ProviderOptInConfiguration());
         modelBuilder.ApplyConfiguration(new DashboardPreferenceConfiguration());
         modelBuilder.ApplyConfiguration(new PageLayoutConfiguration());
+        modelBuilder.ApplyConfiguration(new CustomPageConfiguration());
 
         modelBuilder.ApplyConfiguration(new AccountConnectionConfiguration());
         modelBuilder.ApplyConfiguration(new ConnectionCacheGenerationConfiguration());

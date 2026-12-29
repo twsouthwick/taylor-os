@@ -23,14 +23,7 @@ internal sealed class UserPageLayouts(ITayOsUser user, IOwnerChangePublisher cha
         RequirePageId(pageId);
         await using var db = await user.Data.CreatePlatformDbContextAsync(ct);
         var saved = await db.PageLayouts.Where(row => row.PageId == pageId).Select(row => row.Layout).SingleOrDefaultAsync(ct);
-        if (saved is null)
-            return null;
-        if (PageLayout.TryParse(saved, out var layout))
-            return layout;
-
-        // An unreadable layout falls back to the page's default rather than breaking the page; saving replaces it.
-        logger.LogWarning("The saved layout for page {PageId} couldn't be read; showing the page's default.", pageId);
-        return null;
+        return ReadSaved(saved, pageId, logger);
     }
 
     public async Task SaveAsync(string pageId, PageLayout layout, CancellationToken ct)
@@ -49,9 +42,7 @@ internal sealed class UserPageLayouts(ITayOsUser user, IOwnerChangePublisher cha
         else
             row.Layout = layout.ToJson();
 
-        await db.SaveChangesAsync(ct);
-        await locked.CommitAsync(ct);
-        changes.Publish(user.Id, IUserPageLayouts.Changed(pageId));
+        await CommitAsync(locked, pageId, ct);
     }
 
     public async Task ResetAsync(string pageId, CancellationToken ct)
@@ -65,12 +56,32 @@ internal sealed class UserPageLayouts(ITayOsUser user, IOwnerChangePublisher cha
             return;
 
         db.PageLayouts.Remove(row);
+        await CommitAsync(locked, pageId, ct);
+    }
+
+    private async Task CommitAsync(OwnerLockedDbContext locked, string pageId, CancellationToken ct)
+    {
+        var db = locked.Db;
+        var isCustom = await db.CustomPages.AnyAsync(page => page.Id == pageId, ct);
         await db.SaveChangesAsync(ct);
         await locked.CommitAsync(ct);
         changes.Publish(user.Id, IUserPageLayouts.Changed(pageId));
+        if (isCustom)
+            changes.Publish(user.Id, IUserPages.Changed);
     }
 
-    private static void RequirePageId(string pageId)
+    internal static PageLayout? ReadSaved(string? saved, string pageId, ILogger logger)
+    {
+        if (saved is null)
+            return null;
+        if (PageLayout.TryParse(saved, out var layout))
+            return layout;
+
+        logger.LogWarning("The saved layout for page {PageId} couldn't be read; showing the page's default.", pageId);
+        return null;
+    }
+
+    internal static void RequirePageId(string pageId)
     {
         if (!PageLayout.IsValidPageId(pageId))
             throw new ArgumentException("That page ID isn't valid.", nameof(pageId));
