@@ -22,12 +22,6 @@ public sealed class TodayTab : TodayPagePane
     protected override string? Badge => State.Today?.ToString("ddd, MMM d");
     protected override string HomePageId => TodayPaneView.PaneId;
     protected override PageLayout DefaultLayout => _defaultLayout ??= CreateDefaultLayout();
-    protected override bool EmbedAgenda => UsesLegacyOverview && !IsEditingLayout;
-
-    // An uncustomized page in the template's own style keeps Today's original overview; another style renders the default
-    // layout in that style.
-    private bool UsesLegacyOverview =>
-        SavedLayout is null && (PageStyle is null || PageStyle.Id == TodayPaneView.PageTemplate.LayoutStyleId);
 
     protected override void OnInitialized()
     {
@@ -85,16 +79,6 @@ public sealed class TodayTab : TodayPagePane
         var blocks = DescribeBlocks(work, jobs).ToDictionary(control => control.Id, StringComparer.Ordinal);
         foreach (var control in DescribeLayoutEditing(blocks))
             yield return control;
-        var editing = IsEditingLayout;
-        var legacy = UsesLegacyOverview && !editing;
-        if (legacy)
-        {
-            if (blocks.ContainsKey(TodayBlockInfo.NowNext) || _setup.Welcome || _setup.Loaded && _setup.Choices().Count > 0)
-                yield return PaneControl.For<TodayOverviewLayout>("today-overview-style", PaneRegion.Top);
-            foreach (var id in new[] { TodayBlockInfo.NowNext, TodayBlockInfo.NeedsYou })
-                if (ResolvePageBlock(id, blocks) is { } block)
-                    yield return block;
-        }
 
         if (State.ZoneNotice is { } zoneNotice)
             yield return new PaneStateControl("time-zone", PaneRegion.Top, PaneStateKind.Notice, zoneNotice, new("Dismiss", Handle(DismissZoneNoticeAsync)));
@@ -103,42 +87,21 @@ public sealed class TodayTab : TodayPagePane
         if (PageLayoutNotice is { } layoutNotice)
             yield return layoutNotice;
 
-        if (legacy && ResolvePageBlock(TodayBlockInfo.Sources, blocks) is { } sources)
-            yield return sources;
-
         if (!_setup.Welcome && _setup.Loaded && _setup.Choices() is { Count: > 0 } choices)
             yield return PaneControl.For<TodaySetupItem, TodaySetupData>("today-add-sources", PaneRegion.Top, new(false, choices));
 
         // Setup and recovery stay outside the layout, so they stay visible while editing it.
-        if (editing)
-        {
-            if (DescribeRecovery(work) is { } editingRecovery)
-                yield return editingRecovery;
+        if (DescribeRecovery(work) is { } recovery)
+            yield return recovery;
+        if (IsEditingLayout)
             yield break;
-        }
 
         if (!Features.HasSources && !jobs.HasContent && !_setup.Welcome)
             yield return new PaneStateControl("today-empty", PaneRegion.Intro, PaneStateKind.Empty,
                 "No jobs need attention and there are no recommendations.");
 
-        if (!UsesLegacyOverview)
-        {
-            if (DescribeRecovery(work) is { } recovery)
-                yield return recovery;
-            yield return RenderPageLayout(SavedLayout ?? DefaultLayout, blocks, PageStyle);
-            yield break;
-        }
-
-        // Place the same blocks as the editable default, but preserve the legacy shell's rails and reading order.
-        foreach (var id in DefaultLayout.BlockIds)
-        {
-            if (id is TodayBlockInfo.NowNext or TodayBlockInfo.NeedsYou or TodayBlockInfo.Sources ||
-                ResolvePageBlock(id, blocks) is not { } control)
-                continue;
-            yield return LegacyCard(id) is { } card
-                ? control with { Region = ToPaneRegion(card.Placement), Order = card.Order }
-                : control;
-        }
+        yield return RenderPageLayout(SavedLayout ?? DefaultLayout, blocks,
+            PageStyle ?? PageLayoutStyles.Find(TodayPaneView.PageTemplate.LayoutStyleId));
     }
 
     private PageLayout CreateDefaultLayout() => new(
@@ -165,9 +128,6 @@ public sealed class TodayTab : TodayPagePane
                 .Where(card => ToPaneRegion(card.Placement) == region).Select(card => (card.Info.Id, card.Order)))
             .OrderBy(block => block.Order).Select(block => block.Id);
     }
-
-    private PageBlockCatalog.TodayCardPageBlock? LegacyCard(string id) =>
-        PageBlocks.OfType<CardPageBlock>().FirstOrDefault(block => block.Info.Id == id)?.Block as PageBlockCatalog.TodayCardPageBlock;
 
     private bool IsCurrentOwner(Guid owner) => Context.OwnerId == owner && User?.Id == owner;
 
@@ -202,9 +162,6 @@ public abstract class TodayPagePane : PageLayoutPane
     private (string Id, WorkItemStatus Status)[]? _calendarJobs;
     private TodayPaperEditionReader? _paper;
     private string[]? _finishedJobs;
-
-    protected virtual bool EmbedAgenda => false;
-    private bool PinRecovery => !EmbedAgenda;
 
     protected override void OnInitialized()
     {
@@ -399,19 +356,22 @@ public abstract class TodayPagePane : PageLayoutPane
         var loadingAgenda = State.Accounts is null && State.CalendarError is null
             || State.Accounts is { Length: > 0 } && State.Time.Zone is null;
         var showHighlights = Features.Calendar && (State.HasCalendars || State.Accounts is null && State.CalendarError is null);
-        var showAgenda = showHighlights || !PinRecovery && Features.Calendar && (State.CalendarError is not null || State.MissingCalendarAccess.Count > 0);
-        var showNeedsYou = Features.Mail && (State.Inbox is not { Mailboxes.Count: 0 } || State.InboxError is not null)
-            && (!PinRecovery || State.Inbox is not null || State.InboxError is null);
+        var undo = State.UndoLabel;
+        var showNeedsYou = Features.Mail && (undo is not null || (inbox is null
+            ? State.InboxError is null
+            : inbox.NeedsYou.Total > 0 || inbox.Mailboxes.Any(mailbox => mailbox.CanReadMail)));
         if (showHighlights)
+        {
             yield return PaneControl.For<TodayNowNextItem, TodayHighlights>(TodayBlockInfo.NowNext, PaneRegion.Top,
                 new(agenda, now, State.Time, loadingAgenda, showNeedsYou && (SavedLayout ?? DefaultLayout).Contains(TodayBlockInfo.NeedsYou),
-                    inbox?.NeedsYou.Total, State.AgendaPlaceholder(work), State.CalendarWarning(work), State.MissingCalendarAccess,
-                    Bind(new PaneDestination("calendar"), NavigateAsync)) { ShowAgenda = EmbedAgenda });
+                    inbox?.NeedsYou.Total, Bind(new PaneDestination("calendar"), NavigateAsync)));
+            yield return PaneControl.For<TodayAgendaItem, TodayAgendaData>(TodayBlockInfo.Agenda, PaneRegion.Main,
+                new(agenda, now, State.Time, loadingAgenda, State.AgendaPlaceholder(work)));
+        }
         if (showNeedsYou)
-            yield return PaneControl.For<TodayNeedsYouItem, TodayNeedsYouData>(TodayBlockInfo.NeedsYou, showHighlights ? PaneRegion.Primary : PaneRegion.Top,
-                new(inbox, State.Working, now, State.InboxError, State.DismissalError, State.UndoLabel, Handle(State.UndoDismissalAsync),
-                    Handle<(PaneInboxMessage, PaneInboxDismissal)>(State.DismissMessageAsync), Handle<PaneDestination>(NavigateAsync))
-                    { ShowRecovery = !PinRecovery });
+            yield return PaneControl.For<TodayNeedsYouItem, TodayNeedsYouData>(TodayBlockInfo.NeedsYou, PaneRegion.Primary,
+                new(inbox, State.Working, now, undo, Handle(State.UndoDismissalAsync),
+                    Handle<(PaneInboxMessage, PaneInboxDismissal)>(State.DismissMessageAsync), Handle<PaneDestination>(NavigateAsync)));
 
         if (Features.HasSources && (State.HasSources || State.CalendarError is not null || State.InboxError is not null))
         {
@@ -447,14 +407,6 @@ public abstract class TodayPagePane : PageLayoutPane
                         active > 0 ? $"Refreshing {active} of {SourceRefresh.Count(sources.Count, "source", "sources")}…" : null);
             }
             yield return PaneControl.For<TodaySourcesBlock, TodaySourcesBlock.Content>(TodayBlockInfo.Sources, PaneRegion.Top, new(toggle, content));
-        }
-
-        // Now / Next carries today's agenda; without it, calendar errors and access gaps still get their own card.
-        if (showAgenda && (!showHighlights || !EmbedAgenda))
-        {
-            yield return PaneControl.For<TodayAgendaItem, TodayAgendaData>(TodayBlockInfo.Agenda, PaneRegion.Main,
-                new(agenda, now, State.Time, loadingAgenda, State.AgendaPlaceholder(work), PinRecovery ? null : State.CalendarWarning(work),
-                    PinRecovery ? [] : State.MissingCalendarAccess));
         }
 
         if (jobs.Attention.Count > 0)

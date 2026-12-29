@@ -225,8 +225,14 @@ public sealed class TodaySetupBrowserTests
         await using var app = await StartAsync(fixture);
         using var playwright = await Playwright.CreateAsync();
         await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
-        var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 850 } });
+        var page = await browser.NewPageAsync(new()
+        {
+            ViewportSize = new() { Width = width, Height = 850 },
+            ServiceWorkers = ServiceWorkerPolicy.Block
+        });
         var origin = new Uri(app.Urls.Single());
+        await page.RouteAsync("**/*", route => new Uri(route.Request.Url).Authority == origin.Authority
+            ? route.ContinueAsync() : route.AbortAsync());
 
         // Zero sources: the root lands in onboarding, with one-action setup links and no Today link.
         await page.GotoAsync(new Uri(origin, "/").AbsoluteUri);
@@ -234,7 +240,7 @@ public sealed class TodaySetupBrowserTests
         await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
         await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Get started", Level = 2 })).ToBeVisibleAsync();
         await Expect(page.Locator("#pane-list [aria-current=true]")).ToHaveTextAsync("Get started");
-        await Expect(page.Locator("#pane-list a[href='./p/today'], .today-overview")).ToHaveCountAsync(0);
+        await Expect(page.Locator("#pane-list a[href='./p/today'], .page-layout")).ToHaveCountAsync(0);
         var addAccount = page.GetByRole(AriaRole.Link, new() { Name = "Add account", Exact = true });
         var followFeed = page.GetByRole(AriaRole.Link, new() { Name = "Follow a feed", Exact = true });
         var addPlace = page.GetByRole(AriaRole.Link, new() { Name = "Add a weather place", Exact = true });
@@ -318,10 +324,13 @@ public sealed class TodaySetupBrowserTests
         await AssertConfiguredAsync(page, width, expectAgenda: true);
         await Expect(page.Locator("#today-needs-you-heading, #weather-today-title")).ToHaveCountAsync(2);
         await Expect(page.Locator(".now-next__links a")).ToHaveCountAsync(1);
-        await Expect(page.Locator(".today-highlights .now-next__agenda")).ToContainTextAsync("Review");
-        await Expect(page.Locator(".page-layout")).ToHaveCountAsync(0);
-        await Expect(page.Locator(".pane-controls__top #today-now-next-heading")).ToBeVisibleAsync();
-        await Expect(page.Locator(".pane-controls__primary #today-needs-you-heading")).ToBeVisibleAsync();
+        var defaultRows = page.Locator(".page-layout.page-style-grid .page-layout__row");
+        await Expect(defaultRows).ToHaveCountAsync(2);
+        await Expect(defaultRows.Nth(0).Locator("#today-now-next-heading")).ToBeVisibleAsync();
+        await Expect(defaultRows.Nth(0).Locator(".today-sources-toggle")).ToBeVisibleAsync();
+        var defaultColumns = defaultRows.Nth(1).Locator(".page-layout__column");
+        await Expect(defaultColumns.Nth(0).Locator("#today-needs-you-heading")).ToBeVisibleAsync();
+        await Expect(defaultColumns.Nth(1).GetByRole(AriaRole.Region, new() { Name = "Today’s timeline" })).ToContainTextAsync("Review");
         await Expect(page.Locator(".now-next__links").GetByRole(AriaRole.Button, new() { Name = "Open Calendar" })).ToBeVisibleAsync();
 
         fixture.Layout = new([new PageRow([
@@ -442,7 +451,7 @@ public sealed class TodaySetupBrowserTests
     {
         await page.GotoAsync(new Uri(origin, "/").AbsoluteUri);
         await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
-        await Expect(page.Locator(".today-overview").First).ToBeVisibleAsync();
+        await Expect(page.Locator(".page-layout.page-style-grid")).ToBeVisibleAsync();
         await Expect(page.Locator(".today-skeleton, [aria-busy=true]")).ToHaveCountAsync(0);
     }
 
@@ -457,7 +466,7 @@ public sealed class TodaySetupBrowserTests
         await Expect(entry.GetByRole(AriaRole.Link, new() { Name = "Connect an account" })).ToBeFocusedAsync();
         await Expect(page.Locator("a[href='today/paper']")).ToHaveCountAsync(1);
         await Expect(page.Locator("#today-now-next-heading")).ToHaveCountAsync(expectAgenda ? 1 : 0);
-        await Expect(page.Locator("#today-agenda-heading, #today-week-heading")).ToHaveCountAsync(0);
+        await Expect(page.Locator("#today-agenda-heading")).ToHaveCountAsync(expectAgenda ? 1 : 0);
         await AssertNoGapsAsync(page, width);
     }
 

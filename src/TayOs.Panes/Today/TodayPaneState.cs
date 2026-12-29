@@ -83,7 +83,6 @@ public sealed class TodayPaneState(ICalendarPaneSource? calendars, ITodayPaneInb
     public string? AgendaPlaceholder(IReadOnlyList<WorkItemProgress> jobs) => Accounts switch
     {
         null => null,
-        // Without a calendar account, the agenda shows only its access gaps or errors.
         { Length: 0 } => null,
         _ when Time.Zone is null => "Waiting for your device's time zone.",
         var accounts when accounts.All(account => account.Snapshot is null) =>

@@ -13,7 +13,7 @@ namespace TayOs.Panes.Tests.Today;
 public sealed partial class TodayTabTests
 {
     [Fact]
-    public async Task EditingAnUncustomizedTodayStartsFromTheDefaultAndSavingSwitchesToTheGrid()
+    public async Task EditingAnUncustomizedTodayStartsFromTheDefaultAndSavingRendersTheNewLayout()
     {
         var (context, layouts, _, focus) = EditorContext();
         await using var _ = context;
@@ -24,7 +24,7 @@ public sealed partial class TodayTabTests
 
         await Button(tab, "Edit layout").ClickAsync(new());
 
-        Assert.Empty(tab.FindAll(".now-next__agenda"));
+        Assert.Empty(tab.FindAll(".page-layout"));
         Assert.Equal([["today-now-next", "today-sources"], ["today-needs-you", "today-job-attention", "today-recommendations"], ["today-agenda"]],
             tab.FindAll(".layout-editor__column").Select(column => column.QuerySelectorAll("[data-block]")
                 .Select(block => block.GetAttribute("data-block")!).ToArray()).ToArray());
@@ -80,7 +80,7 @@ public sealed partial class TodayTabTests
 
         Assert.Empty(layouts.Writes);
         Assert.Empty(tab.FindAll(".layout-editor"));
-        Assert.Single(tab.FindAll(".pane-controls__top .now-next__agenda"));
+        Assert.Single(tab.FindAll(".page-layout #today-agenda-heading"));
         Assert.Equal("Layout changes discarded.", tab.Find(".layout-commands__status").TextContent);
         AssertFocused(context, Button(tab, "Edit layout"));
 
@@ -117,8 +117,8 @@ public sealed partial class TodayTabTests
         Assert.Equal([("today", (PageLayout?)null)], layouts.Writes);
         tab.WaitForAssertion(() =>
         {
-            Assert.Empty(tab.FindAll(".layout-editor, .page-layout"));
-            Assert.Single(tab.FindAll(".pane-controls__top .now-next__agenda"));
+            Assert.Empty(tab.FindAll(".layout-editor"));
+            Assert.Single(tab.FindAll(".page-layout #today-agenda-heading"));
         });
         Assert.Equal("Layout reset to the default.", tab.Find(".layout-commands__status").TextContent);
     }
