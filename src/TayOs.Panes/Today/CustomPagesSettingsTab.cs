@@ -245,10 +245,9 @@ public sealed class CustomPagesSettingsTab : ControlPane
             var list = await pages.ListAsync(Lifetime);
             if (Lifetime.IsCancellationRequested || version != _loadVersion) return;
             _pages = list;
-            if (_editing is { } editing && !list.Any(page => page.Id == editing.Id))
-                _editing = null;
-            if (_deleting is { } deleting && !list.Any(page => page.Id == deleting.Id))
-                _deleting = null;
+            // Keep the open form on the page's current order and visibility; the draft title, icon and style stay as typed.
+            _editing = _editing is { } editing ? list.FirstOrDefault(page => page.Id == editing.Id) : null;
+            _deleting = _deleting is { } deleting ? list.FirstOrDefault(page => page.Id == deleting.Id) : null;
             _loadFailed = false;
         }
         catch (OperationCanceledException) when (Lifetime.IsCancellationRequested) { }

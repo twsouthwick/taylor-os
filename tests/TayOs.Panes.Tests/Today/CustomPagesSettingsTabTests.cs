@@ -77,6 +77,24 @@ public sealed class CustomPagesSettingsTabTests
     }
 
     [Fact]
+    public async Task SavingAnEditKeepsAMoveOrHideMadeWhileTheFormWasOpen()
+    {
+        var pages = new PagesFake(Page("a", "Alpha"), Page("b", "Beta"));
+        await using var context = CreateContext(pages);
+        var tab = context.Render<CustomPagesSettingsTab>();
+
+        await Label(tab, "Edit Alpha's title, icon and style").ClickAsync(new());
+        await tab.Find("#pages-form-name").InputAsync("Mornings");
+        await Label(tab, "Move Alpha down").ClickAsync(new());
+        await Label(tab, "Hide Alpha from the menu").ClickAsync(new());
+        Assert.Equal("Mornings", tab.Find("#pages-form-name").GetAttribute("value"));
+        await tab.Find("form").SubmitAsync();
+
+        Assert.Equal(["b", "a"], pages.Pages.Select(page => page.Id));
+        Assert.Equal(("Mornings", true), (pages.Pages[1].Title, pages.Pages[1].IsHidden));
+    }
+
+    [Fact]
     public async Task DeletingTheLandingPageAsksFirstAndTheNextVisiblePageBecomesTheLandingPage()
     {
         var pages = new PagesFake(Page("a", "Alpha"), Page("h", "Hidden", hidden: true), Page("b", "Beta"));
