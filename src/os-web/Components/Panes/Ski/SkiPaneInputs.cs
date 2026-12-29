@@ -16,11 +16,14 @@ internal static class SkiPaneInputs
         if (!services.Any(service => service.ServiceType.Assembly == module))
             return services;
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IConnectionGroup, SkiConnections>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IProviderGroup, SkiResortsSection.Group>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISkiResortCardRegion, SnowRegion>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<ISkiResortCardRegion, PassRegion>());
         return services.AddSettingsSection<SkiResortsSection>().AddPaneView<SkiPaneView>();
     }
 
     private sealed class SnowRegion() : SkiResortCardRegion<ISnowForecastFeature, SnowForecastRegion>("snow-forecast");
+    private sealed class PassRegion() : SkiResortCardRegion<IPassConditionsFeature, PassConditionsRegion>("pass-conditions");
 
     internal sealed class Link : IFeatureProvider<IUserFeatureContext>
     {

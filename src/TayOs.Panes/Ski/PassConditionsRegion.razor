@@ -1,0 +1,175 @@
+@using System.Globalization
+@using Microsoft.Extensions.Logging
+@inherits SkiResortRegionComponent<IPassConditionsFeature>
+@implements IDisposable
+@inject TimeProvider Clock
+@inject IPaneFailures Failures
+@inject ILogger<PassConditionsRegion> Logger
+
+<h4 class="pass-title">Mountain pass conditions</h4>
+@if (_loading)
+{
+    <p role="status">Loading mountain pass conditions…</p>
+}
+else if (_report is not { } report)
+{
+    <p>Mountain pass conditions are temporarily unavailable.</p>
+}
+else
+{
+    @if (report.NeedsSetup)
+    {
+        <p><a href="@SettingsPaneView.ProviderGroupHref(SkiResortsSection.ProviderGroupId)">Set up mountain pass conditions in Providers</a></p>
+    }
+    @if (report.Passes.Count == 0 && !report.NeedsSetup)
+    {
+        <p>No reported mountain passes near this resort.</p>
+    }
+    @if (report.Passes.Count > 0)
+    {
+        <ul class="pass-list" role="list">
+            @foreach (var pass in report.Passes)
+            {
+                <li>
+                    <h5><a href="@pass.Link.AbsoluteUri">@pass.Name</a></h5>
+                    <p class="pass-meta">
+                        @Distance(pass.Distance) away
+                        @if (pass.Elevation is { } elevation)
+                        {
+                            <span> · Elevation @SkiUnits.Format(elevation, Context.Unit)</span>
+                        }
+                        @if (pass.Temperature is { } temperature)
+                        {
+                            <span> · @Temperature(temperature)</span>
+                        }
+                    </p>
+                    @if (pass.RoadCondition is { } condition)
+                    {
+                        <p>@condition</p>
+                    }
+                    @if (pass.Restrictions.Count > 0)
+                    {
+                        <dl class="pass-restrictions">
+                            @foreach (var restriction in pass.Restrictions)
+                            {
+                                <div class="@RestrictionClass(restriction.Kind)">
+                                    <dt>@restriction.Direction</dt>
+                                    <dd>@restriction.Text</dd>
+                                </div>
+                            }
+                        </dl>
+                    }
+                    <p class="pass-meta">
+                        @pass.Credit.Name · Updated
+                        <time datetime="@pass.Updated.ToString("O", CultureInfo.InvariantCulture)">@pass.Updated.ToString("u", CultureInfo.InvariantCulture)</time>
+                    </p>
+                    @if (pass.IsStale)
+                    {
+                        <p class="pass-stale">Showing the last available report. Check with the agency before travel.</p>
+                    }
+                </li>
+            }
+        </ul>
+    }
+}
+
+@code {
+    private static readonly TimeSpan RefreshInterval = TimeSpan.FromMinutes(10);
+    private IPassConditionsFeature? _loaded;
+    private CancellationTokenSource? _lifetime;
+    private PassConditionsReport? _report;
+    private bool _loading;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (ReferenceEquals(_loaded, Feature))
+            return;
+        _lifetime?.Cancel();
+        var lifetime = new CancellationTokenSource();
+        _lifetime = lifetime;
+        var feature = _loaded = Feature;
+        _report = null;
+        _loading = true;
+        try
+        {
+            await ReadAsync(feature, lifetime.Token);
+        }
+        catch
+        {
+            Release(lifetime);
+            throw;
+        }
+        if (ReferenceEquals(_lifetime, lifetime))
+            _loading = false;
+
+        _ = RefreshAsync(feature, lifetime);
+    }
+
+    private async Task RefreshAsync(IPassConditionsFeature feature, CancellationTokenSource lifetime)
+    {
+        var ct = lifetime.Token;
+        try
+        {
+            using var timer = new PeriodicTimer(RefreshInterval, Clock);
+            while (await timer.WaitForNextTickAsync(ct))
+            {
+                await ReadAsync(feature, ct);
+                if (!ct.IsCancellationRequested)
+                    await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            await DispatchExceptionAsync(ex);
+        }
+        finally
+        {
+            Release(lifetime);
+        }
+    }
+
+    private async Task ReadAsync(IPassConditionsFeature feature, CancellationToken ct)
+    {
+        PassConditionsReport? report = null;
+        try
+        {
+            report = await feature.ReadAsync(ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex) when (Failures.IsTransient(ex) || Failures.IsSavedDataUnavailable(ex))
+        {
+            Logger.LogWarning("Cannot read mountain pass conditions ({FailureType}).", ex.GetType().Name);
+        }
+        if (!ct.IsCancellationRequested)
+            _report = report;
+    }
+
+    private void Release(CancellationTokenSource lifetime)
+    {
+        if (ReferenceEquals(_lifetime, lifetime))
+            _lifetime = null;
+        lifetime.Dispose();
+    }
+
+    private string Distance(double kilometres) => Context.Unit == SkiElevationUnit.Feet
+        ? string.Create(CultureInfo.CurrentCulture, $"{kilometres / 1.609344:0.#} mi")
+        : string.Create(CultureInfo.CurrentCulture, $"{kilometres:0.#} km");
+
+    private string Temperature(double celsius) => Context.Unit == SkiElevationUnit.Feet
+        ? string.Create(CultureInfo.CurrentCulture, $"{celsius * 9 / 5 + 32:0.#} °F")
+        : string.Create(CultureInfo.CurrentCulture, $"{celsius:0.#} °C");
+
+    private static string? RestrictionClass(PassRestrictionKind kind) => kind switch
+    {
+        PassRestrictionKind.Closed => "pass-closed",
+        PassRestrictionKind.Restricted => "pass-restricted",
+        _ => null,
+    };
+
+    public void Dispose()
+    {
+        _lifetime?.Cancel();
+        _lifetime = null;
+    }
+}
