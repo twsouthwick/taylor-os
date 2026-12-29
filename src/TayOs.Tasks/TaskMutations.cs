@@ -7,7 +7,7 @@ using TayOs.Services;
 
 namespace TayOs.Tasks;
 
-internal sealed class TaskMutations(TaskStore store, IConnectedAccountRevisions revisions,
+internal sealed class TaskMutations(TaskStore store,
     IJobStateStore jobs, IOwnerChangePublisher changes, ILogger<TaskMutations> logger) : ITaskMutations
 {
     public Task<TaskMutationResult> CreateAsync(TaskSourceKey source, TaskListKey list, TaskDraft draft, CancellationToken ct) =>
@@ -230,7 +230,7 @@ internal sealed class TaskMutations(TaskStore store, IConnectedAccountRevisions 
 
     private async Task<(ITaskReadFeature Read, ITaskWriteFeature Write)?> BindAsync(TaskSourceKey source, CancellationToken ct)
     {
-        var (account, status) = await revisions.BindAsync(store.User, source.AccountAlias, source.Revision, ct);
+        var (account, status) = await store.User.BindAccountAsync(source.AccountAlias, source.Revision, ct);
         return status == AccountGrantBindingStatus.Bound && account?.Alias == source.AccountAlias &&
             account.Features.Get<ITaskReadFeature>() is { } read && account.Features.Get<ITaskWriteFeature>() is { } write
             ? (read, write) : null;

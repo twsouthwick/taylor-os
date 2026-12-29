@@ -5,7 +5,7 @@ using TayOs.Services;
 
 namespace TayOs.Calendar;
 
-internal sealed class CalendarAgentScope(ITayOsUser user, Func<IConnectedAccountRevisions> revisions) : ICalendarAgentScope
+internal sealed class CalendarAgentScope(ITayOsUser user) : ICalendarAgentScope
 {
     public async Task<IReadOnlyList<CalendarAgentOption>> ListAsync(CancellationToken ct)
     {
@@ -13,7 +13,7 @@ internal sealed class CalendarAgentScope(ITayOsUser user, Func<IConnectedAccount
         foreach (var account in await user.CalendarAgenda.ReadAsync(ct))
         {
             if (account.Included?.Calendars is not { Length: > 0 } calendars
-                || await revisions().ReadAsync<ICalendarReadFeature>(user, account.Id, ct) is null)
+                || await user.ReadAccountRevisionAsync<ICalendarReadFeature>(account.Id, ct) is null)
             {
                 continue;
             }
@@ -30,7 +30,7 @@ internal sealed class CalendarAgentScope(ITayOsUser user, Func<IConnectedAccount
 
     public async Task<CalendarAgentGrant?> ResolveAsync(string alias, string calendarId, CancellationToken ct) =>
         alias.Length > 0 && calendarId.Length > 0
-        && await revisions().ReadAsync<ICalendarReadFeature>(user, alias, ct) is { } grant
+        && await user.ReadAccountRevisionAsync<ICalendarReadFeature>(alias, ct) is { } grant
         && await user.CalendarAgenda.ReadIncludedCalendarAsync(alias, calendarId, ct) is { } selection
             ? new(grant, selection.Revision) : null;
 }

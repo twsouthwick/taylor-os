@@ -60,7 +60,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
                 .AddCredentialAccountAccess(ProviderId, ConnectedAccountAccess.CalendarRead, typeof(CalendarProbe))
                 .AddCredentialAccountAccess(ProviderId, ConnectedAccountAccess.TasksRead, typeof(TasksProbe))
                 .AddFeatureProvider<IAccountFeatureContext, FakeLink>()
-                .AddJobStateStore().AddUserFeatures().AddConnectedAccountResolver();
+                .AddJobStateStore().AddUserFeatures().AddAccountFeatures().AddAccountBindingClients();
             tayOs.Builder.Services.AddSingleton(factory);
             tayOs.Builder.Services.AddSingleton<ProtectedJobData>();
             tayOs.Builder.Services.AddOwnerChanges();
@@ -120,8 +120,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         account = (await user.ReadAccountAsync(alias, default))!;
         Assert.Null(account.Features.Get<AccountCredentialUpdateRequired>());
         Assert.Equal("verified", await account.Features.Get<CalendarProbe>()!.ReadAsync());
-        var revisions = scope.ServiceProvider.GetRequiredService<IConnectedAccountRevisions>();
-        Assert.Equal(AccountGrantBindingStatus.RevisionChanged, (await revisions.BindAsync(user, alias, original.Revision, default)).Status);
+        Assert.Equal(AccountGrantBindingStatus.RevisionChanged, (await user.BindAccountAsync(alias, original.Revision, default)).Status);
 
         using var removed = await aliceBrowser.PostAsync(remove);
         Assert.Equal("/settings/connections/accounts?accounts=removed-credential", removed.Headers.Location?.OriginalString);

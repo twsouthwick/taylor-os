@@ -12,7 +12,7 @@ using TayOs.Services;
 namespace TayOs.Calendar;
 
 internal sealed class SyncCalendarJobHandler(TimeProvider clock,
-    ILogger<SyncCalendarJobHandler> logger, IOwnerChangePublisher changes, IConnectedAccountRevisions revisions)
+    ILogger<SyncCalendarJobHandler> logger, IOwnerChangePublisher changes)
     : IJobHandler<DashboardJobPayload>
 {
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken ct)
@@ -31,7 +31,7 @@ internal sealed class SyncCalendarJobHandler(TimeProvider clock,
             {
                 throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
             }
-            var (account, binding) = await revisions.BindAsync(context.User, alias, connection.Revision, ct);
+            var (account, binding) = await context.User.BindAccountAsync(alias, connection.Revision, ct);
             if (binding == AccountGrantBindingStatus.RevisionChanged)
             {
                 throw ConnectionChanged();

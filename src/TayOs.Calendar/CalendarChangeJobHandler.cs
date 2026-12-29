@@ -13,7 +13,7 @@ using static TayOs.Calendar.CalendarChangeSafety;
 namespace TayOs.Calendar;
 
 internal sealed class CalendarChangeJobHandler(TimeProvider clock,
-    ILogger<CalendarChangeJobHandler> logger, IConnectedAccountRevisions revisions)
+    ILogger<CalendarChangeJobHandler> logger)
     : IJobHandler<JobPayload<CalendarChangeRequest>>, IJobHandler<JobPayload<Guid>>
 {
     private static readonly TimeSpan PreviewLifetime = TimeSpan.FromMinutes(15);
@@ -208,7 +208,7 @@ internal sealed class CalendarChangeJobHandler(TimeProvider clock,
         bool destination = false)
     {
         // The account has calendar changes only where its provider supports them and the grant includes calendar access.
-        var (account, _) = await revisions.BindAsync(user, scope.Alias, scope.Revision, ct);
+        var (account, _) = await user.BindAccountAsync(scope.Alias, scope.Revision, ct);
         if (scope != await safety.RequireConnectionAsync(scope.Alias, ct))
         {
             throw Stale();

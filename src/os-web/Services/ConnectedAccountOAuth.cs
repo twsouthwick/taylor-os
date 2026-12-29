@@ -197,7 +197,7 @@ internal static class ConnectedAccountOAuth
         var user = context.GetTayOsUser();
         var properties = new OAuthChallengeProperties
         {
-            RedirectUri = AccountsUrl(context, "failed"), IssuedUtc = time.GetUtcNow(), Scope = scopes.Requested(registration, selected)
+            RedirectUri = AccountsUrl(context, "failed"), IssuedUtc = time.GetUtcNow(), Scope = scopes.Requested(registration.Provider, selected)
         };
         SetSetup(properties, setup);
         properties.Items.Add(AccessKey, ((int)selected).ToString(CultureInfo.InvariantCulture));

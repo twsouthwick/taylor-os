@@ -380,10 +380,11 @@ public sealed class TodayPaperCurationTests
         Assert.StartsWith("Due today", ((PaperArticle)taskSection.Items[1]).Text);
 
         var baseline = CurationEdition(out var proofs, out _);
+        var grants = user.Features.GetRequiredFeature<IUserAccountGrants>();
         var curation = new CurationHost(baseline with { Sections = [..baseline.Sections, ..edition.Sections] }, """
             {"lead":"m1","layout":"frontPage","standfirst":"Proofs are due.","standfirstIds":["m1"],
              "stories":[{"id":"m1","priority":1,"fullText":false}]}
-            """, [proofs], extra: owner);
+            """, [proofs], extra: owner, grants: grants);
         var result = await curation.RunAsync();
 
         var dispatch = Assert.Single(curation.Chat.Sent);
@@ -395,14 +396,13 @@ public sealed class TodayPaperCurationTests
         Assert.Equal(taskSection.Notices, savedTasks.Notices);
         Assert.Equal(1, savedTasks.MoreCount);
 
-        var tasksOnly = new CurationHost(edition, "", [], extra: owner);
+        var tasksOnly = new CurationHost(edition, "", [], extra: owner, grants: grants);
         var local = TodayPaperSnapshot.ReadEdition((await tasksOnly.RunAsync()).Result)!;
         Assert.Null(local.Curation);
         Assert.Equal(taskSection.Items, Assert.Single(local.Sections).Content.Items);
         Assert.Empty(tasksOnly.Chat.Sent);
 
-        services.GetRequiredService<IConnectedAccountRevisions>().ReadAsync<ITaskReadFeature>(Arg.Any<ITayOsUser>(), tasks.Source.AccountAlias, default)
-            .Returns((Guid?)null);
+        grants.ReadRevisionAsync<ITaskReadFeature>(tasks.Source.AccountAlias, default).Returns((Guid?)null);
         var failure = await Assert.ThrowsAsync<JobFailedException>(tasksOnly.RunAsync);
         Assert.Equal("today_paper_access_changed", failure.ErrorCode);
         Assert.Empty(tasksOnly.Chat.Sent);
@@ -496,15 +496,15 @@ public sealed class TodayPaperCurationTests
         var host = Host.CreateApplicationBuilder();
         var snapshots = Substitute.For<ITaskSnapshots>();
         snapshots.ReadAsync(default).Returns(sources);
-        var revisions = Substitute.For<IConnectedAccountRevisions>();
+        var grants = Substitute.For<IUserAccountGrants>();
         foreach (var source in sources)
-            revisions.ReadAsync<ITaskReadFeature>(Arg.Any<ITayOsUser>(), source.Source.AccountAlias, default).Returns(source.Source.Revision);
+            grants.ReadRevisionAsync<ITaskReadFeature>(source.Source.AccountAlias, default).Returns(source.Source.Revision);
         var tasks = Substitute.For<IUserTasks>();
         tasks.Snapshots.Returns(snapshots);
         var features = new FeatureCollection();
         features.Set(tasks);
         host.TayOs.AddTasks();
-        host.Services.AddSingleton(revisions);
+        features.Set(grants);
         if (gaps is not null)
             host.Services.AddSingleton(gaps);
         return BuildSourceServices(host, out user, UserWith(features));
@@ -603,7 +603,7 @@ public sealed class TodayPaperCurationTests
         private readonly Guid _owner = Guid.NewGuid();
 
         public CurationHost(TodayPaperEdition edition, string reply, PaperCorrespondence[] current, bool mail = true,
-            ITodayPaperContributor? extra = null)
+            ITodayPaperContributor? extra = null, IUserAccountGrants? grants = null)
         {
             var source = Substitute.For<ITodayPaperSource>();
             Chat = new RecordingChatClient(reply);
@@ -619,6 +619,8 @@ public sealed class TodayPaperCurationTests
             var account = Substitute.For<IConnectedAccount>();
             account.Features.Returns(accountFeatures);
             var userFeatures = new FeatureCollection();
+            if (grants is not null)
+                userFeatures.Set(grants);
             userFeatures.AddKeyed("office", account);
             userFeatures.Set<IChatClient>(Chat);
             if (mail)

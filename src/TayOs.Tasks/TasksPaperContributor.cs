@@ -7,7 +7,7 @@ using TayOs.Today;
 
 namespace TayOs.Tasks;
 
-internal sealed class TasksPaperContributor(IConnectedAccountRevisions revisions) : ITodayPaperContributor
+internal sealed class TasksPaperContributor : ITodayPaperContributor
 {
     private const int MaxTasks = 4;
     private TaskSourceKey[] _includedSources = [];
@@ -75,7 +75,7 @@ internal sealed class TasksPaperContributor(IConnectedAccountRevisions revisions
             return false;
 
         foreach (var source in _includedSources)
-            if (await revisions.ReadAsync<ITaskReadFeature>(user, source.AccountAlias, ct) != source.Revision)
+            if (await user.ReadAccountRevisionAsync<ITaskReadFeature>(source.AccountAlias, ct) != source.Revision)
                 return false;
         return true;
     }

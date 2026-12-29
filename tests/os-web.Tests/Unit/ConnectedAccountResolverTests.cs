@@ -267,8 +267,8 @@ public sealed class ConnectedAccountResolverTests
         var resolver = CreateResolver();
 
         Assert.Equal((null, AccountGrantBindingStatus.RevisionChanged),
-            await resolver.Revisions.BindAsync(resolver.User, grant.ConnectionId, Guid.NewGuid(), default));
-        var (bound, status) = await resolver.Revisions.BindAsync(resolver.User, grant.ConnectionId, grant.Revision, default);
+            await resolver.User.BindAccountAsync(grant.ConnectionId, Guid.NewGuid(), default));
+        var (bound, status) = await resolver.User.BindAccountAsync(grant.ConnectionId, grant.Revision, default);
 
         Assert.Equal(AccountGrantBindingStatus.Bound, status);
         Assert.NotNull(bound?.Inbox);
@@ -459,7 +459,7 @@ public sealed class ConnectedAccountResolverTests
         var builder = Host.CreateEmptyApplicationBuilder(null);
         var services = builder.Services.AddSingleton<TimeProvider>(_time).AddOptions();
         builder.RegisterTestAccountProviders();
-        builder.TayOs.AddConnectedAccountResolver();
+        builder.TayOs.AddAccountFeatures().AddAccountBindingClients();
         configure?.Invoke(builder.TayOs);
         services.RemoveAllKeyed<IMailboxCleanupWriter>(ConnectedAccountProviders.Graph);
         services.RemoveAllKeyed<IMailboxCleanupWriter>(ConnectedAccountProviders.Google);
@@ -496,21 +496,22 @@ public sealed class ConnectedAccountResolverTests
             [ConnectedAccountProviders.Google] = _accounts[user]
         });
         boundUser.Features.Set<IUserChanges>(new OwnerUserChanges(user, _changes));
-        services.AddSingleton(sp => new ConnectedAccountResolver(settings,
-            sp.GetRequiredService<ConnectedAccountScopes>(), refresher ?? new DelegatedTokenRefresher(), http, sp,
-            sp.GetRequiredService<IFeatureChain<IAccountFeatureContext>>(), _time, NullLogger<ConnectedAccountResolver>.Instance));
+        services.AddSingleton<IAccountBindingClients>(sp => new AccountBindingClients(settings,
+            refresher ?? new DelegatedTokenRefresher(), http, sp.GetRequiredService<CredentialAccountHttp>(),
+            _time, NullLogger<ConnectedAccountResolver>.Instance));
         var provider = services.BuildServiceProvider();
-        return new(new ConnectedAccountRevisions(provider.GetServices<AccountProviderDefinition>(),
-            provider.GetRequiredService<IConnectedAccountBinder>()), boundUser);
+        var grants = new UserAccountGrants(boundUser, new AccountConnections(boundUser, provider.GetServices<AccountProviderDefinition>()), provider);
+        boundUser.Features.Set<IUserAccountGrants>(grants);
+        return new(grants, boundUser);
     }
 
-    private sealed record TestResolver(ConnectedAccountRevisions Revisions, ITayOsUser User)
+    private sealed record TestResolver(UserAccountGrants Grants, ITayOsUser User)
     {
         public async Task<IConnectedAccount?> GetAsync(string alias, CancellationToken ct) => (await ResolveAsync(alias, ct)).Account;
 
         public async Task<(IConnectedAccount? Account, bool ProviderUnavailable)> ResolveAsync(string alias, CancellationToken ct)
         {
-            var (account, status, _) = await Revisions.ResolveAsync(User, alias, null, ct);
+            var (account, status, _) = await Grants.ResolveAsync(alias, null, ct);
             return (account, status == AccountGrantBindingStatus.ProviderUnavailable);
         }
     }

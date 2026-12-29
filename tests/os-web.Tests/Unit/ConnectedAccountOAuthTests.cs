@@ -349,7 +349,7 @@ public sealed class ConnectedAccountOAuthTests
             "client", "secret", "https://example.test/authorize", "https://example.test/token", "https://example.test/userinfo",
             ["openid"], new Dictionary<string, string>()), "https://accounts.example.test");
 
-        Assert.Equal(["openid", "Mail.Read"], scopes.Requested(registration, ConnectedAccountAccess.MailRead));
+        Assert.Equal(["openid", "Mail.Read"], scopes.Requested(registration.Provider, ConnectedAccountAccess.MailRead));
         Assert.Equal(ConnectedAccountAccess.MailRead, scopes.Supported("graph"));
         using var omitted = System.Text.Json.JsonDocument.Parse("{}");
         Assert.Equal(ConnectedAccountAccess.MailRead, scopes.Granted(omitted.RootElement, "graph", ConnectedAccountAccess.MailRead));

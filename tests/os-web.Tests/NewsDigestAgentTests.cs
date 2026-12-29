@@ -129,7 +129,6 @@ public sealed class NewsDigestAgentTests(PostgresFixture postgres)
         services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         services.AddSingleton(factory);
         services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
-        services.AddScoped(_ => Substitute.For<IConnectedAccountRevisions>());
         services.AddSingleton<IAgentFactory>(agent);
         builder.TayOs.AddUserCopilot().AllowFakeProviders();
         services.AddTayOsUserHost();

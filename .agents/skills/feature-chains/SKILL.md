@@ -41,9 +41,10 @@ without moving it. In a long-lived scope use `ReadAccountsAsync(ct)` or `ReadAcc
 to replace only invalidated bound accounts and reconcile newly added or removed aliases before reading.
 `user.IsAccountProviderUnavailable(alias)` distinguishes a readable grant with no binding provider
 from a missing or unreadable grant. `account.Access` is for display. Revision-fenced work uses
-`IConnectedAccountRevisions.BindAsync(alias, revision, ct)` to bind from the matching stored grant,
+`user.BindAccountAsync(alias, revision, ct)` to bind from the matching stored grant,
 not from a user entry. A changed revision is reported separately from a missing grant or unavailable
-provider.
+provider. Use `user.ReadAccountRevisionAsync<TFeature>(alias, ct)` for admission checks that require
+a currently granted feature.
 
 ## Add an account provider
 
