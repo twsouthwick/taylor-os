@@ -152,6 +152,10 @@ also expire on a poll without a write, so they stay internal to the reread check
 
 The Ski pane renders a capability on a resort's card through an
 `ISkiResortCardRegion` that the capability's owner registers; regions apply only to resorts with their feature.
+Avalanche providers key `IAvalancheDangerFeature` by provider ID, so neither overwrites evidence
+from another center at a shared boundary. The owner must enable a source in Settings before it fetches anything.
+Public zone catalogs use bounded, shared 30-minute refreshes with last-good fallback. The Ski pane labels expired
+ratings as stale and always links a displayed zone to the authoritative forecast.
 
 `ISnowForecastFeature` provides rolling 24-hour and 72-hour snowfall, a five-day local outlook, and snow
 level when the source provides it. Today's amount covers only the rest of the day. Accumulations that cross
