@@ -272,12 +272,12 @@ public sealed class TasksTab : ControlPane
     }
 
     private PaneButton AccountsLink(string text) =>
-        new(text, default) { Href = Routes.Href(SettingsPaneView.Destination(AccountSetupLinks.Section)), SameTab = true };
+        new(text, default) { Href = Routes.Href(AccountSetupLinks.AccountsDestination), SameTab = true };
 
     private PaneButton ChangeAccessLink(string alias) => AccountsLink("Change access in Accounts") with
     {
-        Href = Routes.Href(SettingsPaneView.Destination(AccountSetupLinks.Section)) is { } accounts
-            ? $"{accounts}?accounts=change&account={Uri.EscapeDataString(alias)}&addAccess={(int)ConnectedAccountAccess.TasksWrite}"
+        Href = Routes.Href(AccountSetupLinks.Account(alias)) is { } account
+            ? $"{account}?accounts=change&account={Uri.EscapeDataString(alias)}&addAccess={(int)ConnectedAccountAccess.TasksWrite}"
             : null
     };
 

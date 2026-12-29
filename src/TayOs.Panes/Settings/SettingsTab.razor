@@ -1,24 +1,25 @@
 @namespace TayOs.Components.Panes.Settings
 @inherits PaneComponent
 @inject PaneRoutes Routes
-@inject IEnumerable<IProviderGroup> Groups
 
 @{
-    var providers = Sections.FirstOrDefault(section => section.Id == SettingsPaneView.ProvidersSection);
-    var groups = providers is null ? [] : Groups.ToArray();
-    var selected = Sections.FirstOrDefault(section => section.Id == Navigation?.Current.Section);
-    var parent = selected is null ? null : SettingsSections.NestedIn(selected, groups);
-    var current = parent is null ? selected : providers;
+    var routed = SettingsSections.Routed(Sections).ToArray();
+    var selected = routed.FirstOrDefault(section => section.Id == Navigation?.Current.Section);
+    // Until Providers retires, unlisted sections are reached from Connections, so it stays current and is the way back.
+    var parent = selected is { Listed: false } ? routed.FirstOrDefault(section => section.Id == ConnectionRoutes.SectionId) : null;
+    var current = parent ?? selected;
+    // A selected connection takes the whole Settings width, so its detail can sit beside the list; the breadcrumb leads back.
+    var focused = selected?.Id == ConnectionRoutes.SectionId && ConnectionRoutes.Read(Navigation?.Current) is not null;
 }
 
-<div class="settings-layout @(selected is null ? null : "settings-layout--section")">
+<div class="settings-layout @(selected is null ? null : "settings-layout--section") @(focused ? "settings-layout--focused" : null)">
     <nav class="settings-sections" aria-label="Settings sections">
         @if (selected is null)
         {
             <h2>Settings</h2>
         }
         <ul role="list">
-            @foreach (var section in Sections.Where(section => SettingsSections.NestedIn(section, groups) is null))
+            @foreach (var section in routed.Where(section => section.Listed))
             {
                 var titleId = $"settings-section-title-{section.Id}";
                 var summary = section.Summary;
@@ -43,14 +44,14 @@
     @if (selected is not null)
     {
         <div class="settings-page" @key="selected.Id">
-            @if (parent is not null && providers is not null)
+            @if (parent is not null)
             {
-                var groupHref = SettingsPaneView.ProviderGroupHref(parent.Id);
-                <a class="settings-back" href="@groupHref"><span aria-hidden="true">‹</span> @providers.Title</a>
+                var parentHref = Routes.Href(SettingsPaneView.Destination(parent.Id));
+                <a class="settings-back" href="@parentHref"><span aria-hidden="true">‹</span> @parent.Title</a>
                 <nav class="settings-breadcrumb" aria-label="Breadcrumb">
                     <ol role="list">
                         <li><a href="@Routes.LandingHref(SettingsPaneView.PaneId)">Settings</a></li>
-                        <li><span aria-hidden="true">›</span> <a href="@groupHref">@providers.Title</a></li>
+                        <li><span aria-hidden="true">›</span> <a href="@parentHref">@parent.Title</a></li>
                         <li><span aria-hidden="true">›</span> <span aria-current="page">@selected.Title</span></li>
                     </ol>
                 </nav>
@@ -58,6 +59,15 @@
             else
             {
                 <a class="settings-back" href="@Routes.LandingHref(SettingsPaneView.PaneId)"><span aria-hidden="true">‹</span> Settings</a>
+                if (focused)
+                {
+                    <nav class="settings-breadcrumb" aria-label="Breadcrumb">
+                        <ol role="list">
+                            <li><a href="@Routes.LandingHref(SettingsPaneView.PaneId)">Settings</a></li>
+                            <li><span aria-hidden="true">›</span> <a href="@Routes.Href(ConnectionRoutes.List)">@selected.Title</a></li>
+                        </ol>
+                    </nav>
+                }
             }
             @selected.Content(Context)
         </div>

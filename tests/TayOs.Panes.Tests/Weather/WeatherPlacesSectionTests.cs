@@ -49,11 +49,12 @@ public sealed class WeatherPlacesSectionTests
     public void WeatherSetupGoesToSettingsAndSavedPlaceLinksRemainDistinct()
     {
         var section = new WeatherPlacesSection();
-        var routes = new PaneRoutes([new WeatherPaneView(), new SettingsPaneView([section])]);
+        var routes = new PaneRoutes([new WeatherPaneView(), new SettingsPaneView([new TayOs.Components.Panes.Settings.ConnectionsSection(), section])]);
         var setup = Assert.IsType<PaneButtonControl>(Assert.Single(section.SetupActions));
 
-        Assert.Equal(routes.Href(SettingsPaneView.Destination(section.Id)), setup.Button.Href);
-        Assert.Equal(SettingsPaneView.Destination(section.Id, "7"), routes.Match("settings/weather/7"));
+        Assert.Equal(routes.Href(ConnectionRoutes.Add(section.Id)), setup.Button.Href);
+        Assert.Null(routes.Match("settings/weather/7"));
+        Assert.Equal(ConnectionRoutes.Item(section.Id, "7"), routes.Match("settings/connections/weather/7"));
         Assert.Equal(WeatherPaneView.Place(7), routes.Match("weather/places/7"));
         Assert.Null(routes.Match("weather/setup"));
     }

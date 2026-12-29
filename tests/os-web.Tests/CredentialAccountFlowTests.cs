@@ -124,7 +124,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         Assert.Equal(AccountGrantBindingStatus.RevisionChanged, (await revisions.BindAsync(user, alias, original.Revision, default)).Status);
 
         using var removed = await aliceBrowser.PostAsync(remove);
-        Assert.Equal("/settings/accounts?accounts=removed-credential", removed.Headers.Location?.OriginalString);
+        Assert.Equal("/settings/connections/accounts?accounts=removed-credential", removed.Headers.Location?.OriginalString);
         Assert.Empty(await user.ReadAccountsAsync(default));
         Assert.Empty(await store.LoadAllAsync(default));
     }
@@ -242,7 +242,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
     {
         using var response = await PostAsync(browser, path, address, secret, displayName: displayName);
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
-        Assert.Equal($"/settings/accounts?accounts={outcome}", response.Headers.Location?.OriginalString);
+        Assert.Equal($"/settings/connections/accounts?accounts={outcome}", response.Headers.Location?.OriginalString);
         Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
     }
 
