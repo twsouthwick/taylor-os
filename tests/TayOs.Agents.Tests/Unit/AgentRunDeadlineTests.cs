@@ -17,6 +17,18 @@ namespace TayOs.Tests;
 public sealed class AgentRunDeadlineTests
 {
     [Fact]
+    public void AgentTreeTimeoutMustBePositive()
+    {
+        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
+        builder.Configuration["AgentRuns:TreeRunTimeout"] = "00:00:00";
+        builder.TayOs.AddAgentRuns();
+        using var services = builder.Services.BuildServiceProvider();
+
+        var error = Assert.Throws<OptionsValidationException>(() => services.GetRequiredService<IOptions<AgentRunOptions>>().Value);
+        Assert.Contains("AgentRuns:TreeRunTimeout must be positive.", error.Failures);
+    }
+
+    [Fact]
     public async Task DeadlineWhileBindingAnUncooperativeToolRequeuesWithoutAResult()
     {
         var test = new Harness();

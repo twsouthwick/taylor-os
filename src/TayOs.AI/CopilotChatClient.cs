@@ -4,7 +4,7 @@ namespace TayOs.Ai;
 
 /// <summary>
 /// Gives modules one user's Copilot turns as an <see cref="IChatClient"/>. Each call is one short-lived Copilot session
-/// bounded by <see cref="CopilotOptions.RunTimeout"/>, with only the tools the caller passed; Copilot failures become
+/// bounded by <see cref="CopilotOptions.RunTimeout"/> or the host's explicit turn deadline, with only the caller's tools; Copilot failures become
 /// durable job failures. <see cref="UserCopilotLink"/> creates it for the user and the user's host disposes it, after
 /// which it starts no more turns.
 /// </summary>
@@ -32,7 +32,11 @@ internal sealed class CopilotChatClient(IAgentFactory agents, IOptions<CopilotOp
         {
             Tools = chatOptions?.Tools?.OfType<AIFunction>().ToArray() ?? [],
             DiscardSessionFiles = chatOptions?.AdditionalProperties?.TryGetValue(AiChatOptions.DiscardSessionFiles, out var discard) == true
-                && discard is true
+                && discard is true,
+            SuppressSessionJournal = chatOptions?.AdditionalProperties?.TryGetValue(AiChatOptions.SuppressSessionJournal, out var suppress) == true
+                && suppress is true,
+            TurnTimeout = chatOptions?.AdditionalProperties?.TryGetValue(AiChatOptions.TurnTimeout, out var timeout) == true
+                && timeout is TimeSpan duration ? duration : null
         };
         var prompt = string.Join("\n\n", messages.Select(message => message.Text));
         var check = chatOptions?.AdditionalProperties?.TryGetValue(AiChatOptions.BeforeDispatch, out var configured) == true

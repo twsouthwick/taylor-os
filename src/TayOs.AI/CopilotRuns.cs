@@ -18,7 +18,7 @@ internal static class CopilotRuns
         Func<CancellationToken, Task>? beforeDispatch = null)
     {
         // WaitAsync bounds steps that don't observe the token.
-        using var deadline = new CancellationTokenSource(options.RunTimeout, timeProvider);
+        using var deadline = new CancellationTokenSource(request.TurnTimeout ?? options.RunTimeout, timeProvider);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
         try
         {

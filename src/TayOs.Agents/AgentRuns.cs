@@ -59,6 +59,8 @@ internal sealed record AgentRunInput(Guid SnapshotId, AgentDefinitionSnapshot De
 {
     public AgentScheduleSlot? Schedule { get; init; }
 
+    internal AgentRunPayload ToPayload() => new(SnapshotId, Definition.Subagents.Length > 0);
+
     internal bool IsValid => SnapshotId != Guid.Empty && Enum.IsDefined(Trigger)
         && (Schedule is null || (Trigger == AgentRunTrigger.Cron && Schedule.ScheduleId != Guid.Empty && Schedule.Revision > 0))
         && IsValidTree(Definition);
@@ -130,7 +132,8 @@ internal sealed record AgentRunInput(Guid SnapshotId, AgentDefinitionSnapshot De
         !string.IsNullOrWhiteSpace(value) && value.Length <= maxLength && !value.Any(char.IsControl);
 }
 
-internal sealed record AgentRunPayload(Guid SnapshotId);
+internal sealed record AgentRunPayload(Guid SnapshotId,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool HasSubagents = false);
 
 internal sealed record AgentRunState(Guid Id, string DefinitionId, string Revision, AgentRunTrigger Trigger,
     WorkItemStatus Status, DateTimeOffset CreatedAt, DateTimeOffset? StartedAt, DateTimeOffset UpdatedAt,
@@ -200,10 +203,9 @@ internal sealed class AgentRunAdmission(BuiltInAgentCatalog definitions, IJobSta
             try
             {
                 await PrivateAgentStore.RequireAvailableAsync(input.Definition, db, definitions, ct);
-                AgentSubagents.RequireExecutionAvailable(input.Definition);
             }
             catch (JobFailedException error) when (error.ErrorCode is "agent_definition_unavailable" or "agent_definition_stale"
-                or AgentSubagents.UnavailableCode or AgentSubagents.ExecutionUnavailableCode)
+                or AgentSubagents.UnavailableCode)
             {
                 return false;
             }
@@ -233,7 +235,6 @@ internal sealed class AgentRunAdmission(BuiltInAgentCatalog definitions, IJobSta
         if (input.Definition.Id.StartsWith(SavedPrivateAgent.IdPrefix, StringComparison.Ordinal))
         {
             await agents.PrivateStore.RequireCurrentAsync(input.Definition, db, ct);
-            AgentSubagents.RequireExecutionAvailable(input.Definition);
         }
         if (request.ConnectionAlias is not null)
         {
@@ -259,7 +260,7 @@ internal sealed class AgentRunAdmission(BuiltInAgentCatalog definitions, IJobSta
         return new(null)
         {
             ProtectedInput = JsonSerializer.Serialize(input),
-            Payload = JsonSerializer.Serialize(new AgentRunPayload(input.SnapshotId))
+            Payload = JsonSerializer.Serialize(input.ToPayload())
         };
     }
 
@@ -359,6 +360,7 @@ internal static class AgentRunRegistration
                 .Configure<IConfiguration>((options, configuration) =>
                     options.RunTimeout = configuration.GetValue("Copilot:RunTimeout", options.RunTimeout))
                 .Validate(options => options.RunTimeout > TimeSpan.Zero, "Copilot:RunTimeout must be positive.")
+                .Validate(options => options.TreeRunTimeout > TimeSpan.Zero, "AgentRuns:TreeRunTimeout must be positive.")
                 .Validate<BuiltInAgentCatalog>((_, _) => true).ValidateOnStart();
             services.TryAddScoped<AgentRunAdmission>();
             services.TryAddEnumerable(ServiceDescriptor.Scoped<IJobAdmissionPolicy, AgentRunAdmission>(
@@ -368,7 +370,7 @@ internal static class AgentRunRegistration
             return builder.AddUserAgents().AddAgentSourceAccess().AddBuiltInAgentCatalog()
                 .AddAgentSchedules().AddAgentDefinitionReviews()
                 .AddJob<AgentRunPayload, AgentRunJobHandler>(AgentJobKinds.Run, replaySafe: true, lane: "agent-runs",
-                connection: JobConnection.None, createPayload: request => new(AgentRunAdmission.Read(request).SnapshotId));
+                connection: JobConnection.None, createPayload: request => AgentRunAdmission.Read(request).ToPayload());
         }
     }
 }
