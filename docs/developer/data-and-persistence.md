@@ -194,9 +194,14 @@ foreign key to a News table.
 `user.TrafficCameras` and the registered `ITrafficCameraCatalog` to `/settings/traffic-cameras` in
 `TrafficPaneSource`. The Traffic group in Settings › Providers links to **Traffic cameras** and claims
 providers declaring `ITrafficCameraCatalog` in their capabilities or setup capabilities. The catalog is read when the
-owner searches for, browses, or saves a camera there. When the provider supports browsing, **Browse by route** lists
-its groups and counts from the same cached catalog as search. A selected group keeps catalog order and can be
-scrolled past the 25-result search limit. Both views use the same provider access check and 12-camera saved limit.
+owner searches, browses, maps, or saves a camera there, or has saved places for nearby results. When the provider
+supports browsing, **Browse by route** lists its groups and counts from the same cached catalog as search. A selected
+group keeps catalog order and can be scrolled past the 25-result search limit. **Map** plots cameras with coordinates
+using a local outline, with zoomable
+clusters and no tile service or snapshots. The host also shows the ten nearest cameras within 25 km of each saved
+weather place. All views use the same provider opt-in and 12-camera saved limit. WSDOT joins coordinates from its
+public KML feed by camera ID; the RSS still determines which cameras are listed. The feeds are shared, with independent
+24-hour refreshes and last-good copies, so unavailable locations don't prevent searching or browsing by route.
 Saved cameras the catalog no longer lists are marked and can still be removed.
 
 The **Traffic** pane, registered after Weather, shows each saved camera's current snapshot in saved order through the
