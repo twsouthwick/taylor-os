@@ -21,6 +21,10 @@
     {
         <p class="ski-cameras__state" data-state="ski-cameras-loading" role="status">Loading nearby cameras…</p>
     }
+    else if (!list.TurnedOn)
+    {
+        <p class="ski-cameras__state" data-state="ski-cameras-off">Nearby traffic cameras are off.</p>
+    }
     else if (list.EnabledSources == 0)
     {
         <p class="ski-cameras__state" data-state="ski-cameras-no-sources">Turn on a traffic camera source to see cameras near @Context.Resort.Name.</p>
@@ -66,7 +70,7 @@
         }
     }
     <p class="ski-cameras__settings">
-        <a href="@Routes.Href(Settings)">Traffic camera settings</a>
+        <a href="@Routes.Href(Settings)">@(_list is { TurnedOn: false } ? "Turn on nearby cameras" : "Traffic camera settings")</a>
     </p>
 </div>
 

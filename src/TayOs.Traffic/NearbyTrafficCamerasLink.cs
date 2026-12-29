@@ -6,7 +6,7 @@ namespace TayOs.Traffic;
 
 /// <summary>
 /// Binds <see cref="INearbyTrafficCameras"/> on each saved ski resort when a camera catalog is registered. It reads nothing
-/// while binding; the owner's enabled catalogs are checked when the cameras are read.
+/// while binding; the owner's nearby-cameras choice and enabled catalogs are checked when the cameras are read.
 /// </summary>
 internal sealed class NearbyTrafficCamerasLink : IFeatureProvider<ISkiResortFeatureContext>
 {
@@ -28,6 +28,10 @@ internal sealed class NearbyTrafficCameras(ITayOsUser user, TrafficCameraLocatio
 {
     public async Task<NearbyTrafficCameraList> ReadAsync(CancellationToken ct)
     {
+        if (user.Features.Get<ITrafficPreferences>() is not { } preferences
+            || !await preferences.ReadNearbyResortCamerasAsync(ct))
+            return NearbyTrafficCameraList.TurnedOff;
+
         var enabled = new List<ITrafficCameraCatalog>();
         foreach (var catalog in catalogs)
             if (await user.Providers.IsEnabledAsync(catalog.Provider.Id, ct))

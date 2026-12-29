@@ -10,7 +10,8 @@ public interface INearbyTrafficCameras
     const int MaxCameras = 4;
 
     /// <summary>
-    /// Up to <see cref="MaxCameras"/> located cameras within <see cref="RadiusKm"/>, nearest first, from every camera
+    /// <see cref="NearbyTrafficCameraList.TurnedOff"/> without reading any catalog or snapshot while the owner hasn't turned
+    /// on <see cref="ITrafficPreferences.ReadNearbyResortCamerasAsync"/>. Otherwise up to <see cref="MaxCameras"/> located cameras within <see cref="RadiusKm"/>, nearest first, from every camera
     /// catalog the owner has enabled, each with its current snapshot. Cameras without a location are skipped, and a catalog
     /// that can't be read is counted in <see cref="NearbyTrafficCameraList.UnavailableSources"/>.
     /// </summary>
@@ -19,11 +20,15 @@ public interface INearbyTrafficCameras
 
 /// <summary>
 /// The nearby cameras. <paramref name="EnabledSources"/> is how many camera catalogs the owner has enabled and
-/// <paramref name="UnavailableSources"/> how many of those couldn't be read.
+/// <paramref name="UnavailableSources"/> how many of those couldn't be read. <see cref="TurnedOn"/> is false while the
+/// owner hasn't turned nearby cameras on, and then nothing was read.
 /// </summary>
 public sealed record NearbyTrafficCameraList(IReadOnlyList<NearbyTrafficCamera> Cameras, int EnabledSources, int UnavailableSources)
 {
+    public bool TurnedOn { get; init; } = true;
+
     public static NearbyTrafficCameraList NoSources { get; } = new([], 0, 0);
+    public static NearbyTrafficCameraList TurnedOff { get; } = new([], 0, 0) { TurnedOn = false };
 }
 
 /// <summary>

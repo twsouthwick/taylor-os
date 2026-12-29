@@ -105,6 +105,19 @@ public sealed class SkiNearbyCamerasTests
     }
 
     [Fact]
+    public async Task WhileNearbyCamerasAreOffTheCardLinksToTurnThemOn()
+    {
+        await using var context = CreateContext();
+
+        var region = Render(context, new FakeNearby(NearbyTrafficCameraList.TurnedOff), SkiElevationUnit.Metres);
+
+        Assert.Equal("Nearby traffic cameras are off.", region.Find("[data-state=ski-cameras-off]").TextContent.Trim());
+        var link = region.Find(".ski-cameras__settings a");
+        Assert.Equal(("Turn on nearby cameras", "./settings/traffic-cameras"), (link.TextContent, link.GetAttribute("href")));
+        Assert.Empty(region.FindAll(".ski-camera"));
+    }
+
+    [Fact]
     public async Task SnapshotsAreReReadOnTheTrafficPaneScheduleOnlyWhileTheCardIsShown()
     {
         var feature = new FakeNearby(NearbyTrafficCameraList.NoSources);

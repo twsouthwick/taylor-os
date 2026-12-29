@@ -84,6 +84,22 @@ public sealed class NearbyTrafficCamerasTests
     }
 
     [Fact]
+    public async Task UntilTheOwnerTurnsNearbyCamerasOnNoProviderChoiceCatalogOrSnapshotIsRead()
+    {
+        var catalog = new FakeCatalog(Wsdot, At("w", 0.01));
+        var reader = new FakeReader(Wsdot);
+        var test = await BindAsync([catalog], [reader], enabled: [Wsdot.Id], nearbyOn: false);
+
+        var list = await test.Feature!.ReadAsync(default);
+
+        Assert.Same(NearbyTrafficCameraList.TurnedOff, list);
+        Assert.False(list.TurnedOn);
+        Assert.Equal(0, test.Providers.Reads);
+        Assert.Equal(0, catalog.Reads);
+        Assert.Empty(reader.Reads);
+    }
+
+    [Fact]
     public async Task WithNoEnabledSourceNothingIsListedOrRead()
     {
         var catalog = new FakeCatalog(Wsdot, At("w", 0.01));
@@ -125,7 +141,7 @@ public sealed class NearbyTrafficCamerasTests
         new(id, $"Camera {id}") { Location = new(Latitude + northOffset, Longitude) };
 
     private static async Task<Bound> BindAsync(IReadOnlyList<FakeCatalog> catalogs, IReadOnlyList<FakeReader> readers,
-        IReadOnlyList<string> enabled)
+        IReadOnlyList<string> enabled, bool nearbyOn = true)
     {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
         builder.TayOs.AddTraffic();
@@ -137,6 +153,7 @@ public sealed class NearbyTrafficCamerasTests
         var providers = new Choices(enabled);
         var user = new TestUser();
         user.Features.Set<IUserProviders>(providers);
+        user.Features.Set<ITrafficPreferences>(new Preferences(nearbyOn));
         var resort = new Resort();
         await services.GetRequiredService<IFeatureChain<ISkiResortFeatureContext>>()
             .AddFeaturesAsync(new Context(resort, services, user), default);
@@ -144,6 +161,12 @@ public sealed class NearbyTrafficCamerasTests
     }
 
     private sealed record Bound(INearbyTrafficCameras? Feature, Choices Providers);
+
+    private sealed class Preferences(bool on) : ITrafficPreferences
+    {
+        public Task<bool> ReadNearbyResortCamerasAsync(CancellationToken ct) => Task.FromResult(on);
+        public Task SetNearbyResortCamerasAsync(bool show, CancellationToken ct) => throw new NotSupportedException();
+    }
 
     private sealed class FakeCatalog(IntegrationProvider provider, params TrafficCameraListing[] cameras) : ITrafficCameraCatalog
     {

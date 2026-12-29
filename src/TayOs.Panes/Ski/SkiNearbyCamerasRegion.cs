@@ -6,7 +6,7 @@ namespace TayOs.Components.Panes.Ski;
 
 /// <summary>
 /// Shows the traffic cameras near a resort that has <see cref="INearbyTrafficCameras"/>. <paramref name="settings"/> opens
-/// the Settings tab where the owner chooses camera sources and cameras; cameras can't be added from the card.
+/// the Settings tab where the owner turns nearby cameras on and chooses camera sources; cameras can't be added from the card.
 /// </summary>
 public sealed class SkiNearbyCamerasRegion(PaneDestination settings) : ISkiResortCardRegion
 {

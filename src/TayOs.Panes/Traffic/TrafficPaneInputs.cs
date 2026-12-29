@@ -23,6 +23,9 @@ public interface ITrafficSettingsInputs
     Task<AddTrafficCameraResult> AddAsync(TrafficCameraListing camera, CancellationToken ct);
     Task<bool> RemoveAsync(long id, CancellationToken ct);
     Task<bool> ResumeAsync(long id, CancellationToken ct);
+
+    /// <summary>Turns cameras near the owner's saved ski resorts on or off.</summary>
+    Task SetNearbyResortCamerasAsync(bool show, CancellationToken ct);
 }
 
 /// <summary>
@@ -32,7 +35,14 @@ public interface ITrafficSettingsInputs
 public sealed record TrafficSettingsData(string? ProviderName, bool Enabled, IReadOnlyList<TrafficCameraRow> Cameras)
 {
     public bool SupportsBrowsing { get; init; }
+
+    /// <summary>
+    /// Whether the owner shows traffic cameras near their saved ski resorts, or null when ski resorts aren't available.
+    /// </summary>
+    public bool? NearbyResortCameras { get; init; }
 }
+
+public sealed record TrafficNearbyResortsControl(bool On, bool Busy, EventCallback<bool> Changed);
 
 /// <summary>
 /// A saved camera. <paramref name="CatalogId"/> is its ID in the registered catalog, or null when it came from another source.

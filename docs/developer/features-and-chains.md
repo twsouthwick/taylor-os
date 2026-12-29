@@ -151,7 +151,7 @@ with `RemoveKeyedAsync`. A resort's `ChangeToken` fires only when that read repl
 also expire on a poll without a write, so they stay internal to the reread check.
 
 The Traffic module binds `INearbyTrafficCameras` on resorts from the registered camera catalogs, reading nothing until the
-card asks. The Ski pane renders a capability on a resort's card through an `ISkiResortCardRegion` that the capability's
+card asks, and then only after the owner turns nearby cameras on. The Ski pane renders a capability on a resort's card through an `ISkiResortCardRegion` that the capability's
 owner registers; regions apply only to resorts with their feature.
 
 ### Worked examples
