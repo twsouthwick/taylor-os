@@ -143,7 +143,97 @@ public sealed class UserPagesTests(PostgresFixture postgres)
         Assert.Equal(Layout, await user.PageLayouts.GetAsync("legacy-page", default));
     }
 
-    private static ServiceProvider UserServices(PostgresTestDatabase database)
+    private static readonly PageTemplate Today = new("today", "Today", "clock", "grid") { IsStarter = true };
+    private static readonly PageTemplate Newspaper = new("newspaper", "Newspaper", "paper", "newspaper") { IsStarter = true, Layout = Layout };
+    private static readonly PageTemplate Later = new("later", "Later", "star", "focus");
+
+    [PostgresFact]
+    public async Task UpgradeMovesSavedTodayAndNewspaperLayoutsIntoStarterPagesAheadOfExistingPages()
+    {
+        await using var database = await postgres.CreateEmptyAsync();
+        var factory = database.CreateContextFactory();
+        await using (var db = factory.CreateDbContext())
+        {
+            var previous = db.GetService<IMigrator>().GenerateScript(toMigration: "20261229103234_AddCustomPages");
+            await db.Database.ExecuteSqlRawAsync(previous);
+        }
+        await using var services = UserServices(database, Today, Newspaper, Later);
+        var owner = await new AppUserStore(factory, services.GetRequiredService<TimeProvider>())
+            .ResolveAsync("https://login.example.test", "existing-owner", null, default);
+        var today = new PageLayout([new PageRow([new PageColumn(["today-now-next"])])]);
+        await using (var db = factory.CreateDbContext())
+        {
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO page_layouts ("OwnerId", "PageId", "Layout") VALUES ({owner}, 'today', {today.ToJson()}::jsonb);
+                INSERT INTO page_layouts ("OwnerId", "PageId", "Layout") VALUES ({owner}, 'newspaper', {PageLayout.Empty.ToJson()}::jsonb);
+                INSERT INTO custom_pages ("OwnerId", "Id", "Title", "IconId", "LayoutStyleId", "Order", "IsHidden")
+                VALUES ({owner}, 'mine', 'Mine', 'star', 'focus', 0, false);
+                """);
+        }
+
+        await PostgresTestDatabase.ApplyMigrationsAsync(factory);
+        await using var user = await services.GetRequiredService<IOwnerScopeFactory>().OpenUserAsync(owner, default);
+
+        Assert.Collection(await user.Pages.ListAsync(default),
+            page => Assert.Equal(new CustomPage("today", "Today", "clock", "grid", 0, false, today) { TemplateId = "today" }, page),
+            page => Assert.Equal(new CustomPage("newspaper", "Newspaper", "paper", "newspaper", 1, false, PageLayout.Empty)
+                { TemplateId = "newspaper" }, page),
+            page => Assert.Equal(new CustomPage("mine", "Mine", "star", "focus", 2, false, PageLayout.Empty), page));
+        Assert.Equal(today, await user.PageLayouts.GetAsync("today", default));
+    }
+
+    [PostgresFact]
+    public async Task StartersAreCopiedInOnceAndTemplatePagesCanBeAddedAndReset()
+    {
+        await using var database = await postgres.CreateEmptyAsync();
+        var factory = database.CreateContextFactory();
+        await PostgresTestDatabase.ApplyMigrationsAsync(factory);
+        await using var services = UserServices(database, Today, Newspaper, Later);
+        var owner = await new AppUserStore(factory, services.GetRequiredService<TimeProvider>())
+            .ResolveAsync("https://login.example.test", "new-owner", null, default);
+
+        // Two sessions starting together still copy each starter in once.
+        await using (var first = await services.GetRequiredService<IOwnerScopeFactory>().OpenUserAsync(owner, default))
+        await using (var second = await services.GetRequiredService<IOwnerScopeFactory>().OpenUserAsync(owner, default))
+        {
+            var lists = await Task.WhenAll(first.Pages.ListAsync(default), second.Pages.ListAsync(default));
+            Assert.All(lists, list => Assert.Equal(["today", "newspaper"], list.Select(page => page.Id)));
+            Assert.Equal([PageLayout.Empty, Layout], lists[0].Select(page => page.Layout));
+            Assert.Null(await first.PageLayouts.GetAsync("newspaper", default));
+            await first.Pages.DeleteAsync("today", default);
+        }
+
+        await using var user = await services.GetRequiredService<IOwnerScopeFactory>().OpenUserAsync(owner, default);
+        Assert.Equal(["newspaper"], (await user.Pages.ListAsync(default)).Select(page => page.Id));
+        Assert.Equal([Today, Newspaper, Later], user.Pages.Templates);
+
+        var again = await user.Pages.CreateFromTemplateAsync("today", "Today again", "clock", "grid", default);
+        var later = await user.Pages.CreateFromTemplateAsync("later", "Someday", "page", "grid", default);
+        var copy = await user.Pages.CreateFromTemplateAsync("newspaper", "Evening paper", "paper", "focus", default);
+        Assert.Equal(("today", "today"), (again.Id, again.TemplateId));
+        Assert.Equal(("later", "later"), (later.Id, later.TemplateId));
+        Assert.NotEqual("newspaper", copy.Id);
+        Assert.Equal(("newspaper", Layout), (copy.TemplateId, copy.Layout));
+        Assert.Null(await user.PageLayouts.GetAsync(copy.Id, default));
+        await Assert.ThrowsAsync<ArgumentException>(() => user.Pages.CreateFromTemplateAsync("missing", "Nope", "page", "grid", default));
+
+        await user.Pages.UpdateAsync(copy.Id, "Renamed", "star", "dashboard", 0, true, default);
+        await user.PageLayouts.SaveAsync(copy.Id, PageLayout.Empty, default);
+        var layoutChanged = user.Changes.Watch(IUserPageLayouts.Changed(copy.Id));
+        var pagesChanged = user.Changes.Watch(IUserPages.Changed);
+        await user.Pages.ResetAsync(copy.Id, default);
+        Assert.True(layoutChanged.HasChanged);
+        Assert.True(pagesChanged.HasChanged);
+        Assert.Equal(new CustomPage(copy.Id, "Newspaper", "paper", "newspaper", 0, true, Layout) { TemplateId = "newspaper" },
+            await user.Pages.GetAsync(copy.Id, default));
+        Assert.Null(await user.PageLayouts.GetAsync(copy.Id, default));
+
+        var blank = await user.Pages.CreateAsync("Blank", "page", "grid", PageLayout.Empty, default);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => user.Pages.ResetAsync(blank.Id, default));
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => user.Pages.ResetAsync("gone", default));
+    }
+
+    private static ServiceProvider UserServices(PostgresTestDatabase database, params PageTemplate[] templates)
     {
         var builder = Host.CreateApplicationBuilder();
         var services = builder.Services;
@@ -153,6 +243,8 @@ public sealed class UserPagesTests(PostgresFixture postgres)
             new Dictionary<string, string?> { ["ConnectionStrings:taylordb"] = database.ConnectionString }).Build(), isDevelopment: true);
         services.AddTayOsUserHost();
         builder.TayOs.AddUserPageLayouts().AddUserPages();
+        foreach (var template in templates)
+            builder.TayOs.AddPageTemplate(template);
         return services.BuildServiceProvider(validateScopes: true);
     }
 

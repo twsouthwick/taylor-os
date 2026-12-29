@@ -17,12 +17,25 @@ internal sealed class CustomPageRecord : IOwnedEntity
     public string LayoutStyleId { get; set; } = null!;
     public int Order { get; set; }
     public bool IsHidden { get; set; }
+    public string? TemplateId { get; set; }
 }
 
-internal sealed class UserPages(ITayOsUser user, IOwnerChangePublisher changes, ILogger logger) : IUserPages
+/// <summary>Marks an owner whose starter pages were copied in, so deleting them doesn't bring them back.</summary>
+internal sealed class CustomPageSeedRecord : IOwnedEntity
 {
+    public Guid OwnerId { get; set; }
+}
+
+internal sealed class UserPages(ITayOsUser user, IOwnerChangePublisher changes, IReadOnlyList<PageTemplate> templates,
+    ILogger logger) : IUserPages
+{
+    private bool _seeded;
+
+    public IReadOnlyList<PageTemplate> Templates => templates;
+
     public async Task<IReadOnlyList<CustomPage>> ListAsync(CancellationToken ct)
     {
+        await EnsureStartersAsync(ct);
         await using var db = await user.Data.CreatePlatformDbContextAsync(ct);
         var rows = await WithLayouts(db.CustomPages, db).ToListAsync(ct);
         return rows.Select(row => ToPage(row.Page, row.Layout)).ToArray();
@@ -31,15 +44,28 @@ internal sealed class UserPages(ITayOsUser user, IOwnerChangePublisher changes, 
     public async Task<CustomPage?> GetAsync(string pageId, CancellationToken ct)
     {
         UserPageLayouts.RequirePageId(pageId);
+        await EnsureStartersAsync(ct);
         await using var db = await user.Data.CreatePlatformDbContextAsync(ct);
         var row = await WithLayouts(db.CustomPages.Where(page => page.Id == pageId), db).SingleOrDefaultAsync(ct);
         return row is null ? null : ToPage(row.Page, row.Layout);
     }
 
-    public async Task<CustomPage> CreateAsync(string title, string iconId, string layoutStyleId, PageLayout layout, CancellationToken ct)
+    public Task<CustomPage> CreateAsync(string title, string iconId, string layoutStyleId, PageLayout layout, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(layout);
+        return AddAsync(title, iconId, layoutStyleId, layout, template: null, ct);
+    }
+
+    public Task<CustomPage> CreateFromTemplateAsync(string templateId, string title, string iconId, string layoutStyleId,
+        CancellationToken ct) =>
+        AddAsync(title, iconId, layoutStyleId, layout: null, FindTemplate(templateId)
+            ?? throw new ArgumentException("That page template isn't available.", nameof(templateId)), ct);
+
+    private async Task<CustomPage> AddAsync(string title, string iconId, string layoutStyleId, PageLayout? layout,
+        PageTemplate? template, CancellationToken ct)
     {
         title = ValidateDetails(title, iconId, layoutStyleId);
-        ArgumentNullException.ThrowIfNull(layout);
+        await EnsureStartersAsync(ct);
 
         await using var locked = await user.Data.CreateOwnerLockedAsync(ct);
         var db = locked.Db;
@@ -50,18 +76,99 @@ internal sealed class UserPages(ITayOsUser user, IOwnerChangePublisher changes, 
         var page = new CustomPageRecord
         {
             OwnerId = user.Id,
-            Id = Guid.NewGuid().ToString("N"),
+            // A template's first page uses the template's ID, so a starter added again gets its routes back.
+            Id = template is not null && !await db.CustomPages.AnyAsync(page => page.Id == template.Id, ct)
+                ? template.Id : Guid.NewGuid().ToString("N"),
             Title = title,
             IconId = iconId,
             LayoutStyleId = layoutStyleId,
             Order = count,
+            TemplateId = template?.Id,
         };
         db.CustomPages.Add(page);
-        db.PageLayouts.Add(new PageLayoutRecord { OwnerId = user.Id, PageId = page.Id, Layout = layout.ToJson() });
+        // A template page keeps no layout until it's edited, so it follows its template's layout.
+        if (layout is not null)
+            db.PageLayouts.Add(new PageLayoutRecord { OwnerId = user.Id, PageId = page.Id, Layout = layout.ToJson() });
         await CommitAsync(locked, ct);
         changes.Publish(user.Id, IUserPageLayouts.Changed(page.Id));
-        return new(page.Id, title, iconId, layoutStyleId, page.Order, page.IsHidden, layout);
+        return ToPage(page, layout: null) with { Layout = layout ?? TemplateLayout(template) };
     }
+
+    public async Task ResetAsync(string pageId, CancellationToken ct)
+    {
+        UserPageLayouts.RequirePageId(pageId);
+
+        await using var locked = await user.Data.CreateOwnerLockedAsync(ct);
+        var db = locked.Db;
+        var page = await db.CustomPages.SingleOrDefaultAsync(page => page.Id == pageId, ct)
+            ?? throw new KeyNotFoundException("That custom page doesn't exist.");
+        var template = FindTemplate(page.TemplateId)
+            ?? throw new InvalidOperationException("This page wasn't made from a template, so there's no default to restore.");
+
+        page.Title = template.Title.Trim();
+        page.IconId = template.IconId;
+        page.LayoutStyleId = template.LayoutStyleId;
+        var layout = await db.PageLayouts.SingleOrDefaultAsync(row => row.PageId == pageId, ct);
+        if (layout is not null)
+            db.PageLayouts.Remove(layout);
+        await CommitAsync(locked, ct);
+        if (layout is not null)
+            changes.Publish(user.Id, IUserPageLayouts.Changed(pageId));
+    }
+
+    // Copies the starter templates in once per owner, ahead of any pages the owner already has. A starter whose ID is
+    // already a page, such as one restored before the marker existed, is left alone.
+    private async Task EnsureStartersAsync(CancellationToken ct)
+    {
+        if (_seeded)
+            return;
+        var starters = templates.Where(template => template.IsStarter).ToArray();
+        if (starters.Length == 0)
+        {
+            _seeded = true;
+            return;
+        }
+
+        await using (var db = await user.Data.CreatePlatformDbContextAsync(ct))
+        {
+            if (await db.CustomPageSeeds.AnyAsync(ct))
+            {
+                _seeded = true;
+                return;
+            }
+        }
+
+        await using var locked = await user.Data.CreateOwnerLockedAsync(ct);
+        if (await locked.Db.CustomPageSeeds.AnyAsync(ct))
+        {
+            _seeded = true;
+            return;
+        }
+
+        var pages = await Ordered(locked.Db.CustomPages).ToListAsync(ct);
+        var added = starters.Where(template => !pages.Exists(page => page.Id == template.Id))
+            .Take(Math.Max(0, IUserPages.MaxPages - pages.Count))
+            .Select(template => new CustomPageRecord
+            {
+                OwnerId = user.Id,
+                Id = template.Id,
+                Title = template.Title.Trim(),
+                IconId = template.IconId,
+                LayoutStyleId = template.LayoutStyleId,
+                TemplateId = template.Id,
+            }).ToList();
+        pages.InsertRange(0, added);
+        SetOrder(pages);
+        locked.Db.CustomPages.AddRange(added);
+        locked.Db.CustomPageSeeds.Add(new CustomPageSeedRecord { OwnerId = user.Id });
+        await CommitAsync(locked, ct);
+        _seeded = true;
+    }
+
+    private PageTemplate? FindTemplate(string? templateId) =>
+        templateId is null ? null : templates.FirstOrDefault(template => template.Id == templateId);
+
+    private PageLayout TemplateLayout(PageTemplate? template) => template?.Layout ?? PageLayout.Empty;
 
     public async Task UpdateAsync(string pageId, string title, string iconId, string layoutStyleId, int order, bool isHidden, CancellationToken ct)
     {
@@ -137,7 +244,10 @@ internal sealed class UserPages(ITayOsUser user, IOwnerChangePublisher changes, 
 
     private CustomPage ToPage(CustomPageRecord page, string? layout) =>
         new(page.Id, page.Title, page.IconId, page.LayoutStyleId, page.Order, page.IsHidden,
-            UserPageLayouts.ReadSaved(layout, page.Id, logger) ?? PageLayout.Empty);
+            UserPageLayouts.ReadSaved(layout, page.Id, logger) ?? TemplateLayout(FindTemplate(page.TemplateId)))
+        {
+            TemplateId = page.TemplateId
+        };
 
     private sealed record PageWithLayout(CustomPageRecord Page, string? Layout);
 
@@ -175,8 +285,8 @@ internal sealed class UserPagesLink : IFeatureProvider<IUserFeatureContext>
         {
             var services = context.Services;
             var logger = services.GetService<ILoggerFactory>()?.CreateLogger<UserPages>() ?? NullLogger<UserPages>.Instance;
-            context.Host.Features.Set<IUserPages>(
-                new UserPages(context.Host, services.GetRequiredService<IOwnerChangePublisher>(), logger));
+            context.Host.Features.Set<IUserPages>(new UserPages(context.Host, services.GetRequiredService<IOwnerChangePublisher>(),
+                services.GetServices<PageTemplate>().ToArray(), logger));
         }
         return next();
     }

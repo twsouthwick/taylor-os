@@ -138,6 +138,41 @@ public sealed partial class TodayTabTests
         }
     }
 
+    [Fact]
+    public async Task APageFromTheTodayTemplateRendersTodayWithThePagesTitleStyleAndLayout()
+    {
+        var (context, layouts, _, _) = EditorContext();
+        await using var _ = context;
+        AddPages(context, new CustomPage("t2", "Work day", "star", "focus", 0, false, PageLayout.Empty) { TemplateId = "today" });
+        layouts.Saved["t2"] = NowNext;
+        context.Services.AddCascadingValue(_ => new PaneNavigation(CustomPagePaneView.Destination("t2"), default));
+
+        var tab = context.Render<TodayTab>(parameters => parameters.Add(p => p.Title, "Today").Add(p => p.Context, OwnerContext()));
+
+        tab.WaitForAssertion(() => Assert.Single(tab.FindAll(".page-layout.page-style-focus #today-now-next-heading")));
+        Assert.Contains("Work day", tab.Find("h1, h2").TextContent);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ADeletedStarterPageSaysSoAtItsOwnRoute(bool newspaper)
+    {
+        var (context, layouts, _, _) = EditorContext();
+        await using var _ = context;
+        AddPages(context);
+        layouts.Saved[newspaper ? "newspaper" : "today"] = NowNext;
+
+        IRenderedComponent<IComponent> tab = newspaper
+            ? context.Render<NewspaperTab>(parameters => parameters.Add(p => p.Title, "Newspaper").Add(p => p.Context, OwnerContext()))
+            : context.Render<TodayTab>(parameters => parameters.Add(p => p.Title, "Today").Add(p => p.Context, OwnerContext()));
+
+        tab.WaitForAssertion(() => Assert.Contains($"You deleted your {(newspaper ? "Newspaper" : "Today")} page.",
+            tab.Find("[data-state=page-deleted]").TextContent));
+        Assert.Empty(tab.FindAll(".page-layout"));
+        Assert.Contains("Open Settings › Pages", tab.Find("[data-state=page-deleted] button").TextContent);
+    }
+
     private static FakePages AddPages(BunitContext context, params CustomPage[] pages)
     {
         var fake = new FakePages([.. pages]);
@@ -162,5 +197,9 @@ public sealed partial class TodayTabTests
         public Task UpdateAsync(string pageId, string title, string iconId, string layoutStyleId, int order, bool isHidden, CancellationToken ct) =>
             throw new NotSupportedException();
         public Task DeleteAsync(string pageId, CancellationToken ct) => throw new NotSupportedException();
+        public IReadOnlyList<PageTemplate> Templates { get; init; } = [];
+        public Task<CustomPage> CreateFromTemplateAsync(string templateId, string title, string iconId, string layoutStyleId,
+            CancellationToken ct) => throw new NotSupportedException();
+        public Task ResetAsync(string pageId, CancellationToken ct) => throw new NotSupportedException();
     }
 }

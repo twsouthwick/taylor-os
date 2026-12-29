@@ -12,11 +12,17 @@ public sealed class NewspaperTab : TodayPagePane
     private static readonly PageLayout Default = new([new PageRow([new PageColumn([TodayBlockInfo.Edition])])]);
 
     protected override string? Badge => State.Today?.ToString("ddd, MMM d");
-    protected override string PageId => NewspaperPaneView.PaneId;
+    protected override string HomePageId => NewspaperPaneView.PaneId;
     protected override PageLayout DefaultLayout => Default;
 
     protected override IEnumerable<PaneControl> DescribeControls()
     {
+        if (DescribeDeletedPage() is { } deleted)
+        {
+            yield return deleted;
+            yield break;
+        }
+
         yield return PaneControl.For<NewspaperStyle>("newspaper-style", PaneRegion.Main) with { Order = -1 };
 
         var work = Context.WorkItems;
@@ -35,7 +41,7 @@ public sealed class NewspaperTab : TodayPagePane
         if (IsEditingLayout)
             yield break;
 
-        yield return RenderPageLayout(SavedLayout ?? DefaultLayout, blocks);
+        yield return RenderPageLayout(SavedLayout ?? DefaultLayout, blocks, PageStyle);
     }
 
     private Task DismissZoneNoticeAsync()
