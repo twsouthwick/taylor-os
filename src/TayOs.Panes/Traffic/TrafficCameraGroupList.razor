@@ -11,9 +11,15 @@
     {
         <ul class="traffic-group-list" aria-labelledby="traffic-group-title" tabindex="0" @key="Model.Group.Id">
             <Virtualize TItem="TrafficCameraListing" Items="@(Model.Cameras as ICollection<TrafficCameraListing> ?? Model.Cameras.ToArray())"
-                        ItemSize="64" SpacerElement="li" Context="camera">
-                <li class="traffic-group-row" @key="camera.CameraId">
-                    <strong title="@camera.Name">@camera.Name</strong>
+                        ItemSize="72" SpacerElement="li" Context="camera">
+                <li class="traffic-group-row" @key="TrafficCameraKeys.Of(camera)">
+                    <span class="traffic-group-row__copy">
+                        <strong title="@camera.Name">@camera.Name</strong>
+                        @if (Model.SourceName(camera) is { } source)
+                        {
+                            <small>@source</small>
+                        }
+                    </span>
                     <PaneControlButton Button="@Model.AddAction(camera)" />
                 </li>
             </Virtualize>

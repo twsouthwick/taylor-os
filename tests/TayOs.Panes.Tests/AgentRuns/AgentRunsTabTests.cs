@@ -534,6 +534,52 @@ public sealed class AgentRunsTabTests
     }
 
     [Fact]
+    public async Task CameraImageAccessIsAnOffByDefaultOptInThatExplainsHostedInference()
+    {
+        var owner = Guid.NewGuid();
+        var id = Guid.NewGuid();
+        var history = Substitute.For<IAgentRunHistory>();
+        history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
+        var saved = new PrivateAgentDraft(id, 1, "Commute", "Check the camera.", [new("plugin.camera", true, "cam-1")]);
+        var agents = Substitute.For<IPrivateAgents>();
+        agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(_ => new PrivateAgentsPage([new(saved, false, []) { ViewsImages = saved.Tools.Any(tool => tool.AllowImages) }],
+        [
+            new("plugin.camera", "Traffic camera", "Read a camera.", "Saved traffic camera", [new("cam-1", "Summit")], false, null)
+            {
+                ImageOptIn = "Let this agent view camera images"
+            },
+            new("plugin.feed", "Feed reader", "Read feed.", "Public feed", [new("feed-1", "Selected feed")], false, null)
+        ], null));
+        await using var ui = CreateContext(history, owner, out _, agents: agents);
+        var tab = Render(ui, owner);
+
+        Show(tab, "My agents");
+        tab.Find("ul[aria-label='Private definitions'] button").Click();
+        Assert.Empty(tab.FindAll("[data-image-notice]"));
+        Button(tab.Find("section[aria-label='My agents']"), "Edit").Click();
+        var optIn = tab.Find("input[data-image-opt-in='plugin.camera']");
+        Assert.False(optIn.HasAttribute("checked"));
+        Assert.Contains("Let this agent view camera images", tab.Markup);
+        Assert.Contains("sent to hosted GitHub Copilot", optIn.ParentElement!.NextElementSibling!.TextContent);
+        tab.FindAll(".private-tool input[type='checkbox']")
+            .Single(input => input.ParentElement!.TextContent.Contains("Feed reader")).Change(true);
+        Assert.Single(tab.FindAll("input[data-image-opt-in]"));
+
+        tab.Find("input[data-image-opt-in='plugin.camera']").Change(true);
+        Button(tab.Find("section[aria-label='My agents']"), "Save revision").Click();
+
+        await agents.Received(1).SaveAsync(Arg.Is<PrivateAgentDraft>(draft => draft.Tools.Count == 2
+            && draft.Tools[0] == new PrivateAgentToolDraft("plugin.camera", true, "cam-1") { AllowImages = true }
+            && !draft.Tools[1].AllowImages), Arg.Any<CancellationToken>());
+
+        saved = saved with { Tools = [saved.Tools[0] with { AllowImages = true }] };
+        Button(tab.Find("section[aria-label='My agents']"), "Refresh my agents and sources").Click();
+        tab.Find("ul[aria-label='Private definitions'] button").Click();
+        Assert.Contains("Summit (can view images)", tab.Markup);
+        Assert.Contains("Each image it views is sent to hosted GitHub Copilot", tab.Find("[data-image-notice]").TextContent);
+    }
+
+    [Fact]
     public async Task ShowsRevokedSourcesAndDoesNotRunAnArchivedDefinition()
     {
         var owner = Guid.NewGuid();
@@ -868,15 +914,16 @@ public sealed class AgentRunsTabTests
         var card = new AgentScheduleCard(draft, "Morning summary", false, ["Mon 2026-12-21 09:00 (UTC-08:00)", "Tue 2026-12-22 09:00 (UTC-08:00)"],
             "Fri 2026-12-18 09:00 (UTC-08:00)", current.Id, "Paused because hosted inference approval changed.");
         var schedules = Substitute.For<IAgentSchedules>();
+        var agentChoice = new ScheduleAgentChoice("private:agent", "Morning summary", []) { Revision = "6" };
         schedules.LoadAsync(Arg.Any<CancellationToken>()).Returns(_ => new AgentSchedulesPage([card],
-            [new("private:agent", "Morning summary", [])], ["America/Los_Angeles", "UTC"], null));
-        schedules.EnableAsync(id, 3, true, Arg.Any<CancellationToken>()).Returns(_ =>
+            [agentChoice], ["America/Los_Angeles", "UTC"], null));
+        schedules.EnableAsync(id, 3, true, Arg.Any<CancellationToken>(), "7").Returns(_ =>
         {
             card = card with { Enabled = true, Error = null, Draft = draft with { Revision = 4 } };
             return Task.CompletedTask;
         });
         schedules.PreviewAsync("bad", "UTC", Arg.Any<CancellationToken>()).Returns(new AgentSchedulePreview([], "Enter five fields."));
-        await using var ui = CreateContext(history, owner, out _, schedules: schedules);
+        await using var ui = CreateContext(history, owner, out var changes, schedules: schedules);
         var tab = Render(ui, owner);
         var section = () => tab.Find("section[aria-label='Schedules']");
 
@@ -894,9 +941,17 @@ public sealed class AgentRunsTabTests
         Button("Review and enable").Click();
         Assert.Contains("Tue 2026-12-22 09:00 (UTC-08:00)", section().QuerySelector("ul[aria-label='Upcoming times']")!.TextContent);
         Assert.True(Button("Enable schedule").HasAttribute("disabled"));
+        Assert.Null(section().QuerySelector(".schedule-enable [data-image-notice]"));
+        section().QuerySelector(".schedule-enable input[type=checkbox]")!.Change(true);
+
+        // Image access turned on after the approval clears it, and the notice explains what's now sent.
+        agentChoice = agentChoice with { ViewsImages = true, Revision = "7" };
+        changes.Publish(owner, ChangeTopic.AgentDefinitions);
+        tab.WaitForAssertion(() => Assert.True(Button("Enable schedule").HasAttribute("disabled")));
+        Assert.Contains("sent to hosted GitHub Copilot", section().QuerySelector(".schedule-enable [data-image-notice]")!.TextContent);
         section().QuerySelector(".schedule-enable input[type=checkbox]")!.Change(true);
         Button("Enable schedule").Click();
-        await schedules.Received(1).EnableAsync(id, 3, true, Arg.Any<CancellationToken>());
+        await schedules.Received(1).EnableAsync(id, 3, true, Arg.Any<CancellationToken>(), "7");
         tab.WaitForAssertion(() => Assert.Contains("Pause schedule", section().TextContent));
 
         Button("Edit schedule").Click();

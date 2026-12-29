@@ -151,6 +151,8 @@ public sealed record PrivateAgentCard(PrivateAgentDraft Draft, bool Archived, IR
 {
     public IReadOnlyList<AgentSubagentState> Subagents { get; init; } = [];
     public IReadOnlyList<AgentApprovalNode> ApprovalNodes { get; init; } = [];
+    /// <summary>Whether this agent or any of its pinned subagents can view images during a run.</summary>
+    public bool ViewsImages { get; init; }
 }
 
 /// <summary>One occurrence of an agent in approval order, identified by the path of pinned function names from the root.</summary>
@@ -186,10 +188,18 @@ public sealed record AgentSubagentState(AgentSubagentDraft Reference, string? Ti
     public bool Unavailable { get; init; }
 }
 
-public sealed record PrivateAgentToolDraft(string Id, bool Required, string? Source);
+public sealed record PrivateAgentToolDraft(string Id, bool Required, string? Source)
+{
+    /// <summary>Whether the owner lets this agent view the tool's images. Off unless the owner turns it on.</summary>
+    public bool AllowImages { get; init; }
+}
 
 public sealed record PrivateAgentToolChoice(string Id, string Label, string Description, string Scope,
-    IReadOnlyList<BuiltInSourceOption> Options, bool IsNamed, string? EmptyHint);
+    IReadOnlyList<BuiltInSourceOption> Options, bool IsNamed, string? EmptyHint)
+{
+    /// <summary>The label of the tool's image opt-in, or null when the tool never returns images.</summary>
+    public string? ImageOptIn { get; init; }
+}
 
 public sealed class PrivateAgentException(string message) : Exception(message);
 
@@ -199,7 +209,11 @@ public interface IAgentSchedules
     Task<AgentSchedulesPage> LoadAsync(CancellationToken ct);
     Task<AgentSchedulePreview> PreviewAsync(string cron, string timeZone, CancellationToken ct);
     Task SaveAsync(AgentScheduleDraft draft, CancellationToken ct);
-    Task EnableAsync(Guid id, int revision, bool approved, CancellationToken ct);
+    /// <summary>
+    /// Enables a schedule. <paramref name="agentRevision"/> is the private agent revision the owner reviewed; it's required
+    /// when that agent can view images, and a stale one is rejected.
+    /// </summary>
+    Task EnableAsync(Guid id, int revision, bool approved, CancellationToken ct, string? agentRevision = null);
     Task PauseAsync(Guid id, int revision, CancellationToken ct);
     Task RemoveAsync(Guid id, int revision, CancellationToken ct);
 }
@@ -208,7 +222,14 @@ public sealed record AgentSchedulesPage(IReadOnlyList<AgentScheduleCard> Schedul
     IReadOnlyList<string> TimeZones, string? RunBlocked);
 
 /// <summary>An agent that can be scheduled. Built-in agents list their sources; private agents use their saved sources.</summary>
-public sealed record ScheduleAgentChoice(string Key, string Title, IReadOnlyList<BuiltInSourceChoice> Sources);
+public sealed record ScheduleAgentChoice(string Key, string Title, IReadOnlyList<BuiltInSourceChoice> Sources)
+{
+    /// <summary>Whether the agent is allowed to view images, which its runs send to hosted inference.</summary>
+    public bool ViewsImages { get; init; }
+
+    /// <summary>The private agent's current revision, or null for a built-in version.</summary>
+    public string? Revision { get; init; }
+}
 
 public sealed record AgentScheduleDraft(Guid? Id, int? Revision, string AgentKey, string Cron, string TimeZone,
     IReadOnlyDictionary<string, string> Sources);

@@ -23,7 +23,20 @@ public sealed record IntegrationProvider(string Id, string DisplayName)
     public bool RequiresSetup { get; init; }
 }
 
-public sealed record IntegrationProviderChoice(IntegrationProvider Provider, bool Enabled);
+/// <summary>
+/// A registered provider and whether it's available to the owner. <see cref="Configured"/> is false while the server lacks a
+/// host-level setting the provider needs, such as its API key; such a provider is never enabled.
+/// </summary>
+public sealed record IntegrationProviderChoice(IntegrationProvider Provider, bool Enabled)
+{
+    public bool Configured { get; init; } = true;
+}
+
+/// <summary>
+/// Whether the server has the host-level setting, such as an API key, that the provider with <paramref name="ProviderId"/>
+/// needs before it runs. An unconfigured provider is listed as not configured and stays off for every owner.
+/// </summary>
+public sealed record IntegrationProviderHostSetting(string ProviderId, bool Configured);
 
 public sealed record IntegrationFeatureChoice(string Id, string DisplayName, bool Enabled)
 {

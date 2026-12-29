@@ -87,6 +87,7 @@ public sealed class PaneNamespaceBoundaryTests
     [InlineData("Ski", typeof(SkiResortsSection), typeof(SkiResortsSettingsTab))]
     [InlineData("Tasks", typeof(TasksPaneView), typeof(TasksTab))]
     [InlineData("Today", typeof(TodayPaneView), typeof(TodayTab))]
+    [InlineData("Today", typeof(NewspaperPaneView), typeof(NewspaperTab))]
     [InlineData("Traffic", typeof(TrafficCamerasSection), typeof(TrafficCamerasSettingsTab))]
     [InlineData("Traffic", typeof(TrafficPaneView), typeof(TrafficTab))]
     [InlineData("Weather", typeof(WeatherPaneView), typeof(WeatherTab))]
