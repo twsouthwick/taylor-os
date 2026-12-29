@@ -17,6 +17,7 @@
     </PackageReference>
     <ProjectReference Include="..\..\src\TayOs.Traffic\TayOs.Traffic.csproj" />
     <ProjectReference Include="..\..\src\Providers\TayOs.Provider.Wsdot\TayOs.Provider.Wsdot.csproj" />
+    <ProjectReference Include="..\..\src\Providers\TayOs.Provider.Ibi511\TayOs.Provider.Ibi511.csproj" />
     <None Include="Fixtures\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
