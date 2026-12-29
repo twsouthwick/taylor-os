@@ -20,6 +20,7 @@ using TayOs.Provider.OpenMeteo;
 using TayOs.Provider.Test;
 using TayOs.Provider.Wsdot;
 using TayOs.Provider.DriveBC;
+using TayOs.Provider.AvalancheOrg;
 using TayOs.Provider.TripCheck;
 
 namespace TayOs;
@@ -45,6 +46,7 @@ internal static class DashboardHost
             .AddNoaa()
             .AddWsdot()
             .AddDriveBC()
+            .AddAvalancheOrg()
             .AddTripCheck()
             .AddTestProvider();
 

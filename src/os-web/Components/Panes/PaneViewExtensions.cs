@@ -9,6 +9,7 @@ using TayOs.Components.Panes.Messages;
 using TayOs.Components.Panes.News;
 using TayOs.Components.Panes.Onboarding;
 using TayOs.Components.Panes.Providers;
+using TayOs.Components.Panes.Settings;
 using TayOs.Components.Panes.Ski;
 using TayOs.Components.Panes.Tasks;
 using TayOs.Components.Panes.Today;
@@ -46,8 +47,9 @@ internal static class PaneViewExtensions
     public static IServiceCollection AddPaneViews(this IServiceCollection services)
     {
         return services.AddSharedPaneInputs()
-            .AddTodayPaneInputs().AddPaneView<TodayPaneView>().AddPaneView<NewspaperPaneView>()
+            .AddTodayPaneInputs().AddPaneView<TodayPaneView>().AddPaneView<NewspaperPaneView>().AddPaneView<CustomPagePaneView>()
             .AddPaneView<OnboardingPaneView>()
+            .AddSettingsSection<ConnectionsSection>()
             .AddAccountsPaneInputs()
             .AddSettingsSection<ProvidersSection>()
             .AddWeatherPaneInputs()

@@ -321,7 +321,7 @@ internal static class ConnectedAccountOAuth
             [ReturnToKey] = properties.GetString(ReturnToKey),
             ["account"] = properties.GetString(ConnectionKey),
         })
-        : $"{context.Request.PathBase}/{AccountSetupLinks.AccountsPath}?accounts={outcome}";
+        : QueryHelpers.AddQueryString($"{context.Request.PathBase}/{AccountSetupLinks.AccountsHref[2..]}", "accounts", outcome);
 
     private static void ReturnToAccounts(HttpContext context, string outcome, AuthenticationProperties? properties) =>
         context.Response.Redirect(AccountsUrl(context, outcome, properties));

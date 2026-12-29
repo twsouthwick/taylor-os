@@ -36,7 +36,7 @@ public sealed class AccountsSection(AccountPaneProviders providers) : SettingsSe
     public override string Title => "Accounts";
     public override string Summary => "Connect mail, calendar and task accounts";
     public override string Icon => "◉";
-    public override IReadOnlyList<PaneDetailRoute> DetailRoutes { get; } = [PaneDetailRoute.ForSection(AccountSetupLinks.AddSection)];
+    public override string ConnectionGroup => AccountSetupLinks.Section;
     public override UserFeatureRequirement ConfiguredWhen { get; } =
         UserFeatureRequirement.Any<IConnectedAccount>((user, ct) => user.ReadAccountsAsync(ct))
             .Or(UserFeatureRequirement.Any<AccountProviderUnavailable>());
@@ -68,7 +68,7 @@ public sealed class AccountsSection(AccountPaneProviders providers) : SettingsSe
 
         static PaneButton Manage(string alias, string label = "Manage account") => new(label, default)
         {
-            Href = $"./{AccountSetupLinks.AccountsPath}#{AccountSetupLinks.AccountAnchor(Uri.EscapeDataString(alias))}",
+            Href = AccountSetupLinks.AccountHref(alias),
             SameTab = true
         };
     }
