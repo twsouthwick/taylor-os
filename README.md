@@ -23,6 +23,10 @@ message directly in Mail, or view the full Needs you folder there. Now / Next sh
 your device's time zone, with overlaps and free time from selected calendars during weekday working
 hours (9 AM–5 PM). Choose **Open Calendar** to look ahead. Today doesn't book or change events.
 
+Today also flags saved ski resorts with notable snowfall in the next 24 hours, a measured rise in
+snow depth, considerable or higher avalanche danger, or nearby pass restrictions. Each highlight
+opens **Ski** for the details. Only available reports from enabled sources contribute.
+
 Choose **Refresh** in Today's command bar to refresh every connected calendar and Inbox at once. It's
 highlighted when a source is stale or its last refresh failed, and shows progress while refreshes run.
 The freshness chip next to it opens Sources without hiding Today. Refresh each connected calendar or
