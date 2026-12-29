@@ -22,6 +22,7 @@ using TayOs.Provider.Test;
 using TayOs.Provider.Wsdot;
 using TayOs.Provider.DriveBC;
 using TayOs.Provider.AvalancheOrg;
+using TayOs.Provider.TripCheck;
 
 namespace TayOs;
 
@@ -48,6 +49,7 @@ internal static class DashboardHost
             .AddWsdot()
             .AddDriveBC()
             .AddAvalancheOrg()
+            .AddTripCheck()
             .AddTestProvider();
 
         builder.TayOs.AddNews().AddCalendar().AddMail().AddWeather().AddTraffic().AddMountains().AddTasks().AddToday().AddAgents();
