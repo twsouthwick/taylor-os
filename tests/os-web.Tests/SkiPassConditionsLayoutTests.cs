@@ -6,6 +6,7 @@ using Microsoft.Extensions.Primitives;
 using Microsoft.Playwright;
 using NSubstitute;
 using TayOs.Components.Panes;
+using TayOs.Components.Panes.Providers;
 using TayOs.Components.Panes.Ski;
 using TayOs.Mountains;
 using Xunit;
@@ -27,7 +28,8 @@ public sealed class SkiPassConditionsLayoutTests
     public async Task DirectionWarningsAndAgencyLinksFitTheirResortCard(string design, int width)
     {
         await using var ui = new BunitContext();
-        ui.Services.AddLogging().AddSingleton(TimeProvider.System).AddSingleton(Substitute.For<IPaneFailures>());
+        ui.Services.AddLogging().AddSingleton(TimeProvider.System).AddSingleton(Substitute.For<IPaneFailures>())
+            .AddSingleton(new PaneRoutes([new SettingsPaneView([new ProvidersSection()])]));
         var resort = new FixtureResort();
         var feature = Substitute.For<IPassConditionsFeature>();
         feature.ReadAsync(Arg.Any<CancellationToken>()).Returns(new PassConditionsReport([

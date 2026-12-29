@@ -1,21 +1,11 @@
 using TayOs.Models;
 using TayOs.Mountains;
-using TayOs.Services;
 
 namespace TayOs.Components.Panes.Ski;
 
 public sealed class SkiResortsSection : SettingsSectionView<SkiResortsSettingsTab>
 {
     public const string SectionId = "ski-resorts";
-    internal const string ProviderGroupId = "ski";
-
-    public sealed class Group : IProviderGroup
-    {
-        public string Id => ProviderGroupId;
-        public string Title => "Ski";
-        public string Description => "Choose which travel conditions appear for your saved resorts.";
-        public bool Claims(IntegrationProvider provider) => provider.Capabilities.Contains(typeof(IPassConditionsFeature));
-    }
 
     public override string Id => SectionId;
     public override string Title => "Ski resorts";

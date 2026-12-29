@@ -16,7 +16,6 @@ internal static class SkiPaneInputs
         if (!services.Any(service => service.ServiceType.Assembly == module))
             return services;
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IConnectionGroup, SkiConnections>());
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IProviderGroup, SkiResortsSection.Group>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISkiResortCardRegion, SnowRegion>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISkiResortCardRegion, PassRegion>());
         return services.AddSettingsSection<SkiResortsSection>().AddPaneView<SkiPaneView>();

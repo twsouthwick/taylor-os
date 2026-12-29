@@ -4,6 +4,7 @@
 @implements IDisposable
 @inject TimeProvider Clock
 @inject IPaneFailures Failures
+@inject PaneRoutes Routes
 @inject ILogger<PassConditionsRegion> Logger
 
 <h4 class="pass-title">Mountain pass conditions</h4>
@@ -19,7 +20,7 @@ else
 {
     @if (report.NeedsSetup)
     {
-        <p><a href="@SettingsPaneView.ProviderGroupHref(SkiResortsSection.ProviderGroupId)">Set up mountain pass conditions in Providers</a></p>
+        <p><a href="@Routes.Href(SettingsPaneView.Destination(SettingsPaneView.ProvidersSection))">Set up mountain pass conditions in Providers</a></p>
     }
     @if (report.Passes.Count == 0 && !report.NeedsSetup)
     {
