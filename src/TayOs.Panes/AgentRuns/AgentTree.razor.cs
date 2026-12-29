@@ -30,7 +30,7 @@ public partial class AgentTree
         {
             _treeId = Model.Id;
             _collapsed.Clear();
-            _active = null;
+            _active = Model.Selected;
         }
 
         _ids.Clear();
@@ -108,11 +108,26 @@ public partial class AgentTree
         _focusPending = true;
     }
 
-    /// <summary>A click or a screen reader's activation focuses the node and opens or closes its branch.</summary>
-    private void Activate(Row row)
+    private Task Activate(Row row)
     {
         Focus(row);
+        if (Model.OnSelect.HasDelegate)
+        {
+            return Model.OnSelect.InvokeAsync(row.Node.Key);
+        }
         SetOpen(row, _collapsed.Contains(row.Node.Key));
+        return Task.CompletedTask;
+    }
+
+    private Task ActivateChevron(Row row)
+    {
+        if (row.Node.Children.Count == 0)
+        {
+            return Activate(row);
+        }
+        Focus(row);
+        SetOpen(row, _collapsed.Contains(row.Node.Key));
+        return Task.CompletedTask;
     }
 
     private void SetOpen(Row row, bool open)
@@ -131,18 +146,18 @@ public partial class AgentTree
         }
     }
 
-    private void KeyDown(Row row, KeyboardEventArgs args)
+    private Task KeyDown(Row row, KeyboardEventArgs args)
     {
         if (args.AltKey || args.CtrlKey || args.MetaKey || args.ShiftKey)
         {
-            return;
+            return Task.CompletedTask;
         }
 
         var rows = Visible();
         var index = rows.FindIndex(candidate => candidate.Node.Key == row.Node.Key);
         if (index < 0)
         {
-            return;
+            return Task.CompletedTask;
         }
 
         var branch = row.Node.Children.Count > 0;
@@ -157,8 +172,10 @@ public partial class AgentTree
             case "ArrowRight" when open: Focus(rows[index + 1]); break;
             case "ArrowLeft" when open: SetOpen(row, false); break;
             case "ArrowLeft" when row.Parent is { } parent: Focus(rows.First(candidate => candidate.Node == parent)); break;
+            case "Enter" or " " when Model.OnSelect.HasDelegate: return Activate(row);
             case "Enter" or " " when branch: SetOpen(row, !open); break;
         }
+        return Task.CompletedTask;
     }
 
     private static string Outline(Row row) => row.Parent is { } parent

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.AI;
 using TayOs.Models;
@@ -13,9 +14,13 @@ internal enum AgentRunStepStatus
 }
 
 internal sealed record AgentRunStepProgress(string Path, string Title, AgentRunStepStatus Status,
-    DateTimeOffset StartedAt, DateTimeOffset? CompletedAt = null, int ToolCalls = 0, int SourcesRead = 0);
+    DateTimeOffset StartedAt, DateTimeOffset? CompletedAt = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int ToolCalls = 0, int SourcesRead = 0);
 
 internal sealed record AgentRunStep(AgentRunStepProgress Progress, string Revision, AgentRunSource[] Sources, string OutputExcerpt);
+
+internal sealed record AgentRunAttempt(int Number);
+internal sealed record AgentRunCheckpoint(int Attempt, AgentRunStepProgress[] Steps) : IWorkItemProgressDetail;
 
 internal sealed class AgentRunTurns(JobContext context, AgentRunToolBindings tools, AgentRunToolBindings.BoundNode[] bound,
     IReadOnlyDictionary<string, BuiltInAgentDefinition> catalog, AgentRunOptions limits, TimeProvider time,
@@ -23,11 +28,12 @@ internal sealed class AgentRunTurns(JobContext context, AgentRunToolBindings too
 {
     internal const string StepsSection = "AgentRunSteps";
     internal const string ProgressSection = "AgentRunProgress";
+    internal const string AttemptSection = "AgentRunAttempt";
     private const string AgentName = "tayos-run-agent";
     private const int MaxCallsPerFunction = 3;
     private const int MaxCallsPerRun = 16;
     private const int MaxTaskLength = 4_000;
-    private const int MaxExcerptLength = 500;
+    internal const int MaxExcerptLength = 500;
     private const int MaxOutputLength = AgentRunJobHandler.MaxOutputLength;
     private readonly Dictionary<string, AgentRunToolBindings.BoundNode> _bindings = bound.ToDictionary(node => node.Path, StringComparer.Ordinal);
     private readonly SemaphoreSlim _progressGate = new(1);
@@ -57,6 +63,14 @@ internal sealed class AgentRunTurns(JobContext context, AgentRunToolBindings too
         var path = AgentSubagents.RootPath;
         var isTree = definition.Subagents.Length > 0;
         var root = tools.OpenSession(_bindings[path], requireInference, ct, timeZone);
+        var startedAt = time.GetUtcNow();
+        var progress = new AgentRunStepProgress(path, definition.PrivateTitle ?? definition.BuiltInTitle ?? definition.Id,
+            AgentRunStepStatus.Running, startedAt);
+        if (isTree)
+        {
+            var index = await ReportAsync(progress, null, ct);
+            TrackSources(root, progress, index);
+        }
         var turn = await RunTurnAsync(path, definition, root, null, isTree, ct);
         // Only the worker's lease-fenced final save publishes output and source details.
         await recheck(ct);
@@ -71,10 +85,12 @@ internal sealed class AgentRunTurns(JobContext context, AgentRunToolBindings too
         {
             result = result.WithSection(AgentRunJobHandler.SourceStatusesSection, PreReadSources.SourceStatuses(sections));
         }
-        if (isTree)
+        var rootStep = new AgentRunStep(progress with
         {
-            result = result.WithSection(StepsSection, steps);
-        }
+            Status = AgentRunStepStatus.Completed, CompletedAt = time.GetUtcNow(),
+            ToolCalls = root.Calls, SourcesRead = root.SourcesRead
+        }, definition.Revision, turn.Sources, AiJobReplies.Clean(turn.Output, MaxExcerptLength));
+        result = result.WithSection(StepsSection, new[] { rootStep }.Concat(steps).ToArray());
         return new JobOutcome(sources.Length == 0 ? result : result.WithSection(AgentRunJobHandler.SourcesSection, sources), "Agent run completed.");
     }
 
@@ -191,7 +207,7 @@ internal sealed class AgentRunTurns(JobContext context, AgentRunToolBindings too
         if (Failure is { } previous) throw previous;
         if (callsToFunction > MaxCallsPerFunction || Interlocked.Increment(ref _calls) > MaxCallsPerRun)
         {
-            throw RecordFailure(new JobFailedException("agent_subagent_limit", $"Subagent '{path}' exceeded the delegation call budget."));
+            throw RecordFailure(new JobFailedException("agent_subagent_limit", $"{SubagentErrorLabel(path)} exceeded the delegation call budget."));
         }
 
         using var deadline = new CancellationTokenSource(limits.RunTimeout, time);
@@ -204,6 +220,7 @@ internal sealed class AgentRunTurns(JobContext context, AgentRunToolBindings too
         try
         {
             index = await ReportAsync(step, null, token);
+            TrackSources(session, step, index.Value);
             var task = ReadTask(arguments);
             // Bindings and current grants for the entire tree are checked before entering a delegate or returning its reply.
             await recheck(token);
@@ -244,6 +261,10 @@ internal sealed class AgentRunTurns(JobContext context, AgentRunToolBindings too
         };
     }
 
+    private void TrackSources(AgentRunToolSession session, AgentRunStepProgress step, int index) =>
+        session.OnSourceRead = ct =>
+            ReportAsync(step with { SourcesRead = session.SourcesRead }, index, ct);
+
     private async Task<int> ReportAsync(AgentRunStepProgress step, int? index, CancellationToken ct)
     {
         // An ancestor and its child may unwind concurrently on cancellation.
@@ -260,13 +281,19 @@ internal sealed class AgentRunTurns(JobContext context, AgentRunToolBindings too
                 _progress[slot] = step;
             }
             var result = new JobResult([], [], _progress.Count(item => item.Status == AgentRunStepStatus.Completed),
-                _progress.Count(item => item.Status == AgentRunStepStatus.Failed)).WithSection(ProgressSection, _progress);
+                _progress.Count(item => item.Status == AgentRunStepStatus.Failed))
+                .WithSection(ProgressSection, _progress).WithSection(AttemptSection, new AgentRunAttempt(context.Job.Attempt));
             await context.ReportAsync(context.Checkpoint + 1, context.Progress, "Agent tree is running.", result, ct);
             return slot;
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             throw RecordFailure(new OperationCanceledException("The agent run's job was cancelled or lost its lease."));
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            context.Log.LogError("Could not checkpoint agent run progress ({ExceptionType}).", exception.GetType().Name);
+            throw RecordFailure(new JobFailedException("agent_run_progress", "The run could not save its progress."));
         }
         finally
         {
@@ -312,8 +339,10 @@ internal sealed class AgentRunTurns(JobContext context, AgentRunToolBindings too
             _ when exception is OperationCanceledException => ("timeout", "did not finish before its turn deadline."),
             _ => ("inference", "could not complete its turn.")
         };
-        return new($"agent_subagent_{code}", $"Subagent '{path}' {message}");
+        return new($"agent_subagent_{code}", $"{SubagentErrorLabel(path)} {message}");
     }
+
+    internal static string SubagentErrorLabel(string path) => $"Subagent '{path}'";
 
     private static string ReadTask(AIFunctionArguments arguments)
     {

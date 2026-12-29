@@ -46,7 +46,28 @@ public sealed record AgentRunSummary(Guid Id, string? Definition, string? Revisi
     public bool CanCancel => !CancelRequested && Status is WorkItemStatus.Queued or WorkItemStatus.Running;
 }
 
-public sealed record AgentRunDetail(AgentRunSummary Run, AgentRunResult? Result, AgentRunResult? LastSuccessful);
+public sealed record AgentRunDetail(AgentRunSummary Run, AgentRunResult? Result, AgentRunResult? LastSuccessful)
+{
+    public AgentRunNode? Tree { get; init; }
+}
+
+public enum AgentRunCallStatus { Queued, Running, Completed, Failed, NotCalled, Cancelled }
+
+/// <summary>A node in the run's pinned definition, independent of the current catalog.</summary>
+public sealed record AgentRunNode(int Id, string Title, bool BuiltIn, string? Revision, AgentRunCallStatus Status)
+{
+    public bool Working { get; init; }
+    public IReadOnlyList<AgentRunCall> Calls { get; init; } = [];
+    public IReadOnlyList<AgentRunNode> Children { get; init; } = [];
+}
+
+public sealed record AgentRunCall(AgentRunCallStatus Status, DateTimeOffset? StartedAt, DateTimeOffset? CompletedAt,
+    int SourceCount)
+{
+    public int? ToolCalls { get; init; }
+    public IReadOnlyList<AgentRunSource> Sources { get; init; } = [];
+    public string? OutputExcerpt { get; init; }
+}
 
 public sealed record AgentRunResult(string Revision, DateTimeOffset? CompletedAt, string? Text, IReadOnlyList<AgentRunSource> Sources)
 {

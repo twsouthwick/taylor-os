@@ -15,10 +15,12 @@ using Microsoft.Playwright;
 using NSubstitute;
 using TayOs.Components;
 using TayOs.Components.Panes;
+using TayOs.Components.Panes.AgentRuns;
 using TayOs.Components.Panes.Appearance;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Services.Agents;
 using TayOs.Tests.Infrastructure;
 using Xunit;
 using static Microsoft.Playwright.Assertions;
@@ -35,6 +37,59 @@ public sealed class DesignStyleBrowserTests
 {
     private static readonly Guid Alice = Guid.NewGuid();
     private static readonly Guid Bob = Guid.NewGuid();
+
+    [BrowserTheory]
+    [InlineData("material", 390)]
+    [InlineData("material", 1440)]
+    [InlineData("fluent", 390)]
+    [InlineData("fluent", 1440)]
+    [InlineData("cupertino", 390)]
+    [InlineData("cupertino", 1440)]
+    public async Task RunTreeFitsAndRestoresSelectedNode(string style, int width)
+    {
+        var designs = new FakeDesignStyles();
+        designs.Save(Alice, style);
+        var run = Guid.NewGuid();
+        var now = new DateTimeOffset(2026, 12, 29, 12, 0, 0, TimeSpan.Zero);
+        var summary = new AgentRunSummary(run, "Root review", "2", "Manual", WorkItemStatus.Completed,
+            now, now, now, now, false, "Agent run completed.");
+        var child = new AgentRunNode(5, "Research", true, "1", AgentRunCallStatus.Completed)
+        {
+            Calls = [new(AgentRunCallStatus.Completed, now, now, 1)
+                { OutputExcerpt = "<strong>Fixture excerpt</strong>", ToolCalls = 2 }]
+        };
+        var tree = Enumerable.Range(0, 5).Reverse().Aggregate(child, (node, depth) =>
+            new AgentRunNode(depth, $"Review level {depth}", false, "2", AgentRunCallStatus.Completed) { Children = [node] });
+        var history = Substitute.For<IAgentRunHistory>();
+        history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([summary], null));
+        history.ReadAsync(run, Arg.Any<CancellationToken>()).Returns(new AgentRunDetail(summary, null, null) { Tree = tree });
+        var agents = Substitute.For<IUserAgents>();
+        agents.History.Returns(history);
+        await using var app = await StartAsync(designs, agents);
+        var origin = new Uri(app.Urls.Single());
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
+        var page = await OpenAsync(browser, origin, Alice, new() { Width = width, Height = 850 });
+        var address = new Uri(origin, $"/agent-runs/runs/{run:D}/nodes/5").AbsoluteUri;
+        await page.GotoAsync(address);
+        await ReadyAsync(page);
+
+        var selected = page.GetByRole(AriaRole.Tree, new() { Name = "Run agent tree" }).Locator("[aria-selected=true]");
+        var excerpt = page.GetByText("<strong>Fixture excerpt</strong>", new() { Exact = true });
+        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
+        await Expect(selected).ToContainTextAsync("Research");
+        await Expect(selected).ToHaveAttributeAsync("aria-level", "6");
+        await Expect(excerpt).ToBeVisibleAsync();
+        Assert.True(await selected.Locator(":scope > .agent-tree__node").EvaluateAsync<bool>("""
+            node => node.getBoundingClientRect().left >= 0 &&
+                node.getBoundingClientRect().right <= innerWidth + 1 &&
+                node.scrollWidth <= node.clientWidth + 1
+            """));
+        await page.ReloadAsync();
+        await ReadyAsync(page);
+        await Expect(selected).ToContainTextAsync("Research");
+        await Expect(excerpt).ToBeVisibleAsync();
+    }
 
     [BrowserTheory]
     [InlineData("material", 390, "4px")]
@@ -313,7 +368,7 @@ public sealed class DesignStyleBrowserTests
         return await context.NewPageAsync();
     }
 
-    private static async Task<WebApplication> StartAsync(FakeDesignStyles designs)
+    private static async Task<WebApplication> StartAsync(FakeDesignStyles designs, IUserAgents? agents = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -328,13 +383,17 @@ public sealed class DesignStyleBrowserTests
         builder.Services.AddAntiforgery();
         builder.Services.AddPaneNotifications().AddPaneView<SettingsPaneView>()
             .AddSettingsSection<AppearanceSection>().AddSettingsSection<OtherSection>();
+        if (agents is not null)
+        {
+            builder.Services.AddPaneView<AgentRunsPaneView>();
+        }
         var changes = Substitute.For<IOwnerChanges>();
         changes.Watch(Arg.Any<ChangeTopic>()).Returns(NullChangeToken.Singleton);
         var failures = Substitute.For<IPaneFailures>();
         failures.IsTransient(Arg.Any<Exception>()).Returns(call => call.Arg<Exception>() is TimeoutException);
         builder.Services.AddSingleton(changes).AddSingleton(failures).AddSingleton(TimeProvider.System)
             .AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>()
-            .AddSingleton<TayOsUsers>(new Users(designs));
+            .AddSingleton<TayOsUsers>(new Users(designs, agents));
 
         var app = builder.Build();
         app.UseAuthentication();
@@ -360,7 +419,7 @@ public sealed class DesignStyleBrowserTests
         }
     }
 
-    private sealed class Users(FakeDesignStyles designs) : TayOsUsers
+    private sealed class Users(FakeDesignStyles designs, IUserAgents? agents) : TayOsUsers
     {
         public override ValueTask<IOpenTayOsUser> OpenAsync(TayOsUser owner, CancellationToken ct = default)
         {
@@ -369,6 +428,11 @@ public sealed class DesignStyleBrowserTests
             user.Features.Set(designs.Changes(owner.Id));
             user.Features.Set(Substitute.For<IAgentOrchestratorService>());
             user.Features.Set(Substitute.For<IJobLogReader>());
+            if (agents is not null)
+            {
+                user.Features.Set(agents);
+                user.Features.Set(OwnerAgentWork.Instance);
+            }
             return ValueTask.FromResult<IOpenTayOsUser>(new Opened(user));
         }
     }

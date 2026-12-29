@@ -43,6 +43,8 @@ public sealed record RunDetailData(Guid? Selected, AgentRunDetail? Detail, bool 
     public EventCallback OnBack { get; init; }
 }
 
+public sealed record RunTreeData(AgentRunSummary Run, AgentRunNode Root, int Selected, EventCallback<int> OnSelect);
+
 /// <param name="Page">The loaded catalog, or null while it loads or after it fails.</param>
 /// <param name="CanStart">Whether the selected agent can run with the current sources and approval.</param>
 /// <param name="HasSources">Whether the required sources for the selected agent are chosen.</param>

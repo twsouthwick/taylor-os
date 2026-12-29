@@ -38,15 +38,54 @@ internal sealed class AgentRunHistory(ITayOsUser user, IJobStateStore jobStates,
 
         var input = AgentRunStore.ReadInput(current, jobStates);
         var summary = Summarize(current, input);
+        var tree = await ReadTreeAsync(current, input, summary, ct);
         if (current.Status == WorkItemStatus.Completed)
         {
-            return new(summary, Result(current, summary.Revision ?? "Unavailable"), null);
+            return new(summary, Result(current, summary.Revision ?? "Unavailable"), null) { Tree = tree };
         }
 
         var previous = current.Kind != AgentJobKinds.Run
             ? await FindLastSuccessfulWorkflowAsync(runs, current.Kind, ct)
             : input is null ? null : await FindLastSuccessfulAsync(runs, input.Definition.Id, ct);
-        return new(summary, null, previous);
+        return new(summary, null, previous) { Tree = tree };
+    }
+
+    private async Task<AgentRunNode> ReadTreeAsync(JobState current, AgentRunInput? input, AgentRunSummary summary,
+        CancellationToken ct)
+    {
+        AgentRunStepProgress[]? progress = null;
+        AgentRunStep[]? steps = null;
+        if (current.Kind == AgentJobKinds.Run)
+        {
+            try
+            {
+                if (current.Status == WorkItemStatus.Completed)
+                {
+                    if (jobStates.TryReadResult(current, out var result))
+                    {
+                        steps = result?.GetSection<AgentRunStep[]>(AgentRunTurns.StepsSection);
+                    }
+                }
+                else if (input?.Definition.Subagents.Length > 0 &&
+                         await jobs.GetByIdAsync(current.Id.ToString(), ct) is { } work &&
+                         work.Status == current.Status && work.UpdatedAt == current.UpdatedAt)
+                {
+                    if (work.Detail is AgentRunCheckpoint checkpoint && checkpoint.Attempt == current.Attempts)
+                    {
+                        progress = checkpoint.Steps;
+                    }
+                    else if (work.Detail is AgentRunTree.Unreadable)
+                    {
+                        logger.LogWarning("The saved progress for agent run {JobId} could not be read.", current.Id);
+                    }
+                }
+            }
+            catch (JsonException)
+            {
+                logger.LogWarning("The saved call details for agent run {JobId} could not be read.", current.Id);
+            }
+        }
+        return AgentRunTree.Build(summary, input?.Definition, progress ?? [], steps ?? [], current.Error);
     }
 
     private async Task<AgentRunResult?> FindLastSuccessfulWorkflowAsync(IQueryable<JobState> runs, JobKind kind,

@@ -213,6 +213,7 @@ internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToo
     public bool WasRead(AgentRunToolBindings.Binding binding) => _readBindings.Contains(binding);
     public int Calls => Volatile.Read(ref _calls);
     public int SourcesRead => Volatile.Read(ref _sourcesRead);
+    public Func<CancellationToken, Task>? OnSourceRead { get; set; }
 
     /// <summary>The citations of the images sent to the model. Read only after CloseAsync has drained tool calls.</summary>
     public IReadOnlyList<AgentRunSource> ImageSources => _imageSources;
@@ -306,6 +307,7 @@ internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToo
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, runToken);
         var token = linked.Token;
         await _serial.WaitAsync(token);
+        var reporting = false;
         try
         {
             token.ThrowIfCancellationRequested();
@@ -324,18 +326,27 @@ internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToo
             // Owner, source, grant and revision are checked again before anything, including an image, reaches the model.
             await RecheckAsync();
             token.ThrowIfCancellationRequested();
-            if (_readBindings.Add(selected))
+            var newSource = _readBindings.Add(selected);
+            if (newSource)
             {
                 Volatile.Write(ref _sourcesRead, _readBindings.Count);
             }
             accepted?.Invoke(result);
+            if (newSource && OnSourceRead is { } report)
+            {
+                reporting = true;
+                await report(token);
+                reporting = false;
+                await RecheckAsync();
+                token.ThrowIfCancellationRequested();
+            }
             return result;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             throw;
         }
-        catch (Exception exception)
+        catch (Exception exception) when (!reporting)
         {
             // Tool/SDK boundaries must not echo an exception containing input, provider data or a tool payload.
             JobFailureException failure = exception switch

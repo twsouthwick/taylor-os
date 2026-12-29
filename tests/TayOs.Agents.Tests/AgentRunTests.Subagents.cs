@@ -111,8 +111,15 @@ public sealed partial class AgentRunTests
         var job = Assert.Single(await jobs.Query(db).ToListAsync());
         Assert.Equal(run, job.Id);
         Assert.True(jobs.TryReadResult(job, out var result));
-        var step = Assert.Single(result!.GetSection<AgentRunStep[]>(AgentRunTurns.StepsSection)!);
+        var steps = result!.GetSection<AgentRunStep[]>(AgentRunTurns.StepsSection)!;
+        Assert.Equal(["root", "root/read_child"], steps.Select(item => item.Progress.Path));
+        var step = steps[1];
         Assert.Equal(("root/read_child", "1", "Pinned child response."), (step.Progress.Path, step.Revision, step.OutputExcerpt));
+        var detail = await scope.Agents.History.ReadAsync(run, default);
+        var node = Assert.Single(detail!.Tree!.Children, node => node.Title == "Child");
+        Assert.Equal(("Child", "1"), (node.Title, node.Revision));
+        Assert.Equal("Pinned child response.", Assert.Single(node.Calls).OutputExcerpt);
+        Assert.Equal(AgentRunCallStatus.NotCalled, Assert.Single(detail.Tree.Children, node => node.BuiltIn).Status);
         Assert.False(await db.CopilotSessions.AnyAsync());
         Assert.False(Assert.Single((await schedules.LoadAsync(default)).Schedules).Enabled);
     }

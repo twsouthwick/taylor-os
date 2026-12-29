@@ -9,12 +9,17 @@ public sealed record AgentTreeData(string Id, string Label, AgentTreeNode Root)
 {
     /// <summary>Opens the editor of the private agent with the given ID, which holds the pin of a node that needs attention.</summary>
     public EventCallback<Guid> OnEdit { get; init; }
+    public EventCallback<string> OnSelect { get; init; }
+    public string? Selected { get; init; }
+    public string? WorkingTitle { get; init; }
 }
 
 /// <param name="Key">Unique within the tree and stable across reloads, such as the path of function names from the root.</param>
 /// <param name="Revision">The pinned revision or version, as shown to the owner.</param>
 public sealed record AgentTreeNode(string Key, string Title, bool BuiltIn, string Revision, AgentSubagentStatus Status)
 {
+    public AgentRunNode? Run { get; init; }
+
     public IReadOnlyList<string> Sources { get; init; } = [];
 
     /// <summary>Why the node needs review or has an update. Null for a current node.</summary>
