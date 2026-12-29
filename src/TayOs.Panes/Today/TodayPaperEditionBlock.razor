@@ -28,27 +28,27 @@
                 }
             </article>
         }
-        var sections = Sections(edition);
+        var sections = edition.Sections;
         @foreach (var (section, index) in sections.Select((section, index) => (section, index)))
         {
-            var stories = section.Items.Where(story => !ReferenceEquals(story, edition.Lead)).ToArray();
+            var stories = section.Content.Items.Where(story => !ReferenceEquals(story, edition.Lead)).ToArray();
             if (stories.Length == 0)
                 continue;
             <section class="today-edition__section" aria-labelledby="today-edition-section-@index">
-                <h4 id="today-edition-section-@index">@section.Heading</h4>
+                <h4 id="today-edition-section-@index">@(section.Descriptor.Display?.Heading ?? section.Descriptor.Label)</h4>
                 <ul>
                     @foreach (var story in stories.Take(StoriesPerSection))
                     {
                         <li>@Headline(edition, time, story)</li>
                     }
                 </ul>
-                @if (Math.Max(0, stories.Length - StoriesPerSection) + section.More is > 0 and var more)
+                @if (Math.Max(0, stories.Length - StoriesPerSection) + section.Content.MoreCount is > 0 and var more)
                 {
                     <p class="today-edition__more">@more more in the full edition</p>
                 }
             </section>
         }
-        @if (edition.Lead is null && sections.All(section => section.Items.Count == 0))
+        @if (edition.Lead is null && sections.All(section => section.Content.Items.Count == 0))
         {
             <p>Today's edition has no stories yet.</p>
             @if (Notices(sections) is { Length: > 0 } notices)
@@ -91,26 +91,9 @@
         _ => "Story",
     };
 
-    private sealed record Section(string Heading, IReadOnlyList<PaperStory> Items, int More, IReadOnlyList<PaperSourceNotice> Notices);
-
-    // Saved editions from before registered sections carry only the typed schedule, correspondence and report sections.
-    private static Section[] Sections(TodayPaperEdition edition) => edition.Sections.Count > 0
-        ? edition.Sections.Select(section => new Section(section.Descriptor.Display?.Heading ?? section.Descriptor.Label,
-            section.Content.Items, section.Content.MoreCount, section.Content.Notices)).ToArray()
-        :
-        [
-            Legacy(edition, PaperSectionPresentation.Schedule, edition.Agenda),
-            Legacy(edition, PaperSectionPresentation.Correspondence, edition.Correspondence),
-            Legacy(edition, PaperSectionPresentation.Reports, edition.Reports),
-        ];
-
-    private static Section Legacy<T>(TodayPaperEdition edition, PaperSectionPresentation presentation, PaperSection<T> section)
-        where T : PaperStory =>
-        new(PaperPrint.Display(edition, presentation).Heading, section.Items.Cast<PaperStory>().ToArray(), section.MoreCount, section.Notices);
-
     // Why an empty edition is empty, as /today/paper reports it. Disabled sections stay quiet.
-    private static string[] Notices(IEnumerable<Section> sections) => sections
-        .SelectMany(section => section.Notices)
+    private static string[] Notices(IEnumerable<PaperEditionSection> sections) => sections
+        .SelectMany(section => section.Content.Notices)
         .Where(notice => notice.State != PaperSourceState.Disabled)
         .Select(notice => notice.Text).Distinct().ToArray();
 

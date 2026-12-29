@@ -32,17 +32,20 @@
 
     @if (Desk)
     {
-        @* Desk Edition reflows: the feed and Inbox sections may sit under either column, whichever arrangement fits. *@
+        @* Desk Edition reflows movable sections under either column, whichever arrangement fits. *@
         <div class="print-columns print-columns--desk">
             <div class="print-column" data-fit-label="schedule column">
-                @Agenda
+                @foreach (var section in Sections(PaperSectionPresentation.Schedule))
+                {
+                    @ScheduleSection(section)
+                }
                 <div class="print-slot" data-fit-slot></div>
             </div>
             <div class="print-column" data-fit-label="second column">
-                @if (Edition.Lead is PaperCorrespondence deskLead)
+                @if (Edition.Lead is PaperCorrespondence deskLead && LeadSection is { } leadSection)
                 {
-                    <section class="print-section" data-fit-section data-fit-one="Needs you item" data-fit-many="Needs you items">
-                        <p class="print-kicker">@CorrespondenceDisplay.Kicker / @CorrespondenceDisplay.Heading</p>
+                    <section class="print-section" data-fit-section data-fit-one="@StorySingular(leadSection)" data-fit-many="@StoryPlural(leadSection)">
+                        <p class="print-kicker">@leadSection.Descriptor.Display?.Kicker / @PaperPrint.Heading(leadSection)</p>
                         <div class="print-block" @attributes="Fit(deskLead)">
                             <h2>@PaperPrint.Subject(deskLead)</h2>
                             @CorrespondenceBody(deskLead)
@@ -50,8 +53,14 @@
                     </section>
                 }
                 <div class="print-slot" data-fit-slot>
-                    @ReportsSection(Edition.Reports.Items, movable: true)
-                    @CorrespondenceSection(SupportingCorrespondence, Edition.Lead is PaperCorrespondence ? "In brief" : CorrespondenceDisplay.Heading, movable: true)
+                    @foreach (var section in Sections(PaperSectionPresentation.Reports))
+                    {
+                        @ReportsSection(section, includeLead: true, movable: true)
+                    }
+                    @foreach (var section in Sections(PaperSectionPresentation.Correspondence))
+                    {
+                        @CorrespondenceSection(section, ReferenceEquals(section, LeadSection) && Edition.Lead is PaperCorrespondence ? "In brief" : PaperPrint.Heading(section), movable: true)
+                    }
                     @Articles
                 </div>
             </div>
@@ -87,12 +96,21 @@
                         }
                     </section>
                 }
-                @ReportsSection(Edition.Reports.Items.Where(story => !ReferenceEquals(story, Edition.Lead)).ToArray())
+                @foreach (var section in Sections(PaperSectionPresentation.Reports))
+                {
+                    @ReportsSection(section, includeLead: false)
+                }
                 @Articles
             </div>
             <div class="print-column" data-fit-label="schedule rail">
-                @Agenda
-                @CorrespondenceSection(SupportingCorrespondence, CorrespondenceDisplay.Heading)
+                @foreach (var section in Sections(PaperSectionPresentation.Schedule))
+                {
+                    @ScheduleSection(section)
+                }
+                @foreach (var section in Sections(PaperSectionPresentation.Correspondence))
+                {
+                    @CorrespondenceSection(section, PaperPrint.Heading(section))
+                }
             </div>
         </div>
     }
@@ -107,13 +125,13 @@
     [Parameter] public bool Desk { get; set; }
 
     private TodayTime Time => new(Edition.Zone);
-    private PaperSectionDisplay ScheduleDisplay => PaperPrint.Display(Edition, PaperSectionPresentation.Schedule);
-    private PaperSectionDisplay CorrespondenceDisplay => PaperPrint.Display(Edition, PaperSectionPresentation.Correspondence);
-    private PaperSectionDisplay ReportsDisplay => PaperPrint.Display(Edition, PaperSectionPresentation.Reports);
-    private PaperCorrespondence[] SupportingCorrespondence => Edition.Correspondence.Items.Where(story => !ReferenceEquals(story, Edition.Lead)).ToArray();
+    private PaperEditionSection? LeadSection => Edition.Lead is { } lead ? PaperPrint.SectionFor(Edition, lead) : null;
+    private IEnumerable<PaperEditionSection> Sections(PaperSectionPresentation presentation) => PaperPrint.Sections(Edition, presentation);
+    private static string StorySingular(PaperEditionSection section) => section.Descriptor.Display?.PrintStorySingular ?? "story";
+    private static string StoryPlural(PaperEditionSection section) => section.Descriptor.Display?.PrintStoryPlural ?? "stories";
 
     private RenderFragment Articles => @<text>
-        @foreach (var section in Edition.Sections.Where(section => section.Descriptor.Presentation == PaperSectionPresentation.Articles))
+        @foreach (var section in Sections(PaperSectionPresentation.Articles))
         {
             <section class="print-section" data-fit-section data-fit-one="story" data-fit-many="stories"
                      data-fit-move="@(Desk && section.Descriptor.KeepAll ? "true" : null)">
@@ -155,37 +173,38 @@
         return attributes;
     }
 
-    private RenderFragment Agenda => @<section class="print-section">
-        <p class="print-kicker">@ScheduleDisplay.Kicker</p>
-        <h2>@ScheduleDisplay.Heading</h2>
-        @Notices(PaperPrint.Notices(Edition.Agenda.Notices, PaperSectionPresentation.Schedule))
-        @if (Edition.Agenda.Items.Count > 0)
+    private RenderFragment ScheduleSection(PaperEditionSection section) => @<section class="print-section">
+        <p class="print-kicker">@section.Descriptor.Display?.Kicker</p>
+        <h2>@PaperPrint.Heading(section)</h2>
+        @Notices(section.Content.Notices)
+        @if (section.Content.Items.Count > 0)
         {
             <ul class="print-rows">
-                @foreach (var (appointment, index) in Edition.Agenda.Items.Select((appointment, index) => (appointment, index)))
+                @foreach (var appointment in section.Content.Items.OfType<PaperAppointment>())
                 {
                     var entry = appointment.Event;
                     <li class="print-appointment">
                         <p class="print-time">@Time.EventTime(entry, Edition.Date)</p>
                         <div>
                             <h3>@entry.Title</h3>
-                            <p class="print-byline" data-fit-id="agenda-detail-@index" data-fit-drop="@PaperPrint.DetailRank(Edition, index)" data-fit-detail>@appointment.Source.CalendarName@(string.IsNullOrWhiteSpace(entry.Location) ? "" : $" · {entry.Location}")</p>
+                            <p class="print-byline" data-fit-id="@PaperPrint.DetailId(Edition, appointment)" data-fit-drop="@PaperPrint.DetailRank(Edition, appointment)" data-fit-detail>@appointment.Source.CalendarName@(string.IsNullOrWhiteSpace(entry.Location) ? "" : $" · {entry.Location}")</p>
                         </div>
                     </li>
                 }
             </ul>
         }
-        else if (Edition.Agenda.Notices.Count == 0)
+        else if (PaperPrint.EmptyText(Edition, section) is { } empty)
         {
-            <p>@ScheduleDisplay.Empty</p>
+            <p>@empty</p>
         }
     </section>;
 
-    private RenderFragment CorrespondenceSection(IReadOnlyList<PaperCorrespondence> stories, string heading, bool movable = false) => @<section class="print-section" data-fit-section data-fit-one="Needs you item" data-fit-many="Needs you items" data-fit-move="@movable">
-        <p class="print-kicker">@CorrespondenceDisplay.Kicker</p>
+    private RenderFragment CorrespondenceSection(PaperEditionSection section, string heading, bool movable = false) => @<section class="print-section" data-fit-section data-fit-one="@StorySingular(section)" data-fit-many="@StoryPlural(section)" data-fit-move="@movable">
+        <p class="print-kicker">@section.Descriptor.Display?.Kicker</p>
         <h2>@heading</h2>
-        @Notices(PaperPrint.Notices(Edition.Correspondence.Notices, PaperSectionPresentation.Correspondence))
-        @if (stories.Count > 0)
+        @Notices(section.Content.Notices)
+        @{ var stories = section.Content.Items.OfType<PaperCorrespondence>().Where(story => !ReferenceEquals(story, Edition.Lead)).ToArray(); }
+        @if (stories.Length > 0)
         {
             <ul class="print-rows">
                 @foreach (var story in stories)
@@ -197,13 +216,9 @@
                 }
             </ul>
         }
-        else if (Edition.Correspondence.Items.Count == 0 && Edition.Curation is not null)
+        else if (PaperPrint.EmptyText(Edition, section) is { } empty)
         {
-            <p>@CorrespondenceDisplay.Unselected</p>
-        }
-        else if (Edition.Correspondence.Items.Count == 0 && Edition.Correspondence.Notices.Count == 0)
-        {
-            <p>@CorrespondenceDisplay.Empty</p>
+            <p>@empty</p>
         }
         <p class="print-omitted" hidden></p>
     </section>;
@@ -245,17 +260,19 @@
         {
             <p class="print-route">Not in full on this sheet. Read it in the web edition: Today › The Today Paper.</p>
         }
-        else if (story.FullText is { State: PaperFullTextState.Unavailable })
+        else if (story.FullText is { State: PaperFullTextState.Unavailable }
+            && PaperPrint.SectionFor(Edition, story)?.Descriptor.Display?.UnavailableStoryPrintNote is { } note)
         {
-            <p class="print-route">Read it in Mail.</p>
+            <p class="print-route">@note</p>
         }
     </text>;
 
-    private RenderFragment ReportsSection(IReadOnlyList<PaperReport> stories, bool movable = false) => @<section class="print-section" data-fit-section data-fit-one="feed story" data-fit-many="feed stories" data-fit-move="@movable">
-        <p class="print-kicker">@ReportsDisplay.Kicker</p>
-        <h2>@ReportsDisplay.Heading</h2>
-        @Notices(PaperPrint.Notices(Edition.Reports.Notices, PaperSectionPresentation.Reports))
-        @if (stories.Count > 0)
+    private RenderFragment ReportsSection(PaperEditionSection section, bool includeLead, bool movable = false) => @<section class="print-section" data-fit-section data-fit-one="@StorySingular(section)" data-fit-many="@StoryPlural(section)" data-fit-move="@movable">
+        <p class="print-kicker">@section.Descriptor.Display?.Kicker</p>
+        <h2>@PaperPrint.Heading(section)</h2>
+        @Notices(section.Content.Notices)
+        @{ var stories = section.Content.Items.OfType<PaperReport>().Where(story => includeLead || !ReferenceEquals(story, Edition.Lead)).ToArray(); }
+        @if (stories.Length > 0)
         {
             <ul class="print-rows">
                 @foreach (var story in stories)
@@ -264,13 +281,9 @@
                 }
             </ul>
         }
-        else if (Edition.Reports.Items.Count == 0 && Edition.Curation is not null)
+        else if (PaperPrint.EmptyText(Edition, section) is { } empty)
         {
-            <p>@ReportsDisplay.Unselected</p>
-        }
-        else if (Edition.Reports.Items.Count == 0 && Edition.Reports.Notices.Count == 0)
-        {
-            <p>@ReportsDisplay.Empty</p>
+            <p>@empty</p>
         }
         <p class="print-omitted" hidden></p>
     </section>;
