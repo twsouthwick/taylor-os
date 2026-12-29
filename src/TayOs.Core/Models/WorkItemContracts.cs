@@ -179,6 +179,10 @@ public sealed record WorkItemProgress(
     /// </summary>
     public string? RepeatScope { get; init; }
 
+    /// <summary>Where the job's owner shows this job, registered by its owner. Null when Queue is the only place to see it.</summary>
+    [JsonIgnore]
+    public WorkItemView? View { get; init; }
+
     public string StatusLabel => Status switch
     {
         WorkItemStatus.Queued => "Queued",
@@ -194,3 +198,9 @@ public sealed record WorkItemProgress(
 }
 
 public interface IWorkItemProgressDetail;
+
+/// <summary>
+/// A pane that shows one job, such as a run's detail. <paramref name="Label"/> names the action that opens it and starts its accessible name, and
+/// <paramref name="Place"/> names the pane for screen readers.
+/// </summary>
+public sealed record WorkItemView(string Label, string Place, string PaneId, string? Section = null, string? ItemId = null);

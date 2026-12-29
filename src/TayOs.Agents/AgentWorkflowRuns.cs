@@ -47,3 +47,14 @@ internal sealed class AgentWorkflowRuns(AgentRunAdmission admission, IOptionsMon
         CancellationToken ct) =>
         services.GetRequiredService<AgentRunJobHandler>().RunWorkflowAsync(workflow, snapshotId, context, step, ct);
 }
+
+/// <summary>Opens every agent run, including module workflow runs, in Agents → Activity instead of Queue.</summary>
+internal sealed class AgentRunViews(AgentWorkflows workflows) : IWorkItemViewSource
+{
+    private const string PaneId = "agents";
+    private const string RunsSection = "runs";
+
+    public WorkItemView? Find(WorkItemProgress progress) => workflows.RunKinds.Contains(progress.Kind)
+        ? new("View run", "Agents", PaneId, RunsSection, progress.Id)
+        : null;
+}
