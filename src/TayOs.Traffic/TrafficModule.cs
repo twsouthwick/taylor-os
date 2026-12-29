@@ -13,7 +13,8 @@ public static class TrafficModule
         /// Cameras are chosen from an <see cref="ITrafficCameraCatalog"/> that a provider such as <c>AddWsdot()</c> registers.
         /// </summary>
         public ITayOsBuilder AddTraffic() =>
-            builder.AddTrafficModel().AddTrafficAgentTools().AddFeatureProvider<IUserFeatureContext, TrafficCameraUserLink>();
+            builder.AddTrafficModel().AddTrafficAgentTools().AddFeatureProvider<IUserFeatureContext, TrafficCameraUserLink>()
+                .AddUserPresence<OwnerTrafficCameras, OwnerTrafficCamerasLink>();
     }
 }
 

@@ -127,7 +127,6 @@ internal sealed class AgentSchedules(AgentScheduleStore schedules, BuiltInAgentC
                 && Guid.TryParseExact(schedule.AgentId.AsSpan(SavedPrivateAgent.IdPrefix.Length), "N", out var privateId)
                 ? await privateAgents.ReadForStartAsync(privateId, ct)
                 : throw Invalid("This schedule's agent is no longer available.");
-        AgentSubagents.RequireExecutionAvailable(snapshot);
         await schedules.EnableAsync(id, revision, new(snapshot, await runs.AuthorizeAsync(snapshot, ct)), ct);
         return true;
     });

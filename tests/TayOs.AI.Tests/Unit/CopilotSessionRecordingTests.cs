@@ -81,6 +81,40 @@ public sealed class CopilotSessionRecordingTests
     }
 
     [Fact]
+    public async Task PrivateTurnUsesTheHostDeadlineAndDoesNotJournalPromptsToolsOrReplies()
+    {
+        await using var test = new Harness();
+        var job = test.Job();
+        var clock = new FakeTimeProvider();
+        using var attempt = test.Journal.Begin(job.OwnerId, job.Id, job.Attempts);
+        using var chat = new CopilotChatClient(test.Agents, Options.Create(new CopilotOptions
+        {
+            RunTimeout = TimeSpan.FromSeconds(2)
+        }), clock, TestUsers.Features(job.OwnerId));
+        var tool = AIFunctionFactory.Create((string sender) =>
+        {
+            clock.Advance(TimeSpan.FromSeconds(3));
+            return $"Synthetic private tool result for {sender}";
+        }, "count_messages");
+        var reply = await chat.GetResponseAsync([new ChatMessage(ChatRole.User, "Synthetic private prompt.")], new ChatOptions
+        {
+            Tools = [tool],
+            AdditionalProperties = new()
+            {
+                [AiChatOptions.TurnTimeout] = TimeSpan.FromSeconds(5),
+                [AiChatOptions.SuppressSessionJournal] = true
+            }
+        });
+
+        Assert.Equal("Done counting.", reply.Text);
+        Assert.Equal(1, test.Runs);
+        Assert.Empty(test.Store.Sessions);
+        Assert.Empty(test.Store.Events);
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await test.Agents.CreateAsync(Guid.NewGuid(), new AgentRequest("private", "") { SuppressSessionJournal = true }, default));
+    }
+
+    [Fact]
     public async Task AFailedRunIsJournaledWithOnlyItsErrorCode()
     {
         await using var test = new Harness(new CopilotServiceException(CopilotFailure.RateLimited,

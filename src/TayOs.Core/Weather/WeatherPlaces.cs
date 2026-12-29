@@ -4,6 +4,9 @@ public sealed record WeatherLocation(long Id, string City, string? Region, strin
 {
     public const int MaxNameLength = 200;
 
+    /// <summary>The place's elevation in metres, when the search provider reports it.</summary>
+    public double? Elevation { get; init; }
+
     public bool IsValid => Id > 0 && !string.IsNullOrWhiteSpace(City) && City.Length <= MaxNameLength
         && Region?.Length is not > MaxNameLength && Country?.Length is not > MaxNameLength
         && Latitude is >= -90 and <= 90 && Longitude is >= -180 and <= 180;

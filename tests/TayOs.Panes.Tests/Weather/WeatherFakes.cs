@@ -37,6 +37,21 @@ internal static class WeatherFakes
         cell.QuerySelectorAll(".weather-hourly__wind")[1].TextContent,
     }).ToArray();
 
+    /// <summary>
+    /// Each hour of the hourly graph in <paramref name="root"/> as its day, time, condition, temperature, precipitation
+    /// chance, wind and gusts, as a screen reader reads them.
+    /// </summary>
+    public static string[][] GraphHours(IParentNode root) => root.QuerySelectorAll(".weather-graph__hour").Select(cell => new[]
+    {
+        cell.QuerySelector(".weather-graph__marks > span")!.TextContent,
+        cell.QuerySelector(".weather-graph__hour > time")!.TextContent,
+        cell.QuerySelector(".weather-condition > span")!.TextContent,
+        cell.QuerySelector(".weather-graph__temperature")!.TextContent,
+        cell.QuerySelector(".weather-graph__chance")!.TextContent,
+        cell.QuerySelectorAll(".weather-graph__wind")[0].TextContent,
+        cell.QuerySelectorAll(".weather-graph__wind")[1].TextContent,
+    }).ToArray();
+
     /// <summary>Three frames five minutes apart ending ten minutes before <see cref="Now"/>.</summary>
     public static RadarReport Radar(params RadarFrameState[] states)
     {
