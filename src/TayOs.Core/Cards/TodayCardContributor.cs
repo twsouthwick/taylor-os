@@ -20,6 +20,9 @@ public interface ITodayCardContributor
     /// <summary>A stable ID, unique across all cards contributed to Today.</summary>
     string Id { get; }
 
+    /// <summary>The card's name in the page builder's block picker.</summary>
+    string Title => Id;
+
     TodayCardPlacement Placement { get; }
 
     /// <summary>Order within the placement; equal orders retain contributor registration order.</summary>

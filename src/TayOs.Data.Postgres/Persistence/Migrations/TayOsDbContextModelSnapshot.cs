@@ -16,7 +16,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261228205959_PreservePausedAccounts";
+    public override string LastMigrationId => "20261229071801_AddPageLayouts";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -162,6 +162,25 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("owners");
             });
 
+        modelBuilder.Entity("TayOs.Data.PageLayoutRecord", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("PageId")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)")
+                    .UseCollation("C");
+
+                b.Property<string>("Layout")
+                    .IsRequired()
+                    .HasColumnType("jsonb");
+
+                b.HasKey("OwnerId", "PageId");
+
+                b.ToTable("page_layouts");
+            });
+
         modelBuilder.Entity("TayOs.Data.ProviderOptIn", b =>
             {
                 b.Property<Guid>("OwnerId")
@@ -209,6 +228,15 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("TayOs.Data.OwnerRecord", null)
                     .WithOne()
                     .HasForeignKey("TayOs.Data.DashboardPreference", "OwnerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("TayOs.Data.PageLayoutRecord", b =>
+            {
+                b.HasOne("TayOs.Data.OwnerRecord", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
             });

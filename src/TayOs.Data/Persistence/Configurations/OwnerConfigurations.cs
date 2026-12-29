@@ -58,3 +58,18 @@ internal sealed class DashboardPreferenceConfiguration : IEntityTypeConfiguratio
             .OnDelete(DeleteBehavior.Cascade);
     }
 }
+
+internal sealed class PageLayoutConfiguration : IEntityTypeConfiguration<PageLayoutRecord>
+{
+    public void Configure(EntityTypeBuilder<PageLayoutRecord> entity)
+    {
+        entity.ToTable("page_layouts");
+        entity.HasKey(layout => new { layout.OwnerId, layout.PageId });
+        entity.Property(layout => layout.PageId).HasMaxLength(TayOs.Pages.PageLayout.MaxPageIdLength).AsOrdinal();
+        entity.Property(layout => layout.Layout).AsJson();
+        entity.HasOne<OwnerRecord>()
+            .WithMany()
+            .HasForeignKey(layout => layout.OwnerId)
+            .OnDelete(DeleteBehavior.Cascade);
+    }
+}

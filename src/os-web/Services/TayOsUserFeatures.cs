@@ -16,7 +16,7 @@ internal static class TayOsUserFeatures
         public ITayOsBuilder AddUserFeatures()
         {
             builder.Builder.Services.AddTayOsUserHost();
-            return builder.AddUserDesign();
+            return builder.AddUserDesign().AddUserPageLayouts();
         }
     }
 }
