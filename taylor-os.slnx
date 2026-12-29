@@ -31,6 +31,7 @@
     <Project Path="src/TayOs.Weather/TayOs.Weather.csproj" />
     <Project Path="src/TayOs.Tasks/TayOs.Tasks.csproj" />
     <Project Path="src/Providers/TayOs.Provider.Noaa/TayOs.Provider.Noaa.csproj" />
+    <Project Path="src/Providers/TayOs.Provider.Nrcs/TayOs.Provider.Nrcs.csproj" />
     <Project Path="src/Providers/TayOs.Provider.OpenMeteo/TayOs.Provider.OpenMeteo.csproj" />
     <Project Path="src/Providers/TayOs.Provider.Test/TayOs.Provider.Test.csproj" />
     <Project Path="src/Providers/TayOs.Provider.Wsdot/TayOs.Provider.Wsdot.csproj" />
