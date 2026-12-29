@@ -28,7 +28,7 @@
     }
     <DashboardShell Tabs="@Tabs" WorkItems="@_jobs.WorkItems" DefaultPaneConfirmed="@_paneVisibility?.DefaultPaneConfirmed"
                     SetupLandingHidden="@(PaneRoutes.SetupLandingId is { } setup && _paneVisibility?.HiddenPanes.Contains(setup) == true)"
-                    ActivePaneKey="@_jobs.Owner" ShowActivePane="@(_paneVisibility is not null)" />
+                    Landing="@_paneVisibility?.Landing" ActivePaneKey="@_jobs.Owner" ShowActivePane="@(_paneVisibility is not null)" />
 }
 
 @code {
@@ -87,7 +87,7 @@
                     or ConnectedAccountAccess.CalendarRead or ConnectedAccountAccess.CalendarWrite
                     or ConnectedAccountAccess.TasksWrite
                     ? (ConnectedAccountAccess)access : null
-            }, _paneVisibility?.HiddenPanes);
+            }, _paneVisibility?.HiddenPanes, _paneVisibility?.Entries);
         }
     }
 
@@ -131,7 +131,7 @@
             return Task.CompletedTask;
 
         var user = owner.User;
-        _featureWatch = ChangeToken.OnChange(() => user.ChangeToken, () => _ = InvokeAsync(async () =>
+        _featureWatch = ChangeToken.OnChange(() => PaneViews.Watch(user), () => _ = InvokeAsync(async () =>
         {
             try
             {

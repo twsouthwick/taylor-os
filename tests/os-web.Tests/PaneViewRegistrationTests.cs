@@ -57,7 +57,7 @@ public sealed class PaneViewRegistrationTests
             services.Where(descriptor => descriptor.ServiceType == typeof(IPaneView)),
             descriptor => Assert.Equal(ServiceLifetime.Scoped, descriptor.Lifetime));
         Assert.Equal(
-            [typeof(TodayPaneView), typeof(NewspaperPaneView), typeof(OnboardingPaneView), typeof(CalendarPaneView), typeof(TasksPaneView), typeof(MailPaneView), typeof(NewsPaneView),
+            [typeof(TodayPaneView), typeof(NewspaperPaneView), typeof(CustomPagePaneView), typeof(OnboardingPaneView), typeof(CalendarPaneView), typeof(TasksPaneView), typeof(MailPaneView), typeof(NewsPaneView),
                 typeof(MessagesPaneView), typeof(AgentRunsPaneView), typeof(CopilotSessionsPaneView), typeof(QueuePaneView), typeof(SettingsPaneView)],
             services
                 .Where(descriptor => descriptor.ServiceType == typeof(IPaneView))
@@ -392,6 +392,7 @@ public sealed class PaneViewRegistrationTests
         [
             ("today", typeof(TodayTab)),
             ("newspaper", typeof(NewspaperTab)),
+            ("page", typeof(CustomPageTab)),
             ("get-started", typeof(OnboardingTab)),
             ("weather", typeof(WeatherTab)),
             ("calendar", typeof(CalendarTab)),

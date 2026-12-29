@@ -20,6 +20,7 @@ else
 {
     var queue = Tabs.FirstOrDefault(tab => tab.ShowsWorkQueue);
     var hiddenPane = CurrentTab is null ? Unavailable() : null;
+    var shown = SelectedTab;
     <div class="dashboard-shell @(_compact ? "compact" : null) @(_navigationReady ? "navigation-ready" : null)">
         <header class="dashboard-header">
             <h1 id="dashboard-heading" tabindex="-1" @ref="_heading"
@@ -45,8 +46,8 @@ else
                         title="@(_narrow ? null : ToggleLabel)" disabled="@(!_navigationReady)"
                         @onclick="TogglePaneList">
                     <span class="pane-chip-content">
-                        <span class="pane-chip-icon" aria-hidden="true">@(CurrentTab?.Icon ?? hiddenPane?.Icon)</span>
-                        <span class="pane-chip-title">@(CurrentTab?.Title ?? hiddenPane?.Title)</span>
+                        <span class="pane-chip-icon" aria-hidden="true">@(shown?.Icon ?? hiddenPane?.Icon)</span>
+                        <span class="pane-chip-title">@(shown?.Title ?? hiddenPane?.Title)</span>
                         <span class="visually-hidden"> Switch pane</span>
                         <svg class="pane-chip-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
                              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
@@ -100,7 +101,7 @@ else
                 <div class="pane-switcher" role="group" aria-label="@groupName">
                     @foreach (var tab in groupTabs)
                     {
-                        var selected = tab.Id == SelectedTabId;
+                        var selected = tab == shown;
                         <a class="@GetTabClass(selected)" href="@GetPaneHref(tab)"
                            aria-current="@(selected ? "page" : null)"
                            @onclick:preventDefault="IsCurrentLocation(GetPaneHref(tab))">@tab.Title</a>
@@ -111,7 +112,7 @@ else
             @if (ShowActivePane && CurrentTab is { } activeTab)
             {
                 var page = activeTab.ControlPage;
-                <CascadingValue @key="(ActivePaneKey, activeTab.Id, page.Context.OwnerId)"
+                <CascadingValue @key="(ActivePaneKey, activeTab.Id, page.Context.OwnerId, activeTab.KeysContentByItem ? _destination.ItemId : null)"
                                 Value="@(new PaneNavigation(_destination, EventCallback.Factory.Create<PaneDestination>(this, SelectDestination)))">
                     @(page.Content(page.Context))
                 </CascadingValue>
@@ -166,7 +167,12 @@ else
     [Parameter]
     public bool SetupLandingHidden { get; set; }
 
+    /// <summary>The owner's first navigation entry, which the root path opens before the default pane, or null for none.</summary>
+    [Parameter]
+    public PaneDestination? Landing { get; set; }
+
     private bool _setupLandingHidden;
+    private PaneDestination? _landing;
     private object? _activePaneKey;
     private string? _location;
     private bool _landingPending;
@@ -196,12 +202,12 @@ else
         }<span class="pane-list-label">@label</span></text>;
 
     private RenderFragment NavigationEntries(PaneGroup group) => @<text>
-        @foreach (var entry in Tabs.Where(tab => tab.Group == group)
+        @foreach (var entry in Tabs.Where(tab => tab.Group == group && tab.InNavigation)
             .GroupBy(tab => (tab.TabGroup, Id: tab.TabGroup is null ? tab.Id : null)))
         {
             var first = entry.First();
             var label = first.TabGroup ?? first.Title;
-            var selected = entry.Any(tab => tab.Id == SelectedTabId);
+            var selected = entry.Any(tab => tab == SelectedTab);
             <a @key="first.Id" class="@GetTabClass(selected)" aria-current="@(selected ? "true" : null)"
                aria-label="@CompactLabel(label)" title="@CompactLabel(label)" href="@GetPaneHref(first)"
                @onclick="() => FollowEntry(first)" @onclick:preventDefault="IsCurrentLocation(GetPaneHref(first))">
@@ -212,11 +218,16 @@ else
 
     private string SelectedTabId => _destination.PaneId;
 
-    private DashboardTab? CurrentTab => Tabs.FirstOrDefault(tab => tab.Id == SelectedTabId);
+    // The registered pane that renders the destination; an owner's entry renders through its pane.
+    private DashboardTab? CurrentTab => Tabs.FirstOrDefault(tab => tab.Destination is null && tab.Id == SelectedTabId);
+
+    // The tab navigation and the heading name: the owner's entry for the destination's item when there is one.
+    private DashboardTab? SelectedTab => Tabs.FirstOrDefault(tab => tab.Destination is { } entry
+        && entry.PaneId == _destination.PaneId && entry.ItemId == _destination.ItemId) ?? CurrentTab;
 
     private PaneUnavailable? Unavailable() => PaneRoutes.Unavailable(SelectedTabId, SetupLandingHidden, DefaultPaneConfirmed == true);
 
-    private string HeadingLabel => (CurrentTab?.Title ?? Unavailable()?.Title) is { } title
+    private string HeadingLabel => (SelectedTab?.Title ?? Unavailable()?.Title) is { } title
         ? $"Dashboard: {title}"
         : "Dashboard";
 
@@ -241,16 +252,22 @@ else
     private void ApplyLocation()
     {
         var previousTab = SelectedTabId;
+        var previousItem = _destination.ItemId;
         var location = Navigation.Uri;
         var locationChanged = _location != location;
         // Leave an open setup landing once it's hidden; any other pane stays put.
         var leaveSetup = SetupLandingHidden && !_setupLandingHidden && SelectedTabId == PaneRoutes.SetupLandingId;
         _setupLandingHidden = SetupLandingHidden;
-        if (_activePaneKey != ActivePaneKey || locationChanged || _landingPending || leaveSetup)
+        var relative = Navigation.ToBaseRelativePath(location);
+        // The root path follows the owner's landing when it changes, such as when the first page is reordered.
+        var landingChanged = _landing != Landing && IsRootPath(relative);
+        _landing = Landing;
+        if (_activePaneKey != ActivePaneKey || locationChanged || _landingPending || leaveSetup || landingChanged)
         {
             var destination = _pendingDestination is { } pending && pending.Location == location
                 && _activePaneKey == ActivePaneKey ? pending.Destination
-                : PaneRoutes.Match(Navigation.ToBaseRelativePath(location), DefaultPaneConfirmed, SetupLandingHidden);
+                : IsRootPath(relative) && Landing is { } landing ? landing
+                : PaneRoutes.Match(relative, DefaultPaneConfirmed, SetupLandingHidden);
             _landingPending = destination is null && DefaultPaneConfirmed is null;
             _destination = destination ?? new(string.Empty);
             _pendingDestination = null;
@@ -263,11 +280,14 @@ else
             CloseDrawerForNavigation();
         }
 
-        if (previousTab.Length > 0 && SelectedTabId != previousTab)
+        if (previousTab.Length > 0 && (SelectedTabId != previousTab
+            || CurrentTab is { KeysContentByItem: true } && _destination.ItemId != previousItem))
         {
             OnPaneChanged();
         }
     }
+
+    private static bool IsRootPath(string relative) => relative.Length == 0 || relative[0] is '?' or '#';
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -403,7 +423,7 @@ else
     // The URL can already match an unselected entry, such as a stale Get started link that fell back to another pane.
     private void FollowEntry(DashboardTab tab)
     {
-        if (tab.Id != SelectedTabId && GetPaneHref(tab) is { } href && IsCurrentLocation(href)
+        if (tab != SelectedTab && GetPaneHref(tab) is { } href && IsCurrentLocation(href)
             && PaneRoutes.Match(Navigation.ToBaseRelativePath(Navigation.ToAbsoluteUri(href).AbsoluteUri)) is { } destination)
         {
             SelectDestination(destination);
@@ -435,7 +455,8 @@ else
         }
     }
 
-    private string? GetPaneHref(DashboardTab tab) => PaneRoutes.LandingHref(tab.Id);
+    private string? GetPaneHref(DashboardTab tab) =>
+        tab.Destination is { } destination ? PaneRoutes.Href(destination) : PaneRoutes.LandingHref(tab.Id);
 
     // Following a link to the current location would add a duplicate history entry.
     private bool IsCurrentLocation(string? href) =>
