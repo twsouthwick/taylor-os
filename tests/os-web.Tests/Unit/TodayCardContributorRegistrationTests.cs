@@ -51,7 +51,7 @@ public sealed class TodayCardContributorRegistrationTests
         public PageBlockInfo Info => new("test.block", "Test block");
         public IReadOnlyList<ChangeTopic> RefreshTopics => [];
         public string FallbackText => "Test block unavailable.";
-        public Task<Card?> GetCardAsync(CancellationToken cancellationToken) => Task.FromResult<Card?>(null);
+        public Task<Card?> GetCardAsync(ITayOsUser user, CancellationToken cancellationToken) => Task.FromResult<Card?>(null);
     }
 
     private sealed class TestContributor : ITodayCardContributor

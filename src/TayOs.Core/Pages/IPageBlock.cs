@@ -1,5 +1,6 @@
 using TayOs.Cards;
 using TayOs.Models;
+using TayOs.Services;
 
 namespace TayOs.Pages;
 
@@ -9,8 +10,8 @@ public sealed record PageBlockInfo(string Id, string Title, string? Description 
 
 /// <summary>
 /// A dashboard-sized block an owner contributes to the page builder, which Today and Newspaper can place in their layouts.
-/// Register implementations with <c>AddPageBlock&lt;T&gt;()</c> as scoped services so they read the current user's
-/// stores and capabilities; owner IDs are never supplied by the page.
+/// Register implementations with <c>AddPageBlock&lt;T&gt;()</c>. The page hands each load its opened user, so blocks read
+/// that owner's stores and features from it rather than injecting owner services or taking an owner ID.
 /// </summary>
 public interface IPageBlock
 {
@@ -22,6 +23,6 @@ public interface IPageBlock
     /// <summary>Plain-text content shown if the block cannot be built or rendered.</summary>
     string FallbackText { get; }
 
-    /// <summary>Builds the block in the current-user scope, or returns null when it's unavailable to this owner.</summary>
-    Task<Card?> GetCardAsync(CancellationToken cancellationToken);
+    /// <summary>Builds the block for <paramref name="user"/>, or returns null when it's unavailable to that owner.</summary>
+    Task<Card?> GetCardAsync(ITayOsUser user, CancellationToken cancellationToken);
 }

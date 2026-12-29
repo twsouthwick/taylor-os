@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using TayOs.Cards;
 using TayOs.Models;
 using TayOs.Pages;
+using TayOs.Services;
 
 namespace TayOs.Components.Panes;
 
@@ -53,12 +54,15 @@ public sealed class PageBlockCatalog
 
     public PageBlockEntry? Find(string blockId) => _byId.GetValueOrDefault(blockId);
 
-    /// <summary>Adapts a Today card contributor so pages can place its card like any owner block.</summary>
+    /// <summary>
+    /// Adapts a Today card contributor so pages can place its card like any owner block. Contributors already run in the
+    /// signed-in user's scope, so the handed user isn't passed on.
+    /// </summary>
     private sealed class TodayCardPageBlock(ITodayCardContributor card) : IPageBlock
     {
         public PageBlockInfo Info { get; } = new(card.Id, card.Title);
         public IReadOnlyList<ChangeTopic> RefreshTopics => card.RefreshTopics;
         public string FallbackText => card.FallbackText;
-        public Task<Card?> GetCardAsync(CancellationToken cancellationToken) => card.GetCardAsync(cancellationToken);
+        public Task<Card?> GetCardAsync(ITayOsUser user, CancellationToken cancellationToken) => card.GetCardAsync(cancellationToken);
     }
 }

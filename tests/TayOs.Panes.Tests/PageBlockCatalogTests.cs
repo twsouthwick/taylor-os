@@ -1,9 +1,11 @@
 using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using TayOs.Cards;
 using TayOs.Components.Panes;
 using TayOs.Models;
 using TayOs.Pages;
+using TayOs.Services;
 using Xunit;
 
 namespace TayOs.Panes.Tests;
@@ -32,7 +34,7 @@ public sealed class PageBlockCatalogTests
         Assert.Equal(new PageBlockInfo("card-sooner", "Sooner card"), card.Info);
         Assert.Equal(sooner.FallbackText, card.Block.FallbackText);
         Assert.Equal(sooner.RefreshTopics, card.Block.RefreshTopics);
-        Assert.Same(sooner.Card, await card.Block.GetCardAsync(default));
+        Assert.Same(sooner.Card, await card.Block.GetCardAsync(new TestCurrentUser(Guid.NewGuid(), new ServiceCollection().BuildServiceProvider()), default));
         Assert.Null(catalog.Find("missing"));
     }
 
@@ -64,7 +66,7 @@ public sealed class PageBlockCatalogTests
         public PageBlockInfo Info => new(id, id);
         public IReadOnlyList<ChangeTopic> RefreshTopics => [];
         public string FallbackText => "Unavailable.";
-        public Task<Card?> GetCardAsync(CancellationToken cancellationToken) => Task.FromResult<Card?>(null);
+        public Task<Card?> GetCardAsync(ITayOsUser user, CancellationToken cancellationToken) => Task.FromResult<Card?>(null);
     }
 
     private sealed class FakeTodayCard(string id, int order, string title) : ITodayCardContributor
