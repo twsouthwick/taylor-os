@@ -1,0 +1,76 @@
+@inherits PaneControlComponent<AgentTreeData>
+
+<AgentRunsRegion Label="@Model.Label">
+    <div class="agent-tree">
+        <h4>@Model.Label</h4>
+        <ul role="tree" class="agent-tree__tree" aria-label="@Model.Label" @ref="_tree">
+            @Item(new(Model.Root, null, 1, 1, 1))
+        </ul>
+    </div>
+</AgentRunsRegion>
+
+@code {
+    private RenderFragment Item(Row row)
+    {
+        var node = row.Node;
+        var id = Id(node);
+        var branch = node.Children.Count > 0;
+        var open = branch && !_collapsed.Contains(node.Key);
+        var active = node.Key == _active;
+        return @<li @key="node.Key" role="treeitem" class="agent-tree__item" data-status="@StatusId(node.Status)"
+                    aria-labelledby="@($"{id}-title {id}-facts {id}-status")" aria-describedby="@($"{id}-details")"
+                    aria-level="@row.Level" aria-posinset="@row.Position" aria-setsize="@row.SetSize"
+                    aria-expanded="@(branch ? (open ? "true" : "false") : null)"
+                    tabindex="@(active ? 0 : -1)"
+                    @onfocus="() => _active = node.Key"
+                    @onkeydown="args => KeyDown(row, args)" @onkeydown:stopPropagation="true">
+            <div class="agent-tree__node">
+                <span class="agent-tree__chevron" aria-hidden="true" @onclick="() => Toggle(row)">
+                    @if (branch)
+                    {
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
+                             stroke-linecap="round" stroke-linejoin="round" focusable="false">
+                            <path d="@(open ? "m6 9 6 6 6-6" : "m9 6 6 6-6 6")" />
+                        </svg>
+                    }
+                </span>
+                <div class="agent-tree__body" @onclick="() => Select(row)">
+                    <span class="agent-tree__outline">@Outline(row)</span>
+                    <span class="agent-tree__heading">
+                        <strong id="@($"{id}-title")" class="agent-tree__title">@node.Title</strong>
+                        <span id="@($"{id}-status")"><StatusChip Tone="@Tone(node.Status)">@StatusText(node.Status)</StatusChip></span>
+                    </span>
+                    <span id="@($"{id}-facts")" class="agent-tree__facts">@(node.BuiltIn ? "Built-in agent" : "Private agent"), @node.Revision</span>
+                    <span id="@($"{id}-details")" class="agent-tree__details">
+                        <span class="agent-tree__sources">@(node.Sources.Count == 0 ? "No sources" : $"Sources: {string.Join("; ", node.Sources)}")</span>
+                        @if (node.Reason is { } reason)
+                        {
+                            <span class="agent-tree__reason">@reason</span>
+                        }
+                        @if (branch && !open)
+                        {
+                            <span class="agent-tree__hidden">@Hidden(node)</span>
+                        }
+                    </span>
+                    @if (node.Reason is not null && Model.OnEdit.HasDelegate)
+                    {
+                        <button type="button" class="agent-tree__edit" tabindex="@(active ? 0 : -1)"
+                                aria-label="@($"Review {node.Title} in the editor")"
+                                @onclick="Model.OnEdit" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true">
+                            Open editor
+                        </button>
+                    }
+                </div>
+            </div>
+            @if (open)
+            {
+                <ul role="group" class="agent-tree__group">
+                    @for (var i = 0; i < node.Children.Count; i++)
+                    {
+                        @Item(new(node.Children[i], node, row.Level + 1, i + 1, node.Children.Count))
+                    }
+                </ul>
+            }
+        </li>;
+    }
+}

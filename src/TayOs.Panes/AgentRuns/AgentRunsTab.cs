@@ -158,6 +158,12 @@ public sealed class AgentRunsTab : ControlPane
                 OnCopy = Handle(() => state.Copy() is { } copy ? CopyAsync(copy) : Task.CompletedTask),
             });
 
+        if (selected is not null)
+        {
+            yield return PaneControl.For<AgentTree, AgentTreeData>("built-in-agent-tree", PaneRegion.Main,
+                AgentTrees.ForBuiltIn(selected, state.Selections));
+        }
+
         if (state.LoadFailed)
         {
             yield return new PaneStateControl("built-in-load-failed", PaneRegion.Main, PaneStateKind.Error,
@@ -201,6 +207,19 @@ public sealed class AgentRunsTab : ControlPane
                 OnArchive = Handle<PrivateAgentDraft>(draft => state.ArchiveAsync(draft.Id!.Value, draft.Revision!.Value)),
                 OnStart = Handle<PrivateAgentDraft>(draft => state.StartAsync(draft.Id!.Value, draft.Revision!.Value)),
             });
+
+        if (state.LoadError is null && state.Draft is null && state.Selected is { Draft: { Id: not null, Revision: not null } } card)
+        {
+            yield return PaneControl.For<AgentTree, AgentTreeData>("private-agent-tree", PaneRegion.Main, AgentTrees.ForPrivate(card) with
+            {
+                OnEdit = card.Archived ? default : Handle(() =>
+                {
+                    state.Edit(card.Draft);
+                    _privateFocus = new();
+                    return Task.CompletedTask;
+                }),
+            });
+        }
 
         if (state.LoadError is { } error)
         {

@@ -1,0 +1,147 @@
+.agent-tree {
+    container: agent-tree / inline-size;
+    display: grid;
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+.agent-tree h4 {
+    margin: 0;
+}
+
+.agent-tree__tree,
+.agent-tree__group {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.agent-tree__group {
+    display: grid;
+    gap: var(--space-2);
+    margin-block-start: var(--space-2);
+    margin-inline-start: 0.75rem;
+    padding-inline-start: 1.25rem;
+    border-inline-start: 1px solid var(--line);
+}
+
+.agent-tree__group > .agent-tree__item {
+    position: relative;
+}
+
+/* Connects each subagent to its parent's line. */
+.agent-tree__group > .agent-tree__item::before {
+    content: "";
+    position: absolute;
+    inset-inline-start: -1.25rem;
+    inset-block-start: 1.25rem;
+    inline-size: 1rem;
+    border-block-start: 1px solid var(--line);
+}
+
+.agent-tree__item {
+    min-width: 0;
+}
+
+.agent-tree__item:focus {
+    outline: none;
+}
+
+.agent-tree__item:focus-visible > .agent-tree__node {
+    outline: var(--focus-ring);
+    outline-offset: var(--focus-ring-offset);
+}
+
+.agent-tree__node {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: var(--space-2);
+    align-items: start;
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    color: var(--text);
+}
+
+.agent-tree__item[data-status="needs-review"] > .agent-tree__node {
+    border-inline-start: var(--selected-indicator-width) solid var(--warning);
+}
+
+.agent-tree__item[data-status="update-available"] > .agent-tree__node {
+    border-inline-start: var(--selected-indicator-width) solid var(--accent);
+}
+
+.agent-tree__chevron {
+    display: inline-grid;
+    place-items: center;
+    inline-size: 1.5rem;
+    block-size: 1.5rem;
+    color: var(--text-muted);
+}
+
+.agent-tree__item[aria-expanded] > .agent-tree__node > .agent-tree__chevron {
+    border-radius: var(--radius-small);
+    background: var(--surface-muted);
+    cursor: pointer;
+}
+
+.agent-tree__item[aria-expanded] > .agent-tree__node > .agent-tree__chevron:hover {
+    background: var(--state-hover-accent);
+    color: var(--accent);
+}
+
+.agent-tree__chevron svg {
+    inline-size: 1rem;
+    block-size: 1rem;
+}
+
+.agent-tree__body {
+    display: grid;
+    gap: var(--space-1);
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.agent-tree__heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.agent-tree__details {
+    display: grid;
+    gap: var(--space-1);
+}
+
+:is(.agent-tree__facts, .agent-tree__sources, .agent-tree__hidden, .agent-tree__outline) {
+    color: var(--text-muted);
+    font-size: 0.875rem;
+}
+
+.agent-tree__edit {
+    justify-self: start;
+}
+
+/* Only narrow layouts need the outline label; wider ones show the same structure with indents and lines. */
+.agent-tree__outline {
+    display: none;
+}
+
+@container agent-tree (max-width: 30rem) {
+    .agent-tree__group {
+        margin-inline-start: 0;
+        padding-inline-start: 0;
+        border-inline-start: none;
+    }
+
+    .agent-tree__group > .agent-tree__item::before {
+        content: none;
+    }
+
+    .agent-tree__outline {
+        display: block;
+        font-weight: var(--subheading-weight);
+    }
+}

@@ -566,6 +566,55 @@ public sealed class AgentRunsTabTests
     }
 
     [Fact]
+    public async Task SelectingAPrivateAgentShowsItsTreeAndANodeNeedingReviewOpensTheEditor()
+    {
+        var owner = Guid.NewGuid();
+        var history = Substitute.For<IAgentRunHistory>();
+        history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
+        var definition = new PrivateAgentDraft(Guid.NewGuid(), 2, "Weekly review", "Review the week.", []);
+        var pin = new AgentSubagentDraft("news_digest", "Summarizes news.", "news.digest", "1") { BuiltInFingerprint = "old" };
+        var agents = Substitute.For<IPrivateAgents>();
+        agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(new PrivateAgentsPage(
+            [new(definition, false, []) { Subagents = [new(pin, null, AgentSubagentStatus.NeedsReview, [])] }], [], null));
+        await using var ui = CreateContext(history, owner, out _, agents: agents);
+        var tab = Render(ui, owner);
+
+        Show(tab, "My agents");
+        Assert.Empty(tab.FindAll("[role=tree]"));
+        tab.Find("ul[aria-label='Private definitions'] button").Click();
+        var tree = tab.Find(".pane-layout__main section[aria-label='Agent tree for Weekly review'] [role=tree]");
+        Assert.Equal(2, tree.QuerySelectorAll("[role=treeitem]").Length);
+        Assert.Contains("Needs review", tree.TextContent);
+
+        tree.QuerySelectorAll(".agent-tree__edit").Last().Click();
+
+        Assert.Equal("Edit revision 2", tab.Find("section[aria-label='My agents'] legend").TextContent);
+        Assert.Empty(tab.FindAll("[role=tree]"));
+    }
+
+    [Fact]
+    public async Task SelectingABuiltInAgentShowsItAsOneNodeWithItsSources()
+    {
+        var owner = Guid.NewGuid();
+        var history = Substitute.For<IAgentRunHistory>();
+        history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
+        var catalog = Substitute.For<IBuiltInAgents>();
+        catalog.LoadAsync(Arg.Any<CancellationToken>()).Returns(new BuiltInAgentsPage(
+            [new("plugin.brief", "1", "Brief", "Summarize sources.",
+                [new("plugin.feed", "Feed reader", "Read feed.", true, [new("feed-1", "Selected feed")])], 1)], null));
+        await using var ui = CreateContext(history, owner, out _, catalog);
+        var tab = Render(ui, owner);
+
+        Show(tab, "Built-in agents");
+        tab.Find("section[aria-label='Built-in agents'] select").Change("0");
+        tab.Find(".built-in-source select").Change("feed-1");
+
+        var node = Assert.Single(tab.FindAll("section[aria-label='Agent tree for Brief'] [role=treeitem]"));
+        Assert.Contains("Feed reader: Selected feed", node.TextContent);
+        Assert.Contains("Current", node.TextContent);
+    }
+
+    [Fact]
     public async Task PrivateLaunchReturnsFromAnOlderPageToTheNewlyQueuedRun()
     {
         var owner = Guid.NewGuid();
@@ -664,6 +713,9 @@ public sealed class AgentRunsTabTests
         layout.Setup<bool>("hasSelection", _ => true).SetResult(true);
         layout.SetupVoid("focusDetail", _ => true);
         layout.SetupVoid("restoreList", _ => true);
+        var tree = ui.JSInterop.SetupModule("./_content/TayOs.Panes/agent-tree.js");
+        tree.SetupVoid("connect", _ => true);
+        tree.SetupVoid("focusActive", _ => true);
         changes = new FakeOwnerChanges(owner);
         ui.Services.AddSingleton<IOwnerChanges>(changes);
         ui.AddCurrentUser();
