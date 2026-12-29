@@ -5,7 +5,7 @@ namespace TayOs.Components.Panes.Today;
 
 /// <summary>
 /// The Newspaper starter template and its renderer: a layout of the same blocks Today places, in an editorial style. Its
-/// pages are listed in navigation under the same source rules as Today, and <c>/newspaper</c> opens the starter page.
+/// pages are listed in navigation when a source supplies Newspaper, and <c>/newspaper</c> opens the starter page.
 /// </summary>
 public sealed class NewspaperPaneView(IEnumerable<ITodaySourceRequirement> sources) : ControlPaneView<NewspaperTab>, IPageTemplateView
 {
@@ -25,5 +25,6 @@ public sealed class NewspaperPaneView(IEnumerable<ITodaySourceRequirement> sourc
     public bool HasRootRoute => true;
     public PageTemplate Template => PageTemplate;
     public PaneVisibility Visibility { get; } = new(UserFeatureRequirement.Any(sources
+        .Where(static source => source.SuppliesNewspaper)
         .Select<ITodaySourceRequirement, Func<ITayOsUser, CancellationToken, Task<bool>>>(static source => source.HasSourceAsync)));
 }

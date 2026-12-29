@@ -14,8 +14,18 @@ public static class MountainsModule
         /// provider links registered with <c>AddFeatureProvider&lt;ISkiResortFeatureContext, T&gt;</c>.
         /// </summary>
         public ITayOsBuilder AddMountains() =>
-            builder.AddMountainsModel().AddFeatureProvider<IUserFeatureContext, SkiResortUserLink>();
+            builder.AddMountainsModel()
+                .AddFeatureProvider<IUserFeatureContext, SkiResortUserLink>()
+                .AddTodaySourceRequirement<SkiTodaySource>();
     }
+}
+
+internal sealed class SkiTodaySource : ITodaySourceRequirement
+{
+    public bool SuppliesNewspaper => false;
+
+    public async Task<bool> HasSourceAsync(ITayOsUser user, CancellationToken ct) =>
+        (await user.SavedSkiResorts.ListAsync(ct)).Count > 0;
 }
 
 /// <summary>

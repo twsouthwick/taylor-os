@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Today;
+using TayOs.Mountains;
 using TayOs.News;
 using TayOs.Services;
 using TayOs.Tasks;
@@ -28,17 +29,22 @@ public sealed class TodaySourceAvailabilityTests
     [InlineData("tasks", true)]
     [InlineData("feed", true)]
     [InlineData("weather", true)]
-    public async Task RegisteredModulesDecideWhichSourcesMakeTodayAvailable(string kind, bool expected)
+    [InlineData("ski", true)]
+    public async Task RegisteredModulesDecideWhichSourcesMakeTodayAndNewspaperAvailable(string kind, bool expected)
     {
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
-        builder.TayOs.AddMail().AddCalendar().AddTasks().AddNews().AddWeather();
-        builder.Services.AddPaneView<TodayPaneView>();
+        builder.TayOs.AddMail().AddCalendar().AddTasks().AddNews().AddWeather().AddMountains();
+        builder.Services.AddPaneView<TodayPaneView>().AddPaneView<NewspaperPaneView>();
         await using var services = builder.Services.BuildServiceProvider();
         using var scope = services.CreateScope();
         var user = TestUsers.Features(Guid.NewGuid());
         var places = Substitute.For<IUserWeatherPlaces>();
         places.ListAsync(Arg.Any<CancellationToken>()).Returns(kind == "weather" ? [Substitute.For<IWeatherPlace>()] : []);
         user.Features.Set(places);
+        var resorts = Substitute.For<ISkiResorts>();
+        resorts.ListAsync(Arg.Any<CancellationToken>()).Returns(kind == "ski"
+            ? [new SavedSkiResort(1, "Fixture Mountain", 46, -121, null, null)] : []);
+        user.Features.Set(resorts);
 
         if (kind == "opt-in")
         {
@@ -73,5 +79,6 @@ public sealed class TodaySourceAvailabilityTests
         var visibility = await views.ReadVisibilityAsync(user, Substitute.For<IPaneFailures>(), NullLogger.Instance, null, default);
         Assert.Equal(expected, visibility.DefaultPaneConfirmed);
         Assert.Equal(expected, !visibility.HiddenPanes.Contains(TodayPaneView.PaneId));
+        Assert.Equal(expected && kind != "ski", !visibility.HiddenPanes.Contains(NewspaperPaneView.PaneId));
     }
 }
