@@ -32,6 +32,8 @@ public abstract class ControlPane : PaneComponent
 
     [Parameter, EditorRequired] public string Title { get; set; } = "";
 
+    [Parameter] public ConnectionSelection? ConnectionDetailSelection { get; set; }
+
     protected CancellationToken Lifetime { get; }
     protected virtual string? Badge => null;
     protected virtual string? CommandTitle => null;
@@ -55,6 +57,7 @@ public abstract class ControlPane : PaneComponent
     protected void ShowDetail() => _detailRequest++;
     protected void CloseDetail() => _detailRequest = 0;
     protected abstract IEnumerable<PaneControl> DescribeControls();
+    protected virtual IEnumerable<PaneControl> DescribeConnectionControls(ConnectionSelection selection) => [];
 
     protected EventCallback Handle(Func<Task> handler) =>
         EventCallback.Factory.Create(this, () => Lifetime.IsCancellationRequested ? Task.CompletedTask : handler());
@@ -105,6 +108,19 @@ public abstract class ControlPane : PaneComponent
 
     protected sealed override void BuildRenderTree(RenderTreeBuilder builder)
     {
+        if (ConnectionDetailSelection is { } selection)
+        {
+            foreach (var control in DescribeConnectionControls(selection).Where(control => control.Visible))
+            {
+                builder.OpenComponent<PaneControlContent>(0);
+                builder.SetKey(control.Id);
+                builder.AddComponentParameter(1, nameof(PaneControlContent.Control), control);
+                builder.AddComponentParameter(2, nameof(PaneControlContent.Context), Context);
+                builder.CloseComponent();
+            }
+            return;
+        }
+
         builder.OpenComponent<PaneControlShell>(0);
         builder.AddComponentParameter(1, nameof(PaneControlShell.Title), Title);
         builder.AddComponentParameter(2, nameof(PaneControlShell.Badge), Badge);

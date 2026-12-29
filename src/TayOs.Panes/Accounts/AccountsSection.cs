@@ -55,27 +55,16 @@ public sealed class AccountsSection(AccountPaneProviders providers) : SettingsSe
             choices.Where(choice => providers.ById.ContainsKey(choice.Provider.Id)));
 
         var accounts = await user.ReadAccountsAsync(ct);
-        var unavailable = user.Features.GetAll<AccountProviderUnavailable>().Where(account => user.Account(account.Alias) is null);
-        var recovery = new List<OnboardingCard>();
-        foreach (var account in unavailable)
-        {
-            recovery.Add(new($"recover-{account.Alias}", account.DisplayName,
-                account.ResumeRequired ? "This saved account is paused. Manage it to resume access."
-                    : "This saved account's provider is unavailable.",
-                Manage(account.Alias)));
-        }
-
-        var connected = accounts.Where(account => providers.ById.ContainsKey(account.Provider.Id))
-            .Select(account => (account.Alias, account.DisplayName,
-                Credentials: providers.ById[account.Provider.Id].CredentialFields is not null,
-                RequiresCredentials: account.Features.Get<AccountCredentialUpdateRequired>() is not null)).ToArray();
-        return new(accounts.Count + recovery.Count, setup, jobs =>
-            recovery.Concat(connected.Where(account => account.RequiresCredentials
-                    || (!account.Credentials && AccountsTab.LatestJobRequiresReconnect(jobs, account.Alias)))
-                .Select(account => new OnboardingCard($"recover-{account.Alias}", account.DisplayName,
-                    account.Credentials ? "Update the saved credentials to use this account again."
-                        : "Sign in again to restore access to this account.",
-                    Manage(account.Alias, "Repair account")))));
+        var recovery = AccountConnectionGroup.Unavailable(user).Select(account => new OnboardingCard($"recover-{account.Alias}",
+            account.DisplayName, AccountConnectionGroup.Attention(account).Reason, Manage(account.Alias))).ToArray();
+        var connected = accounts.Select(account => AccountConnectionGroup.Recovery(account, providers))
+            .OfType<AccountConnectionGroup.AccountRecovery>().ToArray();
+        return new(accounts.Count + recovery.Length, setup, jobs => recovery.Concat(
+            from account in connected
+            let attention = account.Attention(jobs)
+            where attention is not null
+            select new OnboardingCard($"recover-{account.Alias}", account.DisplayName, attention.Reason,
+                Manage(account.Alias, "Repair account"))));
 
         static PaneButton Manage(string alias, string label = "Manage account") => new(label, default)
         {

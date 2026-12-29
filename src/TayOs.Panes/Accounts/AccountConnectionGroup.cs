@@ -1,0 +1,50 @@
+using TayOs.Accounts;
+using TayOs.Models;
+using TayOs.Services;
+
+namespace TayOs.Components.Panes.Accounts;
+
+public sealed class AccountConnectionGroup(AccountPaneProviders providers) : IConnectionGroup
+{
+    public string Id => AccountSetupLinks.Section;
+    public string Title => "Accounts";
+    public string Icon => "◉";
+    public IReadOnlyList<ChangeTopic> ChangeTopics => [ChangeTopic.Account(), ChangeTopic.Jobs, IUserProviders.Changed];
+    public ConnectionDetail AddAction => new("Connect an account",
+        [new OwnedConnectionControl<AccountsTab>("connect-account", new(ConnectionDetailKind.Add))]);
+    public IReadOnlyList<PaneControl> RowDetail(string itemId) =>
+        [new OwnedConnectionControl<AccountsTab>($"account-{itemId}", new(ConnectionDetailKind.Row, itemId))];
+
+    public async Task<ConnectionGroupRows> ReadAsync(ITayOsUser user, PaneViewContext context, CancellationToken ct)
+    {
+        var accounts = await user.ReadAccountsAsync(ct);
+        var rows = accounts.Where(account => account.Features.Get<LocalAccount>() is null)
+            .Select(account => new ConnectionRow(account.Alias, account.DisplayName, account.Provider.Label,
+                Recovery(account, providers)?.Attention(context.WorkItems)))
+            .Concat(Unavailable(user).Select(account => new ConnectionRow(account.Alias, account.DisplayName,
+                account.DisabledProviderName ?? providers.ById.GetValueOrDefault(account.ProviderId)?.Label ?? "Saved account",
+                Attention(account))))
+            .ToArray();
+        return ConnectionGroupRows.Saved(rows);
+    }
+
+    internal static IEnumerable<AccountProviderUnavailable> Unavailable(ITayOsUser user) =>
+        user.Features.GetAll<AccountProviderUnavailable>().Where(account => user.Account(account.Alias) is null);
+
+    internal static ConnectionAttention Attention(AccountProviderUnavailable account) => account.ResumeRequired
+        ? new("Paused", "This saved account is paused. Manage it to resume access.")
+        : new("Provider unavailable", "This saved account's provider is unavailable.");
+
+    internal static AccountRecovery? Recovery(IConnectedAccount account, AccountPaneProviders providers) =>
+        providers.ById.TryGetValue(account.Provider.Id, out var provider)
+            ? new(account.Alias, account.DisplayName, provider.CredentialFields is not null,
+                account.Features.Get<AccountCredentialUpdateRequired>() is not null) : null;
+
+    internal sealed record AccountRecovery(string Alias, string DisplayName, bool HasCredentialFields, bool RequiresCredentials)
+    {
+        internal ConnectionAttention? Attention(IReadOnlyList<WorkItemProgress> jobs) => HasCredentialFields
+            ? RequiresCredentials ? new("Update credentials", "Update the saved credentials to use this account again.") : null
+            : RequiresCredentials || AccountsTab.LatestJobRequiresReconnect(jobs, Alias)
+                ? new("Reconnect needed", "Sign in again to restore access to this account.") : null;
+    }
+}

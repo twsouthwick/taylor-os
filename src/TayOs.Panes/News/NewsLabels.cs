@@ -18,6 +18,11 @@ public static class NewsLabels
     public static StatusTone FeedTone(NewsSubscriptionView feed) =>
         feed.ListResumeRequired || feed.FeedSignInRequired ? StatusTone.Warning : feed.IsPaused ? StatusTone.Neutral : StatusTone.Success;
 
+    internal static ConnectionAttention? FeedAttention(NewsSubscriptionView feed) =>
+        feed.ListResumeRequired ? new(FeedStatus(feed), "Resume the followed list to use this feed again.")
+        : feed.FeedSignInRequired ? new(FeedStatus(feed), "Update the feed sign-in to restore access.")
+        : null;
+
     public static StatusTone ArticleTone(NewsDigestEntry entry) => entry.ArticleStatus switch
     {
         ArticleAvailability.FullArticle => StatusTone.Success,
