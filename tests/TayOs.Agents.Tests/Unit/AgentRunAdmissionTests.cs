@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using TayOs.Models;
 using Xunit;
 
@@ -101,22 +102,17 @@ public sealed class AgentRunAdmissionTests
     }
 
     [Fact]
-    public void AdmissionReadsSnapshotsSavedBeforeSubagents()
+    public void SavedApprovalRequiresNodes()
     {
-        const string legacy = """
-            {"SnapshotId":"1371ff1c-bb64-4522-bc0f-62162eb95446","Definition":{
-              "Id":"private:d1d2bf4c8297484eacf70427227dfcc7","Revision":"1","Instructions":"Legacy.",
-              "Tools":[],"PrivateTitle":"Saved"},"Trigger":1,"HostedInferenceApproved":true,
-              "Authorization":{"OwnerId":"fe522749-e945-466d-921b-de957c5bb685","Sources":[]}}
-            """;
-        var input = AgentRunStore.ReadInput(legacy);
-        Assert.NotNull(input);
-        Assert.Empty(input.Definition.Subagents);
-        var approval = Assert.IsType<AgentRunAuthorization>(input.Authorization);
-        var nodes = approval.MatchingNodes(input.Definition);
-        Assert.NotNull(nodes);
-        Assert.Equal("root", Assert.Single(nodes).Path);
-        Assert.False(approval.Matches(input.Definition with { Subagents = Children(Private([]), 1) }));
+        var definition = Private([]);
+        var approval = new AgentRunAuthorization(Guid.NewGuid(), [new(AgentSubagents.RootPath, [])]);
+        var input = new AgentRunInput(Guid.NewGuid(), definition, AgentRunTrigger.Manual, true, approval);
+        var saved = JsonSerializer.SerializeToNode(input)!.AsObject();
+        var authorization = Assert.IsType<JsonObject>(saved[nameof(AgentRunInput.Authorization)]);
+        Assert.True(authorization.Remove(nameof(AgentRunAuthorization.Nodes)));
+
+        Assert.Null(AgentRunStore.ReadInput(saved.ToJsonString()));
+        Assert.False((approval with { Nodes = null! }).Matches(definition));
     }
 
     private static AgentDefinitionSnapshot Private(AgentSubagentSnapshot[] children) =>
