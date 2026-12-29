@@ -56,7 +56,7 @@
     }
     else if (Model.Selected is not null && !Model.Loading && !Model.Failed)
     {
-        <PaneState State="run-unavailable" ActionText="@(Model.OnBack.HasDelegate ? "Back to run history" : null)" OnAction="Model.OnBack">
+        <PaneState State="run-unavailable" ActionText="@(Model.OnBack.HasDelegate ? "Back to activity" : null)" OnAction="Model.OnBack">
             This run is no longer available. It may have expired from history.
         </PaneState>
     }

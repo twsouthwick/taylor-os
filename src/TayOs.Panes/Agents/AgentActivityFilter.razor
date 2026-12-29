@@ -1,0 +1,9 @@
+@inherits PaneControlComponent<AgentActivityFilterData>
+
+<div class="activity-filter" role="group" aria-label="Show">
+    @foreach (var type in AgentActivityLabels.Types)
+    {
+        <button @key="type" type="button" aria-pressed="@(type == Model.Type ? "true" : "false")"
+                @onclick="() => Model.OnSelect.InvokeAsync(type)">@type.Label()</button>
+    }
+</div>

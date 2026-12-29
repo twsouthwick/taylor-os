@@ -1,0 +1,28 @@
+@inherits PaneControlComponent<AgentActivitySummaryData>
+
+<div class="activity-summary" role="group" aria-label="Activity summary">
+    @Tile(AgentActivityTile.NeedsAttention, Model.Attention)
+    @if (Model.RunsInProgress is { } runs)
+    {
+        @Tile(AgentActivityTile.RunsInProgress, runs)
+    }
+    @if (Model.LiveSessions is { } sessions)
+    {
+        @Tile(AgentActivityTile.LiveSessions, sessions)
+    }
+    @if (Model.Active is { } active)
+    {
+        <button type="button" class="activity-summary__clear" aria-label="@($"Clear filter: {active.Label()}")"
+                @onclick="Model.OnClear">Clear filter</button>
+    }
+</div>
+
+@code {
+    private RenderFragment Tile(AgentActivityTile tile, int count) => @<button @key="tile" type="button"
+        class="activity-tile activity-tile--@tile.ToString().ToLowerInvariant()" data-tile="@tile"
+        data-attention="@(tile == AgentActivityTile.NeedsAttention && count > 0 ? "true" : null)"
+        aria-pressed="@(Model.Active == tile ? "true" : "false")" @onclick="() => Model.OnSelect.InvokeAsync(tile)">
+        <span class="activity-tile__count">@count</span>
+        <span class="activity-tile__label">@tile.Label()</span>
+    </button>;
+}
