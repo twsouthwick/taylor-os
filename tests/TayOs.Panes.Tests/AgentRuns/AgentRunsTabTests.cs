@@ -654,15 +654,16 @@ public sealed class AgentRunsTabTests
         var card = new AgentScheduleCard(draft, "Morning summary", false, ["Mon 2026-12-21 09:00 (UTC-08:00)", "Tue 2026-12-22 09:00 (UTC-08:00)"],
             "Fri 2026-12-18 09:00 (UTC-08:00)", current.Id, "Paused because hosted inference approval changed.");
         var schedules = Substitute.For<IAgentSchedules>();
+        var agentChoice = new ScheduleAgentChoice("private:agent", "Morning summary", []) { Revision = "6" };
         schedules.LoadAsync(Arg.Any<CancellationToken>()).Returns(_ => new AgentSchedulesPage([card],
-            [new("private:agent", "Morning summary", []) { ViewsImages = true }], ["America/Los_Angeles", "UTC"], null));
-        schedules.EnableAsync(id, 3, true, Arg.Any<CancellationToken>()).Returns(_ =>
+            [agentChoice], ["America/Los_Angeles", "UTC"], null));
+        schedules.EnableAsync(id, 3, true, Arg.Any<CancellationToken>(), "7").Returns(_ =>
         {
             card = card with { Enabled = true, Error = null, Draft = draft with { Revision = 4 } };
             return Task.CompletedTask;
         });
         schedules.PreviewAsync("bad", "UTC", Arg.Any<CancellationToken>()).Returns(new AgentSchedulePreview([], "Enter five fields."));
-        await using var ui = CreateContext(history, owner, out _, schedules: schedules);
+        await using var ui = CreateContext(history, owner, out var changes, schedules: schedules);
         var tab = Render(ui, owner);
         var section = () => tab.Find("section[aria-label='Schedules']");
 
@@ -680,10 +681,17 @@ public sealed class AgentRunsTabTests
         Button("Review and enable").Click();
         Assert.Contains("Tue 2026-12-22 09:00 (UTC-08:00)", section().QuerySelector("ul[aria-label='Upcoming times']")!.TextContent);
         Assert.True(Button("Enable schedule").HasAttribute("disabled"));
+        Assert.Null(section().QuerySelector(".schedule-enable [data-image-notice]"));
+        section().QuerySelector(".schedule-enable input[type=checkbox]")!.Change(true);
+
+        // Image access turned on after the approval clears it, and the notice explains what's now sent.
+        agentChoice = agentChoice with { ViewsImages = true, Revision = "7" };
+        changes.Publish(owner, ChangeTopic.AgentDefinitions);
+        tab.WaitForAssertion(() => Assert.True(Button("Enable schedule").HasAttribute("disabled")));
         Assert.Contains("sent to hosted GitHub Copilot", section().QuerySelector(".schedule-enable [data-image-notice]")!.TextContent);
         section().QuerySelector(".schedule-enable input[type=checkbox]")!.Change(true);
         Button("Enable schedule").Click();
-        await schedules.Received(1).EnableAsync(id, 3, true, Arg.Any<CancellationToken>());
+        await schedules.Received(1).EnableAsync(id, 3, true, Arg.Any<CancellationToken>(), "7");
         tab.WaitForAssertion(() => Assert.Contains("Pause schedule", section().TextContent));
 
         Button("Edit schedule").Click();

@@ -30,7 +30,8 @@ internal sealed class AgentSchedules(AgentScheduleStore schedules, BuiltInAgentC
             {
                 agents.Add(new(key, agent.Configuration.Title, [])
                 {
-                    ViewsImages = agent.Configuration.Tools.Any(tool => tool.AllowImages && tool.Target is not null)
+                    ViewsImages = agent.Configuration.Tools.Any(tool => tool.AllowImages && tool.Target is not null),
+                    Revision = agent.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture)
                 });
             }
         }
@@ -101,7 +102,8 @@ internal sealed class AgentSchedules(AgentScheduleStore schedules, BuiltInAgentC
         return true;
     });
 
-    public Task EnableAsync(Guid id, int revision, bool approved, CancellationToken ct) => ShowErrorsAsync(async () =>
+    public Task EnableAsync(Guid id, int revision, bool approved, CancellationToken ct, string? agentRevision = null) =>
+        ShowErrorsAsync(async () =>
     {
         if (!approved)
         {
@@ -122,6 +124,12 @@ internal sealed class AgentSchedules(AgentScheduleStore schedules, BuiltInAgentC
                 && Guid.TryParseExact(schedule.AgentId.AsSpan(SavedPrivateAgent.IdPrefix.Length), "N", out var privateId)
                 ? await privateAgents.ReadForStartAsync(privateId, ct)
                 : throw Invalid("This schedule's agent is no longer available.");
+        if (schedule.AgentVersion is null && (agentRevision is not null || snapshot.Tools.Any(tool => tool.AllowImages))
+            && agentRevision != snapshot.Revision)
+        {
+            // The owner approved what they saw; image access added since then needs a fresh review.
+            throw PrivateAgentStore.Stale();
+        }
         await schedules.EnableAsync(id, revision, new(snapshot, await runs.AuthorizeAsync(snapshot, ct)), ct);
         return true;
     });

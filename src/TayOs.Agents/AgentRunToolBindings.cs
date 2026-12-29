@@ -202,11 +202,14 @@ internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToo
 
         // Copilot sends the text as the tool's result and the image as an inline image result for the model.
         return sent is AgentToolImageReply image
-            ? (AIContent[])[new TextContent(image.Result.GetRawText()), new DataContent(image.Image.Bytes, image.Image.MediaType)]
+            ? (AIContent[])[new TextContent(image.Result.GetRawText()), new TextContent(ImageCitation(image.Image)),
+                new DataContent(image.Image.Bytes, image.Image.MediaType)]
             : sent;
     }
 
     private sealed record AgentToolImageReply(JsonElement Result, AgentToolImage Image);
+
+    internal static string ImageCitation(AgentToolImage image) => $"Image citation: {image.Citation}";
 
     private static void CheckSize(JsonElement result)
     {

@@ -220,8 +220,9 @@ internal sealed class CopilotSessionRecordingAgentFactory(IAgentFactory inner, b
             return result;
         }
 
+        // Text that is serialized JSON keeps the journal's property-name redaction.
         private static JsonNode ContentJson(AIContent content) => content is TextContent { Text: var text }
-            ? JsonValue.Create(text ?? "")
+            ? JsonValue.Create(CopilotSessionRedaction.RedactJson(text ?? ""))
             : new JsonObject { ["omitted"] = "binary" };
 
         internal static string SafeName(string? name) =>

@@ -160,7 +160,11 @@ public interface IAgentSchedules
     Task<AgentSchedulesPage> LoadAsync(CancellationToken ct);
     Task<AgentSchedulePreview> PreviewAsync(string cron, string timeZone, CancellationToken ct);
     Task SaveAsync(AgentScheduleDraft draft, CancellationToken ct);
-    Task EnableAsync(Guid id, int revision, bool approved, CancellationToken ct);
+    /// <summary>
+    /// Enables a schedule. <paramref name="agentRevision"/> is the private agent revision the owner reviewed; it's required
+    /// when that agent can view images, and a stale one is rejected.
+    /// </summary>
+    Task EnableAsync(Guid id, int revision, bool approved, CancellationToken ct, string? agentRevision = null);
     Task PauseAsync(Guid id, int revision, CancellationToken ct);
     Task RemoveAsync(Guid id, int revision, CancellationToken ct);
 }
@@ -173,6 +177,9 @@ public sealed record ScheduleAgentChoice(string Key, string Title, IReadOnlyList
 {
     /// <summary>Whether the agent is allowed to view images, which its runs send to hosted inference.</summary>
     public bool ViewsImages { get; init; }
+
+    /// <summary>The private agent's current revision, or null for a built-in version.</summary>
+    public string? Revision { get; init; }
 }
 
 public sealed record AgentScheduleDraft(Guid? Id, int? Revision, string AgentKey, string Cron, string TimeZone,

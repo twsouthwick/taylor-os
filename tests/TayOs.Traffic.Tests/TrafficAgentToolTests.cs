@@ -182,7 +182,7 @@ public sealed class TrafficAgentToolTests
 
         reader.Disabled = true;
         await Assert.ThrowsAsync<AgentToolAccessException>(() => traffic.Registration.ReadWithImageAsync(traffic.Services,
-            traffic.User, grant.Resource, JsonSerializer.SerializeToElement(new { }), default));
+            traffic.User, grant!.Resource, JsonSerializer.SerializeToElement(new { }), default));
         Assert.Single(images.Reads);
     }
 

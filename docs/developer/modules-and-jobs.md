@@ -301,9 +301,13 @@ TResult>(id, description, imageOptIn, validateArguments, validateResult)` and im
   or a provider that's turned off fails closed with `AgentToolAccessException`. Images over the limits or of another
   type aren't sent; the result says `unsupported`, or `unavailable` when there's no cached snapshot.
 - Each image carries a citation naming its source and capture time and saying that conditions are interpreted from
-  the image. The run adds it to the result's sources, and the model is told to cite it when its answer uses the image.
-- Image bytes and prompts aren't logged. The Copilot session journal keeps a tool's text and records an image only as
-  `{"omitted":"binary"}`. The agent editor, private agent card and schedule approval tell owners that each image the
+  the image. The model gets it as text with the image and is told to cite it when its answer uses the image, and the
+  run adds it to the result's sources.
+- Enabling a schedule for a private agent that can view images requires the agent revision the owner reviewed
+  (`IAgentSchedules.EnableAsync(..., agentRevision)`). The Schedules pane clears a pending approval when the agent's
+  image access or revision changes.
+- Image bytes and prompts aren't logged. The Copilot session journal keeps a tool's text, redacted as JSON, and records an image
+  only as `{"omitted":"binary"}`. The agent editor, private agent card and schedule approval tell owners that each image the
   agent views is sent to hosted GitHub Copilot.
 
 A place or camera is selectable only while it is saved, not waiting to be resumed, has the capability and a provider

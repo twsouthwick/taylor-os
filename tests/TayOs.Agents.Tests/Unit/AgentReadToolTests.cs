@@ -266,7 +266,9 @@ public sealed class AgentReadToolTests
         var outcome = await test.ExecuteAsync(Definition(test.Selection with { AllowImages = true }), chat);
         var contents = Assert.IsType<AIContent[]>(calls[1]);
         Assert.Equal("""{"excerpt":"Untrusted synthetic excerpt."}""", Assert.IsType<TextContent>(contents[0]).Text);
-        var image = Assert.IsType<DataContent>(contents[1]);
+        Assert.Equal(AgentRunToolSession.ImageCitation(TestImages.Image(TestImages.Jpeg)), Assert.IsType<TextContent>(contents[1]).Text);
+        Assert.Contains(TestImages.Citation, ((TextContent)contents[1]).Text);
+        var image = Assert.IsType<DataContent>(contents[2]);
         Assert.Equal("image/jpeg", image.MediaType);
         Assert.Equal(TestImages.Jpeg, image.Data.ToArray());
         Assert.Equal(1, images.ImageReads);
