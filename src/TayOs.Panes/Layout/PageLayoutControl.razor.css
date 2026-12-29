@@ -2,11 +2,25 @@
     container: page-layout / inline-size;
 }
 
+.page-style-newspaper {
+    font-family: var(--font-editorial);
+    --page-layout-column-rule: var(--control-border-width) solid var(--line);
+    --page-layout-column-inset: var(--space-3);
+}
+
+.page-style-dashboard {
+    --page-layout-gap: var(--space-2);
+}
+
+.page-style-focus {
+    --page-layout-flow: row;
+}
+
 .page-layout,
 .page-layout__row,
 .page-layout__column {
     display: grid;
-    gap: var(--space-4);
+    gap: var(--page-layout-gap, var(--space-4));
     min-inline-size: 0;
     align-content: start;
 }
@@ -20,7 +34,12 @@
 
 @container page-layout (min-width: 53rem) {
     .page-layout__row {
-        grid-auto-flow: column;
+        grid-auto-flow: var(--page-layout-flow, column);
         grid-auto-columns: minmax(0, 1fr);
+    }
+
+    .page-layout__column + .page-layout__column {
+        border-inline-start: var(--page-layout-column-rule, none);
+        padding-inline-start: var(--page-layout-column-inset, 0);
     }
 }
