@@ -18,6 +18,9 @@ public interface IPaneView
     PaneDestination LandingDestination => new(Id);
     IReadOnlyList<PaneDetailRoute> DetailRoutes => [];
     bool ShowsWorkQueue => false;
+
+    /// <summary>Whether each item the pane opens gets its own controller, such as one per saved page.</summary>
+    bool KeysContentByItem => false;
     PaneVisibility Visibility => PaneVisibility.Always;
 
     /// <summary>Where the owner adds what this pane reads; linked from the pane's route while it's hidden.</summary>

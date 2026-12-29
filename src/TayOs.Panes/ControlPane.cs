@@ -35,6 +35,8 @@ public abstract class ControlPane : PaneComponent
     [Parameter] public ConnectionSelection? ConnectionDetailSelection { get; set; }
 
     protected CancellationToken Lifetime { get; }
+    /// <summary>The pane's heading, such as an owner's page title; defaults to the registered <see cref="Title"/>.</summary>
+    protected virtual string DisplayTitle => Title;
     protected virtual string? Badge => null;
     protected virtual string? CommandTitle => null;
     protected virtual string? CommandLabel => null;
@@ -136,7 +138,7 @@ public abstract class ControlPane : PaneComponent
         }
 
         builder.OpenComponent<PaneControlShell>(0);
-        builder.AddComponentParameter(1, nameof(PaneControlShell.Title), Title);
+        builder.AddComponentParameter(1, nameof(PaneControlShell.Title), DisplayTitle);
         builder.AddComponentParameter(2, nameof(PaneControlShell.Badge), Badge);
         builder.AddComponentParameter(3, nameof(PaneControlShell.Context), Context);
         builder.AddComponentParameter(4, nameof(PaneControlShell.Arrangement), Arrangement);

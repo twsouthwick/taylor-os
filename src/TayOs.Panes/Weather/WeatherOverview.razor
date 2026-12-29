@@ -102,6 +102,7 @@
     // Don't load the image during prerendering, before Blazor can handle its error event.
     protected override void OnAfterRender(bool firstRender)
     {
+        base.OnAfterRender(firstRender);
         if (!firstRender) return;
         _interactive = true;
         StateHasChanged();
