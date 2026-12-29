@@ -216,8 +216,9 @@ request ID, definition revision, instructions and typed tool targets. Each start
 selected for it; there is no separate owner opt-in.
 Manual starts, scheduler slots and other entry points use this same path; it does not itself schedule work
 or discover definitions. A replay that passes admission returns the first run without replacing its configuration.
-When an owner approves a schedule, capture `AgentRunService.AuthorizeAsync` with its selected sources and
-save that approval with the schedule. Cron starts must supply it; never recapture it when a slot fires.
+When an owner approves a schedule, capture `AgentRunService.AuthorizeAsync` with the selected sources
+of every node in its pinned definition and save that approval with the schedule. Cron starts must supply it;
+never recapture it when a slot fires.
 
 The job row is the run record. Its protected input holds the immutable snapshot; the dispatch
 payload has only its reference. Automatic retries and lease recovery use that same row and snapshot.
@@ -226,8 +227,11 @@ publishes the final result only through its lease- and cancellation-checked fini
 
 The handler binds only selected tool IDs and their exact typed job targets in the claimed owner's scope.
 Each selection binds one tool to one resource. Model arguments have no authority to choose an owner,
-account, calendar or feed. Agent runs check the owner and current grants before dispatch, before
-each tool retrieval and again before disclosing a result. Reconnecting an account, pausing a feed or excluding a calendar
+account, calendar or feed. Approvals enumerate nodes in definition order, parent before children, using paths
+such as `root/mail_triage`. Each occurrence has an approval entry, even if it selects no tools. Approval paths
+and ordered selections must match the snapshot exactly. The worker rechecks the whole tree before dispatch and
+before publishing, and a tool session rechecks its node's exact binding around each read. A saved flat approval is
+only accepted for a single-node definition. Reconnecting an account, pausing a feed or excluding a calendar
 invalidates prior approvals for that source even after access is restored.
 No tool is implicitly available.
 
@@ -303,6 +307,19 @@ custom plugin scopes use an owner-authorized source key. An optional tool withou
 to the model. Instructions are plain text, and a saved source is a typed reference, not a credential or endpoint.
 Copying preserves the declarative definition, not any built-in entry point or its implicit source selection.
 
+The editor's **Review** action queues an owner-scoped `ReviewAgentDefinition` job through `IAgentOrchestratorService`
+(`AgentDefinitionReviews` in `TayOs.Agents`). It sends only the draft's text: its name, instructions, card-output choice,
+tool and source labels, and its subagents' function names and descriptions. Source keys, source data, tool results
+and run history aren't sent. A review needs the same explicit hosted inference approval as a run, and
+`AgentRuns:AllowHostedInference` must be on when it's queued and when it runs. The draft is stored only in the job's
+protected input; the payload holds the review's ID. The reviewer is a fixed, versioned prompt
+(`AgentDefinitionReviewer.PromptVersion`) with no tools. Its reply is untrusted JSON: Taylor OS keeps at most ten
+proposals, one per field, that name the title, the instructions or a listed subagent's description and fit that field's
+limits, plus at most five short notes, and discards everything else. A reply that isn't the expected JSON object fails the
+job. Saved results are validated again when read. Proposals never change tools, sources or subagents, and a review never
+saves or approves anything; the editor applies an accepted proposal to the unsaved draft only, and an accepted subagent
+description keeps that subagent's pinned agent, revision and sources.
+
 Saving appends an encrypted, owner-scoped revision. Starts verify the current active revision under the
 same owner lock as edits and archives, then queue an encrypted snapshot. Archiving blocks new starts
 from every trigger, including cron and explicit retry, but leaves queued runs and history intact. The worker still checks
@@ -323,7 +340,7 @@ stays **Current**; built-in version strings aren't ordered. An unavailable pin p
 Admission checks the resolved tree against the owner's saved revision under the owner lock, and retry also
 requires the original root revision to still be current. Archiving a private agent pauses enabled schedules for
 the archived agent and for definitions that reference it directly or through pinned descendants, in the same transaction.
-Until tree-wide approval and delegation are implemented, a resolved tree with subagents cannot be queued or
+Until delegation is implemented, a resolved tree with subagents cannot be queued or
 enabled for scheduled runs; it never silently executes just the root.
 
 The **Agent runs** tab shows the status, timing, definition revision and trigger for each retained
@@ -386,6 +403,10 @@ its first instant.
 A new or edited schedule is saved paused. Enabling it captures the current definition snapshot and
 `AgentRunService.AuthorizeAsync` approval, encrypted with the `agents.agent_schedules` row. Every edit, pause,
 enable, archive or failure changes the row's revision under the owner lock that queue admission also takes.
+Updating a pin or changing a node's selected sources in the parent tree saves a new parent revision, so a
+schedule approved for the old revision cannot dispatch against the new one. Editing a child without updating
+its pin does not change the parent's approved revision. Private agent cards and schedule cards expose
+`ApprovalNodes` with the current paths, revisions, titles and selected source labels for approval views.
 
 `AgentScheduleScheduler` lists due schedule IDs across owners every 30 seconds and calls
 `AgentScheduleDispatcher` in each owner's scope. The dispatcher queues only the latest due tick, so missed

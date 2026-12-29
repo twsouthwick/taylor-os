@@ -3,7 +3,7 @@ using TayOs.Services;
 namespace TayOs.Agents;
 
 internal sealed class PrivateAgents(PrivateAgentStore store, AgentRunToolBindings tools, AgentSourceChoices choices,
-    BuiltInAgentCatalog builtIns, AgentRunService runs) : IPrivateAgents
+    BuiltInAgentCatalog builtIns, AgentRunService runs, AgentDefinitionReviews reviews) : IPrivateAgents
 {
     public Task<PrivateAgentsPage> LoadAsync(CancellationToken ct) => ShowErrorsAsync(() => LoadCoreAsync(ct));
 
@@ -24,8 +24,9 @@ internal sealed class PrivateAgents(PrivateAgentStore store, AgentRunToolBinding
         }
 
         var byId = toolChoices.ToDictionary(tool => tool.Id, StringComparer.Ordinal);
+        var registrations = catalog.ToDictionary(tool => tool.Id, StringComparer.Ordinal);
         var cards = new List<PrivateAgentCard>();
-        foreach (var (agent, subagents) in await store.ListWithSubagentsAsync(ct))
+        foreach (var (agent, subagents, sourceNodes) in await store.ListWithSubagentsAsync(ct))
         {
             var unavailable = new List<string>();
             if (!agent.Archived)
@@ -45,7 +46,11 @@ internal sealed class PrivateAgents(PrivateAgentStore store, AgentRunToolBinding
             {
                 CardOutput = agent.Configuration.CardOutput,
                 Subagents = [.. subagents.Select(node => node.Reference)]
-            }, agent.Archived, unavailable) { Subagents = subagents });
+            }, agent.Archived, unavailable)
+            {
+                Subagents = subagents,
+                ApprovalNodes = await choices.DescribeNodesAsync(sourceNodes, registrations, options, ct)
+            });
         }
         return new(cards, toolChoices, await choices.BlockerAsync(ct));
     }
@@ -213,6 +218,12 @@ internal sealed class PrivateAgents(PrivateAgentStore store, AgentRunToolBinding
         }
         return await runs.StartAsync(Guid.NewGuid().ToString("N"), snapshot, AgentRunTrigger.Manual, approved, ct);
     });
+
+    public Task<PrivateAgentReview> ReviewAsync(PrivateAgentDraft draft, bool approved, CancellationToken ct) =>
+        ShowErrorsAsync(() => reviews.RequestAsync(draft, approved, ct));
+
+    public Task<PrivateAgentReview?> ReadReviewAsync(Guid id, CancellationToken ct) =>
+        ShowErrorsAsync(() => reviews.ReadAsync(id, ct));
 
     private async Task<bool> AvailableAsync(PrivateAgentToolChoice tool, AgentRunTarget target, CancellationToken ct)
     {

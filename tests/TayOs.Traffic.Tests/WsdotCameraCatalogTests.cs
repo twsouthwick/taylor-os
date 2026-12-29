@@ -9,6 +9,7 @@ using TayOs.Plugins;
 using Microsoft.Extensions.Time.Testing;
 using TayOs.Provider.Wsdot;
 using TayOs.Services;
+using TayOs.Traffic;
 using Xunit;
 
 namespace TayOs.Traffic.Tests;
@@ -17,6 +18,90 @@ namespace TayOs.Traffic.Tests;
 public sealed class WsdotCameraCatalogTests
 {
     private static readonly string Fixture = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "cameras.xml"));
+    private static readonly string LocationsFixture = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "camera-locations.kml"));
+    private const string LocationsUrl = "https://wsdot.wa.gov/traffic/api/HighwayCameras/kml.aspx";
+
+    [Fact]
+    public async Task LocationsJoinByIdOnlyToCamerasListedByRss()
+    {
+        var feed = new FakeFeed(Fixture);
+        var catalog = Catalog(feed);
+        var user = new TestUser();
+
+        var located = await catalog.ListLocatedAsync(user, default);
+
+        Assert.Equal([
+            new("8205", "I-90 at MP 52: Snoqualmie Summit") { Location = new(47.42234, -121.41025) },
+            new("8206", "I-90 at MP 53.4: East Snoqualmie Summit") { Location = new(47.43, -121.40) },
+        ], located);
+        Assert.Null((await catalog.FindAsync(user, "9000", default))!.Location);
+        Assert.Collection(feed.Requests, rss => Assert.EndsWith("/rss.aspx", rss), kml => Assert.Equal(LocationsUrl, kml));
+    }
+
+    [Theory]
+    [InlineData("not-a-number,47")]
+    [InlineData("-121,91")]
+    [InlineData("181,47")]
+    [InlineData("-121,NaN")]
+    [InlineData("-121,47 -120,48")]
+    public async Task APlacemarkWithInvalidCoordinatesDoesNotRemoveTheCameraOrOtherLocations(string coordinates)
+    {
+        var feed = new FakeFeed(Fixture)
+        {
+            LocationsBody = LocationsFixture.Replace("-121.40,47.43,0", coordinates, StringComparison.Ordinal),
+        };
+        var catalog = Catalog(feed);
+        var user = new TestUser();
+
+        Assert.Equal("8205", Assert.Single(await catalog.ListLocatedAsync(user, default)).CameraId);
+        Assert.NotNull(await catalog.FindAsync(user, "8206", default));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "")]
+    [InlineData(HttpStatusCode.Found, "")]
+    [InlineData(HttpStatusCode.OK, "<html/>")]
+    [InlineData(HttpStatusCode.OK, "<kml/>")]
+    [InlineData(HttpStatusCode.OK, "<!DOCTYPE kml [<!ENTITY x '-121,47'>]><kml><Placemark id='ID 8205'><Point><coordinates>&x;</coordinates></Point></Placemark></kml>")]
+    public async Task AnUnavailableKmlDoesNotBreakSearchOrBrowse(HttpStatusCode status, string body)
+    {
+        var catalog = Catalog(new FakeFeed(Fixture) { LocationsStatus = status, LocationsBody = body });
+        var user = new TestUser();
+
+        Assert.Empty(await catalog.ListLocatedAsync(user, default));
+        Assert.Equal(2, (await catalog.SearchAsync(user, "I-90", default)).Count);
+        Assert.Equal(2, (await catalog.ListGroupAsync(user, "i-90", default)).Count);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "")]
+    [InlineData(HttpStatusCode.OK, "<kml><Placemark id='ID 8205'><Point><coordinates>-121,92</coordinates></Point></Placemark></kml>")]
+    public async Task LocationsAreSharedForADayAndKeepTheLastGoodCopyOnFailure(HttpStatusCode status, string body)
+    {
+        var clock = new FakeTimeProvider();
+        var feed = new FakeFeed(Fixture);
+        var catalog = Catalog(feed, clock);
+        var initial = await catalog.ListLocatedAsync(new TestUser(), default);
+
+        feed.LocationsStatus = status;
+        feed.LocationsBody = body;
+        clock.Advance(TimeSpan.FromHours(24) - TimeSpan.FromSeconds(1));
+        Assert.Equal(initial, await catalog.ListLocatedAsync(new TestUser(), default));
+        Assert.Single(feed.Requests, url => url == LocationsUrl);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(initial, await catalog.ListLocatedAsync(new TestUser(), default));
+
+        feed.LocationsStatus = HttpStatusCode.OK;
+        feed.LocationsBody = LocationsFixture.Replace("47.42234", "47.44", StringComparison.Ordinal);
+        clock.Advance(TimeSpan.FromMinutes(14));
+        Assert.Equal(initial, await catalog.ListLocatedAsync(new TestUser(), default));
+        Assert.Equal(2, feed.Requests.Count(url => url == LocationsUrl));
+
+        clock.Advance(TimeSpan.FromMinutes(1));
+        var refreshed = await catalog.ListLocatedAsync(new TestUser(), default);
+        Assert.Equal(new TrafficCameraLocation(47.44, -121.41025), refreshed[0].Location);
+        Assert.Equal(3, feed.Requests.Count(url => url == LocationsUrl));
+    }
 
     [Fact]
     public async Task ListsOnlyValidCamerasWithAnHttpsWsdotSnapshot()
@@ -115,6 +200,7 @@ public sealed class WsdotCameraCatalogTests
         await Assert.ThrowsAsync<ProviderDisabledException>(() => catalog.FindAsync(new TestUser(enabled: false), "8205", default));
         await Assert.ThrowsAsync<ProviderDisabledException>(() => catalog.ListGroupsAsync(new TestUser(enabled: false), default));
         await Assert.ThrowsAsync<ProviderDisabledException>(() => catalog.ListGroupAsync(new TestUser(enabled: false), "i-90", default));
+        await Assert.ThrowsAsync<ProviderDisabledException>(() => catalog.ListLocatedAsync(new TestUser(enabled: false), default));
         Assert.Empty(feed.Requests);
         Assert.Equal("wsdot", catalog.Provider.Id);
     }
@@ -210,6 +296,8 @@ public sealed class WsdotCameraCatalogTests
     {
         public string Body { get; set; } = body;
         public HttpStatusCode Status { get; set; } = HttpStatusCode.OK;
+        public string LocationsBody { get; set; } = LocationsFixture;
+        public HttpStatusCode LocationsStatus { get; set; } = HttpStatusCode.OK;
         public int Padding { get; init; }
         public bool Stall { get; set; }
         public TaskCompletionSource Stalled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -226,7 +314,10 @@ public sealed class WsdotCameraCatalogTests
         {
             protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
             {
-                feed.Requests.Add(request.RequestUri!.AbsoluteUri);
+                var url = request.RequestUri!.AbsoluteUri;
+                feed.Requests.Add(url);
+                if (url == LocationsUrl)
+                    return Task.FromResult(new HttpResponseMessage(feed.LocationsStatus) { Content = new StringContent(feed.LocationsBody) });
                 var body = Encoding.ASCII.GetBytes(feed.Body + new string(' ', feed.Padding));
                 HttpContent content = feed.Stall ? new StreamContent(new StalledStream(feed.Stalled)) : new ByteArrayContent(body);
                 return Task.FromResult(new HttpResponseMessage(feed.Status) { Content = content });
