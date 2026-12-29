@@ -192,13 +192,13 @@ foreign key to a News table.
 
 `TayOs.Traffic` owns `traffic.cameras`, with its own `traffic.__ef_migrations_traffic` history. Camera providers
 register each `ITrafficCameraCatalog` and `ITrafficSnapshotReader` with `TryAddEnumerable`, and the host adapts
-`user.TrafficCameras` and every registered catalog to `/settings/traffic-cameras` in `TrafficPaneSource`. A saved
+`user.TrafficCameras` and every registered catalog to the Traffic cameras group in Settings › Connections in `TrafficPaneSource`. A saved
 camera's `Source` is its provider ID and selects its catalog and snapshot reader; a camera whose source is no longer
 registered shows as unavailable and can still be removed. Search, route browsing, the map and nearby results combine every
 catalog the owner can use, each checked on its own: a source that's off or can't be read gets its own notice and doesn't
 block the others. Every result and saved camera shows its source's name, route groups keep source-scoped opaque IDs, and
 groups are labeled with their source when more than one source lists them. Shared Traffic code never names a provider.
-The Traffic group in Settings › Providers links to **Traffic cameras** and claims
+The Traffic group in Settings › Providers links there and claims
 providers declaring `ITrafficCameraCatalog` in their capabilities or setup capabilities. A catalog is read when the
 owner searches, browses, maps, or saves a camera there, or has saved places for nearby results. When the provider
 supports browsing, **Browse by route** lists its groups and counts from the same cached catalog as search. A selected
@@ -225,16 +225,16 @@ its own source's `TrafficImageCredit` (for WSDOT, a link to its camera page) and
 
 `TayOs.Mountains` owns `mountains.resorts`, with its own `mountains.__ef_migrations_mountains` history. Each owner can
 save up to 12 resorts with a name, coordinates, optional elevation in metres and an optional `https` conditions link.
-The host adapts `user.SkiResorts` to `/settings/ski-resorts` and the **Ski** pane in `SkiPaneSource`. Settings adds
+The host adapts `user.SkiResorts` to the Ski resorts group in Settings › Connections and the **Ski** pane in `SkiPaneSource`. Settings adds
 resorts through Core `IWeatherPlaceSearch`, so `TayOs.Mountains` doesn't reference `TayOs.Weather`; renaming changes
-only the display name. `SkiConnections` describes the saved resorts for shared Settings, reusing the tab's
+only the display name. `SkiConnections` describes the saved resorts for Connections, reusing the tab's
 add, rename and remove controls. The Ski pane, registered after Traffic, is shown once the owner has saved a resort and lists a
 card per resort in saved order with its elevation, in feet when the owner's Weather unit is Fahrenheit and in metres
 when it's Celsius (otherwise from the browser's region), and its conditions link.
 
 `TayOs.Traffic` also owns `traffic.preferences`, one row per owner, whose `NearbyResortCameras` choice is off until the
-owner turns on **Show nearby traffic cameras on ski resorts** in Settings › Traffic cameras (shown when the Mountains
-module is registered). Traffic binds `INearbyTrafficCameras` on each saved resort while a camera catalog is registered,
+owner turns on **Show nearby traffic cameras on ski resorts** in the Traffic cameras connection's add flow and
+camera catalog in Settings › Connections (shown when the Mountains module is registered). Traffic binds `INearbyTrafficCameras` on each saved resort while a camera catalog is registered,
 without reading anything. While the choice is off, reading it returns a turned-off result without checking providers or
 reading any catalog, locations feed or snapshot, and the resort card links to turn it on. Once it's on and the card is
 shown, it lists up to four located cameras within 25 km, nearest first, from every
@@ -242,7 +242,7 @@ catalog the owner has enabled, and reads each one's snapshot through the provide
 and the same validated image route as the Traffic pane. That read serves cameras the catalog lists without requiring the
 owner to save them; the provider still fetches only its catalog's image host. The card re-reads on the Traffic pane's
 schedule (`TrafficSnapshot.RefreshInterval`), marks snapshots stale after `TrafficSnapshot.StaleAfter`, shows each source's
-credit, and links to **Traffic cameras** in Settings; cameras can't be saved from the card. A catalog whose locations feed
+credit, license link and per-camera credit, and links to the Traffic cameras connection's add flow; cameras can't be saved from the card. A catalog whose locations feed
 can't be read counts as unavailable rather than empty.
 
 `TayOs.Weather` owns `weather.places` and `weather.preferences`, with its own
@@ -260,7 +260,7 @@ every saved place's forecast, alerts and radar. The module's `LatestWeatherLink`
 place's features to record the latest successful read or failure per owner and place in memory, and
 binds `ILatestWeatherFeature`. The job publishes `WeatherChangeTopics.Readings` after each place, and
 the pane and the Today card read those readings through `ReadLatestAsync` before any live read.
-Settings → Weather places offers search only when an owner has enabled a registered place-search
+Settings › Connections › Weather places offers search only when an owner has enabled a registered place-search
 provider. A save sets the new place as the default if there is no default, in the same owner-locked
 write. It requests the same refresh job, which coalesces with any active refresh. The job checks once
 for places saved during its initial pass and reads those too. Until readings

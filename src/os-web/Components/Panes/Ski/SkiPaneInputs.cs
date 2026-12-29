@@ -25,7 +25,7 @@ internal static class SkiPaneInputs
         var traffic = typeof(TrafficModule).Assembly;
         if (services.Any(service => service.ServiceType.Assembly == traffic))
             services.TryAddEnumerable(ServiceDescriptor.Singleton<ISkiResortCardRegion>(
-                new SkiNearbyCamerasRegion(SettingsPaneView.Destination(TrafficCamerasSection.SectionId))));
+                new SkiNearbyCamerasRegion(ConnectionRoutes.Add(TrafficCamerasSection.SectionId))));
         return services.AddSettingsSection<SkiResortsSection>().AddPaneView<SkiPaneView>();
     }
 

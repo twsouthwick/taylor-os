@@ -259,7 +259,7 @@ public sealed class CalendarTabTests
         Assert.Contains("Loading saved calendars", tab.Find("[role=status]").TextContent);
 
         pending.SetResult([]);
-        tab.WaitForAssertion(() => Assert.Equal("./settings/accounts/add?intent=calendar&returnTo=calendar",
+        tab.WaitForAssertion(() => Assert.Equal("./settings/connections/accounts/add?intent=calendar&returnTo=calendar",
             tab.Find("[data-state=calendar-empty] a").GetAttribute("href")));
     }
 
@@ -279,7 +279,7 @@ public sealed class CalendarTabTests
         Assert.All(links, link =>
         {
             Assert.Equal("Add read calendar access", link.TextContent);
-            Assert.Equal("./settings/accounts?accounts=change&account=outlook&addAccess=2", link.GetAttribute("href"));
+            Assert.Equal("./settings/connections/accounts/outlook?accounts=change&account=outlook&addAccess=2", link.GetAttribute("href"));
         });
         Assert.Contains("can't read calendars for Work Outlook", tab.Markup);
         Assert.Equal(hasReadableCalendar, tab.FindAll(".drawer .pane-refresh").Count > 0);

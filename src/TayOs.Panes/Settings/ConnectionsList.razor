@@ -1,0 +1,141 @@
+@namespace TayOs.Components.Panes.Settings
+@using Microsoft.AspNetCore.Components.Web
+@using TayOs.Components.Panes.Layout
+@inherits PaneControlComponent<ConnectionsListData>
+
+@{
+    var loaded = Model.Groups.All(group => group.Rows is not null || group.Failed);
+    var empty = loaded && Model.Groups.Count > 0 && Model.Groups.All(group => !group.Failed && group.Rows is { Rows.Count: 0 });
+}
+
+<div class="connections">
+    <div aria-live="polite">
+        @if (Model.Attention.Count > 0)
+        {
+            <section class="connections-attention" aria-labelledby="connections-attention-title">
+                <h3 id="connections-attention-title">Needs attention</h3>
+                <ul role="list">
+                    @foreach (var item in Model.Attention)
+                    {
+                        <li @key="(item.GroupId, item.Row.Id)">
+                            <a class="connection-row" href="@item.Href" aria-current="@Current(item.GroupId, item.Row.Id)">
+                                <span class="connection-row__copy">
+                                    <span class="connection-row__title">@item.Row.Title</span>
+                                    <span class="connection-row__text">
+                                        <span class="connection-row__attention">@item.Row.Attention!.Label</span>
+                                        <span aria-hidden="true"> · </span>@item.GroupTitle
+                                    </span>
+                                    <span class="connection-row__text">@item.Row.Attention.Reason</span>
+                                </span>
+                                <span class="connection-row__chevron" aria-hidden="true">›</span>
+                            </a>
+                        </li>
+                    }
+                </ul>
+            </section>
+        }
+    </div>
+
+    @if (Model.Groups.Count == 0)
+    {
+        <PaneState Kind="PaneStateKind.Empty">No kinds of connections are available on this server.</PaneState>
+    }
+    else if (empty)
+    {
+        <section class="connections-empty" aria-labelledby="connections-empty-title">
+            <h3 id="connections-empty-title">Nothing connected yet</h3>
+            <p>Each kind of connection is optional. Add only what you want Taylor OS to use.</p>
+            <ul role="list">
+                @foreach (var group in Model.Groups)
+                {
+                    <li @key="group.Id">
+                        <span class="connections-group__icon" aria-hidden="true">@group.Icon</span>
+                        <span class="connections-empty__title">@group.Title</span>
+                        @if (group.SettingsHref is { } settings)
+                        {
+                            <a class="connections-empty__settings" href="@settings"
+                               aria-current="@Current(group.Id, null, ConnectionDetailKind.Group)">@group.SettingsLabel</a>
+                        }
+                        <PaneControlButton Button="@(new PaneButton(group.AddLabel, default) { Href = group.AddHref, SameTab = true, Icon = "+ " })" />
+                    </li>
+                }
+            </ul>
+        </section>
+    }
+    else
+    {
+        @foreach (var group in Model.Groups)
+        {
+            var titleId = $"connections-group-{group.Id}";
+            <section class="connections-group" @key="group.Id" aria-labelledby="@titleId" data-group="@group.Id">
+                <div class="connections-group__head">
+                    <h3 id="@titleId">
+                        @if (group.SettingsHref is { } settings)
+                        {
+                            <a href="@settings" aria-current="@Current(group.Id, null, ConnectionDetailKind.Group)"
+                               aria-describedby="@($"{titleId}-settings")">@group.Title</a>
+                        }
+                        else
+                        {
+                            @group.Title
+                        }
+                    </h3>
+                    @if (group.Rows is { } rows)
+                    {
+                        <span class="connections-group__count">@rows.CountLabel</span>
+                    }
+                    @if (group.SettingsLabel is { } settingsLabel)
+                    {
+                        <span id="@($"{titleId}-settings")" class="connections-group__settings">@settingsLabel</span>
+                    }
+                    <a class="connections-group__add" href="@group.AddHref"
+                       aria-current="@Current(group.Id, null, ConnectionDetailKind.Add)"><span aria-hidden="true">+ </span>@group.AddLabel</a>
+                </div>
+                @if (group.Failed)
+                {
+                    <PaneState Kind="PaneStateKind.Error" ActionText="Try again" OnAction="@group.Retry">@group.Title are temporarily unavailable.</PaneState>
+                }
+                else if (group.Rows is null)
+                {
+                    <PaneState Kind="PaneStateKind.Loading">Loading @group.Title.ToLowerInvariant()…</PaneState>
+                }
+                else if (group.Rows.Rows.Count > 0)
+                {
+                    <ul class="connections-group__rows" role="list" aria-labelledby="@titleId">
+                        @foreach (var row in group.Rows.Rows)
+                        {
+                            <li @key="row.Id">
+                                <a class="connection-row" href="@group.RowHref(row.Id)" aria-current="@Current(group.Id, row.Id)">
+                                    <span class="connections-group__icon" aria-hidden="true">@group.Icon</span>
+                                    <span class="connection-row__copy">
+                                        <span class="connection-row__title">@row.Title</span>
+                                        <span class="connection-row__text">
+                                            @if (row.Attention is { } attention)
+                                            {
+                                                <span class="connection-row__attention">@attention.Label</span>
+                                                <span aria-hidden="true"> · </span>
+                                            }
+                                            @row.Subtitle
+                                        </span>
+                                    </span>
+                                    <span class="connection-row__chevron" aria-hidden="true">›</span>
+                                </a>
+                            </li>
+                        }
+                    </ul>
+                }
+            </section>
+        }
+    }
+
+    @if (Model.ServicesHref is { } services)
+    {
+        <p class="connections-services"><a href="@services">Services you can turn on</a></p>
+    }
+</div>
+
+@code {
+    private string? Current(string groupId, string? itemId, ConnectionDetailKind kind = ConnectionDetailKind.Row) =>
+        Model.Selected is { } selected && selected.GroupId == groupId && selected.Selection.Kind == kind
+            && selected.Selection.ItemId == itemId ? "true" : null;
+}

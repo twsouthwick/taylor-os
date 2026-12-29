@@ -6,6 +6,7 @@ using Microsoft.Extensions.Primitives;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using TayOs.Components.Panes;
+using TayOs.Components.Panes.Settings;
 using TayOs.Components.Panes.Ski;
 using TayOs.Components.Panes.Traffic;
 using TayOs.Mountains;
@@ -60,9 +61,9 @@ public sealed class SkiNearbyCamerasTests
         Assert.Contains("Image by Partner", cameras[1].QuerySelector(".ski-camera__credit")!.TextContent);
         Assert.Equal("From ODOT", cameras[3].QuerySelector(".ski-camera__credit")!.TextContent.Trim());
 
-        // Cameras can't be saved from the card; the only action opens Traffic cameras Settings.
+        // Cameras can't be saved from the card; the only action opens the Traffic cameras connection.
         Assert.Empty(region.FindAll("button"));
-        Assert.Equal("./settings/traffic-cameras", region.Find(".ski-cameras__settings a").GetAttribute("href"));
+        Assert.Equal("./settings/connections/traffic-cameras/add", region.Find(".ski-cameras__settings a").GetAttribute("href"));
     }
 
     [Fact]
@@ -107,7 +108,7 @@ public sealed class SkiNearbyCamerasTests
 
         Assert.Equal(message, region.Find($"[data-state={state}]").TextContent.Trim());
         Assert.Equal(cameras, region.FindAll(".ski-camera").Count);
-        Assert.Equal("./settings/traffic-cameras", region.Find(".ski-cameras__settings a").GetAttribute("href"));
+        Assert.Equal("./settings/connections/traffic-cameras/add", region.Find(".ski-cameras__settings a").GetAttribute("href"));
     }
 
     [Fact]
@@ -119,7 +120,7 @@ public sealed class SkiNearbyCamerasTests
 
         Assert.Equal("Nearby traffic cameras are off.", region.Find("[data-state=ski-cameras-off]").TextContent.Trim());
         var link = region.Find(".ski-cameras__settings a");
-        Assert.Equal(("Turn on nearby cameras", "./settings/traffic-cameras"), (link.TextContent, link.GetAttribute("href")));
+        Assert.Equal(("Turn on nearby cameras", "./settings/connections/traffic-cameras/add"), (link.TextContent, link.GetAttribute("href")));
         Assert.Empty(region.FindAll(".ski-camera"));
     }
 
@@ -157,7 +158,7 @@ public sealed class SkiNearbyCamerasTests
     [Fact]
     public void TheRegionAppliesOnlyToResortsWithNearbyCameras()
     {
-        var region = new SkiNearbyCamerasRegion(SettingsPaneView.Destination(TrafficCamerasSection.SectionId));
+        var region = new SkiNearbyCamerasRegion(ConnectionRoutes.Add(TrafficCamerasSection.SectionId));
         var with = Resort();
         with.Features.Set<INearbyTrafficCameras>(new FakeNearby(NearbyTrafficCameraList.NoSources));
 
@@ -170,7 +171,7 @@ public sealed class SkiNearbyCamerasTests
     {
         var resort = Resort();
         resort.Features.Set(feature);
-        var region = new SkiNearbyCamerasRegion(SettingsPaneView.Destination(TrafficCamerasSection.SectionId));
+        var region = new SkiNearbyCamerasRegion(ConnectionRoutes.Add(TrafficCamerasSection.SectionId));
         return context.Render(region.Render(new(resort, unit)));
     }
 
@@ -187,7 +188,7 @@ public sealed class SkiNearbyCamerasTests
         failures.IsTransient(Arg.Any<Exception>()).Returns(call => call.Arg<Exception>() is TimeoutException);
         context.Services.AddLogging().AddSingleton(failures)
             .AddSingleton(clock ?? new FakeTimeProvider(Now))
-            .AddSingleton(new PaneRoutes([new SettingsPaneView([new TrafficCamerasSection()])]));
+            .AddSingleton(new PaneRoutes([new SettingsPaneView([new ConnectionsSection()])]));
         return context;
     }
 
