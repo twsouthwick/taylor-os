@@ -88,8 +88,8 @@ public sealed class TasksTabTests
         var layout = ui.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js");
         layout.Setup<bool>("openDetail", _ => true).SetResult(true);
         layout.Setup<bool>("hasSelection", _ => true).SetResult(true);
-        layout.SetupVoid("focusDetail", _ => true);
-        layout.SetupVoid("restoreList", _ => true);
+        layout.SetupVoid("focusDetail", _ => true).SetVoidResult();
+        layout.SetupVoid("restoreList", _ => true).SetVoidResult();
         var queued = Job("queued", WorkItemStatus.Queued);
         var running = Job("running", WorkItemStatus.Running, percent: 45);
         var context = new PaneViewContext(initiallyLoaded ? [queued, running] : [queued], null, default, default);
@@ -124,8 +124,8 @@ public sealed class TasksTabTests
         var layout = ui.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js");
         layout.Setup<bool>("openDetail", _ => true).SetResult(true);
         layout.Setup<bool>("hasSelection", _ => true).SetResult(true);
-        layout.SetupVoid("focusDetail", _ => true);
-        layout.SetupVoid("restoreList", _ => true);
+        layout.SetupVoid("focusDetail", _ => true).SetVoidResult();
+        layout.SetupVoid("restoreList", _ => true).SetVoidResult();
         var queued = Job("queued", WorkItemStatus.Queued);
         var linked = Job("linked", WorkItemStatus.Running);
         var context = new PaneViewContext([queued], null, default, default);
