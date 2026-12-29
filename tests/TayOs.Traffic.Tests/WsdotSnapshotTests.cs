@@ -54,6 +54,27 @@ public sealed class WsdotSnapshotTests
     }
 
     [Fact]
+    public async Task NearbyReadsServeListedCamerasTheOwnerHasntSavedButStillOnlyFromTheCatalogsImageHost()
+    {
+        var images = new FakeImages();
+        images.Respond(_ => Image(Jpeg, lastModified: Start.AddMinutes(-1)));
+        var (reader, _, _) = Create(images);
+        var user = new TestUser();
+
+        Assert.Equal(TrafficSnapshot.Unavailable, await reader.ReadAsync(user, "8205", default));
+        Assert.Empty(images.Requests);
+
+        var snapshot = await reader.ReadListedAsync(user, "8205", default);
+
+        Assert.Equal(TrafficSnapshotState.Available, snapshot.State);
+        Assert.StartsWith("/traffic/cameras/images/", snapshot.ImageUrl);
+        Assert.Equal(TrafficSnapshot.NotListed, await reader.ReadListedAsync(user, "4242", default));
+        Assert.Equal(TrafficSnapshot.NotListed, await reader.ReadListedAsync(user, "9911", default));
+        await Assert.ThrowsAsync<ProviderDisabledException>(() => reader.ReadListedAsync(new TestUser(enabled: false), "8205", default));
+        Assert.Equal([SummitImage], images.Requests.Select(request => request.Uri));
+    }
+
+    [Fact]
     public async Task OtherHostsAndPlainHttpAreNeverFetched()
     {
         var images = new FakeImages();

@@ -26,6 +26,9 @@ internal static class PaneViewExtensions
     private const int PaneBindingOrder = -100;
 
     internal static ITayOsBuilder AddPaneInputLinks(this ITayOsBuilder builder) => builder
+        // Today and Newspaper are the starter templates every owner gets as pages on first use.
+        .AddPageTemplate(TodayPaneView.PageTemplate)
+        .AddPageTemplate(NewspaperPaneView.PageTemplate)
         .AddFeatureProvider<IUserFeatureContext, ConnectedAccountAccessGaps.Link>()
         .AddFeatureProvider<IUserFeatureContext, AccountsPaneInputs.Link>(PaneBindingOrder)
         .AddFeatureProvider<IUserFeatureContext, CalendarPaneInputs.Link>(PaneBindingOrder)
@@ -63,6 +66,7 @@ internal static class PaneViewExtensions
             .AddAgentRunsPaneInputs()
             .AddPaneView<CopilotSessionsPaneView>()
             .AddPaneView<Workstreams.TasksPaneView>()
+            .AddSettingsSection<CustomPagesSection>()
             .AddAppearancePaneInputs()
             .AddPaneView<SettingsPaneView>();
     }

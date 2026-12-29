@@ -33,7 +33,7 @@
 | [`IUserFeatureContext`](../../src/TayOs.Core/Services/ITayOsUser.cs) → `ITayOsUser` | Publish owner-bound features on `Host.Features`; use `Watch(ChangeTopic)` to include an owner topic in the user's change token. | [News user link](../../src/TayOs.News/UserFeedsLink.cs) and [registration](../../src/TayOs.News/FeedSourceBinder.cs) |
 | [`IAccountFeatureContext`](../../src/TayOs.Core/Accounts/AccountProviders.cs) → [`IConnectedAccount`](../../src/TayOs.Core/Services/ConnectedAccounts.cs) | Match your exact row with `ProviderRow<TRow>()`, then use `Bind<T>(create)` to publish only when allowed and the factory returns a feature. Map each capability with [`AddAccountScopes` or `AddCredentialAccountAccess`](../../src/TayOs.Plugins/TayOsBuilder.cs). A decorator can use `Deny<T>()` to remove a bound feature and record the denial for `account.IsNotAllowed<T>()`. | [Google binding](../../src/Providers/TayOs.Provider.Google/GoogleAccountProvider.cs) and [OAuth scopes](../../src/Providers/TayOs.Provider.Google/GoogleExtensions.cs); [CalDAV binding](../../src/Providers/TayOs.Provider.CalDav/CalDavAccountProvider.cs) and [credential access](../../src/Providers/TayOs.Provider.CalDav/CalDavExtensions.cs) |
 | [`IFeedFeatureContext`](../../src/TayOs.Core/Feeds/FeedSources.cs) → `IFeedSource` | Publish features only for supported kinds and when any required credential is present. Fetch through the host-provided `FetchAsync(FeedValidators? validators, CancellationToken ct)` to preserve its SSRF and credential checks. When `IsPreview` is true, do not read or write stored provider state. | [RSS/OPML binding](../../src/Providers/TayOs.Provider.Rss/RssFeedProvider.cs) and [registration](../../src/Providers/TayOs.Provider.Rss/RssExtensions.cs) |
-| [`ISkiResortFeatureContext`](../../src/TayOs.Core/Mountains/SkiResorts.cs) → `ISkiResort` | Use `Host.Latitude`, `Host.Longitude` and `Host.Elevation` to publish features only where supported. | [Snow forecast links](#ski-resort-links) |
+| [`ISkiResortFeatureContext`](../../src/TayOs.Core/Mountains/SkiResorts.cs) → `ISkiResort` | Use `Host.Latitude`, `Host.Longitude` and `Host.Elevation` to publish features only where supported. | [Snow forecast links](#ski-resort-links), the [SNOTEL snow depth link](../../src/Providers/TayOs.Provider.Nrcs/SnotelLink.cs); [Traffic's nearby cameras link](../../src/TayOs.Traffic/NearbyTrafficCamerasLink.cs) and [tests](../../tests/TayOs.Traffic.Tests/NearbyTrafficCamerasTests.cs) |
 | [`IWeatherPlaceFeatureContext`](../../src/TayOs.Core/Weather/WeatherProviders.cs) → `IWeatherPlace` | Use `Host.Latitude` and `Host.Longitude` to publish features only where supported. Look up capabilities on the place's `Features`. | [NOAA radar and alert links](../../src/Providers/TayOs.Provider.Noaa/NoaaPlaceLinks.cs) and [registration](../../src/Providers/TayOs.Provider.Noaa/NoaaExtensions.cs) |
 
 **Host infrastructure, not provider authoring:** Host creators use
@@ -148,10 +148,24 @@ change rebuilds only the resort that changed: the store publishes `ISkiResorts.R
 renamed or removed, and the owner link watches `ISkiResorts.Changed`, so the user's change token fires. The next read
 compares the saved rows with the built hosts, replaces a changed resort with `SetKeyedAsync` and removes a deleted one
 with `RemoveKeyedAsync`. A resort's `ChangeToken` fires only when that read replaces or removes it; owner-change watches
-also expire on a poll without a write, so they stay internal to the reread check.
+also expire on a poll without a write, so they stay internal to the reread check. Because providers bind by the
+owner's provider choices, the owner link also watches `IUserProviders.Changed`, and a read after the set of enabled
+providers changes rebuilds every resort.
 
-The Ski pane renders a capability on a resort's card through an
+`TayOs.Provider.Nrcs` binds `ISnowDepthFeature` to resorts with an active USDA NRCS SNOTEL station within 30 km,
+preferring one within 600 m of the resort's elevation. It's off until the owner turns it on in Settings › Providers
+(`RequiresSetup`). Until then it makes no requests for them, and resorts inside a coarse offline box around SNOTEL's
+area get an `ISnowDepthSetup` marker whose card region links to turn it on. Once it's on, the link chooses the station
+from a station list that is shared across owners and requested at most daily, even after a failure; if the list has
+never been read, the resort is built without the feature. The Ski pane renders a capability on a resort's card through an
 `ISkiResortCardRegion` that the capability's owner registers; regions apply only to resorts with their feature.
+Avalanche providers key `IAvalancheDangerFeature` by provider ID, so neither overwrites evidence
+from another center at a shared boundary. The owner must enable a source in Settings before it fetches anything.
+Public zone catalogs use bounded, shared 30-minute refreshes with last-good fallback. The Ski pane labels expired
+ratings as stale and always links a displayed zone to the authoritative forecast.
+
+The Traffic module binds `INearbyTrafficCameras` on resorts from the registered camera catalogs, reading nothing until the
+card asks, and then only after the owner turns nearby cameras on.
 
 `ISnowForecastFeature` provides rolling 24-hour and 72-hour snowfall, a five-day local outlook, and snow
 level when the source provides it. Today's amount covers only the rest of the day. Accumulations that cross
@@ -160,6 +174,12 @@ before looking up the forecast. Forecasts are cached for 15 minutes by NWS gridp
 and elevation. NWS point-to-grid mappings are cached for 24 hours.
 While a resort card is open, it refreshes its rolling windows every five minutes and retries failed
 reads after one minute. Closing the pane cancels pending reads.
+
+`IPassConditionsFeature` reports the three nearest passes and keeps each report's direction restrictions, update time,
+agency link, and credit. Providers call `AddPassConditions` to combine their contributions rather than overwrite an
+existing feature. WSDOT matches its RSS reports to its KML locations within 60 km of a resort. Its separate **Mountain
+pass conditions** opt-in in Settings › Providers defaults to off and doesn't change Traffic cameras. A shared refresh
+runs at most once per ten minutes, and the Ski card marks the last good reports when a refresh fails.
 
 The NWS provider prefers its forecast over Open-Meteo within a conservative offline footprint. The bundled
 geometry comes from the public-domain [NWS Public Forecast Zones](https://www.weather.gov/gis/publiczones)

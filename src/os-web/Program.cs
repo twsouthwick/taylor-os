@@ -16,10 +16,12 @@ using TayOs.Mountains;
 using TayOs.Traffic;
 using TayOs.Weather;
 using TayOs.Provider.Noaa;
+using TayOs.Provider.Nrcs;
 using TayOs.Provider.OpenMeteo;
 using TayOs.Provider.Test;
 using TayOs.Provider.Wsdot;
 using TayOs.Provider.DriveBC;
+using TayOs.Provider.AvalancheOrg;
 
 namespace TayOs;
 
@@ -42,8 +44,10 @@ internal static class DashboardHost
             .AddRss()
             .AddOpenMeteo()
             .AddNoaa()
+            .AddNrcs()
             .AddWsdot()
             .AddDriveBC()
+            .AddAvalancheOrg()
             .AddTestProvider();
 
         builder.TayOs.AddNews().AddCalendar().AddMail().AddWeather().AddTraffic().AddMountains().AddTasks().AddToday().AddAgents();

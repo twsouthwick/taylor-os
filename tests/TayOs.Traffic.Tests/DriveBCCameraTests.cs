@@ -89,6 +89,7 @@ public sealed class DriveBCCameraTests
 
         await Assert.ThrowsAsync<ProviderDisabledException>(() => catalog.ListGroupsAsync(disabled, default));
         await Assert.ThrowsAsync<ProviderDisabledException>(() => reader.ReadAsync(disabled, "1043", default));
+        await Assert.ThrowsAsync<ProviderDisabledException>(() => reader.ReadListedAsync(disabled, "1043", default));
         Assert.Equal(TrafficSnapshot.Unavailable, await reader.ReadAsync(new TestUser(), "1043", default));
         Assert.Empty(http.Requests);
     }
@@ -138,6 +139,30 @@ public sealed class DriveBCCameraTests
         Assert.Equal(2, imageRequests.Length);
         Assert.All(imageRequests, request => Assert.Equal("https://www.drivebc.ca/images/1043.jpg", request.Uri));
         Assert.Equal("\"image-v1\"", imageRequests[1].ETag);
+    }
+
+    [Fact]
+    public async Task NearbyReadsServeListedCamerasTheOwnerHasntSaved()
+    {
+        var http = new FixtureHttp
+        {
+            Image = () =>
+            {
+                var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Jpeg) };
+                response.Content.Headers.ContentType = new("image/jpeg");
+                return response;
+            },
+        };
+        await using var services = Create(http);
+        var reader = Reader(services);
+        var user = new TestUser();
+
+        Assert.Equal(TrafficSnapshot.NotListed, await reader.ReadListedAsync(user, "../../other", default));
+        var snapshot = await reader.ReadListedAsync(user, "1043", default);
+
+        Assert.Equal(TrafficSnapshotState.Available, snapshot.State);
+        Assert.Equal("Image by Fixture Partner", snapshot.AdditionalCredit);
+        Assert.Equal(["https://www.drivebc.ca/images/1043.jpg"], http.Requests.Skip(1).Select(request => request.Uri));
     }
 
     private static ITrafficCameraCatalog Catalog(IServiceProvider services) =>

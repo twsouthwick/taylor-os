@@ -29,6 +29,9 @@ public interface ITrafficSettingsInputs
     Task<(AddTrafficCameraResult Outcome, long? Id)> AddAsync(TrafficCameraListing camera, CancellationToken ct);
     Task<bool> RemoveAsync(long id, CancellationToken ct);
     Task<bool> ResumeAsync(long id, CancellationToken ct);
+
+    /// <summary>Turns cameras near the owner's saved ski resorts on or off.</summary>
+    Task SetNearbyResortCamerasAsync(bool show, CancellationToken ct);
 }
 
 /// <summary>A registered camera source. <paramref name="Enabled"/> is whether the owner can use it.</summary>
@@ -36,6 +39,8 @@ public sealed record TrafficSource(string Id, string Name, bool Enabled)
 {
     public bool SupportsBrowsing { get; init; }
 }
+
+public sealed record TrafficNearbyResortsControl(bool On, bool Busy, EventCallback<bool> Changed);
 
 /// <summary>
 /// <paramref name="Items"/> combined from every enabled source that could be read, in source order.
@@ -53,6 +58,11 @@ public sealed record TrafficSettingsData(IReadOnlyList<TrafficSource> Sources, I
     public bool SupportsBrowsing => Sources.Any(source => source.Enabled && source.SupportsBrowsing);
 
     public TrafficSource? Source(string id) => Sources.FirstOrDefault(source => source.Id == id);
+
+    /// <summary>
+    /// Whether the owner shows traffic cameras near their saved ski resorts, or null when ski resorts aren't available.
+    /// </summary>
+    public bool? NearbyResortCameras { get; init; }
 }
 
 /// <summary>
@@ -152,10 +162,7 @@ public sealed record TrafficCameraSnapshot(long Id, string Name, TrafficSnapshot
 /// <summary>One camera's snapshot card, with the time it was read so the renderer can show the capture age.</summary>
 public sealed record TrafficSnapshotControl(TrafficCameraSnapshot Camera, DateTimeOffset Now)
 {
-    /// <summary>A snapshot captured longer ago than this is marked stale.</summary>
-    public static readonly TimeSpan StaleAfter = TimeSpan.FromMinutes(10);
-
-    public bool IsStale => Camera.Snapshot.CapturedAt is not { } captured || Now - captured > StaleAfter;
+    public bool IsStale => Camera.Snapshot.CapturedAt is not { } captured || Now - captured > TrafficSnapshot.StaleAfter;
 }
 
 /// <summary>Formats lists of source names for messages.</summary>

@@ -189,7 +189,7 @@ public sealed class TodaySetupBrowserTests
         await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
         await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Get started", Level = 2 })).ToBeVisibleAsync();
         await Expect(page.Locator("#pane-list [aria-current=true]")).ToHaveTextAsync("Get started");
-        await Expect(page.Locator("#pane-list a[href='./today'], .today-overview")).ToHaveCountAsync(0);
+        await Expect(page.Locator("#pane-list a[href='./p/today'], .today-overview")).ToHaveCountAsync(0);
         var addAccount = page.GetByRole(AriaRole.Link, new() { Name = "Add account", Exact = true });
         var followFeed = page.GetByRole(AriaRole.Link, new() { Name = "Follow a feed", Exact = true });
         var addPlace = page.GetByRole(AriaRole.Link, new() { Name = "Add a weather place", Exact = true });
@@ -233,7 +233,7 @@ public sealed class TodaySetupBrowserTests
 
         // The first source adds Today and its reader without moving the owner out of Settings.
         var weatherPane = page.Locator("#pane-list a[href='./weather']");
-        var todayPane = page.Locator("#pane-list a[href='./today']");
+        var todayPane = page.Locator("#pane-list a[href='./p/today']");
         await Expect(weatherPane).ToHaveCountAsync(0);
         fixture.ChangePlaces([Place]);
         await Expect(weatherPane).ToHaveCountAsync(1);
@@ -466,7 +466,7 @@ public sealed class TodaySetupBrowserTests
         builder.Services.AddAntiforgery();
         builder.TayOs.AddTodayAccountSource<IInboxChangesFeature>().AddTodaySourceRequirement<FixtureWeatherSource>();
         builder.Services.AddPaneNotifications()
-            .AddPaneView<TodayPaneView>().AddPaneView<OnboardingPaneView>().AddPaneView<WeatherPaneView>()
+            .AddPaneView<TodayPaneView>().AddPaneView<CustomPagePaneView>().AddPaneView<OnboardingPaneView>().AddPaneView<WeatherPaneView>()
             .AddPaneView<NewsPaneView>().AddPaneView<SettingsPaneView>()
             .AddSettingsSection<TayOs.Components.Panes.Settings.ConnectionsSection>().AddSettingsSection<AccountsSection>().AddSettingsSection<WeatherPlacesSection>()
             .AddSettingsSection<NewsSourcesSection>().AddSettingsSection<AppearanceSection>()
@@ -566,6 +566,11 @@ public sealed class TodaySetupBrowserTests
         public NewsSubscriptionView[] Feeds { get; set; } = [];
         public Gate CircuitOpening { get; } = new();
 
+        private CustomPage TodayPage() => new("today", "Today", "clock", "grid", 0, false, Layout ?? PageLayout.Empty)
+        {
+            TemplateId = "today"
+        };
+
         public void ChangePlaces(SavedWeatherPlace[] places)
         {
             Places = places;
@@ -579,6 +584,11 @@ public sealed class TodaySetupBrowserTests
             var layouts = Substitute.For<IUserPageLayouts>();
             layouts.GetAsync("today", Arg.Any<CancellationToken>()).Returns(_ => Layout);
             user.Features.Set(layouts);
+            var pages = Substitute.For<IUserPages>();
+            pages.Templates.Returns([TodayPaneView.PageTemplate]);
+            pages.ListAsync(Arg.Any<CancellationToken>()).Returns(_ => (IReadOnlyList<CustomPage>)[TodayPage()]);
+            pages.GetAsync("today", Arg.Any<CancellationToken>()).Returns(_ => TodayPage());
+            user.Features.Set(pages);
             if (Designs is not null)
                 user.Features.Set(Designs.For(user.Id));
             user.ChangeToken.Returns(_ => new CancellationChangeToken(Volatile.Read(ref _placeChanges).Token));
