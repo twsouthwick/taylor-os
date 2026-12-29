@@ -43,7 +43,7 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
 
         var concurrent = await Task.WhenAll(subscriptions(alice).AddAsync(Feed),
             subscriptions(alice).AddAsync("HTTPS://feeds.example:443/feed.xml#fragment"));
-        var savedId = Assert.Single(concurrent.Where(result => result is not null));
+        var savedId = Assert.Single(concurrent, result => result is not null);
         var aliceFeed = Assert.Single(await subscriptions(alice).ListAsync());
         Assert.Equal(savedId, aliceFeed.Id);
         Assert.Equal("Synthetic feed", aliceFeed.Title);
