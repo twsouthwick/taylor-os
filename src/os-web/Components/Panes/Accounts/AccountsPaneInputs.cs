@@ -17,6 +17,7 @@ internal static class AccountsPaneInputs
                 ? BuildProviders(settings, provider.GetRequiredService<ConnectedAccountScopes>()) : new Dictionary<string, AccountProvider>())
             { Registered = provider.GetServices<AccountProviderDefinition>().Select(definition => definition.Kind.Id).ToHashSet(StringComparer.Ordinal) });
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IProviderGroup, AccountsSection.Group>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IConnectionGroup, AccountConnections>());
         return services.AddSettingsSection<AccountsSection>();
 
         static Dictionary<string, AccountProvider> BuildProviders(ConnectedAccountSettings settings, ConnectedAccountScopes scopes)
