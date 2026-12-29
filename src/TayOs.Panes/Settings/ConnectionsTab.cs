@@ -129,8 +129,16 @@ public sealed class ConnectionsTab : ControlPane
             var rows = await group.ReadAsync(user, Context, Lifetime);
             if (version == _versions[group.Id] && !Lifetime.IsCancellationRequested)
             {
+                var listed = _rows.GetValueOrDefault(group.Id);
                 _rows[group.Id] = rows;
                 _failed.Remove(group.Id);
+                // A refresh that drops the open row (it was removed here or elsewhere) closes its detail.
+                if (_selected is { Selection: { Kind: ConnectionDetailKind.Row, ItemId: { } item } } selected && selected.Group == group
+                    && listed?.Rows.Any(row => row.Id == item) == true && rows.Rows.All(row => row.Id != item)
+                    && DetailBack.HasDelegate)
+                {
+                    await DetailBack.InvokeAsync();
+                }
             }
         }
         catch (OperationCanceledException) when (Lifetime.IsCancellationRequested)

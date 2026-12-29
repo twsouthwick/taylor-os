@@ -205,6 +205,12 @@ public sealed class AccountsTabTests
         Assert.Equal(saved.ChangeAccessAction, chooser.QuerySelector("form")?.GetAttribute("action"));
         Assert.Equal(["1", "2"], SelectedChoices(change, "[data-section=access] .account-section__body:not([hidden])"));
         Assert.Equal("calendar", chooser.QuerySelector("form input[name=intent]")?.GetAttribute("value"));
+
+        var detail = Render(component, changeAlias: "work", setup: setup, selection: new(ConnectionDetailKind.Add));
+        Assert.Single(detail.FindAll("#add-account"));
+        var detailChooser = Assert.Single(detail.FindAll("[data-section=access] .account-section__body:not([hidden])"));
+        Assert.Equal(saved.ChangeAccessAction, detailChooser.QuerySelector("form")?.GetAttribute("action"));
+        Assert.Empty(Render(component, setup: setup, selection: new(ConnectionDetailKind.Add)).FindAll("[data-section=access]"));
     }
 
     [Fact]
@@ -510,8 +516,9 @@ public sealed class AccountsTabTests
 
     internal static IRenderedComponent<AccountsTab> Render(BunitContext component, string? outcome = null, Guid? owner = null,
         string? changeAlias = null, ConnectedAccountAccess? addAccess = null, AccountSetupContext? setup = null,
-        string? setupProvider = null) =>
+        string? setupProvider = null, ConnectionSelection? selection = null) =>
         component.Render<AccountsTab>(parameters => parameters.Add(t => t.Title, "Accounts")
+            .Add(t => t.ConnectionDetailSelection, selection)
             .AddCascadingValue(new PaneNavigation(setup is not null ? AccountSetupLinks.Destination : AccountSetupLinks.AccountsDestination, default))
             .Add(t => t.Context, new PaneViewContext([], outcome, default, default, OwnerId: owner)
                 { ChangeAccessAlias = changeAlias, AddAccess = addAccess, AccountSetup = setup, AccountSetupProvider = setupProvider }));

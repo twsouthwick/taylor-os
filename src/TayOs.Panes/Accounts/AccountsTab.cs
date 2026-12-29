@@ -74,10 +74,7 @@ public sealed class AccountsTab : ControlPane
                 new(outcome, setup, openLabel));
         }
 
-        var candidates = setup?.Intent is { } requested && !succeeded && !_unavailable
-            ? accounts.Where(account => account.ChangeAccessAction is not null && account.Provider is { } provider
-                && Supports(provider, requested) && !account.Access.HasFlag(requested.ReadAccess)).ToArray()
-            : [];
+        var candidates = ChangeAccessCandidates(accounts, setup, succeeded);
         var target = candidates.FirstOrDefault(account => account.Alias == Context.ChangeAccessAlias);
         if (setup is not null && !succeeded)
         {
@@ -110,7 +107,8 @@ public sealed class AccountsTab : ControlPane
         {
             case ConnectionDetailKind.Add:
                 // The add route reads the setup query, so its outcome and the provider choices come from the list's own controls.
-                return controls.Where(control => control.Id is "account-outcome" or "connect-providers");
+                // A contextual "Change access" link also targets one existing account, so its access chooser stays beside them.
+                return [.. controls.Where(control => control.Id is "account-outcome" or "connect-providers"), .. ChangeAccessTarget()];
             case ConnectionDetailKind.Group:
                 return [.. outcome, .. calendars, .. controls.Where(control => control.Id == "about-connections")];
         }
@@ -122,6 +120,23 @@ public sealed class AccountsTab : ControlPane
                 : new PaneStateControl("account-missing", PaneRegion.Detail, PaneStateKind.Notice, "This account is no longer available.");
         return [.. outcome, state, .. calendars];
     }
+
+    private IEnumerable<PaneControl> ChangeAccessTarget()
+    {
+        if (Navigation?.Current != AccountSetupLinks.Destination || Context.AccountSetup is not { } setup || _loading)
+            yield break;
+        var provider = Context.AccountSetupProvider;
+        var accounts = provider is null ? _accounts : _accounts.Where(account => account.ProviderId == provider).ToArray();
+        var succeeded = !setup.Unavailable && AccountsOutcomes.Succeeded(Context.AccountsOutcome);
+        if (ChangeAccessCandidates(accounts, setup, succeeded).FirstOrDefault(account => account.Alias == Context.ChangeAccessAlias) is { } target)
+            yield return AccountControls([target], target, setup);
+    }
+
+    private PaneAccount[] ChangeAccessCandidates(PaneAccount[] accounts, AccountSetupContext? setup, bool succeeded) =>
+        setup?.Intent is { } requested && !succeeded && !_unavailable
+            ? accounts.Where(account => account.ChangeAccessAction is not null && account.Provider is { } provider
+                && Supports(provider, requested) && !account.Access.HasFlag(requested.ReadAccess)).ToArray()
+            : [];
 
     private static PaneControl ConnectControls(IReadOnlyList<AccountProvider> providers, AccountSetupContext setup, PaneAccount[] candidates)
     {

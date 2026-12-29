@@ -56,7 +56,7 @@ public sealed class ConnectionsTabTests
     [Fact]
     public async Task WithNothingConnectedExplainsEachKindIsOptionalAndOffersEveryAddAction()
     {
-        await using var ui = CreateContext(new FakeGroup("accounts", "Accounts", "Connect an account", []),
+        await using var ui = CreateContext(new FakeGroup("accounts", "Accounts", "Connect an account", []) { HasSettings = true },
             new FakeGroup("places", "Places", "Save a place", []));
 
         var tab = Render(ui, ConnectionRoutes.List);
@@ -64,10 +64,47 @@ public sealed class ConnectionsTabTests
         var empty = tab.Find(".connections-empty");
         Assert.Equal("Nothing connected yet", empty.QuerySelector("h3")!.TextContent);
         Assert.Contains("Each kind of connection is optional.", empty.TextContent);
-        Assert.Equal(["./settings/connections/accounts/add", "./settings/connections/places/add"],
+        Assert.Equal(["./settings/connections/accounts", "./settings/connections/accounts/add", "./settings/connections/places/add"],
             empty.QuerySelectorAll("a").Select(link => link.GetAttribute("href")));
+        Assert.Equal("Account settings", tab.Find(".connections-empty__settings").TextContent);
         Assert.Empty(tab.FindAll(".connections-group"));
     }
+
+    [Fact]
+    public async Task AFailedReloadOfAnEmptyGroupStillOffersRetry()
+    {
+        var accounts = new FakeGroup("accounts", "Accounts", "Connect an account", []);
+        await using var ui = CreateContext(accounts, new FakeGroup("places", "Places", "Save a place", []));
+        var tab = Render(ui, ConnectionRoutes.List);
+        Assert.Single(tab.FindAll(".connections-empty"));
+
+        accounts.Fail = true;
+        await tab.InvokeAsync(() => Changes(ui).Publish(OwnerId, FakeGroup.Topic));
+
+        tab.WaitForAssertion(() => Assert.Contains("Accounts are temporarily unavailable.", tab.Find("[data-group=accounts]").TextContent));
+        Assert.Empty(tab.FindAll(".connections-empty"));
+        Assert.Single(tab.FindAll("[data-group=accounts] button"));
+    }
+
+    [Fact]
+    public async Task ARefreshThatRemovesTheSelectedRowReturnsToTheList()
+    {
+        PaneDestination? navigated = null;
+        var places = new FakeGroup("places", "Places", "Save a place", [new("7", "Cabin", "Leavenworth"), new("8", "Home", "Seattle")]);
+        await using var ui = CreateContext(places);
+        var tab = Render(ui, ConnectionRoutes.Item("places", "7"), destination => navigated = destination);
+
+        places.Rows = [new("7", "Cabin", "Leavenworth")];
+        await tab.InvokeAsync(() => Changes(ui).Publish(OwnerId, FakeGroup.Topic));
+        tab.WaitForAssertion(() => Assert.Single(tab.FindAll(".connections-group__rows li")));
+        Assert.Null(navigated);
+
+        places.Rows = [new("8", "Home", "Seattle")];
+        await tab.InvokeAsync(() => Changes(ui).Publish(OwnerId, FakeGroup.Topic));
+        tab.WaitForAssertion(() => Assert.Equal(ConnectionRoutes.List, navigated));
+    }
+
+    private static FakeOwnerChanges Changes(BunitContext ui) => (FakeOwnerChanges)ui.Services.GetRequiredService<IOwnerChanges>();
 
     [Fact]
     public async Task SelectedRowShowsItsOwnerDetailWithAHeaderAndTheOwnersPresentation()
@@ -208,12 +245,14 @@ public sealed class ConnectionsTabTests
 
     private sealed class FakeGroup(string id, string title, string addLabel, IReadOnlyList<ConnectionRow> rows) : IConnectionGroup
     {
+        public static readonly ChangeTopic Topic = ChangeTopic.Account();
         public bool HasSettings { get; init; }
         public bool Fail { get; set; }
+        public IReadOnlyList<ConnectionRow> Rows { get; set; } = rows;
         public string Id => id;
         public string Title => title;
         public string Icon => title[..1];
-        public IReadOnlyList<ChangeTopic> ChangeTopics => [];
+        public IReadOnlyList<ChangeTopic> ChangeTopics => [Topic];
         public ConnectionDetail AddAction => new(addLabel, [Owner("add", "Adding")]);
         public ConnectionDetail? GroupDetail => HasSettings ? new("Account settings", [Owner("settings", "Settings")]) : null;
         public IReadOnlyList<PaneControl> RowDetail(string itemId) => [Owner($"row-{itemId}", $"Row {itemId}")];
@@ -222,7 +261,7 @@ public sealed class ConnectionsTabTests
             selection.Kind == ConnectionDetailKind.Row ? PaneDetailPresentation.TallSheet : PaneDetailPresentation.Sheet;
 
         public Task<ConnectionGroupRows> ReadAsync(ITayOsUser user, PaneViewContext context, CancellationToken ct) =>
-            Fail ? Task.FromException<ConnectionGroupRows>(new TimeoutException()) : Task.FromResult(ConnectionGroupRows.Saved(rows));
+            Fail ? Task.FromException<ConnectionGroupRows>(new TimeoutException()) : Task.FromResult(ConnectionGroupRows.Saved(Rows));
 
         private static PaneControl Owner(string id, string text) =>
             PaneControl.For<OwnerText, string>(id, PaneRegion.Detail, text);

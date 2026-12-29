@@ -5,7 +5,7 @@
 
 @{
     var loaded = Model.Groups.All(group => group.Rows is not null || group.Failed);
-    var empty = loaded && Model.Groups.Count > 0 && Model.Groups.All(group => group.Rows is { Rows.Count: 0 });
+    var empty = loaded && Model.Groups.Count > 0 && Model.Groups.All(group => !group.Failed && group.Rows is { Rows.Count: 0 });
 }
 
 <div class="connections">
@@ -51,6 +51,11 @@
                     <li @key="group.Id">
                         <span class="connections-group__icon" aria-hidden="true">@group.Icon</span>
                         <span class="connections-empty__title">@group.Title</span>
+                        @if (group.SettingsHref is { } settings)
+                        {
+                            <a class="connections-empty__settings" href="@settings"
+                               aria-current="@Current(group.Id, null, ConnectionDetailKind.Group)">@group.SettingsLabel</a>
+                        }
                         <PaneControlButton Button="@(new PaneButton(group.AddLabel, default) { Href = group.AddHref, SameTab = true, Icon = "+ " })" />
                     </li>
                 }
