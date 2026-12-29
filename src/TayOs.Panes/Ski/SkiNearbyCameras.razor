@@ -48,7 +48,7 @@
                         @Snapshot(camera)
                         <p class="ski-camera__name">
                             <span>@camera.Camera.Name</span>
-                            <span class="ski-camera__distance">@SkiUnits.FormatDistance(camera.DistanceKm, Context.Unit) away</span>
+                            <span class="ski-camera__distance">@SkiUnits.FormatDistance(camera.DistanceKm * 1000, Context.Unit) away</span>
                         </p>
                         <p class="ski-camera__credit">
                             @if (camera.Credit is { } credit)
@@ -96,7 +96,9 @@
     private bool _failed, _refreshing;
 
     private string HeadingId => $"ski-resort-{Context.Resort.Id.ToString(CultureInfo.InvariantCulture)}-cameras";
-    private string Radius => SkiUnits.FormatDistance(INearbyTrafficCameras.RadiusKm, Context.Unit);
+    private string Radius => Context.Unit == SkiElevationUnit.Feet
+        ? string.Create(CultureInfo.InvariantCulture, $"{Math.Round(INearbyTrafficCameras.RadiusKm / 1.609344):N0} mi")
+        : string.Create(CultureInfo.InvariantCulture, $"{INearbyTrafficCameras.RadiusKm:N0} km");
 
     protected override void OnInitialized() => _ = RefreshPeriodicallyAsync();
 

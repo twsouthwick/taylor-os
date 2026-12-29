@@ -40,7 +40,7 @@ public sealed class SkiNearbyCamerasTests
         var cameras = region.FindAll(".ski-camera");
         Assert.Equal(["I-90 Summit", "I-90 East", "US 2 Old", "SR 207"],
             cameras.Select(camera => camera.QuerySelector(".ski-camera__name span")!.TextContent));
-        Assert.Equal(["1.2 km away", "13 km away", "20 km away", "24 km away"],
+        Assert.Equal(["1.2 km away", "12.6 km away", "20.0 km away", "24.0 km away"],
             region.FindAll(".ski-camera__distance").Select(distance => distance.TextContent));
 
         var current = cameras[0].QuerySelector("figure")!;
