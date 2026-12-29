@@ -58,9 +58,9 @@ internal sealed class AgentSchedulesState(IAgentSchedules schedules, IPaneFailur
     }
 
     // Approval covers what the owner saw, including whether the agent can view images.
-    private static (bool ViewsImages, string? Revision)? Agent(AgentSchedulesPage? page, AgentScheduleCard? schedule) =>
+    private static (bool ViewsImages, string? Revision, bool NeedsReview)? Agent(AgentSchedulesPage? page, AgentScheduleCard? schedule) =>
         page?.Agents.FirstOrDefault(agent => agent.Key == schedule?.Draft.AgentKey) is { } choice
-            ? (choice.ViewsImages, choice.Revision) : null;
+            ? (choice.ViewsImages, choice.Revision, choice.NeedsReview) : null;
 
     private static AgentScheduleCard? Find(AgentSchedulesPage? page, Guid? id) =>
         id is null ? null : page?.Schedules.FirstOrDefault(schedule => schedule.Draft.Id == id);

@@ -33,7 +33,7 @@ internal sealed class UserAgents(ITayOsUser user, IServiceProvider services) : I
 
     public IAgentRunHistory History => field ??= Create<AgentRunHistory>(user, user.Jobs);
     public IBuiltInAgents BuiltIn => field ??= Create<BuiltInAgents>(Tools, Sources, Runs);
-    public IPrivateAgents PrivateAgents => field ??= Create<PrivateAgents>(PrivateStore, Tools, Sources, Runs, Reviews);
+    public IPrivateAgents PrivateAgents => field ??= Create<PrivateAgents>(PrivateStore, Tools, Sources, Runs, Reviews, BuiltIn, ScheduleStore);
     public IAgentSchedules Schedules => field ??= Create<AgentSchedules>(ScheduleStore, PrivateStore, Tools, Sources, Runs);
 
     Task<AgentWorkflowStart?> IAgentWorkflowEntryPoints.StartAsync(JobKind kind, CancellationToken ct) =>
