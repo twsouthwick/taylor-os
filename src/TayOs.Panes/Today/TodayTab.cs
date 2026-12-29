@@ -4,62 +4,27 @@ using Microsoft.JSInterop;
 using TayOs.Cards;
 using TayOs.Components.Panes.Layout;
 using TayOs.Models;
+using TayOs.Pages;
 using TayOs.Services;
 
 namespace TayOs.Components.Panes.Today;
 
-public sealed class TodayTab : ControlPane
+public sealed class TodayTab : TodayPagePane
 {
-    [Inject] private TodayPaneFeatures Features { get; set; } = default!;
-    [Inject] private IPaneFailures Failures { get; set; } = default!;
-    [Inject] private TimeProvider Clock { get; set; } = default!;
-    [Inject] private IJSRuntime JS { get; set; } = default!;
     [Inject] private ILogger<TodayTab> Logger { get; set; } = default!;
-    [Inject] private PaneViewManager Panes { get; set; } = default!;
-    [Inject] private IEnumerable<ITodayCardContributor> TodayCardContributors { get; set; } = default!;
     [Inject] private IEnumerable<ISettingsSection> SettingsSections { get; set; } = default!;
 
-    private TodayPaneState State { get; set; } = default!;
     private TodaySetupState _setup = default!;
-    private readonly StoredCards _cards = new();
-    private readonly Dictionary<string, TodayCardResult> _moduleCards = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, SemaphoreSlim> _moduleCardGates = new(StringComparer.Ordinal);
-    private ITodayCardContributor[] _todayCardContributors = [];
-    private Guid? _moduleCardsOwner;
-    private Guid? _moduleCardsUser;
-    private bool _moduleCardsOwnerSet;
-    private bool _showSources;
-    private (string Id, WorkItemStatus Status)[]? _calendarJobs;
+    private PageLayout? _defaultLayout;
 
     protected override string? Badge => State.Today?.ToString("ddd, MMM d");
+    protected override string PageId => TodayPaneView.PaneId;
+    protected override PageLayout DefaultLayout => _defaultLayout ??= CreateDefaultLayout();
+    protected override bool EmbedAgenda => SavedLayout is null;
 
     protected override void OnInitialized()
     {
-        var ids = new HashSet<string>(StringComparer.Ordinal);
-        _todayCardContributors = TodayCardContributors.Where(contributor =>
-        {
-            if (string.IsNullOrWhiteSpace(contributor.Id) || !ids.Add(contributor.Id))
-            {
-                Logger.LogWarning("Skipping a Today card contributor with a missing or duplicate ID: {CardId}", contributor.Id);
-                return false;
-            }
-            if (!Enum.IsDefined(contributor.Placement))
-            {
-                Logger.LogWarning("Skipping Today card {CardId} with an invalid placement.", contributor.Id);
-                return false;
-            }
-            return true;
-        }).ToArray();
-
-        State = new TodayPaneState(
-            Features.Calendar ? RequireUserFeature<ICalendarPaneSource>() : null,
-            Features.Mail ? RequireUserFeature<ITodayPaneInbox>() : null,
-            Failures, Clock, Logger, User);
-        if (Features.Calendar)
-            Watch([CalendarChangeTopics.Calendar(), ChangeTopic.Account()], ReloadCalendarsAsync);
-        if (Features.Mail)
-            Watch([MailChangeTopics.Inbox(), ChangeTopic.Account()], State.LoadInboxAsync);
-
+        base.OnInitialized();
         _setup = new TodaySetupState(SettingsSections.ToArray(), Failures, Logger);
         if (Context.OwnerId is { } owner && IsCurrentOwner(owner) && User is { } user && _setup.HasSections)
         {
@@ -67,18 +32,7 @@ public sealed class TodayTab : ControlPane
         }
     }
 
-    protected override async Task OnParametersSetAsync()
-    {
-        var jobs = Context.WorkItems.Where(job => job.Kind == CalendarJobKinds.SyncCalendar)
-            .Select(job => (job.Id, job.Status)).ToArray();
-        var previous = _calendarJobs;
-        _calendarJobs = jobs;
-        var stateLoad = previous is null
-            ? State.LoadAsync(Context.WorkItems, JobsChangedAsync)
-            // A sync transition can unblock a due refresh. Other job updates only affect the display.
-            : Features.Calendar && !previous.SequenceEqual(jobs) ? ReloadCalendarsAsync() : Task.CompletedTask;
-        await Task.WhenAll(stateLoad, UpdateModuleCardsAsync(), UpdateSetupAsync());
-    }
+    protected override Task OnParametersSetAsync() => Task.WhenAll(base.OnParametersSetAsync(), UpdateSetupAsync());
 
     private Task UpdateSetupAsync()
     {
@@ -88,6 +42,165 @@ public sealed class TodayTab : ControlPane
             return Task.CompletedTask;
         }
         return _setup.IsOwner(owner) ? Task.CompletedTask : _setup.LoadAsync(user, Lifetime);
+    }
+
+    protected override IEnumerable<PaneControl> DescribeControls()
+    {
+        // The Paper keeps its URL, but Today only promotes it once a source confirms the owner has something to print.
+        if (_setup.Confirmed)
+            yield return new PaneButtonControl("open-today-paper", PaneRegion.CommandActions,
+                new("Open The Today Paper", default) { Href = "today/paper", SameTab = true, Kind = PaneActionKind.Primary });
+
+        if (State.Time.Zone is { } zone)
+            yield return new PaneTextControl("device-zone", PaneRegion.CommandInfo, $"Time zone: {zone.Id}", "today-zone");
+
+        var work = Context.WorkItems;
+        var running = work.Count(job => !job.IsTerminal);
+        if (running > 0)
+            yield return new PaneButtonControl("open-queue", PaneRegion.CommandActions, new($"Running · {running}", Bind(new PaneDestination("workstreams"), NavigateAsync))
+            {
+                AccessibleLabel = $"{running} active jobs. Open Queue",
+                Class = "today-jobs-pill",
+                Accent = true,
+                Pill = true,
+            });
+
+        if (_setup.Welcome)
+            yield return PaneControl.For<TodaySetupItem, TodaySetupData>("today-setup", PaneRegion.Top, new(true, _setup.Choices()));
+
+        var jobs = TodayJobSummary.From(work);
+        var blocks = DescribeBlocks(work, jobs).ToDictionary(control => control.Id, StringComparer.Ordinal);
+        var legacy = SavedLayout is null;
+        if (legacy)
+        {
+            if (blocks.ContainsKey(TodayBlockInfo.NowNext) || _setup.Welcome || _setup.Loaded && _setup.Choices().Count > 0)
+                yield return PaneControl.For<TodayOverviewLayout>("today-overview-style", PaneRegion.Top);
+            foreach (var id in new[] { TodayBlockInfo.NowNext, TodayBlockInfo.NeedsYou })
+                if (ResolvePageBlock(id, blocks) is { } block)
+                    yield return block;
+        }
+
+        if (State.ZoneNotice is { } zoneNotice)
+            yield return new PaneStateControl("time-zone", PaneRegion.Top, PaneStateKind.Notice, zoneNotice, new("Dismiss", Handle(DismissZoneNoticeAsync)));
+        if (State.Notice is { } notice)
+            yield return new PaneTextControl("today-notice", PaneRegion.Top, notice, "today-notice", Announce: true);
+
+        if (legacy && ResolvePageBlock(TodayBlockInfo.Sources, blocks) is { } sources)
+            yield return sources;
+
+        if (!_setup.Welcome && _setup.Loaded && _setup.Choices() is { Count: > 0 } choices)
+            yield return PaneControl.For<TodaySetupItem, TodaySetupData>("today-add-sources", PaneRegion.Top, new(false, choices));
+
+        if (!Features.HasSources && !jobs.HasContent && !_setup.Welcome)
+            yield return new PaneStateControl("today-empty", PaneRegion.Intro, PaneStateKind.Empty,
+                "No jobs need attention and there are no recommendations.");
+
+        if (SavedLayout is { } saved)
+        {
+            if (DescribeRecovery(work) is { } recovery)
+                yield return recovery;
+            yield return RenderPageLayout(saved, blocks);
+            yield break;
+        }
+
+        // Place the same blocks as the editable default, but preserve the legacy shell's rails and reading order.
+        foreach (var id in DefaultLayout.BlockIds)
+        {
+            if (id is TodayBlockInfo.NowNext or TodayBlockInfo.NeedsYou or TodayBlockInfo.Sources ||
+                ResolvePageBlock(id, blocks) is not { } control)
+                continue;
+            yield return LegacyCard(id) is { } card
+                ? control with { Region = ToPaneRegion(card.Placement), Order = card.Order }
+                : control;
+        }
+    }
+
+    private PageLayout CreateDefaultLayout() => new(
+    [
+        new PageRow([new PageColumn(DefaultIds(PaneRegion.Top))]),
+        new PageRow([new PageColumn(DefaultIds(PaneRegion.Primary).Concat(DefaultIds(PaneRegion.Side))),
+            new PageColumn(DefaultIds(PaneRegion.Main))]),
+    ]);
+
+    private IEnumerable<string> DefaultIds(PaneRegion region)
+    {
+        string[] owned = region switch
+        {
+            PaneRegion.Top => new[] { TodayBlockInfo.NowNext, TodayBlockInfo.Sources },
+            PaneRegion.Primary => [TodayBlockInfo.NeedsYou],
+            PaneRegion.Main => [TodayBlockInfo.Agenda],
+            PaneRegion.Side => [TodayBlockInfo.Jobs, TodayBlockInfo.Recommendations],
+            _ => [],
+        };
+        return owned.Select(id => (Id: id, Order: 0))
+            .Concat(PageBlocks.OfType<PaneControlPageBlock>().Where(block => block.Control.Region == region)
+                .Select(block => (block.Info.Id, block.Control.Order)))
+            .Concat(PageBlocks.OfType<CardPageBlock>().Select(block => block.Block).OfType<PageBlockCatalog.TodayCardPageBlock>()
+                .Where(card => ToPaneRegion(card.Placement) == region).Select(card => (card.Info.Id, card.Order)))
+            .OrderBy(block => block.Order).Select(block => block.Id);
+    }
+
+    private PageBlockCatalog.TodayCardPageBlock? LegacyCard(string id) =>
+        PageBlocks.OfType<CardPageBlock>().FirstOrDefault(block => block.Info.Id == id)?.Block as PageBlockCatalog.TodayCardPageBlock;
+
+    private bool IsCurrentOwner(Guid owner) => Context.OwnerId == owner && User?.Id == owner;
+
+    private static PaneRegion ToPaneRegion(TodayCardPlacement placement) => placement switch
+    {
+        TodayCardPlacement.Top => PaneRegion.Top,
+        TodayCardPlacement.Primary => PaneRegion.Primary,
+        TodayCardPlacement.Main => PaneRegion.Main,
+        TodayCardPlacement.Side => PaneRegion.Side,
+        _ => throw new ArgumentOutOfRangeException(nameof(placement), placement, "Unknown Today card placement."),
+    };
+
+    private Task DismissZoneNoticeAsync()
+    {
+        State.DismissZoneNotice();
+        return Task.CompletedTask;
+    }
+}
+
+/// <summary>Shares one owner-bound Today snapshot and its block actions across the blocks hosted by a page.</summary>
+public abstract class TodayPagePane : PageLayoutPane
+{
+    [Inject] private protected TodayPaneFeatures Features { get; set; } = default!;
+    [Inject] private protected IPaneFailures Failures { get; set; } = default!;
+    [Inject] private TimeProvider Clock { get; set; } = default!;
+    [Inject] private IJSRuntime JS { get; set; } = default!;
+    [Inject] private ILogger<TodayPagePane> Logger { get; set; } = default!;
+
+    private protected TodayPaneState State { get; private set; } = default!;
+    private readonly StoredCards _cards = new();
+    private bool _showSources;
+    private (string Id, WorkItemStatus Status)[]? _calendarJobs;
+
+    protected virtual bool EmbedAgenda => false;
+    private bool PinRecovery => !EmbedAgenda;
+
+    protected override void OnInitialized()
+    {
+        State = new TodayPaneState(
+            Features.Calendar ? RequireUserFeature<ICalendarPaneSource>() : null,
+            Features.Mail ? RequireUserFeature<ITodayPaneInbox>() : null,
+            Failures, Clock, Logger, User);
+        if (Features.Calendar)
+            Watch([CalendarChangeTopics.Calendar(), ChangeTopic.Account()], ReloadCalendarsAsync);
+        if (Features.Mail)
+            Watch([MailChangeTopics.Inbox(), ChangeTopic.Account()], State.LoadInboxAsync);
+    }
+
+    protected override Task OnParametersSetAsync()
+    {
+        var jobs = Context.WorkItems.Where(job => job.Kind == CalendarJobKinds.SyncCalendar)
+            .Select(job => (job.Id, job.Status)).ToArray();
+        var previous = _calendarJobs;
+        _calendarJobs = jobs;
+        var stateLoad = previous is null
+            ? State.LoadAsync(Context.WorkItems, JobsChangedAsync)
+            // A sync transition can unblock a due refresh. Other job updates only affect the display.
+            : Features.Calendar && !previous.SequenceEqual(jobs) ? ReloadCalendarsAsync() : Task.CompletedTask;
+        return Task.WhenAll(stateLoad, base.OnParametersSetAsync());
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -117,52 +230,27 @@ public sealed class TodayTab : ControlPane
         }
     }
 
-    protected override IEnumerable<PaneControl> DescribeControls()
+    private protected IEnumerable<PaneControl> DescribeBlocks(IReadOnlyList<WorkItemProgress> work, TodayJobSummary jobs)
     {
-        // The Paper keeps its URL, but Today only promotes it once a source confirms the owner has something to print.
-        if (_setup.Confirmed)
-            yield return new PaneButtonControl("open-today-paper", PaneRegion.CommandActions,
-                new("Open The Today Paper", default) { Href = "today/paper", SameTab = true, Kind = PaneActionKind.Primary });
-
-        if (State.Time.Zone is { } zone)
-            yield return new PaneTextControl("device-zone", PaneRegion.CommandInfo, $"Time zone: {zone.Id}", "today-zone");
-
-        var work = Context.WorkItems;
-        var running = work.Count(job => !job.IsTerminal);
-        if (running > 0)
-            yield return new PaneButtonControl("open-queue", PaneRegion.CommandActions, new($"Running · {running}", Bind(new PaneDestination("workstreams"), NavigateAsync))
-            {
-                AccessibleLabel = $"{running} active jobs. Open Queue",
-                Class = "today-jobs-pill",
-                Accent = true,
-                Pill = true,
-            });
-
         var now = State.Now;
         var inbox = State.DisplayedInbox;
         var agenda = Features.Calendar ? State.CreateAgenda(now) : null;
         var loadingAgenda = State.Accounts is null && State.CalendarError is null
             || State.Accounts is { Length: > 0 } && State.Time.Zone is null;
-        // Each section shows while its source loads, has content or needs repair; an owner without one doesn't see it.
         var showHighlights = Features.Calendar && (State.HasCalendars || State.Accounts is null && State.CalendarError is null);
-        var showAgenda = showHighlights || Features.Calendar && (State.CalendarError is not null || State.MissingCalendarAccess.Count > 0);
-        var showNeedsYou = Features.Mail && (State.Inbox is not { Mailboxes.Count: 0 } || State.InboxError is not null);
-
-        if (_setup.Welcome)
-            yield return PaneControl.For<TodaySetupItem, TodaySetupData>("today-setup", PaneRegion.Top, new(true, _setup.Choices()));
+        var showAgenda = showHighlights || !PinRecovery && Features.Calendar && (State.CalendarError is not null || State.MissingCalendarAccess.Count > 0);
+        var showNeedsYou = Features.Mail && (State.Inbox is not { Mailboxes.Count: 0 } || State.InboxError is not null)
+            && (!PinRecovery || State.Inbox is not null || State.InboxError is null);
         if (showHighlights)
-            yield return PaneControl.For<TodayNowNextItem, TodayHighlights>("today-now-next", PaneRegion.Top,
-                new(agenda, now, State.Time, loadingAgenda, showNeedsYou, inbox?.NeedsYou.Total, State.AgendaPlaceholder(work),
-                    State.CalendarWarning(work), State.MissingCalendarAccess, Bind(new PaneDestination("calendar"), NavigateAsync)));
+            yield return PaneControl.For<TodayNowNextItem, TodayHighlights>(TodayBlockInfo.NowNext, PaneRegion.Top,
+                new(agenda, now, State.Time, loadingAgenda, showNeedsYou && (SavedLayout ?? DefaultLayout).Contains(TodayBlockInfo.NeedsYou),
+                    inbox?.NeedsYou.Total, State.AgendaPlaceholder(work), State.CalendarWarning(work), State.MissingCalendarAccess,
+                    Bind(new PaneDestination("calendar"), NavigateAsync)) { ShowAgenda = EmbedAgenda });
         if (showNeedsYou)
-            yield return PaneControl.For<TodayNeedsYouItem, TodayNeedsYouData>("today-needs-you", showHighlights ? PaneRegion.Primary : PaneRegion.Top,
+            yield return PaneControl.For<TodayNeedsYouItem, TodayNeedsYouData>(TodayBlockInfo.NeedsYou, showHighlights ? PaneRegion.Primary : PaneRegion.Top,
                 new(inbox, State.Working, now, State.InboxError, State.DismissalError, State.UndoLabel, Handle(State.UndoDismissalAsync),
-                    Handle<(PaneInboxMessage, PaneInboxDismissal)>(State.DismissMessageAsync), Handle<PaneDestination>(NavigateAsync)));
-
-        if (State.ZoneNotice is { } zoneNotice)
-            yield return new PaneStateControl("time-zone", PaneRegion.Top, PaneStateKind.Notice, zoneNotice, new("Dismiss", Handle(DismissZoneNoticeAsync)));
-        if (State.Notice is { } notice)
-            yield return new PaneTextControl("today-notice", PaneRegion.Top, notice, "today-notice", Announce: true);
+                    Handle<(PaneInboxMessage, PaneInboxDismissal)>(State.DismissMessageAsync), Handle<PaneDestination>(NavigateAsync))
+                    { ShowRecovery = !PinRecovery });
 
         if (Features.HasSources && (State.HasSources || State.CalendarError is not null || State.InboxError is not null))
         {
@@ -170,7 +258,7 @@ public sealed class TodayTab : ControlPane
             var sources = State.RefreshSources;
             var active = SourceRefresh.ActiveCount(work, sources);
             var sourceLabel = freshness.Label == "Sources" ? "Sources" : $"Sources · {freshness.Label}";
-            yield return new PaneButtonControl("toggle-sources", PaneRegion.Top, new(sourceLabel, Handle(ToggleSourcesAsync))
+            var toggle = new PaneButton(sourceLabel, Handle(ToggleSourcesAsync))
             {
                 AccessibleLabel = freshness.Warning ? $"{sourceLabel} (refresh needed)" : null,
                 Class = "today-sources-toggle",
@@ -178,7 +266,8 @@ public sealed class TodayTab : ControlPane
                 Expanded = _showSources,
                 Controls = _showSources ? "today-sources" : null,
                 Warning = freshness.Warning,
-            });
+            };
+            TodaySourcesData? content = null;
             if (_showSources)
             {
                 var refreshAll = sources.Count > 1
@@ -192,31 +281,23 @@ public sealed class TodayTab : ControlPane
                         Disabled = !State.CanRefreshAll(work),
                     }
                     : null;
-                yield return PaneControl.For<TodaySources, TodaySourcesData>("sources", PaneRegion.Top,
-                    new(Features, State.Accounts, State.Inbox, work, State.Working, State.Time, State.CalendarError, State.InboxError,
+                content = new(Features, State.Accounts, State.Inbox, work, State.Working, State.Time, State.CalendarError, State.InboxError,
                         Handle<CalendarAccount>(RefreshCalendarAsync), Handle<PaneInboxMailbox>(RefreshInboxAsync), refreshAll,
-                        active > 0 ? $"Refreshing {active} of {SourceRefresh.Count(sources.Count, "source", "sources")}…" : null));
+                        active > 0 ? $"Refreshing {active} of {SourceRefresh.Count(sources.Count, "source", "sources")}…" : null);
             }
+            yield return PaneControl.For<TodaySourcesBlock, TodaySourcesBlock.Content>(TodayBlockInfo.Sources, PaneRegion.Top, new(toggle, content));
         }
 
-        if (!_setup.Welcome && _setup.Loaded && _setup.Choices() is { Count: > 0 } choices)
-            yield return PaneControl.For<TodaySetupItem, TodaySetupData>("today-add-sources", PaneRegion.Top, new(false, choices));
-
-        var jobs = TodayJobSummary.From(work);
-        if (!Features.HasSources && !jobs.HasContent && !_setup.Welcome)
-            yield return new PaneStateControl("today-empty", PaneRegion.Intro, PaneStateKind.Empty,
-                "No jobs need attention and there are no recommendations.");
-
         // Now / Next carries today's agenda; without it, calendar errors and access gaps still get their own card.
-        if (showAgenda && !showHighlights)
+        if (showAgenda && (!showHighlights || !EmbedAgenda))
         {
-            yield return PaneControl.For<TodayAgendaItem, TodayAgendaData>("today-agenda", PaneRegion.Main,
-                new(agenda, now, State.Time, loadingAgenda, State.AgendaPlaceholder(work), State.CalendarWarning(work),
-                    State.MissingCalendarAccess));
+            yield return PaneControl.For<TodayAgendaItem, TodayAgendaData>(TodayBlockInfo.Agenda, PaneRegion.Main,
+                new(agenda, now, State.Time, loadingAgenda, State.AgendaPlaceholder(work), PinRecovery ? null : State.CalendarWarning(work),
+                    PinRecovery ? [] : State.MissingCalendarAccess));
         }
 
         if (jobs.Attention.Count > 0)
-            yield return new PaneListControl("today-job-attention", PaneRegion.Side, "Jobs need attention", "today-job-attention-heading",
+            yield return new PaneListControl(TodayBlockInfo.Jobs, PaneRegion.Side, "Jobs need attention", "today-job-attention-heading",
                 jobs.Attention.Select(item => new PaneListRow(item.Id, item.Title, $"{item.Source} · {item.Message}",
                     Status: new(item.StatusLabel, StatusTones.For(item.Status)), Actions: JobActions(item))).ToArray()) { CompactCard = true };
 
@@ -228,128 +309,29 @@ public sealed class TodayTab : ControlPane
                 _cards.Read(entry.Item.CardJson))).ToArray();
             // Without a card, keep the shared list exactly as before cards.
             yield return rows.Any(row => row.Card is not null)
-                ? PaneControl.For<TodayRecommendations, TodayRecommendationsData>("today-recommendations", PaneRegion.Side, new(rows, CardActions))
-                : new PaneListControl("today-recommendations", PaneRegion.Side, "Recommended actions", TodayRecommendations.HeadingId,
+                ? PaneControl.For<TodayRecommendations, TodayRecommendationsData>(TodayBlockInfo.Recommendations, PaneRegion.Side, new(rows, CardActions))
+                : new PaneListControl(TodayBlockInfo.Recommendations, PaneRegion.Side, "Recommended actions", TodayRecommendations.HeadingId,
                     rows.Select(row => new PaneListRow(row.Key, row.Title, row.Text, row.Source)).ToArray()) { CompactCard = true };
         }
-
-        foreach (var control in Panes.TodayControls())
-            yield return control;
-
-        if (_moduleCardsOwner is { } owner && IsCurrentOwner(owner))
-        {
-            foreach (var contributor in _todayCardContributors.OrderBy(item => item.Order))
-            {
-                if (!_moduleCards.TryGetValue(contributor.Id, out var result))
-                    continue;
-
-                var region = ToPaneRegion(contributor.Placement);
-                if (result.Card is { } card)
-                    yield return new PaneCardControl(contributor.Id, region, card)
-                    {
-                        Order = contributor.Order,
-                        Actions = CardActions,
-                    };
-                else
-                    yield return new PaneTextControl(contributor.Id, region, result.FallbackText!)
-                    {
-                        Order = contributor.Order,
-                    };
-            }
-        }
     }
 
-    private Task UpdateModuleCardsAsync()
+    private protected PaneControl? DescribeRecovery(IReadOnlyList<WorkItemProgress> work)
     {
-        var owner = Context.OwnerId;
-        var currentUser = User?.Id;
-        if (_moduleCardsOwnerSet && _moduleCardsOwner == owner && _moduleCardsUser == currentUser)
-            return Task.CompletedTask;
-
-        _moduleCardsOwnerSet = true;
-        _moduleCardsOwner = owner;
-        _moduleCardsUser = currentUser;
-        _moduleCards.Clear();
-        if (owner is not { } currentOwner || currentUser != currentOwner)
-            return Task.CompletedTask;
-
-        var reloads = new List<Task>(_todayCardContributors.Length);
-        foreach (var contributor in _todayCardContributors)
+        var mailboxes = State.Inbox?.Mailboxes ?? [];
+        var warnings = new[]
         {
-            var contributorOwner = currentOwner;
-            Watch(contributor.RefreshTopics, () => ReloadModuleCardAsync(contributor, contributorOwner));
-            reloads.Add(ReloadModuleCardAsync(contributor, contributorOwner));
-        }
-        return Task.WhenAll(reloads);
+            State.CalendarWarning(work), State.InboxError, State.DismissalError,
+            mailboxes.Any(mailbox => mailbox.SyncFailed || mailbox.LastError is not null)
+                ? "An Inbox couldn't be refreshed. See Sources for details." : null,
+        }.OfType<string>().ToArray();
+        var gaps = State.MissingCalendarAccess
+            .Select(gap => new TodayRecovery.AccessGap(gap.Alias, gap.DisplayName, "calendars", gap.Access))
+            .Concat(mailboxes.Where(mailbox => !mailbox.CanReadMail).Select(mailbox =>
+                new TodayRecovery.AccessGap(mailbox.Alias, mailbox.DisplayName, "mail", TayOs.Accounts.ConnectedAccountAccess.MailRead)))
+            .ToArray();
+        return warnings.Length == 0 && gaps.Length == 0 ? null :
+            PaneControl.For<TodayRecovery, TodayRecovery.Content>("today-recovery", PaneRegion.Top, new(warnings, gaps));
     }
-
-    private async Task ReloadModuleCardAsync(ITodayCardContributor contributor, Guid owner)
-    {
-        if (!IsCurrentOwner(owner))
-            return;
-
-        if (!_moduleCardGates.TryGetValue(contributor.Id, out var gate))
-            _moduleCardGates.Add(contributor.Id, gate = new SemaphoreSlim(1, 1));
-
-        try
-        {
-            await gate.WaitAsync(Lifetime);
-        }
-        catch (OperationCanceledException) when (Lifetime.IsCancellationRequested)
-        {
-            return;
-        }
-
-        try
-        {
-            if (!IsCurrentOwner(owner))
-                return;
-
-            Card? card;
-            string? fallbackText = null;
-            try
-            {
-                card = await contributor.GetCardAsync(Lifetime);
-            }
-            catch (OperationCanceledException) when (Lifetime.IsCancellationRequested)
-            {
-                return;
-            }
-            catch (Exception exception)
-            {
-                Logger.LogWarning(exception, "Today card {CardId} failed to load; showing its fallback text.", contributor.Id);
-                card = null;
-                fallbackText = string.IsNullOrWhiteSpace(contributor.FallbackText)
-                    ? "This card couldn't be loaded."
-                    : contributor.FallbackText;
-            }
-
-            if (Lifetime.IsCancellationRequested || !IsCurrentOwner(owner))
-                return;
-
-            if (card is null && fallbackText is null)
-                _moduleCards.Remove(contributor.Id);
-            else
-                _moduleCards[contributor.Id] = new(card, fallbackText);
-        }
-        finally
-        {
-            gate.Release();
-        }
-    }
-
-    private bool IsCurrentOwner(Guid owner) => Context.OwnerId == owner && User?.Id == owner;
-
-    private static PaneRegion ToPaneRegion(TodayCardPlacement placement) => placement switch
-    {
-        TodayCardPlacement.Top => PaneRegion.Top,
-        TodayCardPlacement.Primary => PaneRegion.Primary,
-        TodayCardPlacement.Main => PaneRegion.Main,
-        TodayCardPlacement.Side => PaneRegion.Side,
-        _ => throw new ArgumentOutOfRangeException(nameof(placement), placement, "Unknown Today card placement."),
-    };
-
-    private sealed record TodayCardResult(Card? Card, string? FallbackText);
 
     private IReadOnlyList<PaneButton> JobActions(WorkItemProgress item)
     {
@@ -367,23 +349,16 @@ public sealed class TodayTab : ControlPane
         return Task.CompletedTask;
     }
 
-    private Task DismissZoneNoticeAsync()
-    {
-        State.DismissZoneNotice();
-        return Task.CompletedTask;
-    }
-
     private Task JobsChangedAsync() => Lifetime.IsCancellationRequested ? Task.CompletedTask : Context.JobsChanged.InvokeAsync();
     private Task ReloadCalendarsAsync() => State.LoadCalendarsAsync(Context.WorkItems, JobsChangedAsync);
     private Task RefreshAllAsync() => State.RefreshAllAsync(Context.WorkItems, JobsChangedAsync);
-    private Task NavigateAsync(PaneDestination destination) => Navigation?.Navigate.InvokeAsync(destination) ?? Task.CompletedTask;
+    private protected Task NavigateAsync(PaneDestination destination) => Navigation?.Navigate.InvokeAsync(destination) ?? Task.CompletedTask;
 
     private Task RefreshCalendarAsync(CalendarAccount account) =>
         State.QueueRefreshAsync(CalendarJobKinds.SyncCalendar, account.Id, $"Refresh calendars: {account.Name}", JobsChangedAsync);
 
     private Task RefreshInboxAsync(PaneInboxMailbox mailbox) =>
         State.QueueRefreshAsync(MailJobKinds.SyncInbox, mailbox.Alias, $"Refresh Inbox: {mailbox.DisplayName}", JobsChangedAsync);
-
 
     protected override void DisposeControls() => _ = State?.DisposeAsync().AsTask();
 }

@@ -1,0 +1,11 @@
+@inherits PaneControlComponent<TodaySourcesBlock.Content>
+
+<PaneControlButton Button="Model.Toggle" />
+@if (Model.Sources is { } sources)
+{
+    <TodaySources Model="sources" Context="Context" />
+}
+
+@code {
+    public sealed record Content(PaneButton Toggle, TodaySourcesData? Sources);
+}

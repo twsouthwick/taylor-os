@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Primitives;
 using TayOs.Models;
+using TayOs.Pages;
 using TayOs.Services;
 
 namespace TayOs.Tests.Infrastructure;
@@ -33,6 +34,8 @@ internal static class FixtureUsers
             var user = create();
             if (user.Features.Get<IUserChanges>() is null)
                 user.Features.Set<IUserChanges>(new Changes(services.GetRequiredService<IOwnerChanges>()));
+            if (user.Features.Get<IUserPageLayouts>() is null)
+                user.Features.Set<IUserPageLayouts>(new TestUsers.DefaultPageLayouts());
             return new Opened(user);
         }
     }

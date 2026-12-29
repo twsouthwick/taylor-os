@@ -12,6 +12,7 @@ using TayOs.Components.Panes;
 using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Today;
 using TayOs.Models;
+using TayOs.Pages;
 using TayOs.Panes.Tests.Mail;
 using TayOs.Services;
 using Xunit;
@@ -347,6 +348,82 @@ public sealed class TodayTabTests
     }
 
     [Fact]
+    public async Task LayoutChangesSwitchBetweenLegacyTodayAndSavedGrid()
+    {
+        var changes = new FakeOwnerChanges(OwnerId);
+        var layout = new FakeLayouts();
+        var available = new TestPageBlock("generic-card", Card.Create().Text("Contributed content").Build());
+        var unavailable = new TestPageBlock("unavailable-card", null);
+        await using var context = CreateContext(new FakeCalendars(Account(("work", "Work", []))), WithMailbox());
+        context.Services.AddSingleton<IOwnerChanges>(changes);
+        context.Services.AddSingleton<IUserPageLayouts>(layout);
+        context.Services.AddSingleton<IPageBlock>(available);
+        context.Services.AddSingleton<IPageBlock>(unavailable);
+
+        var tab = Render(context, OwnerContext());
+        Assert.NotEmpty(tab.FindAll(".pane-controls__top .now-next__agenda"));
+        Assert.Single(tab.FindAll(".pane-controls__primary #today-needs-you-heading"));
+        Assert.Empty(tab.FindAll(".page-layout"));
+        Assert.Null(available.User);
+
+        layout.Today = new([
+            new PageRow([new PageColumn(["unavailable-card", "generic-card"]), new PageColumn(["today-needs-you"])]),
+            new PageRow([new PageColumn(["missing-card"])]),
+            new PageRow([new PageColumn(["today-agenda", "today-now-next"])]),
+        ]);
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, IUserPageLayouts.Changed("newspaper")));
+        Assert.Empty(tab.FindAll(".page-layout"));
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, IUserPageLayouts.Changed("today")));
+        tab.WaitForAssertion(() =>
+        {
+            Assert.Equal(2, tab.FindAll(".page-layout__row").Count);
+            Assert.Equal(["Contributed content", "Needs you", "Today’s timeline"],
+                tab.FindAll(".page-layout .adaptive-card p, .page-layout #today-needs-you-heading, .page-layout #today-agenda-heading")
+                    .Select(element => element.TextContent.Trim()));
+            Assert.Single(tab.FindAll(".page-layout #today-now-next-heading"));
+            Assert.Empty(tab.FindAll(".now-next__agenda"));
+            Assert.DoesNotContain("Block failed", tab.Markup);
+            Assert.Equal(OwnerId, available.User?.Id);
+            Assert.Same(available.User, unavailable.User);
+        });
+
+        unavailable.Card = Card.Create().Text("Restored content").Build();
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.News));
+        tab.WaitForAssertion(() => Assert.Equal(["Restored content", "Contributed content"],
+            tab.FindAll(".page-layout__column").First().QuerySelectorAll(".adaptive-card p").Select(element => element.TextContent.Trim())));
+
+        layout.Today = null;
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, IUserPageLayouts.Changed("today")));
+        tab.WaitForAssertion(() =>
+        {
+            Assert.Empty(tab.FindAll(".page-layout"));
+            Assert.Single(tab.FindAll(".pane-controls__top .now-next__agenda"));
+        });
+    }
+
+    private sealed class FakeLayouts : IUserPageLayouts
+    {
+        public PageLayout? Today { get; set; }
+        public Task<PageLayout?> GetAsync(string pageId, CancellationToken ct) => Task.FromResult(pageId == "today" ? Today : null);
+        public Task SaveAsync(string pageId, PageLayout layout, CancellationToken ct) => throw new NotSupportedException();
+        public Task ResetAsync(string pageId, CancellationToken ct) => throw new NotSupportedException();
+    }
+
+    private sealed class TestPageBlock(string id, Card? card) : IPageBlock
+    {
+        public Card? Card { get; set; } = card;
+        public ITayOsUser? User { get; private set; }
+        public PageBlockInfo Info => new(id, id);
+        public IReadOnlyList<ChangeTopic> RefreshTopics => [ChangeTopic.News];
+        public string FallbackText => "Block failed";
+        public Task<Card?> GetCardAsync(ITayOsUser user, CancellationToken cancellationToken)
+        {
+            User = user;
+            return Task.FromResult(Card);
+        }
+    }
+
+    [Fact]
     public async Task ModuleCardsRenderByPlacementAndOrderAndRefreshOnlyForTheirTopics()
     {
         var changes = new FakeOwnerChanges(OwnerId);
@@ -447,6 +524,7 @@ public sealed class TodayTabTests
     {
         await using var context = CreateContext(features: new(Mail: false, Calendar: false), cascadeUser: false);
         var currentUser = new TestCurrentUser(OwnerId, new FakeOwnerChanges(OwnerId));
+        currentUser.Features.Set<IUserPageLayouts>(new FakeLayouts());
         var contributor = new FakeTodayCardContributor("module-owner", TodayCardPlacement.Side, 0, [],
             _ => Task.FromResult<Card?>(Card.Create().Text($"Owner {currentUser.Id}").Build()));
         context.Services.AddSingleton<ITodayCardContributor>(contributor);

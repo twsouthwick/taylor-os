@@ -23,6 +23,7 @@ using TayOs.Components.Panes.Weather;
 using TayOs.Data;
 using TayOs.Feeds;
 using TayOs.Models;
+using TayOs.Pages;
 using TayOs.Services;
 using TayOs.Services.News;
 using TayOs.Tests.Infrastructure;
@@ -162,11 +163,17 @@ public sealed class TodaySetupBrowserTests
     }
 
     [BrowserTheory]
-    [InlineData(375)]
-    [InlineData(1280)]
-    public async Task TodayShowsOnlyUsefulSectionsForEachFixture(int width)
+    [InlineData(390, "material")]
+    [InlineData(1280, "material")]
+    [InlineData(390, "fluent")]
+    [InlineData(1280, "fluent")]
+    [InlineData(390, "cupertino")]
+    [InlineData(1280, "cupertino")]
+    public async Task TodayShowsOnlyUsefulSectionsForEachFixture(int width, string style)
     {
-        var fixture = new Fixture();
+        var designs = new FakeDesignStyles();
+        designs.Save(Guid.Parse(FixtureAuthentication.Owner), style);
+        var fixture = new Fixture { Designs = designs };
         await using var app = await StartAsync(fixture);
         using var playwright = await Playwright.CreateAsync();
         await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
@@ -176,6 +183,7 @@ public sealed class TodaySetupBrowserTests
         // Zero sources: the root lands in onboarding, with one-action setup links and no Today link.
         await page.GotoAsync(new Uri(origin, "/").AbsoluteUri);
         await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
+        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
         await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Get started", Level = 2 })).ToBeVisibleAsync();
         await Expect(page.Locator("#pane-list [aria-current=true]")).ToHaveTextAsync("Get started");
         await Expect(page.Locator("#pane-list a[href='./today'], .today-overview")).ToHaveCountAsync(0);
@@ -260,7 +268,34 @@ public sealed class TodaySetupBrowserTests
         await Expect(page.Locator("#today-needs-you-heading, #weather-today-title")).ToHaveCountAsync(2);
         await Expect(page.Locator(".now-next__links a")).ToHaveCountAsync(1);
         await Expect(page.Locator(".today-highlights .now-next__agenda")).ToContainTextAsync("Review");
+        await Expect(page.Locator(".page-layout")).ToHaveCountAsync(0);
+        await Expect(page.Locator(".pane-controls__top #today-now-next-heading")).ToBeVisibleAsync();
+        await Expect(page.Locator(".pane-controls__primary #today-needs-you-heading")).ToBeVisibleAsync();
         await Expect(page.Locator(".now-next__links").GetByRole(AriaRole.Button, new() { Name = "Open Calendar" })).ToBeVisibleAsync();
+
+        fixture.Layout = new([new PageRow([
+            new PageColumn(["today-needs-you"]), new PageColumn(["today-now-next"]), new PageColumn(["today-agenda"]),
+        ])]);
+        await OpenTodayAsync(page, origin);
+        var columns = page.Locator(".page-layout__column");
+        await Expect(columns).ToHaveCountAsync(3);
+        var boxes = await Task.WhenAll(Enumerable.Range(0, 3).Select(index => columns.Nth(index).BoundingBoxAsync()));
+        Assert.All(boxes, box => Assert.NotNull(box));
+        var (first, second, third) = (boxes[0]!, boxes[1]!, boxes[2]!);
+        Assert.InRange(Math.Abs(first.Width - second.Width), 0, 1);
+        Assert.InRange(Math.Abs(first.Width - third.Width), 0, 1);
+        if (width < 600)
+        {
+            Assert.Equal(first.X, second.X);
+            Assert.Equal(first.X, third.X);
+            Assert.True(first.Y < second.Y && second.Y < third.Y);
+        }
+        else
+        {
+            Assert.Equal(first.Y, second.Y);
+            Assert.Equal(first.Y, third.Y);
+            Assert.True(first.X < second.X && second.X < third.X);
+        }
 
         foreach (var (path, title) in new[] { ("/weather", "Weather"), ("/news", "News"), ("/settings/accounts", "Accounts") })
         {
@@ -494,6 +529,7 @@ public sealed class TodaySetupBrowserTests
 
         public bool ShowProviderSettings { get; init; }
         public FakeDesignStyles? Designs { get; init; }
+        public PageLayout? Layout { get; set; }
         public FixtureAccounts Accounts { get; } = new() { Providers = [Provider] };
         public CalendarAccount[] Calendars { get; set; } = [];
         public PaneInboxToday Inbox { get; set; } = new([], new(PaneInboxGroup.NeedsYou, 0, []));
@@ -511,6 +547,9 @@ public sealed class TodaySetupBrowserTests
         public ITayOsUser CreateUser()
         {
             var user = Infrastructure.TestUsers.Features(Guid.Parse(FixtureAuthentication.Owner));
+            var layouts = Substitute.For<IUserPageLayouts>();
+            layouts.GetAsync("today", Arg.Any<CancellationToken>()).Returns(_ => Layout);
+            user.Features.Set(layouts);
             if (Designs is not null)
                 user.Features.Set(Designs.For(user.Id));
             user.ChangeToken.Returns(_ => new CancellationChangeToken(Volatile.Read(ref _placeChanges).Token));
