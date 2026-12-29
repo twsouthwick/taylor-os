@@ -38,6 +38,7 @@ public sealed class WeatherConnections : IConnectionGroup
     }
     public ConnectionDetail AddAction => new("Save a weather place",
         [new OwnedConnectionControl<WeatherPlacesSettingsTab>("add-weather-place", new(ConnectionDetailKind.Add))]);
+    public string AddDescription => "See forecasts for a place you care about.";
     public ConnectionDetail GroupDetail => new("Weather settings",
         [new OwnedConnectionControl<WeatherPlacesSettingsTab>("weather-settings", new(ConnectionDetailKind.Group))]);
     public IReadOnlyList<PaneControl> RowDetail(string itemId) =>

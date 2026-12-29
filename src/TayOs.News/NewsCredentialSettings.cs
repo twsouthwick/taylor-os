@@ -6,7 +6,7 @@ internal sealed class NewsCredentialSettings(NewsCredentialStore store, NewsFetc
 {
     public Task<IReadOnlyList<NewsCredentialView>> ListAsync(CancellationToken ct) => store.ListAsync(ct);
 
-    public async Task<bool> SaveAsync(Guid? subscription, NewsCredentialUse use, string target,
+    public async Task<Guid?> SaveAsync(Guid? subscription, NewsCredentialUse use, string target,
         NewsCredentialInput input, CancellationToken ct)
     {
         var uri = PublicHttpFetcher.ParseUrl(target, fromOpml: true);
@@ -21,16 +21,12 @@ internal sealed class NewsCredentialSettings(NewsCredentialStore store, NewsFetc
         {
             throw new FeedInputException("Enter the credential separately, not in the URL.");
         }
-        if (!await store.SaveAsync(subscription, subscription is null ? uri : null, use,
-            origin, input, ct))
-        {
-            return false;
-        }
-        if (subscription is Guid id)
+        var saved = await store.SaveSubscriptionAsync(subscription, subscription is null ? uri : null, use, origin, input, ct);
+        if (saved is Guid id && subscription is not null)
         {
             fetches.Cancel(user.Id, id);
         }
-        return true;
+        return saved;
     }
 
     public async Task<bool> RevokeAsync(Guid subscription, NewsCredentialUse use, CancellationToken ct)

@@ -3,6 +3,10 @@
     @if (Setup is { } setup)
     {
         <input type="hidden" name="setup" value="1" />
+        @if (setup.FromChooser)
+        {
+            <input type="hidden" name="@ConnectionRoutes.FromChooserQuery" value="true" />
+        }
         @if (setup.IntentKey is not null)
         {
             <input type="hidden" name="intent" value="@setup.IntentKey" />

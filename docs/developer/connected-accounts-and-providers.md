@@ -95,12 +95,16 @@ registered calendar write scopes that the grant doesn't allow, and otherwise rep
 provider's calendars can't be changed. A feature's presence is a snapshot, not an authorization
 check: keep the commit-time checks, such as the Mail module's check of the grant revision, write access and confirmed preview before a move.
 
-In **Settings → Connections**, the Accounts group's **Connect an account** opens the provider and access chooser at `/settings/connections/accounts/add`, the
+In **Settings → Connections**, choose **+ Add connection → Connect an account** or use the Accounts group's
+**Connect an account** shortcut. Both open the provider and access chooser at `/settings/connections/accounts/add`, the
 same destination as **Connect an account** on Today. A feature pane can contribute typed read-access
 guidance through `IPaneView.AccountSetup` and link to it with `AccountSetupLinks` using its pane ID.
-Contextual setup lists only configured providers that support the read access, suggests only that
-access for a new connection, and offers eligible existing accounts' **Change access** separately.
-The optional return path must match a registered dashboard route; Cancel otherwise returns to Connections. OAuth and credential outcomes return to the Accounts group at `/settings/connections/accounts`.
+Contextual setup lists only providers that support the read access, suggests only that
+access for a new connection, and offers eligible existing accounts' **Change access** first.
+Registered providers without server configuration appear as unavailable. The optional return path must match a
+registered dashboard route; Cancel otherwise returns to Connections. A successful connection started from the
+chooser opens the saved account in Connections with its OAuth or credential confirmation. Other setup paths
+keep their existing return links.
 Mail, Calendar and Tasks offer full, read-only, or off where supported, with exact scope names under
 **Technical details**. Generic new connections start with supported access selected except for Tasks,
 which is opt-in.

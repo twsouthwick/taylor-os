@@ -10,6 +10,18 @@
     {
         <p class="connect-account__prompt">@intent.Reason</p>
     }
+    @if (Model.ExistingAccounts.Count > 0)
+    {
+        <div class="connect-account__existing">
+            <h4>Use an existing account</h4>
+            <ul>
+                @foreach (var account in Model.ExistingAccounts)
+                {
+                    <li @key="account.Alias"><a href="@AccountSetupLinks.Open(Model.Setup.IntentKey, Model.Setup.ReturnTo, account.Alias)">Change access for @account.DisplayName</a></li>
+                }
+            </ul>
+        </div>
+    }
     @if (Model.Providers.Count == 0)
     {
         <p role="status">@(Model.Setup.Unavailable ? "This account setup option isn't available."
@@ -22,26 +34,17 @@
     }
     else
     {
-        @if (Model.ExistingAccounts.Count > 0)
-        {
-            <div class="connect-account__existing">
-                <h4>Or use an existing account</h4>
-                <ul>
-                    @foreach (var account in Model.ExistingAccounts)
-                    {
-                        <li @key="account.Alias"><a href="@AccountSetupLinks.Open(Model.Setup.IntentKey, Model.Setup.ReturnTo, account.Alias)">Change access for @account.DisplayName</a></li>
-                    }
-                </ul>
-            </div>
-        }
         <fieldset class="connect-account__providers">
             <legend>Step 1 · Choose a provider</legend>
             <div class="connect-account__tiles">
                 @foreach (var provider in Model.Providers)
                 {
-                    var selected = _provider?.ConnectAction == provider.ConnectAction;
-                    <label @key="provider.ConnectAction" class="connect-account__tile">
-                        <input type="radio" name="connect-provider" value="@provider.ConnectAction" checked="@selected"
+                    var selected = _provider == provider;
+                    var unavailable = provider.UnavailableReason is not null;
+                    var reasonId = unavailable ? $"connect-unavailable-{provider.ProviderId}" : null;
+                    <label @key="(provider.ProviderId ?? provider.ConnectAction)" class="connect-account__tile">
+                        <input type="radio" name="connect-provider" value="@(unavailable ? null : provider.ConnectAction)" checked="@selected"
+                               disabled="@unavailable" aria-describedby="@reasonId"
                                @onchange="() => _provider = provider" />
                         <span class="connect-account__badge" aria-hidden="true">@provider.Label.FirstOrDefault()</span>
                         <span>
@@ -50,19 +53,26 @@
                             {
                                 <small>@hint</small>
                             }
+                            @if (unavailable)
+                            {
+                                <small id="@reasonId">@provider.UnavailableReason</small>
+                            }
                         </span>
-                        <span class="connect-account__indicator" aria-hidden="true">@(selected ? "●" : "○")</span>
+                        @if (!unavailable)
+                        {
+                            <span class="connect-account__indicator" aria-hidden="true">@(selected ? "●" : "○")</span>
+                        }
                     </label>
                 }
             </div>
         </fieldset>
-        @if (_provider is { } chosen)
+        @if (_provider is { UnavailableReason: null } chosen)
         {
             <AccountAccessChooser @key="(chosen.ConnectAction, Model.Setup.IntentKey)" Provider="chosen" Action="@chosen.ConnectAction"
                                   Initial="@(Model.Setup.Intent?.ReadAccess ?? chosen.Areas.Aggregate(ConnectedAccountAccess.None, (all, area) => all | area.Access))"
                                   Setup="Model.Setup" AddingAccount />
         }
-        else
+        else if (Model.Providers.Any(provider => provider.UnavailableReason is null))
         {
             <p class="connect-account__prompt">Choose a provider to set its access.</p>
         }
@@ -80,7 +90,10 @@
     protected override void OnParametersSet()
     {
         if (_provider is null || _previousIntent != Model.Setup.IntentKey || !Model.Providers.Contains(_provider))
-            _provider = Model.Providers.Count == 1 ? Model.Providers[0] : null;
+        {
+            var available = Model.Providers.Where(provider => provider.UnavailableReason is null).Take(2).ToArray();
+            _provider = available.Length == 1 ? available[0] : null;
+        }
         _previousIntent = Model.Setup.IntentKey;
     }
 

@@ -71,7 +71,7 @@ public sealed class NewsOpmlRefreshTests(PostgresFixture postgres)
         await using var user = await services.OpenNewsUserAsync(owner);
         await using var otherUser = await services.OpenNewsUserAsync(other);
         INewsSubscriptionStore subscriptions(Guid ownerId) => (ownerId == owner ? user : otherUser).News.Subscriptions;
-        Assert.True(await subscriptions(owner).AddAsync(direct));
+        Assert.NotNull(await subscriptions(owner).AddAsync(direct));
         Assert.True(await subscriptions(owner).FollowOpmlAsync(listUrl));
         Assert.False(await subscriptions(owner).FollowOpmlAsync(listUrl));
         Assert.Empty(await subscriptions(other).ListOpmlAsync());

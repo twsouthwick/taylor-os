@@ -203,7 +203,7 @@ internal sealed class TrafficPaneSource(ITayOsUser owner, IReadOnlyList<ITraffic
     private ITrafficSnapshotReader? Reader(string source) =>
         readers.FirstOrDefault(reader => string.Equals(reader.Provider.Id, source, StringComparison.Ordinal));
 
-    public Task<AddTrafficCameraResult> AddAsync(TrafficCameraListing camera, CancellationToken ct) =>
+    public Task<(AddTrafficCameraResult Outcome, long? Id)> AddAsync(TrafficCameraListing camera, CancellationToken ct) =>
         owner.TrafficCameras.AddAsync((Catalog(camera.Source) ?? throw new TrafficCatalogUnavailableException()).Provider.Id,
             camera with { Source = "" }, ct);
 

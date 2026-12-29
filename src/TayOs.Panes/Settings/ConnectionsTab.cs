@@ -42,7 +42,9 @@ public sealed class ConnectionsTab : ControlPane
         _selected is { } selected && selected.Selection.Kind != ConnectionDetailKind.Service
             ? selected.Group.Presentation(selected.Selection) : PaneDetailPresentation.Sheet;
 
-    protected override string DetailLabel => _selected is { } selected ? DetailTitle(selected.Group, selected.Selection) : "Connection";
+    protected override string DetailLabel => Choosing ? "Add connection"
+        : _selected is { } selected ? DetailTitle(selected.Group, selected.Selection) : "Connection";
+    private bool Choosing => _destination == ConnectionRoutes.Chooser;
 
     protected override Task OnInitializedAsync()
     {
@@ -73,7 +75,7 @@ public sealed class ConnectionsTab : ControlPane
                 _selected = (group, route.Selection);
         }
 
-        if (_selected is not null || _missingGroup is not null)
+        if (Choosing || _selected is not null || _missingGroup is not null)
             ShowDetail();
         else
             CloseDetail();
@@ -81,6 +83,18 @@ public sealed class ConnectionsTab : ControlPane
 
     protected override IEnumerable<PaneControl> DescribeControls()
     {
+        var choices = new List<ConnectionAddChoice>();
+        foreach (var entry in _groups)
+            if (entry.AddAction is { } action)
+                choices.Add(new(entry.Id, entry.Icon, action.Title, entry.AddDescription, ConnectionRoutes.StartFromChooser(entry.Id)));
+        if (choices.Count > 0)
+            yield return new PaneButtonControl("add-connection", PaneRegion.CommandActions,
+                new("Add connection", default) { Kind = PaneActionKind.Primary, Icon = "+ ", Href = Routes.Href(ConnectionRoutes.Chooser), SameTab = true });
+
+        if (Context.ConnectionAddConfirmation is { } confirmation)
+            yield return new PaneStateControl("connection-added", _selected is null ? PaneRegion.Top : PaneRegion.Detail,
+                PaneStateKind.Notice, confirmation);
+
         var groups = _groups.Where(group => group is not ServiceConnectionGroup || _services[group.Id].Any())
             .Select(group => new ConnectionsListGroup(group.Id, group.Title, group.Icon,
             _rows.GetValueOrDefault(group.Id), _failed.Contains(group.Id),
@@ -109,8 +123,11 @@ public sealed class ConnectionsTab : ControlPane
             yield return new PaneStateControl("service-attention-unavailable", PaneRegion.Main, PaneStateKind.Error,
                 "Some services couldn't be checked for issues.", new("Try again", Handle(LoadServicesAsync)));
 
-        foreach (var control in DetailControls())
-            yield return control;
+        if (Choosing)
+            yield return PaneControl.For<ConnectionsChooser, IReadOnlyList<ConnectionAddChoice>>("connection-chooser", PaneRegion.Detail, choices);
+        else
+            foreach (var control in DetailControls())
+                yield return control;
     }
 
     private IEnumerable<PaneControl> DetailControls()

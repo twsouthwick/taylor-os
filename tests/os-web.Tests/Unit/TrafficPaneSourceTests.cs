@@ -196,9 +196,9 @@ public sealed class TrafficPaneSourceTests
         choices.IsEnabledAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(true);
         var inputs = Inputs(user, Catalog(), Catalog(Other));
         var camera = new TrafficCameraListing("9000", "Bridge");
-        cameras.AddAsync(Other.Id, camera, default).Returns(AddTrafficCameraResult.Added);
+        cameras.AddAsync(Other.Id, camera, default).Returns((AddTrafficCameraResult.Added, 7L));
 
-        Assert.Equal(AddTrafficCameraResult.Added, await inputs.AddAsync(camera with { Source = Other.Id }, default));
+        Assert.Equal((AddTrafficCameraResult.Added, 7L), await inputs.AddAsync(camera with { Source = Other.Id }, default));
         await Assert.ThrowsAsync<TrafficCatalogUnavailableException>(() => inputs.AddAsync(camera with { Source = "retired" }, default));
     }
 

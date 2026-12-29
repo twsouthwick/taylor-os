@@ -17,6 +17,7 @@ public sealed class TrafficConnections : IConnectionGroup
         provider.SetupCapabilities.Contains(typeof(ITrafficCameraCatalog));
     public ConnectionDetail AddAction => new("Choose traffic cameras",
         [new OwnedConnectionControl<TrafficCamerasSettingsTab>("choose-cameras", new(ConnectionDetailKind.Add))]);
+    public string AddDescription => "See snapshots from cameras along your routes.";
     public ConnectionDetail GroupDetail => new("Camera catalog",
         [new OwnedConnectionControl<TrafficCamerasSettingsTab>("camera-catalog", new(ConnectionDetailKind.Group))]);
     public IReadOnlyList<PaneControl> RowDetail(string itemId) =>

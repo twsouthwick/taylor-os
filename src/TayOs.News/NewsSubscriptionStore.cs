@@ -149,9 +149,12 @@ internal sealed class NewsSubscriptionStore(IUserData contexts, IOwnerChangePubl
     private static IQueryable<string> ExistingQuery(TayOsDbContextBase db, string[] urls) =>
         db.NewsSubscriptions.Where(feed => urls.Contains(feed.FeedUrl)).Select(feed => feed.FeedUrl);
 
+    public async Task<int> InsertAsync((ValidatedFeed Feed, string? Group)[] candidates, CancellationToken ct) =>
+        (await InsertFeedsAsync(candidates, ct)).Length;
+
     // The owner lock serializes concurrent imports, so the duplicate check holds until the insert commits.
-    public Task<int> InsertAsync((ValidatedFeed Feed, string? Group)[] candidates, CancellationToken ct) =>
-        candidates.Length == 0 ? Task.FromResult(0) : PersistenceAccessException.TranslateAsync(async () =>
+    internal Task<Guid[]> InsertFeedsAsync((ValidatedFeed Feed, string? Group)[] candidates, CancellationToken ct) =>
+        candidates.Length == 0 ? Task.FromResult(Array.Empty<Guid>()) : PersistenceAccessException.TranslateAsync<Guid[]>(async () =>
     {
         await using var locked = await contexts.CreateOwnerLockedAsync(ct);
         var db = locked.Db;
@@ -170,6 +173,6 @@ internal sealed class NewsSubscriptionStore(IUserData contexts, IOwnerChangePubl
         await locked.CommitAsync(ct);
         if (newFeeds.Length != 0)
             changes?.Publish(db.RequiredOwnerId, ChangeTopic.FeedSources);
-        return newFeeds.Length;
+        return [.. newFeeds.Select(feed => feed.Id)];
     });
 }

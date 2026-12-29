@@ -184,7 +184,7 @@ public sealed class SkiResortHostTests
             return Task.FromResult(Saved);
         }
 
-        public Task<AddSkiResortResult> AddAsync(NewSkiResort resort, CancellationToken ct) => throw new NotSupportedException();
+        public Task<(AddSkiResortResult Outcome, long? Id)> AddAsync(NewSkiResort resort, CancellationToken ct) => throw new NotSupportedException();
         public Task<bool> RenameAsync(long id, string name, CancellationToken ct) => throw new NotSupportedException();
         public Task<bool> RemoveAsync(long id, CancellationToken ct) => throw new NotSupportedException();
     }

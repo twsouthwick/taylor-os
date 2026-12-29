@@ -259,7 +259,10 @@ internal static class ConnectedAccountOAuth
                 return false;
             }
             var routes = context.RequestServices.GetRequiredService<PaneRoutes>();
-            setup = AccountSetupContext.Read(routes, form[IntentKey].FirstOrDefault(), form[ReturnToKey].FirstOrDefault());
+            setup = AccountSetupContext.Read(routes, form[IntentKey].FirstOrDefault(), form[ReturnToKey].FirstOrDefault()) with
+            {
+                FromChooser = form[ConnectionRoutes.FromChooserQuery] == "true",
+            };
             if (setup.Unavailable || form.ContainsKey(ReturnToKey) && setup.ReturnTo is null
                 || setup.Intent is { } intent && !scopes.SupportsArea(provider, intent.ReadAccess))
             {
@@ -309,19 +312,32 @@ internal static class ConnectedAccountOAuth
                 properties.SetString(IntentKey, intentKey);
             if (setup.ReturnTo is { } returnTo)
                 properties.SetString(ReturnToKey, returnTo);
+            if (setup.FromChooser && setup.ReturnTo is null)
+                properties.SetString(ConnectionRoutes.FromChooserQuery, "true");
         }
     }
 
-    internal static string AccountsUrl(HttpContext context, string outcome, AuthenticationProperties? properties = null) =>
-        properties?.GetString(SetupKey) == "1"
-        ? QueryHelpers.AddQueryString($"{context.Request.PathBase}/{AccountSetupLinks.AddPath}", new Dictionary<string, string?>
+    internal static string AccountsUrl(HttpContext context, string outcome, AuthenticationProperties? properties = null)
+    {
+        var prefix = context.Request.PathBase;
+        if (properties?.GetString(SetupKey) != "1")
+            return QueryHelpers.AddQueryString($"{prefix}/{AccountSetupLinks.AccountsHref[2..]}", "accounts", outcome);
+
+        var fromChooser = properties.GetString(ConnectionRoutes.FromChooserQuery);
+        if (fromChooser == "true" && properties.GetString(SavedAliasKey) is { } alias)
+            return QueryHelpers.AddQueryString($"{prefix}/{AccountSetupLinks.AccountHref(alias)[2..]}", "accounts", outcome);
+
+        return QueryHelpers.AddQueryString($"{prefix}/{AccountSetupLinks.AddPath}", new Dictionary<string, string?>
         {
             ["accounts"] = outcome,
             [IntentKey] = properties.GetString(IntentKey),
             [ReturnToKey] = properties.GetString(ReturnToKey),
             ["account"] = properties.GetString(ConnectionKey),
-        })
-        : QueryHelpers.AddQueryString($"{context.Request.PathBase}/{AccountSetupLinks.AccountsHref[2..]}", "accounts", outcome);
+            [ConnectionRoutes.FromChooserQuery] = fromChooser,
+        });
+    }
+
+    internal const string SavedAliasKey = "saved-account";
 
     private static void ReturnToAccounts(HttpContext context, string outcome, AuthenticationProperties? properties) =>
         context.Response.Redirect(AccountsUrl(context, outcome, properties));
@@ -446,6 +462,8 @@ internal static class CredentialAccountEndpoints
         var store = user.CredentialAccountStore(providerId);
         var display = string.IsNullOrEmpty(name) ? profile.DisplayName : name;
         var saved = await store.SaveCredentialAsync(target, profile with { DisplayName = display }, credential, access, ct);
+        if (saved.Alias is { } savedAlias)
+            properties.SetString(ConnectedAccountOAuth.SavedAliasKey, savedAlias);
         return Outcome(saved.Outcome switch
         {
             "already-connected" => "credential-already-connected",
@@ -655,7 +673,10 @@ internal sealed class ConnectedAccountOAuthHandler(
             ? new ReconnectTarget(id, Guid.ParseExact(properties.GetString(ConnectedAccountOAuth.RevisionKey)!, "N")) : null;
         var tokens = new DelegatedTokens(access, refresh, TimeProvider.GetUtcNow().AddSeconds(seconds), registration.Provider.ClientId);
         var store = user.AccountStore(registration.ProviderId);
-        var (outcome, _) = await store.SaveGrantAsync(target, profile, tokens, ct, granted);
+        var saved = await store.SaveGrantAsync(target, profile, tokens, ct, granted);
+        var outcome = saved.Outcome;
+        if (saved.Alias is { } savedAlias)
+            properties.SetString(ConnectedAccountOAuth.SavedAliasKey, savedAlias);
         if (granted != selected && outcome is "connected" or "reconnected")
         {
             outcome = $"{outcome}-partial-{(int)granted}";

@@ -569,10 +569,13 @@ public sealed class TrafficCamerasSettingsTab : ControlPane
 
     private Task AddAsync(TrafficCameraListing camera) => WriteAsync(async () =>
     {
-        switch (await Inputs.AddAsync(camera, Lifetime))
+        var (outcome, id) = await Inputs.AddAsync(camera, Lifetime);
+        switch (outcome)
         {
             case AddTrafficCameraResult.Added:
                 _notice = $"Added {camera.Name}.";
+                await FinishConnectionAddAsync(TrafficCamerasSection.SectionId,
+                    (id ?? throw new InvalidOperationException("The saved camera has no ID.")).ToString(CultureInfo.InvariantCulture), _notice);
                 break;
             case AddTrafficCameraResult.AlreadySaved:
                 _notice = $"{camera.Name} is already saved.";

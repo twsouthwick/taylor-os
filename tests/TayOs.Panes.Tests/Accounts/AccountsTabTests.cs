@@ -183,12 +183,31 @@ public sealed class AccountsTabTests
     }
 
     [Fact]
+    public async Task AddShowsRegisteredButUnavailableProviderWithoutOfferingItsForm()
+    {
+        var unavailable = Gmail with { ProviderId = "fixture-gmail", ConnectAction = "",
+            UnavailableReason = "New connections are not configured on this server." };
+        await using var component = CreateContext(new FakeAccounts([Outlook], []) { UnavailableProviders = [unavailable] });
+        var setup = AccountSetupContext.Read(Routes, null, null) with { FromChooser = true };
+        var tab = Render(component, setup: setup, selection: new(ConnectionDetailKind.Add));
+
+        var disabled = tab.Find("input[name=connect-provider][disabled]");
+        Assert.Contains("Google account", disabled.ParentElement!.TextContent);
+        Assert.Equal(unavailable.UnavailableReason, tab.Find($"#{disabled.GetAttribute("aria-describedby")}").TextContent);
+        AssertPost(tab, Outlook.ConnectAction, "Continue to Microsoft sign-in");
+        Assert.Equal("true", tab.Find("input[name=fromChooser]").GetAttribute("value"));
+    }
+
+    [Fact]
     public async Task ContextualAddFiltersProvidersAndKeepsExistingChangeAccessSeparate()
     {
         var mailOnly = Gmail with { Areas = Gmail.Areas.Where(area => area.Access == ConnectedAccountAccess.MailRead).ToArray() };
         var saved = new PaneAccount("work", "Synthetic work account", "Outlook", "/fake/reconnect/work", "/fake/remove/work",
             ConnectedAccountAccess.MailRead, Outlook);
-        await using var component = CreateContext(new FakeAccounts([Outlook, mailOnly], [saved]));
+        await using var component = CreateContext(new FakeAccounts([Outlook, mailOnly], [saved])
+        {
+            UnavailableProviders = [mailOnly with { ConnectAction = "", UnavailableReason = "Not configured" }],
+        });
         var setup = AccountSetupContext.Read(Routes, "calendar", "calendar");
         var tab = Render(component, setup: setup);
 
@@ -198,6 +217,7 @@ public sealed class AccountsTabTests
         AssertPost(tab, Outlook.ConnectAction, "Continue to Microsoft sign-in");
         Assert.Equal("./calendar#dashboard-heading", tab.Find("#add-account .connect-account__cancel").GetAttribute("href"));
         Assert.Equal("./settings/connections/accounts/add?intent=calendar&returnTo=calendar&account=work", tab.Find(".connect-account__existing a").GetAttribute("href"));
+        Assert.Single(tab.FindAll(".connect-account__existing + .connect-account__providers"));
         Assert.Empty(tab.FindAll("[data-section=access] .account-section__body:not([hidden])"));
 
         var change = Render(component, changeAlias: "work", setup: setup);
@@ -536,6 +556,7 @@ public sealed class AccountsTabTests
         : IAccountsPaneSource
     {
         public IReadOnlyList<AccountProvider> EnabledProviders => providers;
+        public IReadOnlyList<AccountProvider> UnavailableProviders { get; init; } = [];
         public int Requests { get; private set; }
 
         public Task<PaneAccount[]> ListAsync(CancellationToken ct)

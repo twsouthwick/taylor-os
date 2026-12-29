@@ -14,6 +14,7 @@ public sealed class AccountConnectionGroup(AccountPaneProviders providers) : ICo
         providers.Registered?.Contains(provider.Id) ?? providers.ById.ContainsKey(provider.Id);
     public ConnectionDetail AddAction => new("Connect an account",
         [new OwnedConnectionControl<AccountsTab>("connect-account", new(ConnectionDetailKind.Add))]);
+    public string AddDescription => "Bring in mail, calendars or tasks.";
     public ConnectionDetail GroupDetail => new("About connected accounts",
         [new OwnedConnectionControl<AccountsTab>("accounts-about", new(ConnectionDetailKind.Group))]);
     public IReadOnlyList<PaneControl> RowDetail(string itemId) =>

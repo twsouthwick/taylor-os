@@ -7,6 +7,7 @@ namespace TayOs.Components.Panes.Accounts;
 public sealed record AccountPaneProviders(IReadOnlyDictionary<string, AccountProvider> ById)
 {
     public IReadOnlySet<string>? Registered { get; init; }
+    public IReadOnlyList<AccountProvider> Unavailable { get; init; } = [];
 }
 
 public sealed class AccountsSection(AccountPaneProviders providers) : SettingsSectionView<AccountsTab>, IOnboardingSource

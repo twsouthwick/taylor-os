@@ -16,4 +16,6 @@ public sealed record ConnectionsListGroup(string Id, string Title, string Icon, 
 public sealed record ConnectionsServiceItem(ConnectionRow Row, string? Href);
 public sealed record ConnectionsAttentionItem(string GroupId, string GroupTitle, ConnectionRow Row, string? Href, ConnectionDetailKind Kind);
 
+public sealed record ConnectionAddChoice(string Id, string Icon, string Title, string? Description, string Href);
+
 public sealed record ConnectionDetailHeaderData(string GroupTitle, string Title, string? Subtitle, ConnectionAttention? Attention);

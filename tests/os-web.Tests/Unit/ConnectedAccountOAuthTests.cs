@@ -121,10 +121,11 @@ public sealed class ConnectedAccountOAuthTests
     }
 
     [Theory]
-    [InlineData(null, "/settings/connections/accounts/add?accounts=connected")]
-    [InlineData("", "/settings/connections/accounts/add?accounts=connected&returnTo=")]
-    [InlineData("settings/connections/accounts", "/settings/connections/accounts/add?accounts=connected&returnTo=settings%2Fconnections%2Faccounts")]
-    public async Task GenericSetupKeepsItsAccountsOrTodayReturnWithoutAnIntent(string? returnTo, string expected)
+    [InlineData(null, false, "/settings/connections/accounts/add?accounts=connected")]
+    [InlineData(null, true, "/settings/connections/accounts/fixture?accounts=connected")]
+    [InlineData("", false, "/settings/connections/accounts/add?accounts=connected&returnTo=")]
+    [InlineData("settings/connections/accounts", true, "/settings/connections/accounts/add?accounts=connected&returnTo=settings%2Fconnections%2Faccounts")]
+    public async Task GenericSetupReturnsToTheNewAccountOnlyWhenStartedFromTheChooser(string? returnTo, bool chooser, string expected)
     {
         var stores = new OwnerStores();
         var ownerId = Guid.NewGuid();
@@ -134,10 +135,12 @@ public sealed class ConnectedAccountOAuthTests
             [new("__RequestVerificationToken", owner.Session.AntiforgeryToken), new("setup", "1"), new("mailAccess", "1")];
         if (returnTo is not null)
             fields.Add(new("returnTo", returnTo));
+        if (chooser)
+            fields.Add(new("fromChooser", "true"));
         using var response = await owner.SendAsync(HttpMethod.Post, "/auth/accounts/graph/connect", new FormUrlEncodedContent(fields));
         var challenge = test.ReadChallenge(response, test.Registration.Provider.SignInScopes.Concat(["Mail.Read"]));
         stores[ownerId].SaveGrantAsync(null, Arg.Any<ProviderAccount>(), Arg.Any<DelegatedTokens>(), default,
-            ConnectedAccountAccess.MailRead).ReturnsForAnyArgs(new ConnectedAccountSave("connected", Saved));
+            ConnectedAccountAccess.MailRead).ReturnsForAnyArgs(new ConnectedAccountSave("connected", Saved) { Alias = "fixture" });
 
         var profile = test.Provider.Seed(ownerId, "synthetic", "Synthetic account");
         Assert.Equal(expected, await owner.CallbackAsync(test.Authorize(challenge, profile, "connected")));

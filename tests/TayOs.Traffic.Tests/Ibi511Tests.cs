@@ -313,7 +313,8 @@ public sealed class Ibi511Tests
     private sealed class Cameras(SavedTrafficCamera[] saved) : ITrafficCameras
     {
         public Task<IReadOnlyList<SavedTrafficCamera>> ListAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<SavedTrafficCamera>>(saved);
-        public Task<AddTrafficCameraResult> AddAsync(string source, TrafficCameraListing camera, CancellationToken ct) => throw new NotSupportedException();
+        public Task<(AddTrafficCameraResult Outcome, long? Id)> AddAsync(string source, TrafficCameraListing camera, CancellationToken ct) =>
+            throw new NotSupportedException();
         public Task<bool> RemoveAsync(long id, CancellationToken ct) => throw new NotSupportedException();
         public Task<bool> ResumeAsync(long id, CancellationToken ct) => throw new NotSupportedException();
     }

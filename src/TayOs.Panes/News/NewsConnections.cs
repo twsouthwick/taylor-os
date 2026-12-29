@@ -15,6 +15,7 @@ public sealed class NewsConnections : IConnectionGroup
         capability == typeof(IFeedEntriesFeature) || capability == typeof(IFeedListFeature));
     public ConnectionDetail AddAction => new("Follow a news feed",
         [new OwnedConnectionControl<NewsSourcesSettingsTab>("follow-feed", new(ConnectionDetailKind.Add))]);
+    public string AddDescription => "Read stories from a site you follow.";
     public ConnectionDetail GroupDetail => new("Lists and publishers",
         [new OwnedConnectionControl<NewsSourcesSettingsTab>("news-settings", new(ConnectionDetailKind.Group))]);
     public IReadOnlyList<PaneControl> RowDetail(string itemId) =>

@@ -571,18 +571,19 @@ public sealed class TrafficCamerasSettingsTabTests
         private static IReadOnlyList<TrafficCameraListing> Tagged(IEnumerable<TrafficCameraListing> cameras) =>
             [.. cameras.Select(camera => camera with { Source = Source })];
 
-        public Task<AddTrafficCameraResult> AddAsync(TrafficCameraListing camera, CancellationToken ct)
+        public Task<(AddTrafficCameraResult Outcome, long? Id)> AddAsync(TrafficCameraListing camera, CancellationToken ct)
         {
             if (Saved.Any(saved => saved.Source == camera.Source && saved.CameraId == camera.CameraId))
-                return Task.FromResult(AddTrafficCameraResult.AlreadySaved);
+                return Task.FromResult<(AddTrafficCameraResult, long?)>((AddTrafficCameraResult.AlreadySaved, null));
             if (ForceLimit || Saved.Count >= ITrafficCameras.MaxCameras)
-                return Task.FromResult(AddTrafficCameraResult.LimitReached);
-            Saved.Add(Row(_nextId++, camera.CameraId, camera.Name, false) with
+                return Task.FromResult<(AddTrafficCameraResult, long?)>((AddTrafficCameraResult.LimitReached, null));
+            var id = _nextId++;
+            Saved.Add(Row(id, camera.CameraId, camera.Name, false) with
             {
                 Source = camera.Source,
                 SourceName = OtherSources.FirstOrDefault(source => source.Id == camera.Source)?.Name ?? "WSDOT",
             });
-            return Task.FromResult(AddTrafficCameraResult.Added);
+            return Task.FromResult<(AddTrafficCameraResult, long?)>((AddTrafficCameraResult.Added, id));
         }
 
         public Task<bool> RemoveAsync(long id, CancellationToken ct)

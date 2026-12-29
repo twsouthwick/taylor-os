@@ -12,6 +12,8 @@ public interface IConnectionGroup
     IReadOnlyList<ChangeTopic> ChangeTopics { get; }
     Task<ConnectionGroupRows> ReadAsync(ITayOsUser user, PaneViewContext context, CancellationToken ct);
     ConnectionDetail? AddAction { get; }
+    /// <summary>One-line description of this group's action in the Add connection chooser.</summary>
+    string? AddDescription => null;
     ConnectionDetail? GroupDetail => null;
     IReadOnlyList<PaneControl> RowDetail(string itemId);
     /// <summary>Whether this group owns the display and setup of a registered integration.</summary>
@@ -52,6 +54,8 @@ public sealed class ConnectionGroups(IEnumerable<IConnectionGroup> groups)
 public enum ConnectionDetailKind { Row, Group, Add, Service }
 
 public sealed record ConnectionSelection(ConnectionDetailKind Kind, string? ItemId = null);
+
+public sealed record ConnectionAddResult(PaneDestination Destination, string Confirmation);
 
 internal sealed record OwnedConnectionControl<TPane>(string Key, ConnectionSelection Selection)
     : PaneControl(Key, PaneRegion.Detail), PaneControl.ComponentControl where TPane : ControlPane

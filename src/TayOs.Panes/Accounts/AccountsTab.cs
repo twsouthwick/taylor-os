@@ -78,7 +78,8 @@ public sealed class AccountsTab : ControlPane
         var target = candidates.FirstOrDefault(account => account.Alias == Context.ChangeAccessAlias);
         if (setup is not null && !succeeded)
         {
-            yield return ConnectControls(providers, setup, candidates);
+            var unavailable = Connections.UnavailableProviders.Where(provider => selectedProvider is null || provider.ProviderId == selectedProvider);
+            yield return ConnectControls([.. providers, .. unavailable], setup, candidates);
         }
 
         yield return (_loading, _unavailable, accounts.Length) switch

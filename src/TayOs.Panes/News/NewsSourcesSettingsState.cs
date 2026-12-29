@@ -16,7 +16,8 @@ internal sealed class NewsSourcesSettingsState(
     IAgentOrchestratorService? orchestrator,
     IPaneFailures failures,
     ILogger logger,
-    INewsSourceHelpers? sourceHelpers = null) : IDisposable
+    INewsSourceHelpers? sourceHelpers = null,
+    Func<Guid?, string, Task>? connectionAdded = null) : IDisposable
 {
     private readonly CancellationTokenSource _lifetime = new();
     private IReadOnlyList<WorkItemProgress> _workItems = [];
@@ -124,12 +125,14 @@ internal sealed class NewsSourcesSettingsState(
 
     private async Task FollowAsync(string url, Guid owner, CancellationToken ct)
     {
-        var added = await subscriptions.AddAsync(url, ct);
-        if (added && !ct.IsCancellationRequested)
+        var id = await subscriptions.AddAsync(url, ct);
+        if (id is not null && !ct.IsCancellationRequested)
             SetupResult = $"Feed saved from {SourceName(url)}. Stories are added when feeds refresh.";
-        Status = added ? "Feed added." : "You already follow this feed.";
+        Status = id is not null ? "Feed added." : "You already follow this feed.";
         AddFormKey++;
         await ReloadAsync(owner, ct);
+        if (id is not null && !ct.IsCancellationRequested && SetupResult is { } confirmation && connectionAdded is not null)
+            await connectionAdded(id, confirmation);
     }
 
     /// <summary>Chooses a source helper, which clears the previous helper's candidates and preview.</summary>
@@ -245,11 +248,14 @@ internal sealed class NewsSourcesSettingsState(
     {
         var saved = await subscriptions.ConfirmAsync(preview, ct);
         Preview = null;
-        var skipped = preview.Rows.Count(row => row.Disposition == ImportDisposition.New) - saved;
-        Status = skipped == 0 ? $"Imported {saved} feeds." : $"Imported {saved} feeds; skipped {skipped} already followed.";
-        if (saved > 0 && !ct.IsCancellationRequested)
+        var skipped = preview.Rows.Count(row => row.Disposition == ImportDisposition.New) - saved.Length;
+        var imported = saved.Length == 1 ? "Imported 1 feed" : $"Imported {saved.Length} feeds";
+        Status = skipped == 0 ? $"{imported}." : $"{imported}; skipped {skipped} already followed.";
+        if (saved.Length > 0 && !ct.IsCancellationRequested)
             SetupResult = $"{Status} Stories are added when feeds refresh.";
         await ReloadAsync(owner, ct);
+        if (saved.Length > 0 && !ct.IsCancellationRequested && SetupResult is { } confirmation && connectionAdded is not null)
+            await connectionAdded(saved.Length == 1 ? saved[0] : null, confirmation);
     }) : Task.CompletedTask;
 
     // Don't echo credentials, query strings, or fragments in an outcome.
@@ -326,7 +332,7 @@ internal sealed class NewsSourcesSettingsState(
         CredentialTarget = submission.Target;
         CredentialScheme = submission.Input.Scheme;
         CredentialFormKey++;
-        if (!await credentials.SaveAsync(CredentialSubscription, use, submission.Target, submission.Input, ct))
+        if (await credentials.SaveAsync(CredentialSubscription, use, submission.Target, submission.Input, ct) is not { } id)
         {
             throw new FeedInputException("Credentials were not saved. For an existing feed, use its reconnect action.");
         }
@@ -335,6 +341,8 @@ internal sealed class NewsSourcesSettingsState(
         if (addingFeed && !ct.IsCancellationRequested)
             SetupResult = $"Private feed saved from {SourceName(submission.Target)}. Refresh feeds to check access.";
         await ReloadAsync(owner, ct);
+        if (addingFeed && !ct.IsCancellationRequested && SetupResult is { } confirmation && connectionAdded is not null)
+            await connectionAdded(id, confirmation);
     }) : Task.CompletedTask;
 
     public Task RevokeAsync(NewsCredentialView access) => RunAsync(async (owner, ct) =>
