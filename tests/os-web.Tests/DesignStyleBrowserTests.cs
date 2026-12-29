@@ -189,23 +189,6 @@ public sealed class DesignStyleBrowserTests
         Assert.Equal(keepsLargeFieldsOnDesktop, (await field.BoundingBoxAsync())!.Height >= 44);
     }
 
-    public static TheoryData<int> DiagRuns() => new(Enumerable.Range(1, 40));
-
-    [BrowserTheory]
-    [MemberData(nameof(DiagRuns))]
-    public async Task ZzDiagFirstCircuit(int run)
-    {
-        _ = run;
-        var designs = new FakeDesignStyles();
-        await using var app = await StartAsync(designs);
-        var origin = new Uri(app.Urls.Single());
-        using var playwright = await Playwright.CreateAsync();
-        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
-        var page = await OpenAsync(browser, origin, Alice, new() { Width = 1280, Height = 850 });
-        await page.GotoAsync(new Uri(origin, "/settings/appearance").AbsoluteUri);
-        await ReadyAsync(page);
-    }
-
     [BrowserTheory]
     [InlineData(1280)]
     public async Task FailedSaveKeepsTheSavedStyleAndSaysSo(int width)
@@ -349,12 +332,8 @@ public sealed class DesignStyleBrowserTests
         });
 
     // The first circuit in a cold test host can take longer to connect than Playwright's default wait.
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IPage, ConcurrentQueue<string>> Diag = new();
-    private static async Task ReadyAsync(IPage page)
-    {
-        try { await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync(new() { Timeout = 30_000 }); }
-        catch (Exception ex) { throw new Exception("DIAG:\n" + string.Join("\n", Diag.GetOrCreateValue(page)) + "\nSERVER:\n" + string.Join("\n", DiagLogs.Lines.TakeLast(300)), ex); }
-    }
+    private static Task ReadyAsync(IPage page) =>
+        Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync(new() { Timeout = 30_000 });
 
     private static async Task AssertSingleLineAsync(ILocator summary) =>
         Assert.True(await summary.EvaluateAsync<bool>("summary => summary.clientHeight <= parseFloat(getComputedStyle(summary).lineHeight) + 1"));
@@ -362,18 +341,11 @@ public sealed class DesignStyleBrowserTests
     private static async Task<IPage> OpenAsync(IBrowser browser, Uri origin, Guid owner, ViewportSize viewport, string? preseed = null)
     {
         var context = await browser.NewContextAsync(new() { ViewportSize = viewport });
+        await context.ServeSubresourcesAsync(origin);
         await context.AddCookiesAsync([new() { Name = FixtureAuthentication.Cookie, Value = owner.ToString("D"), Url = origin.AbsoluteUri }]);
         if (preseed is not null)
             await context.AddInitScriptAsync(preseed);
-        var page = await context.NewPageAsync();
-        var log = Diag.GetOrCreateValue(page);
-        var sw = Stopwatch.StartNew();
-        page.Console += (_, m) => log.Enqueue($"{sw.ElapsedMilliseconds} console {m.Type}: {m.Text}");
-        page.PageError += (_, e) => log.Enqueue($"{sw.ElapsedMilliseconds} pageerror: {e}");
-        page.RequestFailed += (_, r) => log.Enqueue($"{sw.ElapsedMilliseconds} reqfailed: {r.Url} {r.Failure}");
-        page.Response += (_, r) => log.Enqueue($"{sw.ElapsedMilliseconds} resp {r.Status} {r.Url}");
-        page.WebSocket += (_, w) => { log.Enqueue($"{sw.ElapsedMilliseconds} ws open {w.Url}"); w.Close += (_, _) => log.Enqueue($"{sw.ElapsedMilliseconds} ws close"); };
-        return page;
+        return await context.NewPageAsync();
     }
 
     private static async Task<WebApplication> StartAsync(FakeDesignStyles designs, bool showSki = false)
@@ -384,8 +356,6 @@ public sealed class DesignStyleBrowserTests
             EnvironmentName = "Development",
         });
         builder.WebHost.UseUrls("http://127.0.0.1:0").UseStaticWebAssets();
-        DiagLogs.Lines.Clear();
-        builder.Logging.ClearProviders().AddProvider(new DiagLogs()).SetMinimumLevel(LogLevel.Debug);
         builder.Services.AddRazorComponents().AddInteractiveServerComponents();
         builder.Services.AddCascadingAuthenticationState();
         builder.Services.AddAuthentication("fixture").AddScheme<AuthenticationSchemeOptions, FixtureAuthentication>("fixture", _ => { });
@@ -494,23 +464,5 @@ public sealed class DesignStyleBrowserTests
                 ? AuthenticateResult.Success(new AuthenticationTicket(
                     new ClaimsPrincipal(new ClaimsIdentity([new Claim(OwnerIdentity.ClaimType, owner)], Scheme.Name)), Scheme.Name))
                 : AuthenticateResult.NoResult());
-    }
-
-    private sealed class DiagLogs : ILoggerProvider, ILogger
-    {
-        public static readonly ConcurrentQueue<string> Lines = new();
-        private static readonly Stopwatch Clock = Stopwatch.StartNew();
-        public ILogger CreateLogger(string categoryName) => new Cat(categoryName);
-        public void Dispose() { }
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel logLevel) => true;
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) { }
-        private sealed class Cat(string name) : ILogger
-        {
-            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-            public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Information || name.Contains("Components") || name.Contains("SignalR");
-            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
-                Lines.Enqueue($"{Clock.ElapsedMilliseconds} {logLevel} {name}: {formatter(state, exception)} {exception}");
-        }
     }
 }

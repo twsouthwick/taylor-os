@@ -48,6 +48,7 @@ public sealed class AccountSetupBrowserTests
         await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
         var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 850 } });
         var origin = new Uri(app.Urls.Single());
+        await page.Context.ServeSubresourcesAsync(origin);
 
         await page.GotoAsync(new Uri(origin, "/").AbsoluteUri);
         await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Get started", Level = 2 })).ToBeVisibleAsync();

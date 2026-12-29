@@ -77,6 +77,7 @@ public sealed class TodaySetupBrowserTests
         await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
         var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 850 } });
         var origin = new Uri(app.Urls.Single());
+        await page.Context.ServeSubresourcesAsync(origin);
         await page.GotoAsync(new Uri(origin, "/settings/providers").AbsoluteUri);
         await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
         await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
@@ -182,6 +183,7 @@ public sealed class TodaySetupBrowserTests
         await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
         var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 850 } });
         var origin = new Uri(app.Urls.Single());
+        await page.Context.ServeSubresourcesAsync(origin);
 
         // Zero sources: the root lands in onboarding, with one-action setup links and no Today link.
         await page.GotoAsync(new Uri(origin, "/").AbsoluteUri);
@@ -433,6 +435,7 @@ public sealed class TodaySetupBrowserTests
         await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
         var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 850 } });
         var origin = new Uri(app.Urls.Single());
+        await page.Context.ServeSubresourcesAsync(origin);
         var circuitStarted = page.WaitForWebSocketAsync();
 
         await page.GotoAsync(new Uri(origin, "/").AbsoluteUri);
