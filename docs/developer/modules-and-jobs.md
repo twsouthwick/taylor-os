@@ -404,8 +404,8 @@ starts over. Tree turns skip the Copilot session journal so it can't publish pro
 Only the job's lease-fenced final save publishes `AgentRunSteps` (one entry per call, in start order, with
 pinned revision, sources read and a 500-character text excerpt) and the combined `AgentRunSources` attribution.
 
-**Agents → Activity → Runs** shows the status, timing, definition revision and trigger for each retained
-run. Selecting a failed or cancelled run shows the latest retained success for the same definition
+**Agents → Activity** shows the status, timing, definition revision and trigger for each retained
+run, alongside agent sessions. Selecting a failed or cancelled run shows the latest retained success for the same definition
 separately. Only successfully used, host-bound sources are attributed; labels and stable,
 credential-free links come from the tool binding, never the model. Cancellation uses the job queue's
 existing worker signal and finish fence. In-flight tool calls receive the run's cancellation token.

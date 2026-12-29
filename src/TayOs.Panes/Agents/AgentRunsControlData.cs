@@ -5,8 +5,7 @@ namespace TayOs.Components.Panes.Agents;
 
 public enum AgentsView
 {
-    History,
-    Sessions,
+    Activity,
     BuiltIn,
     Private,
     Schedules,
@@ -28,10 +27,6 @@ public sealed class FocusRequest
 public sealed record AgentsNavigationData(string Label, IReadOnlyList<(string Text, AgentsView View, bool Current)> Items,
     EventCallback<AgentsView> Select);
 
-/// <param name="Newest">Whether the page is the newest runs rather than an older page.</param>
-public sealed record RunHistoryData(AgentRunPage? Page, bool Newest, Guid? Selected,
-    EventCallback<Guid> OnSelected, EventCallback<long?> OnPage);
-
 public sealed record RunDetailData(Guid? Selected, AgentRunDetail? Detail, bool Loading, bool Failed)
 {
     public FocusRequest? Focus { get; init; }
@@ -41,7 +36,7 @@ public sealed record RunDetailData(Guid? Selected, AgentRunDetail? Detail, bool 
     public PaneStateKind CancelNoticeKind { get; init; }
     public EventCallback OnRetry { get; init; }
     public EventCallback<Guid> OnCancel { get; init; }
-    /// <summary>Returns to run history from an unavailable run, when the pane can navigate.</summary>
+    /// <summary>Returns to Activity from an unavailable run, when the pane can navigate.</summary>
     public EventCallback OnBack { get; init; }
 }
 
