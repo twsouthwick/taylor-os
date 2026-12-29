@@ -36,15 +36,17 @@ public sealed class TripCheckCameraTests
         Assert.Null(await catalog.FindAsync(user, "102", default));
 
         var request = Assert.Single(upstream.InventoryRequests);
-        Assert.Equal("https://apiportal.odot.state.or.us/tripcheck/Cctv/Inventory", request.Url);
+        Assert.Equal("https://api.odot.state.or.us/tripcheck/Cctv/Inventory", request.Url);
         Assert.Equal("fixture-key", request.Key);
     }
 
     [Theory]
-    [InlineData("http://tripcheck.com/RoadCams/cams/coast.jpg")]
+    [InlineData("ftp://tripcheck.com/RoadCams/cams/coast.jpg")]
     [InlineData("https://tripcheck.com.partner.example/coast.jpg")]
+    [InlineData("https://images.tripcheck.com/coast.jpg")]
     [InlineData("https://tripcheck.com:8080/coast.jpg")]
     [InlineData("https://someone@tripcheck.com/coast.jpg")]
+    [InlineData("https://tripcheck.com/")]
     public async Task ExcludesUnapprovedSnapshotUrls(string url)
     {
         var upstream = new FixtureClients { Body = Fixture.Replace(CoastalImage, url, StringComparison.Ordinal) };
@@ -53,6 +55,20 @@ public sealed class TripCheckCameraTests
         var reader = services.GetRequiredService<ITrafficSnapshotReader>();
         Assert.Equal(TrafficSnapshot.NotListed, await reader.ReadAsync(new TestUser(cameraId: "100"), "100", default));
         Assert.Empty(upstream.ImageRequests);
+    }
+
+    [Theory]
+    [InlineData("https://www.tripcheck.com/RoadCams/cams/coast.jpg", "https://www.tripcheck.com/RoadCams/cams/coast.jpg")]
+    [InlineData("http://www.tripcheck.com/RoadCams/cams/coast.jpg", "https://www.tripcheck.com/RoadCams/cams/coast.jpg")]
+    [InlineData("http://tripcheck.com/RoadCams/cams/coast.jpg", CoastalImage)]
+    public async Task FetchesOdotSnapshotHostsOverHttps(string listed, string fetched)
+    {
+        var upstream = new FixtureClients { Body = Fixture.Replace(CoastalImage, listed, StringComparison.Ordinal) };
+        await using var services = Build(upstream);
+
+        var reader = services.GetRequiredService<ITrafficSnapshotReader>();
+        Assert.Equal(TrafficSnapshotState.Available, (await reader.ReadAsync(new TestUser(cameraId: "100"), "100", default)).State);
+        Assert.Equal(fetched, Assert.Single(upstream.ImageRequests).Url);
     }
 
     [Theory]

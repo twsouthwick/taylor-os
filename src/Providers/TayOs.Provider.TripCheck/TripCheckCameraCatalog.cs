@@ -19,9 +19,11 @@ internal sealed class TripCheckCameraCatalog(
 {
     internal const string Id = "tripcheck";
     internal const string Client = "tripcheck-inventory";
-    internal const string ImageHost = "tripcheck.com";
+    // ODOT serves its own camera stills from both hosts; partner-agency hosts stay excluded until reviewed.
+    internal static readonly IReadOnlySet<string> ImageHosts =
+        new HashSet<string>(["tripcheck.com", "www.tripcheck.com"], StringComparer.OrdinalIgnoreCase);
     private const int MaxFeedBytes = 8 * 1024 * 1024;
-    private static readonly Uri InventoryUrl = new("https://apiportal.odot.state.or.us/tripcheck/Cctv/Inventory");
+    private static readonly Uri InventoryUrl = new("https://api.odot.state.or.us/tripcheck/Cctv/Inventory");
     private static readonly TimeSpan RefreshInterval = TimeSpan.FromHours(24);
     internal static readonly TimeSpan FetchTimeout = TimeSpan.FromSeconds(30);
     internal static IntegrationProvider Registration { get; } = new(Id, "TripCheck (ODOT)")
@@ -142,10 +144,7 @@ internal sealed class TripCheckCameraCatalog(
         {
             if (!ushort.TryParse(Value(item, "device-id"), NumberStyles.None, CultureInfo.InvariantCulture, out var id)
                 || Value(item, "device-name") is not { Length: > 0 and <= TrafficCameraListing.MaxNameLength } name
-                || !Uri.TryCreate(Value(item, "cctv-url"), UriKind.Absolute, out var image)
-                || image.Scheme != Uri.UriSchemeHttps || !image.IsDefaultPort || image.UserInfo.Length != 0
-                || !string.Equals(image.IdnHost, ImageHost, StringComparison.OrdinalIgnoreCase)
-                || image.AbsolutePath.Length <= 1)
+                || ReadImage(Value(item, "cctv-url")) is not { } image)
                 continue;
             var listing = new TrafficCameraListing(id.ToString(CultureInfo.InvariantCulture), name)
             {
@@ -163,6 +162,18 @@ internal sealed class TripCheckCameraCatalog(
                 group.Select(camera => camera.Listing).ToArray()), StringComparer.Ordinal);
         return new(clock.GetTimestamp(), byId, Array.AsReadOnly(byRoute.Select(group => new TrafficCameraGroup(
             group.Key, group.Key, group.Value.Count)).ToArray()), byRoute);
+    }
+
+    private static Uri? ReadImage(string? value)
+    {
+        if (!Uri.TryCreate(value, UriKind.Absolute, out var image)
+            || (image.Scheme != Uri.UriSchemeHttps && image.Scheme != Uri.UriSchemeHttp)
+            || !image.IsDefaultPort || image.UserInfo.Length != 0
+            || !ImageHosts.Contains(image.IdnHost) || image.AbsolutePath.Length <= 1)
+            return null;
+        // TripCheck redirects plain HTTP to HTTPS, so fetch the HTTPS address directly.
+        return image.Scheme == Uri.UriSchemeHttps ? image
+            : new UriBuilder(image) { Scheme = Uri.UriSchemeHttps, Port = -1 }.Uri;
     }
 
     private static TrafficCameraLocation? ReadLocation(XElement item)

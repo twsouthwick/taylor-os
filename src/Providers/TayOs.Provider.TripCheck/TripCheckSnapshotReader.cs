@@ -10,7 +10,7 @@ internal sealed class TripCheckSnapshotCache(IHttpClientFactory clients, TimePro
 {
     internal const string Client = "tripcheck-snapshots";
     internal static readonly PublicImageCacheOptions Options = new("TripCheck snapshot",
-        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { TripCheckCameraCatalog.ImageHost },
+        new HashSet<string>(TripCheckCameraCatalog.ImageHosts, StringComparer.OrdinalIgnoreCase),
         "/traffic/cameras/tripcheck/images");
 
     internal PublicImageCache Cache { get; } = new(Options, () => clients.CreateClient(Client), clock, logger);
