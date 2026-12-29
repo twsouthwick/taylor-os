@@ -9,6 +9,14 @@
     gap: var(--space-4);
 }
 
+.settings-layout--focused {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.settings-layout--focused > .settings-sections {
+    display: none;
+}
+
 .settings-sections {
     min-inline-size: 0;
     padding: var(--panel-padding);

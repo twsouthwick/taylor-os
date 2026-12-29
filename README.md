@@ -26,7 +26,7 @@ hours (9 AM–5 PM). Choose **Open Calendar** to look ahead. Today doesn't book 
 Choose **Refresh** in Today's command bar to refresh every connected calendar and Inbox at once. It's
 highlighted when a source is stale or its last refresh failed, and shows progress while refreshes run.
 The freshness chip next to it opens Sources without hiding Today. Refresh each connected calendar or
-Inbox and see its last successful sync. Choose which calendars to use in **Settings → Accounts** or in
+Inbox and see its last successful sync. Choose which calendars to use in **Settings → Connections** or in
 Calendar's **Calendars** drawer. Unselected calendars don't appear in Calendar, Today or agent runs.
 Today refreshes calendars in the background every 15 minutes and keeps the last good agenda while
 it is cached for up to an hour.
@@ -58,14 +58,14 @@ Open an event to see its details. The **Calendars** drawer shows sync freshness 
 refresh your calendars or change which ones Taylor OS uses. The Calendar pane doesn't offer
 import or clear actions.
 
-To subscribe to a calendar feed, go to **Settings → Accounts → Add account → ICS calendar** and
+To subscribe to a calendar feed, go to **Settings → Connections → Connect an account → ICS calendar** and
 paste its `https://` or `webcal://` link. The calendar's published name is used unless you enter a
 display name. You can change it under **Update credentials**. Taylor OS hides the saved link and
 keeps the last cached agenda if a refresh fails. Accounts shows a warning until a later refresh
 succeeds. Events published without a time zone use your device's zone in Calendar and Today.
 Scheduled agents use their schedule's zone; agents without a known zone report those events as local times.
 
-To see iCloud, Fastmail, Nextcloud or other CalDAV calendars, go to **Settings → Accounts → Add account →
+To see iCloud, Fastmail, Nextcloud or other CalDAV calendars, go to **Settings → Connections → Connect an account →
 CalDAV calendar** and enter the server address, your username and an app-specific password (iCloud and
 Fastmail require one). Choose calendar access, task access, or both. If the server rejects the password,
 Accounts asks you to update it. Taylor OS keeps credentials on the configured server origin, so a server

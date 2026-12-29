@@ -6,12 +6,7 @@ public sealed record ProviderGroupModel(string Title, string? Description, IRead
     bool Saving, PaneButton? NextStep, string? Confirmation)
 {
     public string? Anchor { get; init; }
-
-    /// <summary>Settings sections nested in this group, where the owner configures its providers.</summary>
-    public IReadOnlyList<ProviderGroupLink> Links { get; init; } = [];
 }
-
-public sealed record ProviderGroupLink(string Id, string Title, string Icon, string Summary, string Href);
 
 /// <summary>A registered provider and the choices it contributes for configuring it.</summary>
 public sealed record ProviderGroupRow(string Id, string Name, string Description, IReadOnlyList<ProviderToggle> Features)

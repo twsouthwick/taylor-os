@@ -411,7 +411,7 @@ public sealed class WeatherPlacesSettingsTab : ControlPane
                 : "Default place removed.");
         if (removed && !Lifetime.IsCancellationRequested && Navigation is { Navigate.HasDelegate: true } navigation
             && navigation.Current == origin)
-            await navigation.Navigate.InvokeAsync(WeatherPlacesSection.Destination());
+            await navigation.Navigate.InvokeAsync(ConnectionRoutes.List);
     }
 
     private Task UpdateAsync(Func<Task<bool>> update, string success) => WriteAsync(async () =>
