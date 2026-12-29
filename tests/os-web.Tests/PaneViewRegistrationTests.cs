@@ -189,8 +189,23 @@ public sealed class PaneViewRegistrationTests
             : new[] { "get-started", "weather", "traffic" }, panes);
         var skiPane = scope.ServiceProvider.GetServices<IPaneView>().SingleOrDefault(pane => pane.Id == SkiPaneView.PaneId);
         Assert.Equal(mountains, skiPane is not null);
+        Assert.Equal(mountains, scope.ServiceProvider.GetRequiredService<PaneViewManager>().TodayControls().Any(control => control.Id == "ski-today"));
         if (skiPane is not null)
             Assert.Equal(ConnectionRoutes.Add(SkiResortsSection.SectionId), skiPane.SetupDestination);
+        Assert.Equal(mountains, scope.ServiceProvider.GetServices<ISkiResortCardRegion>()
+            .Any(region => region.Id == SkiNearbyCamerasRegion.RegionId));
+    }
+
+    [Fact]
+    public async Task SkiCardsShowNearbyCamerasOnlyWithTheTrafficModule()
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+        builder.AddDashboard();
+        builder.TayOs.AddMountains();
+
+        await using var app = builder.Build();
+
+        Assert.DoesNotContain(app.Services.GetServices<ISkiResortCardRegion>(), region => region.Id == SkiNearbyCamerasRegion.RegionId);
     }
 
     [Fact]

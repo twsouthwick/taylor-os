@@ -16,7 +16,7 @@ partial class TrafficMigrationsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261228210036_PreservePausedTrafficSetup";
+    public override string LastMigrationId => "20261229103620_AddTrafficPreferences";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -101,6 +101,21 @@ partial class TrafficMigrationsDbContextModelSnapshot : ModelSnapshot
                 b.HasAnnotation("TayOs:ModelPlugin", "traffic");
             });
 
+        modelBuilder.Entity("TayOs.Traffic.TrafficPreferenceRow", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<bool>("NearbyResortCameras")
+                    .HasColumnType("boolean");
+
+                b.HasKey("OwnerId");
+
+                b.ToTable("preferences", "traffic");
+
+                b.HasAnnotation("TayOs:ModelPlugin", "traffic");
+            });
+
         modelBuilder.Entity("owners", b =>
             {
                 b.Property<Guid>("Id")
@@ -116,6 +131,15 @@ partial class TrafficMigrationsDbContextModelSnapshot : ModelSnapshot
             });
 
         modelBuilder.Entity("TayOs.Traffic.TrafficCameraRow", b =>
+            {
+                b.HasOne("owners", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("TayOs.Traffic.TrafficPreferenceRow", b =>
             {
                 b.HasOne("owners", null)
                     .WithMany()
