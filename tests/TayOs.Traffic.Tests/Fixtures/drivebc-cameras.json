@@ -1,0 +1,30 @@
+[
+  {
+    "id": 1043, "name": "Summit East", "caption": "Looking <b>east</b> &amp; uphill",
+    "credit": "Image by <a href=\"https://credit.invalid\">Fixture Partner</a>",
+    "links": { "imageDisplay": "https://untrusted.invalid/other.jpg" },
+    "highway": "1", "highway_description": "Trans Canada Highway", "highway_cam_order": 9,
+    "location": { "type": "Point", "coordinates": [-118.1, 49.9] },
+    "should_appear": true, "is_on": true, "marked_stale": false, "marked_delayed": false
+  },
+  {
+    "id": 1044, "name": "Summit West", "highway": "1", "highway_description": "Trans Canada Highway",
+    "highway_cam_order": 2, "should_appear": true, "is_on": false, "marked_stale": false, "marked_delayed": false
+  },
+  {
+    "id": 1045, "name": "Summit Hidden", "highway": "1", "highway_description": "Trans Canada Highway",
+    "highway_cam_order": 1, "should_appear": false, "is_on": true
+  },
+  {
+    "id": 1046, "name": "Valley Stale", "highway": "1", "highway_description": "Fraser Valley",
+    "highway_cam_order": 1, "should_appear": true, "is_on": true, "marked_stale": true
+  },
+  {
+    "id": 1047, "name": "Lake Delayed", "highway": "0", "highway_description": "Adams Lake",
+    "highway_cam_order": 1, "should_appear": true, "is_on": true, "marked_delayed": true,
+    "location": { "type": "Point", "coordinates": [999, 51] }
+  },
+  {
+    "id": "../../other", "name": "Invalid ID", "highway": "1", "should_appear": true, "is_on": true
+  }
+]

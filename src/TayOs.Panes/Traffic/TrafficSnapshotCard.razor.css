@@ -19,8 +19,14 @@
     margin-top: 0.4rem;
 }
 
-.traffic-camera__missing {
+.traffic-camera__missing,
+.traffic-camera__caption {
     margin: 0.5rem 0 0;
+}
+
+.traffic-camera__caption,
+.traffic-camera__credit {
+    overflow-wrap: anywhere;
 }
 
 .traffic-camera__credit {

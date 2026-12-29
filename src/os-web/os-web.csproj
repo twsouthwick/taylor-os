@@ -70,6 +70,7 @@
     <ProjectReference Include="..\Providers\TayOs.Provider.Nrcs\TayOs.Provider.Nrcs.csproj" />
     <ProjectReference Include="..\Providers\TayOs.Provider.OpenMeteo\TayOs.Provider.OpenMeteo.csproj" />
     <ProjectReference Include="..\Providers\TayOs.Provider.Wsdot\TayOs.Provider.Wsdot.csproj" />
+    <ProjectReference Include="..\Providers\TayOs.Provider.DriveBC\TayOs.Provider.DriveBC.csproj" />
     <ProjectReference Include="..\Providers\TayOs.Provider.Test\TayOs.Provider.Test.csproj" />
     <Using Include="TayOs.Accounts" />
     <Using Include="TayOs.Ai" />

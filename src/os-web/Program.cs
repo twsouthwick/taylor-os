@@ -20,6 +20,7 @@ using TayOs.Provider.Nrcs;
 using TayOs.Provider.OpenMeteo;
 using TayOs.Provider.Test;
 using TayOs.Provider.Wsdot;
+using TayOs.Provider.DriveBC;
 
 namespace TayOs;
 
@@ -44,6 +45,7 @@ internal static class DashboardHost
             .AddNoaa()
             .AddNrcs()
             .AddWsdot()
+            .AddDriveBC()
             .AddTestProvider();
 
         builder.TayOs.AddNews().AddCalendar().AddMail().AddWeather().AddTraffic().AddMountains().AddTasks().AddToday().AddAgents();
