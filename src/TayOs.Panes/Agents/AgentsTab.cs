@@ -28,6 +28,7 @@ public sealed partial class AgentsTab : ControlPane
     private FocusRequest? _privateFocus;
     private FocusRequest? _privateEditorFocus;
     private FocusRequest? _editorFocus;
+    private bool _choosingTemplate;
 
     protected override string DetailBackLabel => "Back to activity";
 
@@ -46,7 +47,6 @@ public sealed partial class AgentsTab : ControlPane
             _destination = destination;
             var view = destination?.Section switch
             {
-                AgentsPaneView.MyAgentsSection when destination.ItemId == AgentsPaneView.BuiltInSection => AgentsView.BuiltIn,
                 AgentsPaneView.MyAgentsSection => AgentsView.Private,
                 AgentsPaneView.SchedulesSection => AgentsView.Schedules,
                 _ => AgentsView.Activity,
@@ -88,17 +88,12 @@ public sealed partial class AgentsTab : ControlPane
     protected override IEnumerable<PaneControl> DescribeControls()
     {
         yield return NavigationControl("agents-sections", PaneRegion.CommandInfo, "Agents sections",
-            [("Activity", AgentsView.Activity, _view == AgentsView.Activity), ("My agents", AgentsView.Private, _view is AgentsView.Private or AgentsView.BuiltIn),
+            [("Activity", AgentsView.Activity, _view == AgentsView.Activity), ("My agents", AgentsView.Private, _view == AgentsView.Private),
                 ("Schedules", AgentsView.Schedules, _view == AgentsView.Schedules)]);
-
-        if (_view is AgentsView.Private or AgentsView.BuiltIn && Agents is not null)
-            yield return NavigationControl("my-agents-views", PaneRegion.Intro, "My agents views",
-                [("Private agents", AgentsView.Private, _view == AgentsView.Private), ("Built-in agents", AgentsView.BuiltIn, _view == AgentsView.BuiltIn)]);
 
         var controls = _view switch
         {
             AgentsView.Activity when Agents is not null || SessionsSource is not null => ActivityControls(),
-            AgentsView.BuiltIn when _builtIn is { } builtIn => BuiltInControls(builtIn),
             AgentsView.Private when _private is { } privateAgents => PrivateControls(privateAgents),
             AgentsView.Schedules when _schedules is { } schedules => ScheduleControls(schedules),
             _ => [new PaneStateControl("agents-view-unavailable", PaneRegion.Main, PaneStateKind.Empty, _view switch
@@ -146,66 +141,44 @@ public sealed partial class AgentsTab : ControlPane
         }
     }
 
-    private IEnumerable<PaneControl> BuiltInControls(BuiltInAgentsState state)
+    private IEnumerable<PaneControl> BuiltInControls(BuiltInAgentsState state, string? runBlocked)
     {
-        if (state.Starting)
-        {
-            yield return new PaneStateControl("built-in-starting", PaneRegion.Top, PaneStateKind.Loading, "Starting agent run…");
-        }
-        if (state.Notice is { } notice)
-        {
-            yield return new PaneStateControl("built-in-notice", PaneRegion.Top, PaneStateKind.Error, notice);
-        }
+        if (state.Selected is not { } selected) yield break;
 
-        var selected = state.Selected;
         yield return PaneControl.For<BuiltInAgents, BuiltInAgentsData>("built-in-agents", PaneRegion.Main,
-            new(state.Page, selected, state.SelectedIndex, state.Selections, state.Approved, state.Starting,
-                selected is not null && state.CanStart(selected), selected is not null && state.HasSources(selected))
+            new(selected, runBlocked, state.Selections, state.Approved, state.Busy,
+                state.CanStart(selected, runBlocked), state.HasSources(selected), state.ConfirmRemove)
             {
-                OnRefresh = Handle(state.LoadAsync),
-                OnSelect = Handle<int>(index => Run(() => state.Select(index))),
                 OnSource = Handle<(string Id, string? Value)>(source => Run(() => state.SetSource(source.Id, source.Value))),
                 OnApprove = Handle<bool>(approved => Run(() => state.Approve(approved))),
                 OnStart = Handle(async () =>
                 {
-                    if (await state.StartAsync() is { } run)
+                    if (await state.StartAsync(_private?.Page?.RunBlocked) is { } run)
                     {
                         await FollowRunAsync(run, queued: true);
                     }
                 }),
                 OnCopy = Handle(() => state.Copy() is { } copy ? CopyAsync(copy) : Task.CompletedTask),
+                OnConfirmRemove = Handle<bool>(confirm => Run(() => state.ConfirmRemove = confirm)),
+                OnRemove = Handle(() => SetBuiltInHiddenAsync(selected, hidden: true)),
             });
 
-        if (selected is not null)
-        {
-            yield return PaneControl.For<AgentTree, AgentTreeData>("built-in-agent-tree", PaneRegion.Main,
-                AgentTrees.ForBuiltIn(selected, state.Selections));
-        }
-
-        if (state.LoadFailed)
-        {
-            yield return new PaneStateControl("built-in-load-failed", PaneRegion.Main, PaneStateKind.Error,
-                "Built-in agents are temporarily unavailable.", new("Try again", Handle(state.LoadAsync)));
-        }
-        else if (state.Page is null)
-        {
-            yield return new PaneStateControl("built-in-loading", PaneRegion.Main, PaneStateKind.Loading, "Loading built-in agents…");
-        }
-        else if (state.Page.Agents.Count == 0)
-        {
-            yield return new PaneStateControl("no-built-in-agents", PaneRegion.Main, PaneStateKind.Empty, "No built-in agents are installed.");
-        }
+        yield return PaneControl.For<AgentTree, AgentTreeData>("built-in-agent-tree", PaneRegion.Main,
+            AgentTrees.ForBuiltIn(selected, state.Selections));
     }
 
     // The button that opened the editor is replaced by it, so focus moves to the agent name.
     private void OpenDraft(Action open)
     {
+        _choosingTemplate = false;
+        _builtIn?.Select(null);
         open();
         _privateEditorFocus = new();
     }
 
     private IEnumerable<PaneControl> PrivateControls(PrivateAgentsState state)
     {
+        var builtIn = _builtIn!;
         if (state.Busy)
         {
             yield return new PaneStateControl("private-busy", PaneRegion.Top, PaneStateKind.Loading, "Working on your agent…");
@@ -213,6 +186,14 @@ public sealed partial class AgentsTab : ControlPane
         if (state.Notice is { } notice)
         {
             yield return new PaneStateControl("private-notice", PaneRegion.Top, state.NoticeKind, notice);
+        }
+        if (builtIn.Starting)
+        {
+            yield return new PaneStateControl("built-in-starting", PaneRegion.Top, PaneStateKind.Loading, "Starting agent run…");
+        }
+        if (builtIn.Notice is { } builtInNotice)
+        {
+            yield return new PaneStateControl("built-in-notice", PaneRegion.Top, PaneStateKind.Error, builtInNotice);
         }
 
         var openEditor = Handle<Guid>(id =>
@@ -224,9 +205,27 @@ public sealed partial class AgentsTab : ControlPane
             ? DraftSubagents.ForDraft(page, draft, state.PriorDraftCards) : null;
 
         yield return PaneControl.For<PrivateAgents, PrivateAgentsData>("private-agents", PaneRegion.Main,
-            new(state.LoadError is null ? state.Page : null, state.Draft, state.Selected, state.Approved, state.ConfirmArchive, state.Busy,
+            new(state.LoadError is null ? state.Page : null, state.Draft, state.Selected, state.Approved, state.ConfirmArchive, state.Busy || builtIn.Busy,
                 _privateFocus)
             {
+                SelectedBuiltIn = builtIn.Selected,
+                CanChooseTemplate = state.CanChooseTemplate,
+                ChoosingTemplate = _choosingTemplate,
+                OnChooseTemplate = Handle<bool>(choose => Run(() =>
+                {
+                    if (choose && !state.CanChooseTemplate) return;
+                    _choosingTemplate = choose;
+                    if (choose) _privateFocus = new();
+                    else _privateEditorFocus = new();
+                })),
+                OnSelectBuiltIn = Handle<BuiltInAgentCard>(card => Run(() =>
+                {
+                    state.ClearSelection();
+                    builtIn.Select(card);
+                })),
+                OnCopyTemplate = Handle<BuiltInAgentCard>(card => CopyAsync(new(card.Id, card.Version,
+                    new Dictionary<string, string>()), fromTemplate: true)),
+                OnRestoreBuiltIn = Handle<BuiltInAgentCard>(card => SetBuiltInHiddenAsync(card, hidden: false)),
                 EditorFocus = _privateEditorFocus,
                 SubagentError = state.SubagentError,
                 Errors = state.Errors,
@@ -241,10 +240,14 @@ public sealed partial class AgentsTab : ControlPane
                 OnCreate = Handle(() => Run(() => OpenDraft(state.Create))),
                 OnRefresh = Handle(async () =>
                 {
-                    await state.LoadAsync();
+                    await LoadMyAgentsAsync();
                     await state.RefreshReviewAsync();
                 }),
-                OnSelect = Handle<Guid>(id => Run(() => state.Select(id))),
+                OnSelect = Handle<Guid>(id => Run(() =>
+                {
+                    builtIn.Select(null);
+                    state.Select(id);
+                })),
                 OnDuplicate = Handle<PrivateAgentDraft>(draft => Run(() => OpenDraft(() => state.Duplicate(draft)))),
                 OnEdit = Handle<PrivateAgentDraft>(draft => Run(() => OpenDraft(() => state.Edit(draft)))),
                 OnDraftChanged = Handle<Func<PrivateAgentDraft, PrivateAgentDraft>>(change => Run(() => state.Update(change))),
@@ -280,11 +283,16 @@ public sealed partial class AgentsTab : ControlPane
         if (state.LoadError is { } error)
         {
             yield return new PaneStateControl("private-load-failed", PaneRegion.Main, PaneStateKind.Error, error,
-                new("Try again", Handle(state.LoadAsync)));
+                new("Try again", Handle(LoadMyAgentsAsync)));
         }
         else if (state.Page is null)
         {
             yield return new PaneStateControl("private-loading", PaneRegion.Main, PaneStateKind.Loading, "Loading your agents…");
+        }
+
+        if (state.LoadError is null && state.Draft is null)
+        {
+            foreach (var control in BuiltInControls(builtIn, state.Page?.RunBlocked)) yield return control;
         }
     }
 
@@ -343,7 +351,6 @@ public sealed partial class AgentsTab : ControlPane
     {
         AgentsView.Activity => new(AgentsPaneView.PaneId, AgentsPaneView.ActivitySection),
         AgentsView.Private => new(AgentsPaneView.PaneId, AgentsPaneView.MyAgentsSection),
-        AgentsView.BuiltIn => new(AgentsPaneView.PaneId, AgentsPaneView.MyAgentsSection, ItemId: AgentsPaneView.BuiltInSection),
         AgentsView.Schedules => new(AgentsPaneView.PaneId, AgentsPaneView.SchedulesSection),
         _ => throw new ArgumentOutOfRangeException(nameof(view)),
     };
@@ -359,15 +366,13 @@ public sealed partial class AgentsTab : ControlPane
 
         switch (view)
         {
-            case AgentsView.BuiltIn when _builtIn is null:
-                _builtIn = new(agents.BuiltIn, Failures, Logger, Lifetime);
-                return _builtIn.LoadAsync();
             case AgentsView.Private when _private is null:
+                _builtIn = new(agents.BuiltIn, Failures, Logger, Lifetime);
                 _private = new(agents.PrivateAgents, Failures, Logger,
                     run => FollowRunAsync(run, queued: true), Lifetime);
-                Watch([ChangeTopic.AgentDefinitions, ChangeTopic.AgentSchedules], _private.LoadAsync);
+                Watch([ChangeTopic.AgentDefinitions, ChangeTopic.AgentSchedules], LoadMyAgentsAsync);
                 Watch(ChangeTopic.Jobs, _private.RefreshReviewAsync);
-                return _private.LoadAsync();
+                return LoadMyAgentsAsync();
             case AgentsView.Schedules when _schedules is null:
                 _schedules = new(agents.Schedules, Failures, Logger, Lifetime);
                 Watch([ChangeTopic.AgentSchedules, ChangeTopic.AgentDefinitions, ChangeTopic.Jobs], _schedules.LoadAsync);
@@ -377,11 +382,40 @@ public sealed partial class AgentsTab : ControlPane
         }
     }
 
-    private Task CopyAsync(BuiltInAgentCopy copy)
+    private async Task LoadMyAgentsAsync()
     {
-        var load = ApplyViewAsync(AgentsView.Private);
+        await _private!.LoadAsync();
+        _builtIn!.Reconcile(_private.LoadError is null ? _private.Page?.BuiltInAgents ?? [] : []);
+    }
+
+    private async Task CopyAsync(BuiltInAgentCopy copy, bool fromTemplate = false)
+    {
+        if (fromTemplate && (!_choosingTemplate || !_private!.CanChooseTemplate)) return;
+        var previous = _private!.Draft;
+        await _private.CopyAsync(copy, replaceBlankDraft: fromTemplate);
+        if (_private.Draft != previous)
+        {
+            _choosingTemplate = false;
+            _builtIn!.Select(null);
+            _privateEditorFocus = new();
+        }
+    }
+
+    private async Task SetBuiltInHiddenAsync(BuiltInAgentCard card, bool hidden)
+    {
+        if (!hidden && (!_choosingTemplate || !_private!.CanChooseTemplate || !card.Hidden)) return;
+        if (hidden && (!_builtIn!.ConfirmRemove || _builtIn.Selected != card)) return;
+        if (!await _builtIn!.SetHiddenAsync(card, hidden)) return;
+
+        if (!hidden)
+        {
+            _private!.CancelEdit();
+            _private.ClearSelection();
+            _choosingTemplate = false;
+            _builtIn.Select(card with { Hidden = false });
+        }
+        await LoadMyAgentsAsync();
         _privateFocus = new();
-        return Task.WhenAll(load, _private!.CopyAsync(copy), ShowAsync(AgentsView.Private));
     }
 
     private async Task FollowRunAsync(Guid run, bool queued)

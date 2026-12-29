@@ -153,6 +153,17 @@ public sealed partial class AgentRunTests
         var restarted = ActivatorUtilities.CreateInstance<AgentScheduleScheduler>(services);
         Assert.Equal(0, await restarted.DispatchDueAsync(default));
         var run = Assert.Single((await history.ListAsync(null, default)).Runs);
+        // Hiding a built-in is a persistent preference, not a schedule or run change.
+        Assert.Null(await aliceUser.Agents.BuiltIn.SetHiddenAsync(builtIn.Id, builtIn.Version, true, default));
+        await using (var reopened = await services.OpenUserAsync(alice))
+        {
+            Assert.True(Assert.Single((await reopened.Agents.BuiltIn.LoadAsync(default)).Agents).Hidden);
+            Assert.False(Assert.Single((await bobUser.Agents.BuiltIn.LoadAsync(default)).Agents).Hidden);
+            Assert.True(Assert.Single((await reopened.Agents.Schedules.LoadAsync(default)).Schedules).Enabled);
+            Assert.Equal(run.Id, Assert.Single((await reopened.Agents.History.ListAsync(null, default)).Runs).Id);
+            Assert.Null(await reopened.Agents.BuiltIn.SetHiddenAsync(builtIn.Id, builtIn.Version, false, default));
+        }
+        Assert.False(Assert.Single((await aliceUser.Agents.BuiltIn.LoadAsync(default)).Agents).Hidden);
         Assert.Equal(("Scheduled read", "1", "Scheduled"), (run.Definition, run.Revision, run.Trigger));
         var enabled = Assert.Single((await schedules.LoadAsync(default)).Schedules);
         Assert.Equal(("Tue 2026-12-22 09:00 (UTC-08:00)", run.Id), (enabled.LastDispatch, enabled.LastRunId));

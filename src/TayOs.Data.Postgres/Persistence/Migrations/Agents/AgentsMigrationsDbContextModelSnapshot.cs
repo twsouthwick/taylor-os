@@ -16,7 +16,7 @@ partial class AgentsMigrationsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261223013522_InitialCreate";
+    public override string LastMigrationId => "20261229220949_HideBuiltInAgents";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -98,6 +98,22 @@ partial class AgentsMigrationsDbContextModelSnapshot : ModelSnapshot
                 b.HasAnnotation("TayOs:ModelPlugin", "agents");
             });
 
+        modelBuilder.Entity("TayOs.Agents.HiddenBuiltInAgent", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("AgentId")
+                    .HasMaxLength(128)
+                    .HasColumnType("character varying(128)");
+
+                b.HasKey("OwnerId", "AgentId");
+
+                b.ToTable("hidden_built_in_agents", "agents");
+
+                b.HasAnnotation("TayOs:ModelPlugin", "agents");
+            });
+
         modelBuilder.Entity("TayOs.Agents.PrivateAgentDefinition", b =>
             {
                 b.Property<Guid>("OwnerId")
@@ -163,6 +179,9 @@ partial class AgentsMigrationsDbContextModelSnapshot : ModelSnapshot
                     .IsRequired()
                     .HasColumnType("text");
 
+                b.Property<bool>("ResumeRequired")
+                    .HasColumnType("boolean");
+
                 b.HasKey("OwnerId", "Alias");
 
                 b.ToTable("account_connections", t =>
@@ -186,6 +205,15 @@ partial class AgentsMigrationsDbContextModelSnapshot : ModelSnapshot
             });
 
         modelBuilder.Entity("TayOs.Agents.AgentSchedule", b =>
+            {
+                b.HasOne("owners", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("TayOs.Agents.HiddenBuiltInAgent", b =>
             {
                 b.HasOne("owners", null)
                     .WithMany()

@@ -7,50 +7,27 @@ internal sealed class BuiltInAgentsState(IBuiltInAgents catalog, IPaneFailures f
 {
     private readonly Dictionary<string, string> _selections = new(StringComparer.Ordinal);
 
-    public BuiltInAgentsPage? Page { get; private set; }
-    public int SelectedIndex { get; private set; } = -1;
+    private (string Id, string Version)? _selected;
+    public BuiltInAgentCard? Selected { get; private set; }
     public IReadOnlyDictionary<string, string> Selections => _selections;
     public bool Approved { get; private set; }
     public bool Starting { get; private set; }
-    public bool LoadFailed { get; private set; }
+    public bool UpdatingVisibility { get; private set; }
+    public bool ConfirmRemove { get; set; }
+    public bool Busy => Starting || UpdatingVisibility;
     public string? Notice { get; private set; }
 
-    public BuiltInAgentCard? Selected => Page is { } page && SelectedIndex >= 0 && SelectedIndex < page.Agents.Count
-        ? page.Agents[SelectedIndex] : null;
-
-    public async Task LoadAsync()
+    public void Reconcile(IReadOnlyList<BuiltInAgentCard> cards)
     {
-        var selected = Selected;
+        Selected = cards.FirstOrDefault(card => !card.Hidden && (card.Id, card.Version) == _selected);
+        if (Selected is null) _selected = null;
         Reset();
-        Page = null;
-        LoadFailed = false;
-        try
-        {
-            var page = await catalog.LoadAsync(lifetime);
-            Page = page;
-            SelectedIndex = -1;
-            for (var i = 0; selected is not null && i < page.Agents.Count; i++)
-            {
-                if (page.Agents[i].Id == selected.Id && page.Agents[i].Version == selected.Version)
-                {
-                    SelectedIndex = i;
-                    break;
-                }
-            }
-        }
-        catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
-        {
-        }
-        catch (Exception exception) when (failures.IsTransient(exception))
-        {
-            logger.LogWarning("Could not load built-in agents ({ExceptionType}).", exception.GetType().Name);
-            LoadFailed = true;
-        }
     }
 
-    public void Select(int index)
+    public void Select(BuiltInAgentCard? card)
     {
-        SelectedIndex = index;
+        Selected = card;
+        _selected = card is null ? null : (card.Id, card.Version);
         Reset();
     }
 
@@ -64,8 +41,8 @@ internal sealed class BuiltInAgentsState(IBuiltInAgents catalog, IPaneFailures f
 
     public void Approve(bool approved) => Approved = approved;
 
-    public bool CanStart(BuiltInAgentCard card) => !Starting && Approved && Page?.RunBlocked is null
-        && !card.StartsOutsideCatalog && HasSources(card);
+    public bool CanStart(BuiltInAgentCard card, string? runBlocked) => !Busy && Approved && runBlocked is null
+        && !card.Hidden && !card.StartsOutsideCatalog && HasSources(card);
 
     public bool HasSources(BuiltInAgentCard card) => _selections.Count >= card.MinimumSources
         && card.Sources.All(source => !source.Required || _selections.ContainsKey(source.Id));
@@ -75,9 +52,9 @@ internal sealed class BuiltInAgentsState(IBuiltInAgents catalog, IPaneFailures f
         : null;
 
     /// <summary>Starts the selected agent and returns the queued run, or null when it didn't start.</summary>
-    public async Task<Guid?> StartAsync()
+    public async Task<Guid?> StartAsync(string? runBlocked)
     {
-        if (Selected is not { } card || !CanStart(card))
+        if (Selected is not { } card || !CanStart(card, runBlocked))
         {
             return null;
         }
@@ -106,10 +83,36 @@ internal sealed class BuiltInAgentsState(IBuiltInAgents catalog, IPaneFailures f
         return null;
     }
 
+    public async Task<bool> SetHiddenAsync(BuiltInAgentCard card, bool hidden)
+    {
+        if (Busy) return false;
+        UpdatingVisibility = true;
+        Notice = null;
+        try
+        {
+            Notice = await catalog.SetHiddenAsync(card.Id, card.Version, hidden, lifetime);
+            return Notice is null;
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception error) when (failures.IsTransient(error))
+        {
+            logger.LogWarning("Could not confirm built-in agent visibility ({ExceptionType}).", error.GetType().Name);
+            Notice = "Couldn't confirm the change to My agents. Refresh your list and try again.";
+        }
+        finally
+        {
+            UpdatingVisibility = false;
+        }
+        return false;
+    }
+
     private void Reset()
     {
         _selections.Clear();
         Approved = false;
-        Notice = null;
+        ConfirmRemove = false;
+        if (!Busy) Notice = null;
     }
 }

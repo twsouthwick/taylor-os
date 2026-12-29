@@ -346,6 +346,10 @@ tool requirements and selected sources into an editable draft. The picker uses t
 custom plugin scopes use an owner-authorized source key. An optional tool without a source isn't exposed
 to the model. Instructions are plain text, and a saved source is a typed reference, not a credential or endpoint.
 Copying preserves the declarative definition, not any built-in entry point or its implicit source selection.
+Built-ins appear alongside private agents with a **Built-in** badge. **Remove** hides all versions of the
+built-in from that owner's list only; its schedules keep running and history is unchanged. **New agent →
+Start from a template** lists all installed versions, including removed ones, and can add a removed built-in
+back or make an editable private copy. The Agents module stores visibility by owner and built-in ID.
 
 The editor's **Review** action queues an owner-scoped `ReviewAgentDefinition` job through `IAgentOrchestratorService`
 (`AgentDefinitionReviews` in `TayOs.Agents`). It sends only the draft's text: its name, instructions, card-output choice,
@@ -424,8 +428,8 @@ silently replacing the selected source. When no section has records, the run ret
 summarize." without calling the model. The host rejects a pre-read definition at startup when one of its installed
 tools has no briefing reader, and pre-read runs ignore `CardOutput`.
 
-`MinimumSources` sets how many sources a run must select, and `FeaturedOrder` lists the definition first in
-**Agents → My agents → Built-in agents**, by ascending order. `Mode`, `MinimumSources` and `FeaturedOrder` aren't part of the
+`MinimumSources` sets how many sources a run must select, and `FeaturedOrder` sorts featured definitions
+before other built-ins in **Agents → My agents**, by ascending order. `Mode`, `MinimumSources` and `FeaturedOrder` aren't part of the
 definition fingerprint, so adding them kept existing fingerprints; still publish a new version to change them.
 
 Daily Briefing is a pre-read definition with a minimum of one source, featured first. It reads up to five saved
