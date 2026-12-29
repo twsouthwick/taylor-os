@@ -2,52 +2,41 @@
 @using Microsoft.JSInterop
 @inject IJSRuntime JS
 
-<PaneCard Title="Now / Next" HeadingId="today-now-next-heading" Class="today-highlights today-overview">
-    <div class="now-next-body">
-        <div class="now-next-day">
-            @if (!Model.Loading && Model.Agenda is { Days: [var today, ..] } agenda)
-            {
-                // Only today's events and free time; tomorrow stays in Calendar.
-                var next = today.Events.Where(e => !TodaySchedule.IsAllDay(e) && e.End > Model.Now && e.Start < today.Bounds.End
-                    && !string.Equals(e.Response, "declined", StringComparison.OrdinalIgnoreCase))
-                    .OrderBy(e => e.Start).ThenBy(e => e.End).FirstOrDefault();
-                var overlap = next is null ? null : agenda.Conflicts
-                    .Select(pair => pair.First == next ? pair.Second : pair.Second == next ? pair.First : null)
-                    .FirstOrDefault(other => other is not null && other.End > Model.Now && other.Start < today.Bounds.End);
-                var free = today.FreeTime.FirstOrDefault(slot => slot.End > Model.Now);
-                var freeStart = free is null || free.Start > Model.Now ? free?.Start : Model.Now;
-                <div class="now-next">
-                    <div>
-                        <span class="now-next__label">@(next?.Start <= Model.Now ? "Happening now" : "Next event")</span>
-                        @if (next is null)
-                        {
-                            <p data-state="no-events">@(agenda.HasCoverage ? "No more events today." : "No more saved events today. Calendar coverage is incomplete.")</p>
-                        }
-                        else
-                        {
-                            <p><strong>@next.Title</strong> · @(next.Start <= Model.Now ? "ends in" : "in") @TodayTime.Duration((next.Start <= Model.Now ? next.End : next.Start) - Model.Now)</p>
-                            @if (overlap is not null)
-                            {
-                                <span class="now-next__overlap">Overlaps @overlap.Title</span>
-                            }
-                        }
-                    </div>
-                    <div>
-                        <span class="now-next__label">Next free block</span>
-                        <p>@(free is null ? agenda.HasCoverage ? "No free time left in working hours today." : "Calendar coverage is incomplete."
-                            : $"{Model.Time.Format(freeStart!.Value, "t")} – {Model.Time.Format(free.End, "t")}")</p>
-                    </div>
-                </div>
-            }
-            @if (Model.ShowAgenda)
-            {
-                <section class="now-next__agenda" aria-label="Today’s agenda">
-                    <TodayDayAgenda Agenda="Model.Agenda" Now="Model.Now" Placeholder="@Model.Placeholder" Warning="@Model.Warning"
-                                    Time="Model.Time" Loading="Model.Loading" MissingAccess="Model.MissingAccess" ShowEmpty />
-                </section>
-            }
+<PaneCard Title="Now / Next" HeadingId="today-now-next-heading" Class="today-highlights">
+    @if (!Model.Loading && Model.Agenda is { Days: [var today, ..] } agenda)
+    {
+        // Only today's events and free time; tomorrow stays in Calendar.
+        var next = today.Events.Where(e => !TodaySchedule.IsAllDay(e) && e.End > Model.Now && e.Start < today.Bounds.End
+            && !string.Equals(e.Response, "declined", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(e => e.Start).ThenBy(e => e.End).FirstOrDefault();
+        var overlap = next is null ? null : agenda.Conflicts
+            .Select(pair => pair.First == next ? pair.Second : pair.Second == next ? pair.First : null)
+            .FirstOrDefault(other => other is not null && other.End > Model.Now && other.Start < today.Bounds.End);
+        var free = today.FreeTime.FirstOrDefault(slot => slot.End > Model.Now);
+        var freeStart = free is null || free.Start > Model.Now ? free?.Start : Model.Now;
+        <div class="now-next">
+            <div>
+                <span class="now-next__label">@(next?.Start <= Model.Now ? "Happening now" : "Next event")</span>
+                @if (next is null)
+                {
+                    <p data-state="no-events">@(agenda.HasCoverage ? "No more events today." : "No more saved events today. Calendar coverage is incomplete.")</p>
+                }
+                else
+                {
+                    <p><strong>@next.Title</strong> · @(next.Start <= Model.Now ? "ends in" : "in") @TodayTime.Duration((next.Start <= Model.Now ? next.End : next.Start) - Model.Now)</p>
+                    @if (overlap is not null)
+                    {
+                        <span class="now-next__overlap">Overlaps @overlap.Title</span>
+                    }
+                }
+            </div>
+            <div>
+                <span class="now-next__label">Next free block</span>
+                <p>@(free is null ? agenda.HasCoverage ? "No free time left in working hours today." : "Calendar coverage is incomplete."
+                    : $"{Model.Time.Format(freeStart!.Value, "t")} – {Model.Time.Format(free.End, "t")}")</p>
+            </div>
         </div>
-    </div>
+    }
     <nav class="now-next__links" aria-label="Today shortcuts">
         @if (Model.ShowNeedsYou)
         {

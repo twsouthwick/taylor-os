@@ -1,15 +1,11 @@
-@* Shown instead of Now / Next when calendar errors or access gaps leave no calendar to show. *@
 <PaneCard Title="Today’s timeline" HeadingId="today-agenda-heading" Collapsible>
-    <TodayDayAgenda Agenda="Agenda" Now="Now" Placeholder="@Placeholder" Warning="@Warning" Time="Time" Loading="Loading"
-                    MissingAccess="MissingAccess" />
+    <TodayDayAgenda Agenda="Agenda" Now="Now" Placeholder="@Placeholder" Time="Time" Loading="Loading" />
 </PaneCard>
 
 @code {
     [Parameter] public CalendarAgenda? Agenda { get; set; }
-    [Parameter] public IReadOnlyList<PaneAccessGap> MissingAccess { get; set; } = [];
     [Parameter] public DateTimeOffset Now { get; set; }
     [Parameter] public string? Placeholder { get; set; }
-    [Parameter] public string? Warning { get; set; }
     [Parameter] public bool Loading { get; set; }
     [Parameter, EditorRequired] public TodayTime Time { get; set; } = default!;
 }

@@ -1,41 +1,20 @@
-@* Today's agenda in the device time zone, with the calendar's warnings, access gaps and placeholders. *@
-@if (Warning is not null)
-{
-    <p class="today-agenda__warning" role="status">@Warning</p>
-}
-@foreach (var missing in MissingAccess)
-{
-    <p @key="missing.Alias">Taylor OS can't read calendars for @missing.DisplayName.
-        <MissingAccountAccess Alias="@missing.Alias" Access="missing.Access" />
-    </p>
-}
 @if (Loading)
 {
     <TodaySkeleton Label="Loading today’s agenda" />
 }
-else if (Agenda?.Days is not { Length: > 0 } days)
+else if (Agenda?.Days is [var today, ..])
 {
-    @if (Placeholder is not null && Placeholder != Warning)
-    {
-        <p class="pane-card__empty" data-state="no-agenda">@Placeholder</p>
-    }
-    else if (ShowEmpty && Warning is null && MissingAccess.Count == 0)
-    {
-        <p class="pane-card__empty" data-state="no-agenda">No calendar agenda available.</p>
-    }
+    <AgendaDayView @key="today.Date" IdPrefix="today-agenda" Day="today" Time="Time" Now="Now" />
 }
-else
+else if (Placeholder is not null)
 {
-    <AgendaDayView @key="days[0].Date" IdPrefix="today-agenda" Day="days[0]" Time="Time" Now="Now" />
+    <p class="pane-card__empty" data-state="no-agenda">@Placeholder</p>
 }
 
 @code {
     [Parameter] public CalendarAgenda? Agenda { get; set; }
-    [Parameter] public IReadOnlyList<PaneAccessGap> MissingAccess { get; set; } = [];
     [Parameter] public DateTimeOffset Now { get; set; }
     [Parameter] public string? Placeholder { get; set; }
-    [Parameter] public string? Warning { get; set; }
     [Parameter] public bool Loading { get; set; }
-    [Parameter] public bool ShowEmpty { get; set; }
     [Parameter, EditorRequired] public TodayTime Time { get; set; } = default!;
 }
