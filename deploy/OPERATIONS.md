@@ -29,7 +29,7 @@ unset.
 | Copilot | `COPILOT_GITHUB_TOKEN` | Classify, summarize, the Messages digest and agentic cleanup, all under one server token | Those jobs fail with "Copilot isn't configured"; nothing falls back to sample output. |
 | Embeddings | `EMBEDDINGS_ENDPOINT`, `EMBEDDINGS_MODEL`, `EMBEDDINGS_KEY`, optional `EMBEDDINGS_DIMENSIONS` and `EMBEDDINGS_SIMILARITY_THRESHOLD` | The semantic Inbox index, **More like this** and grouping cleanup by meaning | Cleanup groups by exact sender and subject only. See [optional integrations](../docs/developer/development.md#configure-optional-integrations). |
 | Private News feeds | `News__InternalFeeds__<n>__OwnerId`, `__Url`, `__Address` | One exact LAN feed URL for one owner | News fetches only public addresses. See [News subscriptions](../src/os-web/Data/README.md#news-subscriptions). |
-| Keyed providers | `Providers__<provider-id>__ApiKey` (AppHost parameter `<provider-id>-api-key`) | One shared API key for a provider that needs one, used for every owner | Settings › Providers lists the provider as not configured, and it makes no requests. |
+| Keyed providers | `Providers__<provider-id>__ApiKey` (AppHost parameter `<provider-id>-api-key`) | One shared API key for a provider that needs one, used for every owner | Settings › Connections lists the provider as not configured, and it makes no requests. |
 
 For Traffic cameras, configure `idaho-511-api-key` and `udot-traffic-api-key` independently with keys
 from the [Idaho 511](https://511.idaho.gov/developers/doc) and [UDOT Traffic](https://www.udottraffic.utah.gov/developers/doc)
@@ -175,13 +175,11 @@ enable a schedule.
 
 ### Provider setup
 
-Server configuration makes a provider available; it doesn't make it run for anyone. Each provider
-has a section under **Settings → Connections → Services you can turn on**, and a signed-in owner sets it up there by adding what
-it uses: connecting an account, following a feed, saving a weather place or choosing a traffic
-camera. A provider does nothing for an owner until then, and removing the last account, feed, place
-or camera stops it again. There is no separate opt-in step. GitHub Copilot and embeddings have
-nothing to add, so each owner sets them up separately with **Set up** in their section; they stay
-off until then.
+Server configuration makes a provider available; it doesn't make it run for anyone. In
+**Settings → Connections**, a signed-in owner can add what a provider uses: an account, feed,
+weather place or traffic camera. Services that require a separate opt-in have an **On/Off** switch
+where they're used. GitHub Copilot and embeddings are under **AI and assistance**; NOAA radar and
+alerts are under **Weather places**; DriveBC is under **Traffic cameras**.
 
 Previously working sources keep working after an upgrade. Sources saved while their provider was
 off stay listed, but do not run until the owner resumes the account, feed, list, place or camera.

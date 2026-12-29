@@ -8,24 +8,6 @@ public sealed class WeatherPlacesSection : SettingsSectionView<WeatherPlacesSett
 {
     public const string SectionId = "weather";
     private static string Href => ConnectionRoutes.Href(AddDestination);
-    private static string ManageHref => ConnectionRoutes.Href(Destination());
-
-    public sealed class Group(IEnumerable<ISettingsSection> sections) : IProviderGroup
-    {
-        public string Id => SectionId;
-        public string Title => "Weather";
-        public string Description => "Get forecasts and severe weather information for saved places.";
-        public bool Claims(IntegrationProvider provider) => provider.Capabilities.Any(capability =>
-            capability == typeof(IForecastFeature) || capability == typeof(IWeatherPlaceSearch) ||
-            capability == typeof(IAlertFeature) || capability == typeof(IRadarFeature));
-        public bool ManagesSetup(IntegrationProvider provider) => IsWeatherCompanion(provider);
-        public PaneButton? Configure(IntegrationProvider provider) => NextStep is null ? null
-            : new(IsWeatherCompanion(provider) ? "Manage radar and alerts" : "Manage weather places", default)
-                { Href = ManageHref, SameTab = true };
-        public PaneButton? NextStep => sections.Any(section => section.Id == SectionId)
-            ? new("Add a place", default) { Href = Href, SameTab = true }
-            : null;
-    }
 
     public override string Id => SectionId;
     public override string Title => "Weather places";

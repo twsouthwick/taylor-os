@@ -1,0 +1,18 @@
+@namespace TayOs.Components.Panes.Settings
+@using Microsoft.AspNetCore.Components.Web
+@inherits PaneControlComponent<ServiceSwitch.Data>
+
+<label class="provider-switch">
+    <strong class="provider-switch__copy">@Model.Name</strong>
+    <input type="checkbox" role="switch" aria-label="@Model.Name"
+           aria-checked="@(Model.Enabled ? "true" : "false")" aria-disabled="@(Model.Saving ? "true" : null)"
+           @bind:get="Model.Enabled" @bind:set="ChangeAsync" />
+    <span aria-hidden="true">@(Model.Enabled ? "On" : "Off")</span>
+</label>
+
+@code {
+    public sealed record Data(string Name, bool Enabled, EventCallback Change, bool Saving);
+
+    private Task ChangeAsync(bool enabled) =>
+        Model.Saving || enabled == Model.Enabled ? Task.CompletedTask : Model.Change.InvokeAsync();
+}

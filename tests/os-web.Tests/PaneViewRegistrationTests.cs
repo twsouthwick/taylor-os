@@ -17,7 +17,6 @@ using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Messages;
 using TayOs.Components.Panes.News;
 using TayOs.Components.Panes.Onboarding;
-using TayOs.Components.Panes.Providers;
 using TayOs.Components.Panes.Ski;
 using TayOs.Components.Panes.Tasks;
 using TayOs.Components.Panes.Today;
@@ -121,7 +120,7 @@ public sealed class PaneViewRegistrationTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task TrafficSettingsAndProviderGroupFollowWeatherOnlyWithTheTrafficModule(bool traffic)
+    public async Task TrafficSettingsAndConnectionGroupFollowWeatherOnlyWithTheTrafficModule(bool traffic)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
         builder.Configuration["Weather:AllowNonCommercialOpenMeteo"] = "true";
@@ -133,13 +132,10 @@ public sealed class PaneViewRegistrationTests
         await using var scope = app.Services.CreateAsyncScope();
         var sections = scope.ServiceProvider.GetServices<ISettingsSection>().Select(section => section.Id).ToArray();
 
-        Assert.Equal(traffic ? ["connections", "accounts", "providers", "weather", "traffic-cameras", "pages", "appearance"]
-            : ["connections", "accounts", "providers", "weather", "pages", "appearance"], sections);
-        Assert.Equal(traffic ? ["accounts", "weather", "traffic-cameras"] : ["accounts", "weather"],
+        Assert.Equal(traffic ? ["connections", "accounts", "weather", "traffic-cameras", "pages", "appearance"]
+            : ["connections", "accounts", "weather", "pages", "appearance"], sections);
+        Assert.Equal(traffic ? ["accounts", "weather", "traffic-cameras", "assistance"] : ["accounts", "weather", "assistance"],
             scope.ServiceProvider.GetRequiredService<ConnectionGroups>().InOrder.Select(group => group.Id));
-        var groups = scope.ServiceProvider.GetServices<IProviderGroup>().Select(group => group.Title);
-        Assert.Equal(traffic ? ["Accounts", "Weather", "Traffic", "AI and assistance"]
-            : new[] { "Accounts", "Weather", "AI and assistance" }, groups);
         var panes = scope.ServiceProvider.GetServices<IPaneView>().Where(pane => pane.Group == PaneGroup.Main).Select(pane => pane.Id);
         Assert.Equal(traffic ? ["get-started", "weather", "traffic"] : new[] { "get-started", "weather" }, panes);
         var trafficPane = scope.ServiceProvider.GetServices<IPaneView>().SingleOrDefault(pane => pane.Id == TrafficPaneView.PaneId);
@@ -180,9 +176,10 @@ public sealed class PaneViewRegistrationTests
         await using var scope = app.Services.CreateAsyncScope();
         var sections = scope.ServiceProvider.GetServices<ISettingsSection>().Select(section => section.Id).ToArray();
 
-        Assert.Equal(mountains ? ["connections", "accounts", "providers", "weather", "traffic-cameras", "ski-resorts", "pages", "appearance"]
-            : ["connections", "accounts", "providers", "weather", "traffic-cameras", "pages", "appearance"], sections);
-        Assert.Equal(mountains ? ["accounts", "weather", "traffic-cameras", "ski-resorts"] : ["accounts", "weather", "traffic-cameras"],
+        Assert.Equal(mountains ? ["connections", "accounts", "weather", "traffic-cameras", "ski-resorts", "pages", "appearance"]
+            : ["connections", "accounts", "weather", "traffic-cameras", "pages", "appearance"], sections);
+        Assert.Equal(mountains ? ["accounts", "weather", "traffic-cameras", "ski-resorts", "assistance"]
+            : ["accounts", "weather", "traffic-cameras", "assistance"],
             scope.ServiceProvider.GetRequiredService<ConnectionGroups>().InOrder.Select(group => group.Id));
         var panes = scope.ServiceProvider.GetServices<IPaneView>().Where(pane => pane.Group == PaneGroup.Main).Select(pane => pane.Id);
         Assert.Equal(mountains ? ["get-started", "weather", "traffic", "ski"]
@@ -345,7 +342,7 @@ public sealed class PaneViewRegistrationTests
         if (mail) expectedToday.Add(("inbox-digest", PaneRegion.Side));
         Assert.Equal(expectedToday, manager.TodayControls().Select(item => (item.Id, item.Region)));
 
-        List<Type> expectedSetup = [typeof(TayOs.Components.Panes.Settings.ConnectionsSection), typeof(AccountsSection), typeof(ProvidersSection)];
+        List<Type> expectedSetup = [typeof(TayOs.Components.Panes.Settings.ConnectionsSection), typeof(AccountsSection)];
         if (weather) expectedSetup.Add(typeof(WeatherPlacesSection));
         if (news) expectedSetup.Add(typeof(NewsSourcesSection));
         expectedSetup.Add(typeof(CustomPagesSection));
@@ -353,10 +350,11 @@ public sealed class PaneViewRegistrationTests
         Assert.Equal(expectedSetup, services.Where(descriptor => descriptor.ServiceType == typeof(ISettingsSection))
             .Select(descriptor => descriptor.ImplementationType));
 
-        var groups = context.Services.GetServices<IProviderGroup>().ToArray();
-        Assert.Equal(news ? ["Accounts", "Weather", "News", "AI and assistance"] : new[] { "Accounts", "Weather", "AI and assistance" },
-            groups.Select(group => group.Title));
-        Assert.Equal(weather, groups[1].NextStep is not null);
+        List<string> expectedGroups = ["Accounts"];
+        if (weather) expectedGroups.Add("Weather places");
+        if (news) expectedGroups.Add("News sources");
+        expectedGroups.Add("AI and assistance");
+        Assert.Equal(expectedGroups, context.Services.GetServices<IConnectionGroup>().Select(group => group.Title));
     }
 
     [Theory]

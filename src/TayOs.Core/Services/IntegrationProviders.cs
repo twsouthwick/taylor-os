@@ -30,6 +30,9 @@ public sealed record IntegrationProvider(string Id, string DisplayName)
 public sealed record IntegrationProviderChoice(IntegrationProvider Provider, bool Enabled)
 {
     public bool Configured { get; init; } = true;
+
+    /// <summary>Whether the owner has opted into the service at least once.</summary>
+    public bool PreviouslyEnabled { get; init; }
 }
 
 /// <summary>
@@ -67,7 +70,7 @@ public interface IUserProviders
 }
 
 public sealed class ProviderDisabledException(string providerName)
-    : Exception($"{providerName} isn't set up. Set it up in Settings under Providers before trying again.")
+    : Exception($"{providerName} isn't available. Check its setup in Settings under Connections before trying again.")
 {
     public string ProviderName { get; } = providerName;
 }

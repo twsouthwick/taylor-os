@@ -12,6 +12,9 @@ public sealed class TrafficConnections : IConnectionGroup
     public string Title => "Traffic cameras";
     public string Icon => "◉";
     public IReadOnlyList<ChangeTopic> ChangeTopics => [ITrafficCameras.Changed, IUserProviders.Changed];
+    public bool ClaimsService(IntegrationProvider provider) =>
+        provider.Capabilities.Contains(typeof(ITrafficCameraCatalog)) ||
+        provider.SetupCapabilities.Contains(typeof(ITrafficCameraCatalog));
     public ConnectionDetail AddAction => new("Choose traffic cameras",
         [new OwnedConnectionControl<TrafficCamerasSettingsTab>("choose-cameras", new(ConnectionDetailKind.Add))]);
     public ConnectionDetail GroupDetail => new("Camera catalog",
@@ -28,11 +31,12 @@ public sealed class TrafficConnections : IConnectionGroup
         var data = await user.Features.GetRequiredFeature<ITrafficSettingsInputs>().ReadAsync(ct);
         return ConnectionGroupRows.Saved([.. data.Cameras.Select(camera => new ConnectionRow(
             camera.Id.ToString(CultureInfo.InvariantCulture), camera.Name,
-            camera.SourceName ?? "Saved camera", Attention(camera)))]);
+            camera.SourceName ?? "Saved camera", Attention(camera, data.Source(camera.Source))))]);
     }
 
-    internal static ConnectionAttention? Attention(TrafficCameraRow camera) =>
+    internal static ConnectionAttention? Attention(TrafficCameraRow camera, TrafficSource? source) =>
         camera.SourceName is null ? new("Source unavailable", "No camera provider on this server serves this camera. Remove it.")
+        : source is { Enabled: false } ? new("Source unavailable", $"Manage {source.Name} to restore snapshots for this camera.")
         : camera.ResumeRequired ? new("Paused", "Resume this camera to see its snapshots.")
         : camera.NoLongerListed ? new($"No longer listed by {camera.SourceName}", "The camera is no longer in the catalog.")
         : null;
