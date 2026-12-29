@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using TayOs.Models;
 using TayOs.Pages;
 using TayOs.Services;
@@ -6,12 +7,17 @@ namespace TayOs.Components.Panes.Today;
 
 /// <summary>
 /// The owner's saved pages. Each page is a navigation entry at <c>/p/{id}</c>, listed before the registered panes in the
-/// owner's order, and renders through the same layout renderer as Today. Pages never hide themselves; hidden pages leave
-/// navigation but stay reachable at their routes.
+/// owner's order, and renders through the same layout renderer as Today. A page made from a template renders through that
+/// template's <see cref="IPageTemplateView"/> and follows its availability. Other pages never hide themselves; hidden
+/// pages leave navigation but stay reachable at their routes.
 /// </summary>
-public sealed class CustomPagePaneView : ControlPaneView<CustomPageTab>, IPaneView, IPaneEntrySource
+public sealed class CustomPagePaneView(IServiceProvider services) : ControlPaneView<CustomPageTab>, IPaneView, IPaneEntrySource
 {
     public const string PaneId = "page";
+
+    public CustomPagePaneView() : this(new ServiceCollection().BuildServiceProvider())
+    {
+    }
 
     private static readonly PaneDetailRoute[] Routes =
     [
@@ -38,9 +44,18 @@ public sealed class CustomPagePaneView : ControlPaneView<CustomPageTab>, IPaneVi
     {
         if (user.Features.Get<IUserPages>() is not { } pages)
             return [];
-        return (await pages.ListAsync(ct)).Select(page => new PaneEntry(page.Id, page.Title, Glyph(page.IconId), Destination(page.Id))
+        // Resolved per read: the template views are registered panes in the same scope as this one.
+        var templates = services.GetServices<IPaneView>().OfType<IPageTemplateView>()
+            .ToDictionary(view => view.Template.Id, StringComparer.Ordinal);
+        return (await pages.ListAsync(ct)).Select(page =>
         {
-            InNavigation = !page.IsHidden
+            var template = page.TemplateId is { } id ? templates.GetValueOrDefault(id) : null;
+            return new PaneEntry(page.Id, page.Title, Glyph(page.IconId), Destination(page.Id))
+            {
+                InNavigation = !page.IsHidden,
+                Content = template?.Content,
+                RequiresPane = template?.Id,
+            };
         }).ToArray();
     }
 

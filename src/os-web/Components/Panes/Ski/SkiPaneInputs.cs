@@ -1,15 +1,20 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using TayOs.Components.Panes.Traffic;
 using TayOs.Components.Panes.Weather;
 using TayOs.Models;
 using TayOs.Mountains;
 using TayOs.Services;
+using TayOs.Traffic;
 using Module = TayOs.Weather;
 
 namespace TayOs.Components.Panes.Ski;
 
 internal static class SkiPaneInputs
 {
-    /// <summary>Adds the Ski resorts Settings tab and the Ski pane when the Mountains module is registered.</summary>
+    /// <summary>
+    /// Adds the Ski resorts Settings tab and the Ski pane when the Mountains module is registered, with nearby traffic
+    /// cameras on resort cards when the Traffic module is registered too.
+    /// </summary>
     internal static IServiceCollection AddSkiPaneInputs(this IServiceCollection services)
     {
         var module = typeof(MountainsModule).Assembly;
@@ -17,11 +22,19 @@ internal static class SkiPaneInputs
             return services;
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IConnectionGroup, SkiConnections>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISkiResortCardRegion, SnowRegion>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<ISkiResortCardRegion, SkiSnowDepthCardRegion>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<ISkiResortCardRegion, SkiSnowDepthSetupCardRegion>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<ISkiResortCardRegion, PassRegion>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISkiResortCardRegion, AvalancheDangerRegion>());
+        var traffic = typeof(TrafficModule).Assembly;
+        if (services.Any(service => service.ServiceType.Assembly == traffic))
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<ISkiResortCardRegion>(
+                new SkiNearbyCamerasRegion(ConnectionRoutes.Add(TrafficCamerasSection.SectionId))));
         return services.AddSettingsSection<SkiResortsSection>().AddPaneView<SkiPaneView>();
     }
 
     private sealed class SnowRegion() : SkiResortCardRegion<ISnowForecastFeature, SnowForecastRegion>("snow-forecast");
+    private sealed class PassRegion() : SkiResortCardRegion<IPassConditionsFeature, PassConditionsRegion>("pass-conditions");
 
     internal sealed class Link : IFeatureProvider<IUserFeatureContext>
     {
@@ -50,8 +63,10 @@ internal sealed class SkiPaneSource(ITayOsUser owner, Module.IWeatherPlaceSearch
 
     private Module.IWeatherPlaces? WeatherPreferences => owner.Features.Get<Module.IWeatherPlaces>();
 
+    // Resort features follow the owner's provider choices, such as turning on a snow depth provider.
     public IReadOnlyList<ChangeTopic> ReloadTopics => WeatherPreferences is null
-        ? [IUserProviders.Changed] : [IUserProviders.Changed, WeatherPaneView.PreferencesChanged];
+        ? [IUserProviders.Changed]
+        : [IUserProviders.Changed, WeatherPaneView.PreferencesChanged];
 
     Task<IReadOnlyList<SavedSkiResort>> ISkiSettingsInputs.ListAsync(CancellationToken ct) => owner.SavedSkiResorts.ListAsync(ct);
 

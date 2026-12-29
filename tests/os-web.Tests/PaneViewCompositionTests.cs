@@ -431,6 +431,60 @@ public sealed class PaneViewCompositionTests
         Assert.True(tabs[0].KeysContentByItem);
     }
 
+    [Fact]
+    public async Task TemplateEntriesRenderTheirTemplateAndLeaveNavigationWhileItsPaneIsHidden()
+    {
+        await using var context = new BunitContext();
+        context.AddDashboardShell();
+        var template = new TemplateTestPaneView();
+        var host = new PageHostTestPaneView
+        {
+            Entries =
+            [
+                new("t", "Starter", "◷", PageHostTestPaneView.Page("t")) { Content = template.Content, RequiresPane = template.Id },
+                new("b", "Blank", "▦", PageHostTestPaneView.Page("b")),
+            ]
+        };
+        List<IPaneView> panes = [template, new NavigationTestPaneView("mail", "Mail"), host];
+        context.Services.AddSingleton(new PaneRoutes(panes));
+        var manager = new PaneViewManager(panes);
+        var logger = Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
+
+        var available = await manager.ReadVisibilityAsync(Substitute.For<ITayOsUser>(), Substitute.For<IPaneFailures>(), logger, null, default);
+        Assert.Equal([true, true], available.Entries.Select(entry => entry.InNavigation));
+        template.Available = false;
+        var hidden = await manager.ReadVisibilityAsync(Substitute.For<ITayOsUser>(), Substitute.For<IPaneFailures>(), logger, null, default);
+        Assert.Equal([false, true], hidden.Entries.Select(entry => entry.InNavigation));
+        Assert.Equal(PageHostTestPaneView.Page("b"), hidden.Landing);
+
+        var tabs = manager.Compose(new([], null, default, default), available.HiddenPanes, available.Entries);
+        var shell = context.Render<DashboardShell>(p => p.Add(c => c.Tabs, tabs));
+        await shell.InvokeAsync(() => context.Services.GetRequiredService<NavigationManager>().NavigateTo("p/t"));
+        Assert.Equal("Starter", shell.Find("nav [aria-current=true]").TextContent.Trim());
+        Assert.Equal("template:t", shell.Find("main .control-text").TextContent);
+
+        await FollowAsync(context, shell, "nav a[href='./p/b']");
+        Assert.Equal("page:b", shell.Find("main .control-text").TextContent);
+    }
+
+    private sealed class TemplateTestPaneView : ControlPaneView<TemplateTestPane>, IPaneView
+    {
+        public bool Available { get; set; } = true;
+        public override string Id => "starter";
+        public override string Title => "Starter";
+        public override string Icon => "◷";
+        public PaneGroup Group => PaneGroup.RouteOnly;
+        public PaneVisibility Visibility => new(UserFeatureRequirement.Any([(_, _) => Task.FromResult(Available)]));
+    }
+
+    private sealed class TemplateTestPane : ControlPane
+    {
+        protected override IEnumerable<PaneControl> DescribeControls()
+        {
+            yield return new PaneTextControl("destination", PaneRegion.Main, $"template:{Navigation!.Current.ItemId}");
+        }
+    }
+
     private static IReadOnlyList<DashboardTab> ComposePageTabs(BunitContext ui, IReadOnlyList<PaneEntry> entries)
     {
         List<IPaneView> panes = [new NavigationTestPaneView("today", "Today"), new NavigationTestPaneView("mail", "Mail"), new PageHostTestPaneView()];

@@ -1,0 +1,14 @@
+@inherits PaneControlComponent<TrafficNearbyResortsControl>
+
+<PaneCard Title="Ski resorts" HeadingId="traffic-nearby-resorts-title" Class="traffic-nearby-resorts">
+    <label class="traffic-nearby-resorts__choice">
+        <input id="traffic-nearby-resorts" type="checkbox" role="switch" checked="@Model.On" disabled="@Model.Busy"
+               aria-describedby="traffic-nearby-resorts-help"
+               @onchange="e => Model.Changed.InvokeAsync(e.Value is true)" />
+        <span>Show nearby traffic cameras on ski resorts</span>
+    </label>
+    <small id="traffic-nearby-resorts-help">
+        When on, each saved resort in the Ski pane shows up to @TayOs.Traffic.INearbyTrafficCameras.MaxCameras cameras within
+        @TayOs.Traffic.INearbyTrafficCameras.RadiusKm km. Camera lists and snapshots are read only while the Ski pane is open.
+    </small>
+</PaneCard>

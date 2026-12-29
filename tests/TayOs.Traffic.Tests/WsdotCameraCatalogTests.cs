@@ -68,7 +68,7 @@ public sealed class WsdotCameraCatalogTests
         var catalog = Catalog(new FakeFeed(Fixture) { LocationsStatus = status, LocationsBody = body });
         var user = new TestUser();
 
-        Assert.Empty(await catalog.ListLocatedAsync(user, default));
+        await Assert.ThrowsAsync<TrafficCatalogUnavailableException>(() => catalog.ListLocatedAsync(user, default));
         Assert.Equal(2, (await catalog.SearchAsync(user, "I-90", default)).Count);
         Assert.Equal(2, (await catalog.ListGroupAsync(user, "i-90", default)).Count);
     }

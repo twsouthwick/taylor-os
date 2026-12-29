@@ -14,13 +14,15 @@ namespace TayOs.Mountains;
 /// their features stay as they are. Each host's features come from the scope's <see cref="FeatureHostLifetime"/>, so its
 /// registered resources are released when it is replaced or removed, or when the user is disposed. A host's change token
 /// fires only when a read replaces or removes it: owner-change watches also expire on a poll without a write, so they're
-/// kept internal to deciding whether to reread, and the user's change token signals that a reread is due.
+/// kept internal to deciding whether to reread, and the user's change token signals that a reread is due. Providers bind
+/// resort features by the owner's provider choices, so when the set of enabled providers changes every resort is rebuilt.
 /// </summary>
 internal sealed class UserSkiResorts(ITayOsUser user, IServiceProvider services) : IUserSkiResorts
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Dictionary<long, Built> _built = [];
     private IChangeToken? _changed;
+    private string? _providers;
 
     public async Task<IReadOnlyList<ISkiResort>> ListAsync(CancellationToken ct)
     {
@@ -33,6 +35,12 @@ internal sealed class UserSkiResorts(ITayOsUser user, IServiceProvider services)
         await LoadAsync(ct);
         return user.Features.GetKeyed<ISkiResort>(Key(id));
     }
+
+    private async Task<string> ReadEnabledProvidersAsync(CancellationToken ct) =>
+        user.Features.Get<IUserProviders>() is { } choices
+            ? string.Join(';', (await choices.ListAsync(ct)).Where(choice => choice.Enabled)
+                .Select(choice => choice.Provider.Id).Order(StringComparer.Ordinal))
+            : "";
 
     private static string Key(long id) => id.ToString(CultureInfo.InvariantCulture);
 
@@ -48,14 +56,16 @@ internal sealed class UserSkiResorts(ITayOsUser user, IServiceProvider services)
                 return;
 
             // Watch before reading, so a change that commits while the resorts load still reloads them on the next read.
-            var changed = user.Changes.Watch(ISkiResorts.Changed);
+            var changed = new CompositeChangeToken([user.Changes.Watch(ISkiResorts.Changed), user.Changes.Watch(IUserProviders.Changed)]);
             var saved = await user.SavedSkiResorts.ListAsync(ct);
+            var providers = await ReadEnabledProvidersAsync(ct);
+            var rebindAll = _providers is not null && providers != _providers;
             var chain = services.GetService<IFeatureChain<ISkiResortFeatureContext>>();
             var lifetime = services.GetRequiredService<FeatureHostLifetime>();
             var rebuilt = new List<Built>();
             try
             {
-                foreach (var resort in saved.Where(resort => !_built.TryGetValue(resort.Id, out var built) || built.Saved != resort))
+                foreach (var resort in saved.Where(resort => rebindAll || !_built.TryGetValue(resort.Id, out var built) || built.Saved != resort))
                 {
                     var replaced = new CancellationTokenSource();
                     var host = new SkiResort(resort.Id, resort.Name, resort.Latitude, resort.Longitude, resort.Elevation, resort.Link,
@@ -87,6 +97,7 @@ internal sealed class UserSkiResorts(ITayOsUser user, IServiceProvider services)
                 await user.Features.SetKeyedAsync<ISkiResort>(Key(built.Saved.Id), built.Host);
                 previous?.Replaced.Cancel();
             }
+            _providers = providers;
             Volatile.Write(ref _changed, changed);
         }
         finally

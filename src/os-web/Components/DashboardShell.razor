@@ -111,7 +111,8 @@ else
 
             @if (ShowActivePane && CurrentTab is { } activeTab)
             {
-                var page = activeTab.ControlPage;
+                // An owner's entry can render its own content, such as a page made from a template.
+                var page = (SelectedTab ?? activeTab).ControlPage;
                 <CascadingValue @key="(ActivePaneKey, activeTab.Id, page.Context.OwnerId, activeTab.KeysContentByItem ? _destination.ItemId : null)"
                                 Value="@(new PaneNavigation(_destination, EventCallback.Factory.Create<PaneDestination>(this, SelectDestination)))">
                     @(page.Content(page.Context))

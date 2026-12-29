@@ -106,8 +106,27 @@ public sealed class SkiResortHostTests
     }
 
     [Fact]
-    public async Task TheUserLinkWatchesSavedResortsSoNavigationUpdatesOnAWrite() =>
-        Assert.Contains(ISkiResorts.Changed, await TestUser.OpenWatches());
+    public async Task TheUserLinkWatchesSavedResortsAndProviderChoicesSoNavigationUpdatesOnAWrite() =>
+        Assert.Superset(new HashSet<ChangeTopic> { ISkiResorts.Changed, IUserProviders.Changed }, (await TestUser.OpenWatches()).ToHashSet());
+
+    [Fact]
+    public async Task ChangingWhichProvidersAreOnRebuildsEveryResortSoProvidersRebindThem()
+    {
+        await using var test = await TestUser.OpenAsync(new FakeResorts([Stevens, Crystal]));
+        var before = await test.User.SkiResorts.ListAsync(default);
+
+        test.Publish(IUserProviders.Changed);
+        Assert.Equal(before, await test.User.SkiResorts.ListAsync(default));
+
+        test.Providers.Enabled.Add("snow");
+        test.Publish(IUserProviders.Changed);
+        var after = await test.User.SkiResorts.ListAsync(default);
+
+        Assert.Equal([1L, 2L], after.Select(resort => resort.Id));
+        Assert.All(before.Zip(after), pair => Assert.NotSame(pair.First, pair.Second));
+        Assert.All(before, resort => Assert.True(resort.ChangeToken.HasChanged));
+        Assert.Equal((2, 2), (Probe.Built(test, 1), Probe.Built(test, 2)));
+    }
 
     [Fact]
     public async Task DisposingTheUserReleasesEachResortsResources()
@@ -184,6 +203,7 @@ public sealed class SkiResortHostTests
 
         public IServiceProvider Services => _scope.ServiceProvider;
         public ITayOsUser User { get; private set; } = default!;
+        public FakeProviders Providers { get; } = new();
 
         public static async Task<TestUser> OpenAsync(ISkiResorts resorts)
         {
@@ -197,6 +217,7 @@ public sealed class SkiResortHostTests
             var test = new TestUser(root.CreateAsyncScope());
             var features = test.Services.GetRequiredService<FeatureHostLifetime>().CreateFeatures();
             features.Set<IUserChanges>(test._changes);
+            features.Set<IUserProviders>(test.Providers);
             var user = new OpenedUser(Guid.NewGuid(), features);
             test.User = user;
             test._context = new Context(user, test.Services);
@@ -247,6 +268,18 @@ public sealed class SkiResortHostTests
                     if (_watches.Remove(key, out var source))
                         source.Cancel();
             }
+        }
+
+        public sealed class FakeProviders : IUserProviders
+        {
+            public HashSet<string> Enabled { get; } = [];
+
+            public Task<IReadOnlyList<IntegrationProviderChoice>> ListAsync(CancellationToken ct) =>
+                Task.FromResult<IReadOnlyList<IntegrationProviderChoice>>(
+                    [.. new[] { "snow", "avalanche" }.Select(id => new IntegrationProviderChoice(new(id, id), Enabled.Contains(id)))]);
+
+            public Task<bool> IsEnabledAsync(string providerId, CancellationToken ct) => Task.FromResult(Enabled.Contains(providerId));
+            public Task SetEnabledAsync(string providerId, bool enabled, CancellationToken ct) => throw new NotSupportedException();
         }
 
         private sealed class NoChanges : IOwnerChangePublisher

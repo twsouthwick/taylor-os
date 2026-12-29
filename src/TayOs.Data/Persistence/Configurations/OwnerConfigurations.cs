@@ -85,9 +85,23 @@ internal sealed class CustomPageConfiguration : IEntityTypeConfiguration<CustomP
         entity.Property(page => page.Title).HasMaxLength(IUserPages.MaxTitleLength);
         entity.Property(page => page.IconId).HasMaxLength(PageIcons.MaxIdLength).AsOrdinal();
         entity.Property(page => page.LayoutStyleId).HasMaxLength(PageLayoutStyles.MaxIdLength).AsOrdinal();
+        entity.Property(page => page.TemplateId).HasMaxLength(PageLayout.MaxPageIdLength).AsOrdinal();
         entity.HasOne<OwnerRecord>()
             .WithMany()
             .HasForeignKey(page => page.OwnerId)
+            .OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
+internal sealed class CustomPageSeedConfiguration : IEntityTypeConfiguration<CustomPageSeedRecord>
+{
+    public void Configure(EntityTypeBuilder<CustomPageSeedRecord> entity)
+    {
+        entity.ToTable("custom_page_seeds");
+        entity.HasKey(seed => seed.OwnerId);
+        entity.HasOne<OwnerRecord>()
+            .WithOne()
+            .HasForeignKey<CustomPageSeedRecord>(seed => seed.OwnerId)
             .OnDelete(DeleteBehavior.Cascade);
     }
 }

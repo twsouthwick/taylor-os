@@ -36,6 +36,7 @@ using TayOs.Mail;
 using TayOs.Provider.Google;
 using TayOs.Models;
 using TayOs.News;
+using TayOs.Pages;
 using TayOs.Provider.Rss;
 using TayOs.Plugins;
 using TayOs.Provider.Microsoft;
@@ -438,7 +439,8 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         Assert.Equal(news, !paper.Reports.Notices.Any(notice => notice.State == PaperSourceState.Disabled));
         Assert.Equal(mail, !paper.Correspondence.Notices.Any(notice => notice.State == PaperSourceState.Disabled));
         Assert.Equal(calendar, !paper.Agenda.Notices.Any(notice => notice.State == PaperSourceState.Disabled));
-        Assert.Equal("today", panes[0]);
+        // Today is a starter page now: the owner's pages lead navigation, starting with the Today page.
+        Assert.Equal("today", (await user.Pages.ListAsync(ct))[0].TemplateId);
         Assert.Contains("workstreams", panes);
         Assert.Contains("agent-runs", panes);
 

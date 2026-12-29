@@ -28,6 +28,7 @@ internal sealed class SkiResortUserLink : IFeatureProvider<IUserFeatureContext>
     {
         var user = context.Host;
         context.Watch(ISkiResorts.Changed);
+        context.Watch(IUserProviders.Changed);
         user.Features.Set<ISkiResorts>(ActivatorUtilities.CreateInstance<SkiResortStore>(context.Services, user));
         user.Features.Set<IUserSkiResorts>(new UserSkiResorts(user, context.Services));
         return next();
