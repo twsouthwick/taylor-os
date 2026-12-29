@@ -21,6 +21,9 @@ public enum TrafficSnapshotState
 /// </summary>
 public sealed record TrafficSnapshot(TrafficSnapshotState State, string? ImageUrl = null, DateTimeOffset? CapturedAt = null)
 {
+    public string? Caption { get; init; }
+    public string? AdditionalCredit { get; init; }
+
     /// <summary>How often a pane re-reads the snapshots it shows while it's open.</summary>
     public static readonly TimeSpan RefreshInterval = TimeSpan.FromMinutes(2);
 
@@ -32,7 +35,10 @@ public sealed record TrafficSnapshot(TrafficSnapshotState State, string? ImageUr
 }
 
 /// <summary>The attribution shown with every snapshot from a provider, linking to <paramref name="Link"/>.</summary>
-public sealed record TrafficImageCredit(string Text, Uri Link);
+public sealed record TrafficImageCredit(string Text, Uri Link)
+{
+    public Uri? LicenseLink { get; init; }
+}
 
 /// <summary>
 /// Reads current snapshots for the owner's cameras, implemented by each camera provider and registered with

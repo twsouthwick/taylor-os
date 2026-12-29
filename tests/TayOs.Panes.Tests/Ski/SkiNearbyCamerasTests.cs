@@ -25,7 +25,10 @@ public sealed class SkiNearbyCamerasTests
     {
         var feature = new FakeNearby(new([
             Camera("summit", "I-90 Summit", 1.24, new(TrafficSnapshotState.Available, "/traffic/cameras/images/a", Now.AddMinutes(-3))),
-            Camera("east", "I-90 East", 12.6, new(TrafficSnapshotState.Available, "/traffic/cameras/images/b", Now.AddMinutes(-15))),
+            Camera("east", "I-90 East", 12.6, new(TrafficSnapshotState.Available, "/traffic/cameras/images/b", Now.AddMinutes(-15))
+            {
+                AdditionalCredit = "Image by Partner",
+            }) with { Credit = Credit with { LicenseLink = new("https://license.example.test/") } },
             Camera("old", "US 2 Old", 20, TrafficSnapshot.Unavailable),
             Camera("other", "SR 207", 24, TrafficSnapshot.NotListed) with { Credit = null, SourceName = "ODOT" },
         ], 1, 0));
@@ -52,6 +55,9 @@ public sealed class SkiNearbyCamerasTests
         var credit = cameras[0].QuerySelector(".ski-camera__credit a")!;
         Assert.Equal(("Camera image provided by WSDOT", "https://wsdot.example.test/", "noopener noreferrer"),
             (credit.TextContent, credit.GetAttribute("href"), credit.GetAttribute("rel")));
+        Assert.Equal(["Camera image provided by WSDOT", "License"],
+            cameras[1].QuerySelectorAll(".ski-camera__credit a").Select(link => link.TextContent));
+        Assert.Contains("Image by Partner", cameras[1].QuerySelector(".ski-camera__credit")!.TextContent);
         Assert.Equal("From ODOT", cameras[3].QuerySelector(".ski-camera__credit")!.TextContent.Trim());
 
         // Cameras can't be saved from the card; the only action opens Traffic cameras Settings.

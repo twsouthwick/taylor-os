@@ -54,10 +54,20 @@
                             @if (camera.Credit is { } credit)
                             {
                                 <a href="@credit.Link.AbsoluteUri" target="_blank" rel="noopener noreferrer">@credit.Text</a>
+                                @if (credit.LicenseLink is { } license)
+                                {
+                                    <span aria-hidden="true"> · </span>
+                                    <a href="@license.AbsoluteUri" target="_blank" rel="noopener noreferrer">License</a>
+                                }
                             }
                             else
                             {
                                 <span>From @camera.SourceName</span>
+                            }
+                            @if (camera.Snapshot.AdditionalCredit is { } additionalCredit)
+                            {
+                                <span aria-hidden="true"> · </span>
+                                <span>@additionalCredit</span>
                             }
                         </p>
                     </li>
