@@ -56,7 +56,10 @@
                             <a class="connections-empty__settings" href="@settings"
                                aria-current="@Current(group.Id, null, ConnectionDetailKind.Group)">@group.SettingsLabel</a>
                         }
-                        <PaneControlButton Button="@(new PaneButton(group.AddLabel, default) { Href = group.AddHref, SameTab = true, Icon = "+ " })" />
+                        @if (group.AddHref is { } addHref && group.AddLabel is { } addLabel)
+                        {
+                            <PaneControlButton Button="@(new PaneButton(addLabel, default) { Href = addHref, SameTab = true, Icon = "+ " })" />
+                        }
                     </li>
                 }
             </ul>
@@ -88,8 +91,11 @@
                     {
                         <span id="@($"{titleId}-settings")" class="connections-group__settings">@settingsLabel</span>
                     }
-                    <a class="connections-group__add" href="@group.AddHref"
-                       aria-current="@Current(group.Id, null, ConnectionDetailKind.Add)"><span aria-hidden="true">+ </span>@group.AddLabel</a>
+                    @if (group.AddHref is { } addHref)
+                    {
+                        <a class="connections-group__add" href="@addHref"
+                           aria-current="@Current(group.Id, null, ConnectionDetailKind.Add)"><span aria-hidden="true">+ </span>@group.AddLabel</a>
+                    }
                 </div>
                 @if (group.Failed)
                 {

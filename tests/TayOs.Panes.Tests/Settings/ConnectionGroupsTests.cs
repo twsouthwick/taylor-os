@@ -48,7 +48,7 @@ public sealed class ConnectionGroupsTests
         Assert.Equal(["2 saved", "1 saved", "None yet"], content.Select(entry => entry.Content.CountLabel));
         Assert.Equal([("z-first", firstRows.Rows[0]), ("a-second", secondRows.Rows[0])], ConnectionGroups.Attention(content));
         Assert.Same(groupDetail, catalog.InOrder[0].GroupDetail);
-        await Assert.IsType<PaneButtonControl>(Assert.Single(catalog.InOrder[0].AddAction.Controls)).Button.Click.InvokeAsync();
+        await Assert.IsType<PaneButtonControl>(Assert.Single(Assert.IsType<ConnectionDetail>(catalog.InOrder[0].AddAction).Controls)).Button.Click.InvokeAsync();
         Assert.True(added);
     }
 }

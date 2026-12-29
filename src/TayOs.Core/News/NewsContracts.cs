@@ -20,7 +20,7 @@ public interface INewsSubscriptionStore
     Task<IReadOnlyList<NewsDigestEntry>> ReadDigestAsync(CancellationToken ct);
     Task<Guid?> AddAsync(string url, CancellationToken ct = default);
     Task<NewsImportPreview> PreviewAsync(Stream opml, CancellationToken ct = default);
-    Task<int> ConfirmAsync(NewsImportPreview preview, CancellationToken ct = default);
+    Task<Guid[]> ConfirmAsync(NewsImportPreview preview, CancellationToken ct = default);
     Task<NewsEditResult> EditAsync(Guid id, uint version, string title, string? group,
         bool paused, CancellationToken ct = default);
     Task<bool> RemoveAsync(Guid id, CancellationToken ct = default);

@@ -55,9 +55,11 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
         var preview = await subscriptions(bob).PreviewAsync(file);
         Assert.Equal(ImportDisposition.New, preview.Rows[0].Disposition);
         Assert.Empty(await subscriptions(bob).ListAsync());
-        Assert.Equal(1, await subscriptions(bob).ConfirmAsync(preview));
-        Assert.Equal(0, await subscriptions(bob).ConfirmAsync(preview));
-        Assert.Equal("Reading", Assert.Single(await subscriptions(bob).ListAsync()).Group);
+        var importedId = Assert.Single(await subscriptions(bob).ConfirmAsync(preview));
+        Assert.Empty(await subscriptions(bob).ConfirmAsync(preview));
+        var importedFeed = Assert.Single(await subscriptions(bob).ListAsync());
+        Assert.Equal(importedId, importedFeed.Id);
+        Assert.Equal("Reading", importedFeed.Group);
 
         Assert.Equal(NewsEditResult.Updated,
             await subscriptions(alice).EditAsync(aliceFeed.Id, aliceFeed.Version, " Renamed ", " Weekend ", true));

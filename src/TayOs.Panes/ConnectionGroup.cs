@@ -11,7 +11,7 @@ public interface IConnectionGroup
     string Icon { get; }
     IReadOnlyList<ChangeTopic> ChangeTopics { get; }
     Task<ConnectionGroupRows> ReadAsync(ITayOsUser user, PaneViewContext context, CancellationToken ct);
-    ConnectionDetail AddAction { get; }
+    ConnectionDetail? AddAction { get; }
     /// <summary>One-line description of this group's action in the Add connection chooser.</summary>
     string? AddDescription => null;
     ConnectionDetail? GroupDetail => null;

@@ -42,7 +42,8 @@ onboarding. Connections lists **Needs attention** first, then each registered `I
 registration order with its count, rows and **+ Add** action. The primary **+ Add connection** opens a chooser
 using each addable group's `AddAction.Title` and `AddDescription`. Only account setup asks which vendor to use.
 On a successful add from the chooser, the owner control reports the saved item's ID and confirmation so
-Connections can select the item. With nothing connected it explains that each kind
+Connections can select the item. An OPML file import that adds several feeds instead returns to the Connections
+list with the import summary and no selection. With nothing connected it explains that each kind
 is optional and offers every add action. The selected row, attention item, group settings or add flow shows in
 the pane's detail: beside the list on a wide pane, or as a sheet over it on a narrow one, using the group's
 `Presentation(selection)` (`TallSheet` for longer tasks such as Change access or renaming a place). While a

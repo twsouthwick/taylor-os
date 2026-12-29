@@ -58,11 +58,13 @@ public sealed class ConnectionsTabTests
     {
         var accounts = new FakeGroup("accounts", "Accounts", "Connect an account", []) { AddDescription = "Bring in mail." };
         var places = new FakeGroup("places", "Places", "Save a place", []) { AddDescription = "See local forecasts." };
-        await using var ui = CreateContext(accounts, places);
+        var services = new FakeGroup("services", "Services", null, []) { HasSettings = true };
+        await using var ui = CreateContext(accounts, services, places);
         var routes = ui.Services.GetRequiredService<PaneRoutes>();
         var list = Render(ui, ConnectionRoutes.List);
         var start = list.Find("a[href='./settings/connections/add']");
         Assert.Contains("Add connection", start.TextContent);
+        Assert.Empty(list.FindAll("a[href='./settings/connections/services/add']"));
         var tab = Render(ui, routes.Match(start.GetAttribute("href")![2..])!);
 
         var chooser = tab.Find("[aria-labelledby=connection-chooser-title]");
@@ -276,7 +278,7 @@ public sealed class ConnectionsTabTests
             .AddChildContent<ConnectionsTab>(tab => tab.Add(component => component.Context,
                 new PaneViewContext([], null, default, default) { ConnectionAddConfirmation = confirmation })));
 
-    private sealed class FakeGroup(string id, string title, string addLabel, IReadOnlyList<ConnectionRow> rows) : IConnectionGroup
+    private sealed class FakeGroup(string id, string title, string? addLabel, IReadOnlyList<ConnectionRow> rows) : IConnectionGroup
     {
         public static readonly ChangeTopic Topic = ChangeTopic.Account();
         public bool HasSettings { get; init; }
@@ -286,7 +288,7 @@ public sealed class ConnectionsTabTests
         public string Title => title;
         public string Icon => title[..1];
         public IReadOnlyList<ChangeTopic> ChangeTopics => [Topic];
-        public ConnectionDetail AddAction => new(addLabel, [Owner("add", "Adding")]);
+        public ConnectionDetail? AddAction => addLabel is null ? null : new(addLabel, [Owner("add", "Adding")]);
         public string? AddDescription { get; init; }
         public ConnectionDetail? GroupDetail => HasSettings ? new("Account settings", [Owner("settings", "Settings")]) : null;
         public IReadOnlyList<PaneControl> RowDetail(string itemId) => [Owner($"row-{itemId}", $"Row {itemId}")];

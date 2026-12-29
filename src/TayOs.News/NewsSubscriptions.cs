@@ -131,7 +131,7 @@ internal sealed class NewsSubscriptions(NewsSubscriptionStore store, FeedSourceB
         return rows!;
     }
 
-    public Task<int> ConfirmAsync(NewsImportPreview preview, CancellationToken ct = default)
+    public Task<Guid[]> ConfirmAsync(NewsImportPreview preview, CancellationToken ct = default)
     {
         if (preview.OwnerId != user.Id)
         {
@@ -139,7 +139,7 @@ internal sealed class NewsSubscriptions(NewsSubscriptionStore store, FeedSourceB
         }
 
         var feeds = preview.Rows.Where(row => row.Feed is not null).Select(row => (row.Feed!, row.Group)).ToArray();
-        return store.InsertAsync(feeds, ct);
+        return store.InsertFeedsAsync(feeds, ct);
     }
 
     public Task<NewsEditResult> EditAsync(Guid id, uint version, string title, string? group,

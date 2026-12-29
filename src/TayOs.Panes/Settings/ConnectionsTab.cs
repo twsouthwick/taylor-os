@@ -54,7 +54,7 @@ public sealed class ConnectionsTab : ControlPane
         if (ConnectionRoutes.Read(destination) is { } route)
         {
             var group = Groups.InOrder.FirstOrDefault(group => group.Id == route.GroupId);
-            if (group is null)
+            if (group is null || (route.Selection.Kind == ConnectionDetailKind.Add && group.AddAction is null))
                 _missingGroup = route.GroupId;
             else if (route.Selection.Kind != ConnectionDetailKind.Group || group.GroupDetail is not null)
                 _selected = (group, route.Selection);
@@ -81,8 +81,9 @@ public sealed class ConnectionsTab : ControlPane
                 PaneStateKind.Notice, confirmation);
 
         var groups = Groups.InOrder.Select(group => new ConnectionsListGroup(group.Id, group.Title, group.Icon,
-            _rows.GetValueOrDefault(group.Id), _failed.Contains(group.Id), Routes.Href(ConnectionRoutes.Add(group.Id)),
-            group.AddAction.Title, group.GroupDetail is { } settings ? Routes.Href(ConnectionRoutes.Group(group.Id)) : null,
+            _rows.GetValueOrDefault(group.Id), _failed.Contains(group.Id),
+            group.AddAction is null ? null : Routes.Href(ConnectionRoutes.Add(group.Id)),
+            group.AddAction?.Title, group.GroupDetail is { } settings ? Routes.Href(ConnectionRoutes.Group(group.Id)) : null,
             group.GroupDetail?.Title, Handle(() => LoadAsync(group)))
         {
             RowHref = row => Routes.Href(ConnectionRoutes.Item(group.Id, row)),
@@ -121,7 +122,7 @@ public sealed class ConnectionsTab : ControlPane
             new(group.Title, DetailTitle(group, selection), row?.Subtitle, row?.Attention));
         var controls = selection.Kind switch
         {
-            ConnectionDetailKind.Add => group.AddAction.Controls,
+            ConnectionDetailKind.Add => group.AddAction?.Controls ?? [],
             ConnectionDetailKind.Group => group.GroupDetail?.Controls ?? [],
             _ => group.RowDetail(selection.ItemId!),
         };
@@ -131,7 +132,7 @@ public sealed class ConnectionsTab : ControlPane
 
     private string DetailTitle(IConnectionGroup group, ConnectionSelection selection) => selection.Kind switch
     {
-        ConnectionDetailKind.Add => group.AddAction.Title,
+        ConnectionDetailKind.Add => group.AddAction?.Title ?? group.Title,
         ConnectionDetailKind.Group => group.GroupDetail?.Title ?? group.Title,
         _ => _rows.GetValueOrDefault(group.Id)?.Rows.FirstOrDefault(row => row.Id == selection.ItemId)?.Title ?? group.Title,
     };

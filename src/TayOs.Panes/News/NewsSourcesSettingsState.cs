@@ -248,11 +248,14 @@ internal sealed class NewsSourcesSettingsState(
     {
         var saved = await subscriptions.ConfirmAsync(preview, ct);
         Preview = null;
-        var skipped = preview.Rows.Count(row => row.Disposition == ImportDisposition.New) - saved;
-        Status = skipped == 0 ? $"Imported {saved} feeds." : $"Imported {saved} feeds; skipped {skipped} already followed.";
-        if (saved > 0 && !ct.IsCancellationRequested)
+        var skipped = preview.Rows.Count(row => row.Disposition == ImportDisposition.New) - saved.Length;
+        var imported = saved.Length == 1 ? "Imported 1 feed" : $"Imported {saved.Length} feeds";
+        Status = skipped == 0 ? $"{imported}." : $"{imported}; skipped {skipped} already followed.";
+        if (saved.Length > 0 && !ct.IsCancellationRequested)
             SetupResult = $"{Status} Stories are added when feeds refresh.";
         await ReloadAsync(owner, ct);
+        if (saved.Length > 0 && !ct.IsCancellationRequested && SetupResult is { } confirmation && connectionAdded is not null)
+            await connectionAdded(saved.Length == 1 ? saved[0] : null, confirmation);
     }) : Task.CompletedTask;
 
     // Don't echo credentials, query strings, or fragments in an outcome.

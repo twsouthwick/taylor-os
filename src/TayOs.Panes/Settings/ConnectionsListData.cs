@@ -7,7 +7,7 @@ public sealed record ConnectionsListData(IReadOnlyList<ConnectionsListGroup> Gro
 
 /// <summary>A group's rows, or null while they load.</summary>
 public sealed record ConnectionsListGroup(string Id, string Title, string Icon, ConnectionGroupRows? Rows, bool Failed,
-    string? AddHref, string AddLabel, string? SettingsHref, string? SettingsLabel, EventCallback Retry)
+    string? AddHref, string? AddLabel, string? SettingsHref, string? SettingsLabel, EventCallback Retry)
 {
     public Func<string, string?> RowHref { get; init; } = _ => null;
 }
