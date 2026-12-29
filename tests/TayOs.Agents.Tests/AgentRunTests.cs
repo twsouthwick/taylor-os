@@ -179,6 +179,13 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         Assert.Equal(builtIn.Instructions, copy.Instructions);
         Assert.Equal(new PrivateAgentToolDraft(TestAgentTools.Mail, false, null), copy.Tools[1]);
         await Assert.ThrowsAsync<PrivateAgentException>(() => agents.SaveAsync(copy with { Instructions = new('x', 16_001) }, default));
+        // Copies start without image access, and a text-only tool can't be given it.
+        Assert.Null(tool.ImageOptIn);
+        Assert.All(copy.Tools, copied => Assert.False(copied.AllowImages));
+        await Assert.ThrowsAsync<PrivateAgentException>(() => agents.SaveAsync(copy with
+        {
+            Tools = [copy.Tools[0] with { AllowImages = true }, copy.Tools[1]]
+        }, default));
         await Assert.ThrowsAsync<PrivateAgentException>(() => agents.SaveAsync(copy with
         {
             Tools = [new(TestAgentTools.Feed, true, Guid.NewGuid().ToString())]

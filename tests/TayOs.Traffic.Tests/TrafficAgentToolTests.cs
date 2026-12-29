@@ -92,16 +92,120 @@ public sealed class TrafficAgentToolTests
         Assert.Empty(reader.Reads);
     }
 
+    [Fact]
+    public async Task ImageReadAttachesOnlyTheBoundCamerasCachedSnapshotWithACitation()
+    {
+        var images = new FakeImages();
+        var key = images.Add(Jpeg(1024), "image/jpeg");
+        var reader = new FakeReader { Snapshot = new(TrafficSnapshotState.Available, $"{FakeImages.Prefix}/{key:D}", Now.AddMinutes(-2)) };
+        var traffic = await TrafficAsync(reader, images);
+        var grant = await traffic.Scope().ResolveResourceAsync(traffic.User.Id, "1", default);
+
+        Assert.Equal("Let this agent view camera images", traffic.Registration.ImageOptIn);
+        var read = await traffic.Registration.ReadWithImageAsync(traffic.Services, traffic.User, grant!.Resource,
+            JsonSerializer.SerializeToElement(new { }), default);
+
+        Assert.Equal(["cam-summit"], reader.Reads);
+        Assert.Equal([key], images.Reads);
+        var image = Assert.IsType<AgentToolImage>(read.Image);
+        Assert.Equal(("image/jpeg", 1024), (image.MediaType, image.Bytes.Length));
+        Assert.Equal("Traffic camera Summit, snapshot captured 2026-12-26 07:58 UTC. Images by Example. " +
+            "Conditions are interpreted from the image.", image.Citation);
+        Assert.Equal("https://cameras.example.test/", image.Link);
+        Assert.Equal("attached", read.Result.GetProperty("image").GetString());
+        Assert.Equal(image.Citation, read.Result.GetProperty("imageCitation").GetString());
+        Assert.DoesNotContain(FakeImages.Prefix, read.Result.GetRawText());
+
+        // Status reads and briefings never touch the image cache.
+        Assert.False((await traffic.Registration.ReadAsync(traffic.Services, traffic.User, grant.Resource,
+            JsonSerializer.SerializeToElement(new { }), default)).TryGetProperty("image", out _));
+        await traffic.Registration.ReadBriefingAsync(traffic.Services, traffic.User, grant.Resource, default);
+        Assert.Single(images.Reads);
+        await Assert.ThrowsAsync<AgentToolContractException>(() => traffic.Registration.ReadWithImageAsync(traffic.Services,
+            traffic.User, grant.Resource, JsonSerializer.SerializeToElement(new { imageUrl = "https://elsewhere.example.test/a.jpg" }), default));
+    }
+
+    [Theory]
+    [InlineData("too-large", "unsupported")]
+    [InlineData("gif", "unsupported")]
+    [InlineData("expired", "unavailable")]
+    [InlineData("other-prefix", "unavailable")]
+    [InlineData("not-listed", "unavailable")]
+    public async Task ImageReadSendsNothingOutsideTheLimits(string scenario, string expected)
+    {
+        var images = new FakeImages();
+        var key = scenario switch
+        {
+            "too-large" => images.Add(Jpeg(AgentToolImage.MaxBytes + 1), "image/jpeg"),
+            "gif" => images.Add([.. "GIF89a"u8, 0, 0], "image/gif"),
+            "expired" => Guid.NewGuid(),
+            _ => images.Add(Jpeg(64), "image/jpeg"),
+        };
+        var prefix = scenario == "other-prefix" ? "/other/images" : FakeImages.Prefix;
+        var reader = new FakeReader
+        {
+            Snapshot = scenario == "not-listed" ? TrafficSnapshot.NotListed
+                : new(TrafficSnapshotState.Available, $"{prefix}/{key:D}", Now)
+        };
+        var traffic = await TrafficAsync(reader, images);
+        var grant = await traffic.Scope().ResolveResourceAsync(traffic.User.Id, "1", default);
+
+        var read = await traffic.Registration.ReadWithImageAsync(traffic.Services, traffic.User, grant!.Resource,
+            JsonSerializer.SerializeToElement(new { }), default);
+
+        Assert.Null(read.Image);
+        Assert.Equal(expected, read.Result.GetProperty("image").GetString());
+        Assert.False(read.Result.TryGetProperty("imageCitation", out _));
+    }
+
+    [Theory]
+    [InlineData("removed")]
+    [InlineData("paused")]
+    [InlineData("provider-off")]
+    public async Task ImageReadFailsClosedWhenTheCameraOrProviderChangesBeforeTheImageIsSent(string change)
+    {
+        var images = new FakeImages();
+        var key = images.Add(Jpeg(64), "image/jpeg");
+        var reader = new FakeReader { Snapshot = new(TrafficSnapshotState.Available, $"{FakeImages.Prefix}/{key:D}", Now) };
+        var traffic = await TrafficAsync(reader, images);
+        var grant = await traffic.Scope().ResolveResourceAsync(traffic.User.Id, "1", default);
+        images.OnRead = () =>
+        {
+            if (change == "removed") traffic.Cameras.Saved = [.. traffic.Cameras.Saved.Skip(1)];
+            if (change == "paused") traffic.Cameras.Saved = [traffic.Cameras.Saved[0] with { ResumeRequired = true }];
+            if (change == "provider-off") traffic.Providers.Enabled = false;
+        };
+
+        await Assert.ThrowsAsync<AgentToolAccessException>(() => traffic.Registration.ReadWithImageAsync(traffic.Services,
+            traffic.User, grant!.Resource, JsonSerializer.SerializeToElement(new { }), default));
+        Assert.Single(images.Reads);
+
+        reader.Disabled = true;
+        await Assert.ThrowsAsync<AgentToolAccessException>(() => traffic.Registration.ReadWithImageAsync(traffic.Services,
+            traffic.User, grant.Resource, JsonSerializer.SerializeToElement(new { }), default));
+        Assert.Single(images.Reads);
+    }
+
+    private static byte[] Jpeg(int length)
+    {
+        var bytes = new byte[length];
+        bytes[0] = 0xFF;
+        bytes[1] = 0xD8;
+        bytes[2] = 0xFF;
+        return bytes;
+    }
+
     private static async Task<AgentToolResource> AgentResource(TestTraffic traffic, string value, bool enabled)
     {
         traffic.Providers.Enabled = enabled;
         return (await traffic.Scope().ResolveResourceAsync(traffic.User.Id, value, default))!.Resource;
     }
 
-    private static async Task<TestTraffic> TrafficAsync(FakeReader reader)
+    private static async Task<TestTraffic> TrafficAsync(FakeReader reader, FakeImages? images = null)
     {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
         builder.TayOs.AddTraffic();
+        builder.Services.AddSingleton<ICachedImageReader>(images ?? new FakeImages());
         builder.Services.AddSingleton<ITrafficSnapshotReader>(reader).AddSingleton<TimeProvider>(new FakeTimeProvider(Now))
             .AddSingleton<IOwnerChangePublisher>(new NoChanges());
         var root = builder.Services.BuildServiceProvider();
@@ -137,6 +241,29 @@ public sealed class TrafficAgentToolTests
                 throw new ProviderDisabledException(Cameras.DisplayName);
             Reads.Add(cameraId);
             return Task.FromResult(Snapshot);
+        }
+    }
+
+    private sealed class FakeImages : ICachedImageReader
+    {
+        public const string Prefix = "/traffic/cameras/images";
+        private readonly Dictionary<Guid, CachedImage> _images = [];
+        public List<Guid> Reads { get; } = [];
+        public Action? OnRead { get; set; }
+        public string RoutePrefix => Prefix;
+
+        public Guid Add(byte[] bytes, string contentType)
+        {
+            var key = Guid.NewGuid();
+            _images[key] = new(bytes, contentType);
+            return key;
+        }
+
+        public CachedImage? Read(Guid key)
+        {
+            Reads.Add(key);
+            OnRead?.Invoke();
+            return _images.GetValueOrDefault(key);
         }
     }
 

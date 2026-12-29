@@ -76,7 +76,7 @@ internal sealed class AgentRunToolBindings(ITayOsUser user, IServiceProvider ser
             throw AccessChanged();
         }
         var matches = services.GetKeyedServices<AgentToolRegistration>(selection.Id).Take(2).ToArray();
-        if (matches is not [var tool])
+        if (matches is not [var tool] || (selection.AllowImages && tool.ImageOptIn is null))
         {
             throw ToolUnavailable();
         }
@@ -114,10 +114,14 @@ internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToo
     TimeZoneInfo? timeZone = null)
 {
     internal const int MaxResultBytes = 16 * 1024;
+
+    /// <summary>The most images one run sends, each at most <see cref="AgentToolImage.MaxBytes"/>.</summary>
+    internal const int MaxImages = 4;
     private const int MaxArgumentsBytes = 4 * 1024;
     private const int MaxCalls = 24;
     private readonly SemaphoreSlim _serial = new(1);
     private readonly HashSet<AgentRunTarget> _readTargets = [];
+    private readonly List<AgentRunSource> _imageSources = [];
     private volatile bool _closed;
     private int _calls;
     private JobFailureException? _failure;
@@ -128,6 +132,9 @@ internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToo
 
     // Read only after CloseAsync has drained tool calls.
     public bool WasRead(AgentRunTarget target) => _readTargets.Contains(target);
+
+    /// <summary>The citations of the images sent to the model. Read only after CloseAsync has drained tool calls.</summary>
+    public IReadOnlyList<AgentRunSource> ImageSources => _imageSources;
 
     public async Task CloseAsync(CancellationToken ct)
     {
@@ -158,19 +165,48 @@ internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToo
             return items;
         }, ct);
 
-    private async ValueTask<object?> ReadAsync(AgentRunToolBindings.Binding selected, AIFunctionArguments arguments, CancellationToken ct) =>
-        await ReadCheckedAsync(selected, async token =>
+    private async ValueTask<object?> ReadAsync(AgentRunToolBindings.Binding selected, AIFunctionArguments arguments, CancellationToken ct)
+    {
+        var sent = await ReadCheckedAsync(selected, async token =>
         {
             var input = JsonSerializer.SerializeToElement<IDictionary<string, object?>>(arguments);
             if (Encoding.UTF8.GetByteCount(input.GetRawText()) > MaxArgumentsBytes)
             {
                 throw new JobFailedException("agent_tool_contract", "The agent supplied too much tool input.");
             }
-            var result = await selected.Tool.ReadAsync(services, bindings.User, selected.Resource, input, token, timeZone)
+            if (!selected.Approval.Selection.AllowImages)
+            {
+                var result = await selected.Tool.ReadAsync(services, bindings.User, selected.Resource, input, token, timeZone)
+                    .WaitAsync(token);
+                CheckSize(result);
+                return (object?)result;
+            }
+
+            if (_imageSources.Count >= MaxImages)
+            {
+                throw new JobFailedException("agent_tool_limit", "The agent exceeded its image budget.");
+            }
+            var read = await selected.Tool.ReadWithImageAsync(services, bindings.User, selected.Resource, input, token, timeZone)
                 .WaitAsync(token);
-            CheckSize(result);
-            return result;
-        }, ct);
+            CheckSize(read.Result);
+            if (read.Image is not { } image)
+            {
+                return read.Result;
+            }
+            if (!AgentToolImage.Valid(image))
+            {
+                throw new AgentToolContractException("A tool returned an image that did not pass validation.");
+            }
+            return new AgentToolImageReply(read.Result, image);
+        }, ct, accepted => { if (accepted is AgentToolImageReply reply) _imageSources.Add(new(reply.Image.Citation, reply.Image.Link)); });
+
+        // Copilot sends the text as the tool's result and the image as an inline image result for the model.
+        return sent is AgentToolImageReply image
+            ? (AIContent[])[new TextContent(image.Result.GetRawText()), new DataContent(image.Image.Bytes, image.Image.MediaType)]
+            : sent;
+    }
+
+    private sealed record AgentToolImageReply(JsonElement Result, AgentToolImage Image);
 
     private static void CheckSize(JsonElement result)
     {
@@ -181,7 +217,7 @@ internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToo
     }
 
     private async ValueTask<TResult> ReadCheckedAsync<TResult>(AgentRunToolBindings.Binding selected,
-        Func<CancellationToken, Task<TResult>> read, CancellationToken ct)
+        Func<CancellationToken, Task<TResult>> read, CancellationToken ct, Action<TResult>? accepted = null)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, runToken);
         var token = linked.Token;
@@ -197,9 +233,11 @@ internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToo
 
             await RecheckAsync();
             var result = await read(token);
+            // Owner, source, grant and revision are checked again before anything, including an image, reaches the model.
             await RecheckAsync();
             token.ThrowIfCancellationRequested();
             _readTargets.Add(selected.Approval.Selection.Target);
+            accepted?.Invoke(result);
             return result;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)

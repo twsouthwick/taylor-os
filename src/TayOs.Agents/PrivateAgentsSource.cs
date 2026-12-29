@@ -20,7 +20,10 @@ internal sealed class PrivateAgents(PrivateAgentStore store, AgentRunToolBinding
             }
             var scope = choices.Scope(tool);
             toolChoices.Add(new(tool.Id, AgentSourceChoices.Label(tool, scope), tool.Description, scope?.ScopeLabel ?? tool.ResourceType.Name,
-                available, scope?.IsNamed == true, AgentSourceChoices.Missing(scope, available)));
+                available, scope?.IsNamed == true, AgentSourceChoices.Missing(scope, available))
+            {
+                ImageOptIn = tool.ImageOptIn
+            });
         }
 
         var byId = toolChoices.ToDictionary(tool => tool.Id, StringComparer.Ordinal);
@@ -41,7 +44,7 @@ internal sealed class PrivateAgents(PrivateAgentStore store, AgentRunToolBinding
             }
             cards.Add(new(new(agent.Id, agent.Revision, agent.Configuration.Title, agent.Configuration.Instructions,
                 [.. agent.Configuration.Tools.Select(tool => new PrivateAgentToolDraft(tool.Id, tool.Required,
-                    tool.Target is { } selected ? AgentTargetValues.Value(selected) : null))])
+                    tool.Target is { } selected ? AgentTargetValues.Value(selected) : null) { AllowImages = tool.AllowImages })])
             {
                 CardOutput = agent.Configuration.CardOutput
             }, agent.Archived, unavailable));
@@ -91,6 +94,10 @@ internal sealed class PrivateAgents(PrivateAgentStore store, AgentRunToolBinding
             {
                 throw Invalid("A selected tool is no longer installed. Remove it before saving.");
             }
+            if (selected.AllowImages && tool.ImageOptIn is null)
+            {
+                throw Invalid("A selected tool can't return images. Turn off image access for it before saving.");
+            }
             AgentRunTarget? target = null;
             var scope = choices.Scope(tool);
             if (!string.IsNullOrEmpty(selected.Source))
@@ -104,13 +111,13 @@ internal sealed class PrivateAgents(PrivateAgentStore store, AgentRunToolBinding
                 {
                     throw Invalid("The selected source configuration is invalid.");
                 }
-                await tools.ValidateSelectionAsync(new(tool.Id, target), ct);
+                await tools.ValidateSelectionAsync(new(tool.Id, target) { AllowImages = selected.AllowImages }, ct);
             }
             else if (selected.Required)
             {
                 throw Invalid($"Choose a source for {AgentSourceChoices.Label(tool, scope)} or make the tool optional.");
             }
-            configuration.Add(new(tool.Id, selected.Required, target));
+            configuration.Add(new(tool.Id, selected.Required, target) { AllowImages = selected.AllowImages });
         }
         await store.SaveAsync(draft.Id, draft.Revision, new(name, draft.Instructions, [.. configuration])
         {

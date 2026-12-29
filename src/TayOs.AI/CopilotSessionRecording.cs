@@ -220,11 +220,23 @@ internal sealed class CopilotSessionRecordingAgentFactory(IAgentFactory inner, b
             return result;
         }
 
+        private static JsonNode ContentJson(AIContent content) => content is TextContent { Text: var text }
+            ? JsonValue.Create(text ?? "")
+            : new JsonObject { ["omitted"] = "binary" };
+
         internal static string SafeName(string? name) =>
             name is { Length: > 0 and <= 128 } && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '.' or '-') ? name : "unknown";
 
         internal static JsonNode? ToJson(object? value)
         {
+            // Binary tool content, such as an image, is never journaled: only its text parts are kept.
+            switch (value)
+            {
+                case AIContent content:
+                    return ContentJson(content);
+                case IEnumerable<AIContent> contents:
+                    return new JsonArray([.. contents.Select(ContentJson)]);
+            }
             try
             {
                 return value is null ? null : JsonSerializer.SerializeToNode(value, AIJsonUtilities.DefaultOptions);

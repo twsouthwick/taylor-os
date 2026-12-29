@@ -27,7 +27,15 @@ internal sealed record AgentCalendarTarget(string AccountAlias, string CalendarI
 internal sealed record AgentFeedTarget(Guid FeedId) : AgentRunTarget;
 internal sealed record AgentNamedTarget(string Key) : AgentRunTarget;
 
-internal sealed record AgentRunToolSelection(string Id, AgentRunTarget Target);
+internal sealed record AgentRunToolSelection(string Id, AgentRunTarget Target)
+{
+    /// <summary>
+    /// The owner's per-agent opt-in to images from this tool. It's part of the approved selection, so turning it on needs
+    /// a new approval. Omitted when false so existing snapshots and approvals keep matching.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AllowImages { get; init; }
+}
 
 internal sealed record AgentDefinitionSnapshot(string Id, string Revision, string Instructions, AgentRunToolSelection[] Tools)
 {

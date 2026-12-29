@@ -28,7 +28,10 @@ internal sealed class AgentSchedules(AgentScheduleStore schedules, BuiltInAgentC
             titles[key] = agent.Configuration.Title + (agent.Archived ? " (archived)" : "");
             if (!agent.Archived)
             {
-                agents.Add(new(key, agent.Configuration.Title, []));
+                agents.Add(new(key, agent.Configuration.Title, [])
+                {
+                    ViewsImages = agent.Configuration.Tools.Any(tool => tool.AllowImages && tool.Target is not null)
+                });
             }
         }
 

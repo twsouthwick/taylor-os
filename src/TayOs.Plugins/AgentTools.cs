@@ -33,6 +33,56 @@ public interface IAgentToolHandler<TResource, in TArguments, TResult> where TRes
     Task<TResult> ReadAsync(AgentToolContext<TResource> context, TArguments arguments, CancellationToken ct);
 }
 
+/// <summary>
+/// A tool that can also return one image of its exact resource. The host calls <see cref="ReadWithImageAsync"/> only for
+/// agents whose owner turned on the tool's image opt-in; every other agent gets <see cref="IAgentToolHandler{TResource,TArguments,TResult}.ReadAsync"/>.
+/// </summary>
+public interface IAgentToolImageHandler<TResource, in TArguments, TResult> : IAgentToolHandler<TResource, TArguments, TResult>
+    where TResource : AgentToolResource
+{
+    /// <summary>
+    /// Read the exact resource and, when one is available, an image already held by a provider for it. Never fetch an
+    /// address from the model or from the image itself.
+    /// </summary>
+    Task<AgentToolReply<TResult>> ReadWithImageAsync(AgentToolContext<TResource> context, TArguments arguments, CancellationToken ct);
+}
+
+/// <summary>A tool result with an optional image that the host sends to the model alongside the JSON result.</summary>
+public sealed record AgentToolReply<TResult>(TResult Result, AgentToolImage? Image = null);
+
+/// <summary>
+/// One bounded image for the model. <paramref name="Citation"/> names the source and capture time; the host shows it with
+/// the run's sources, so output that uses the image can be traced to it.
+/// </summary>
+public sealed record AgentToolImage(ReadOnlyMemory<byte> Bytes, string MediaType, string Citation, string? Link = null)
+{
+    /// <summary>The largest image the host sends: 512 KiB.</summary>
+    public const int MaxBytes = 512 * 1024;
+
+    public const int MaxCitationLength = 240;
+
+    /// <summary>JPEG and PNG only. GIF can animate and WebP isn't accepted by every hosted model.</summary>
+    public static IReadOnlyList<string> AllowedMediaTypes { get; } = ["image/jpeg", "image/png"];
+
+    /// <summary>
+    /// Whether the image fits <see cref="MaxBytes"/>, is an allowed type and its bytes carry that type's signature, and
+    /// whether the citation is short single-line text and the link a public HTTPS address.
+    /// </summary>
+    public static bool Valid(AgentToolImage? image) => image is not null
+        && image.Bytes.Length is > 0 and <= MaxBytes
+        && AllowedMediaTypes.Contains(image.MediaType, StringComparer.Ordinal)
+        && ImageSignature.Sniff(image.Bytes.Span) == image.MediaType
+        && image.Citation is { Length: > 0 and <= MaxCitationLength } citation && citation == citation.Trim()
+        && !citation.Any(char.IsControl)
+        && (image.Link is null || (Uri.TryCreate(image.Link, UriKind.Absolute, out var link) && link.Scheme == Uri.UriSchemeHttps
+            && link.UserInfo.Length == 0 && link.AbsoluteUri == image.Link && image.Link.Length <= 1024));
+
+    public override string ToString() => $"{nameof(AgentToolImage)} {{ MediaType = {MediaType}, Bytes = {Bytes.Length} }}";
+}
+
+/// <summary>A validated tool result: the JSON the model reads and, for image reads only, one validated image.</summary>
+public sealed record AgentToolReadResult(JsonElement Result, AgentToolImage? Image);
+
 /// <summary>Metadata and typed dispatch for one registered agent tool.</summary>
 public abstract class AgentToolRegistration
 {
@@ -48,9 +98,11 @@ public abstract class AgentToolRegistration
         MaxDepth = 16
     };
 
-    private protected AgentToolRegistration(string id, string description, Type resourceType, Type arguments, Type result)
+    private protected AgentToolRegistration(string id, string description, Type resourceType, Type arguments, Type result,
+        string? imageOptIn = null)
     {
         Id = id;
+        ImageOptIn = imageOptIn;
         Description = description;
         ResourceType = resourceType;
         ArgumentSchema = Schema(arguments);
@@ -67,9 +119,21 @@ public abstract class AgentToolRegistration
     public Type ResourceType { get; }
     public JsonElement ArgumentSchema { get; }
     public JsonElement ResultSchema { get; }
+
+    /// <summary>
+    /// The owner-facing label of the tool's image opt-in, such as "Let this agent view camera images", or null when the tool
+    /// never returns images.
+    /// </summary>
+    public string? ImageOptIn { get; }
+
     public abstract bool HasBriefingReader { get; }
     public abstract Task<JsonElement> ReadAsync(IServiceProvider services, ITayOsUser user, AgentToolResource resource,
         JsonElement arguments, CancellationToken ct, TimeZoneInfo? timeZone = null);
+
+    /// <summary>Reads with the tool's image opt-in. Only tools with an <see cref="ImageOptIn"/> support it.</summary>
+    public virtual Task<AgentToolReadResult> ReadWithImageAsync(IServiceProvider services, ITayOsUser user,
+        AgentToolResource resource, JsonElement arguments, CancellationToken ct, TimeZoneInfo? timeZone = null) =>
+        throw new AgentToolContractException("The tool does not return images.");
 
     public abstract Task<AgentReadItem[]> ReadBriefingAsync(IServiceProvider services, ITayOsUser user,
         AgentToolResource resource, CancellationToken ct, TimeZoneInfo? timeZone = null);
@@ -96,30 +160,59 @@ public static class AgentToolExtensions
             where TArguments : class
             where TResult : class
         {
-            ArgumentNullException.ThrowIfNull(validateArguments);
-            ArgumentNullException.ThrowIfNull(validateResult);
-            if (!IsToolId(id))
-            {
-                throw new ArgumentException("Use a stable namespaced agent tool ID, such as 'example.recent-items'.", nameof(id));
-            }
-            if (string.IsNullOrWhiteSpace(description) || description.Length > 512)
-            {
-                throw new ArgumentException("An agent tool needs a description of at most 512 characters.", nameof(description));
-            }
-            if (typeof(TResource).IsAbstract)
-            {
-                throw new ArgumentException("An agent tool needs a concrete resource type.");
-            }
-            var services = builder.Builder.Services;
-            if (services.Any(service => service.ServiceType == typeof(AgentToolRegistration) && Equals(service.ServiceKey, id)))
-            {
-                throw new InvalidOperationException($"Agent tool '{id}' is already registered.");
-            }
-            services.TryAddScoped<THandler>();
-            services.TryAddKeyedSingleton<AgentToolRegistration>(id,
+            Check<TResource>(builder, id, description, validateArguments, validateResult);
+            builder.Builder.Services.TryAddScoped<THandler>();
+            builder.Builder.Services.TryAddKeyedSingleton<AgentToolRegistration>(id,
                 new Registration<THandler, TResource, TArguments, TResult>(id, description, validateArguments, validateResult,
                     readBriefing));
             return builder;
+        }
+
+        /// <summary>
+        /// Registers a read-only handler that can also return one image. Owners turn images on per agent with
+        /// <paramref name="imageOptIn"/>; agents without it, built-in agents and briefings get the text-only result.
+        /// </summary>
+        public ITayOsBuilder AddAgentImageTool<THandler, TResource, TArguments, TResult>(string id, string description,
+            string imageOptIn, Func<TArguments, bool> validateArguments, Func<TResult, bool> validateResult,
+            Func<THandler, AgentToolContext<TResource>, CancellationToken, Task<AgentReadItem[]>>? readBriefing = null)
+            where THandler : class, IAgentToolImageHandler<TResource, TArguments, TResult>
+            where TResource : AgentToolResource
+            where TArguments : class
+            where TResult : class
+        {
+            if (string.IsNullOrWhiteSpace(imageOptIn) || imageOptIn.Length > 120 || imageOptIn.Any(char.IsControl))
+            {
+                throw new ArgumentException("An image tool needs an opt-in label of at most 120 characters.", nameof(imageOptIn));
+            }
+            Check<TResource>(builder, id, description, validateArguments, validateResult);
+            builder.Builder.Services.TryAddScoped<THandler>();
+            builder.Builder.Services.TryAddKeyedSingleton<AgentToolRegistration>(id,
+                new ImageRegistration<THandler, TResource, TArguments, TResult>(id, description, imageOptIn, validateArguments,
+                    validateResult, readBriefing));
+            return builder;
+        }
+    }
+
+    private static void Check<TResource>(ITayOsBuilder builder, string id, string description, object validateArguments,
+        object validateResult)
+    {
+        ArgumentNullException.ThrowIfNull(validateArguments);
+        ArgumentNullException.ThrowIfNull(validateResult);
+        if (!IsToolId(id))
+        {
+            throw new ArgumentException("Use a stable namespaced agent tool ID, such as 'example.recent-items'.", nameof(id));
+        }
+        if (string.IsNullOrWhiteSpace(description) || description.Length > 512)
+        {
+            throw new ArgumentException("An agent tool needs a description of at most 512 characters.", nameof(description));
+        }
+        if (typeof(TResource).IsAbstract)
+        {
+            throw new ArgumentException("An agent tool needs a concrete resource type.");
+        }
+        if (builder.Builder.Services.Any(service => service.ServiceType == typeof(AgentToolRegistration) && Equals(service.ServiceKey, id)))
+        {
+            throw new InvalidOperationException($"Agent tool '{id}' is already registered.");
         }
     }
 
@@ -127,10 +220,11 @@ public static class AgentToolExtensions
         && id.Split('.').All(part => part.Length > 0 && char.IsAsciiLetterLower(part[0])
             && part.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-'));
 
-    private sealed class Registration<THandler, TResource, TArguments, TResult>(string id, string description,
+    private class Registration<THandler, TResource, TArguments, TResult>(string id, string description,
         Func<TArguments, bool> validateArguments, Func<TResult, bool> validateResult,
-        Func<THandler, AgentToolContext<TResource>, CancellationToken, Task<AgentReadItem[]>>? readBriefing)
-        : AgentToolRegistration(id, description, typeof(TResource), typeof(TArguments), typeof(TResult))
+        Func<THandler, AgentToolContext<TResource>, CancellationToken, Task<AgentReadItem[]>>? readBriefing,
+        string? imageOptIn = null)
+        : AgentToolRegistration(id, description, typeof(TResource), typeof(TArguments), typeof(TResult), imageOptIn)
         where THandler : class, IAgentToolHandler<TResource, TArguments, TResult>
         where TResource : AgentToolResource
         where TArguments : class
@@ -147,6 +241,13 @@ public static class AgentToolExtensions
             JsonElement arguments, CancellationToken ct, TimeZoneInfo? timeZone = null)
         {
             var context = Context(user, resource, timeZone);
+            var input = Arguments(arguments);
+            ct.ThrowIfCancellationRequested();
+            return Result(await services.GetRequiredService<THandler>().ReadAsync(context, input, ct));
+        }
+
+        private protected TArguments Arguments(JsonElement arguments)
+        {
             TArguments? input;
             try
             {
@@ -156,21 +257,42 @@ public static class AgentToolExtensions
             {
                 throw new AgentToolContractException("The tool arguments do not match its contract.");
             }
-            if (input is null || !validateArguments(input))
-            {
-                throw new AgentToolContractException("The tool arguments are not valid.");
-            }
-            ct.ThrowIfCancellationRequested();
-            var result = await services.GetRequiredService<THandler>().ReadAsync(context, input, ct);
-            if (result is null || !validateResult(result))
-            {
-                throw new AgentToolContractException("The tool returned a result that did not pass validation.");
-            }
-            return JsonSerializer.SerializeToElement(result, Json);
+            return input is not null && validateArguments(input) ? input
+                : throw new AgentToolContractException("The tool arguments are not valid.");
         }
 
-        private static AgentToolContext<TResource> Context(ITayOsUser user, AgentToolResource resource, TimeZoneInfo? timeZone) =>
+        private protected JsonElement Result(TResult? result) => result is not null && validateResult(result)
+            ? JsonSerializer.SerializeToElement(result, Json)
+            : throw new AgentToolContractException("The tool returned a result that did not pass validation.");
+
+        private protected static AgentToolContext<TResource> Context(ITayOsUser user, AgentToolResource resource, TimeZoneInfo? timeZone) =>
             resource is TResource exact && user.Id != Guid.Empty ? new(user, exact) { TimeZone = timeZone }
                 : throw new AgentToolContractException("The tool requires a different source scope.");
+    }
+
+    private sealed class ImageRegistration<THandler, TResource, TArguments, TResult>(string id, string description,
+        string imageOptIn, Func<TArguments, bool> validateArguments, Func<TResult, bool> validateResult,
+        Func<THandler, AgentToolContext<TResource>, CancellationToken, Task<AgentReadItem[]>>? readBriefing)
+        : Registration<THandler, TResource, TArguments, TResult>(id, description, validateArguments, validateResult, readBriefing,
+            imageOptIn)
+        where THandler : class, IAgentToolImageHandler<TResource, TArguments, TResult>
+        where TResource : AgentToolResource
+        where TArguments : class
+        where TResult : class
+    {
+        public override async Task<AgentToolReadResult> ReadWithImageAsync(IServiceProvider services, ITayOsUser user,
+            AgentToolResource resource, JsonElement arguments, CancellationToken ct, TimeZoneInfo? timeZone = null)
+        {
+            var context = Context(user, resource, timeZone);
+            var input = Arguments(arguments);
+            ct.ThrowIfCancellationRequested();
+            var reply = await services.GetRequiredService<THandler>().ReadWithImageAsync(context, input, ct)
+                ?? throw new AgentToolContractException("The tool returned a result that did not pass validation.");
+            if (reply.Image is not null && !AgentToolImage.Valid(reply.Image))
+            {
+                throw new AgentToolContractException("The tool returned an image that did not pass validation.");
+            }
+            return new(Result(reply.Result), reply.Image);
+        }
     }
 }

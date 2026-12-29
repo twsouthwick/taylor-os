@@ -117,10 +117,18 @@ public sealed record PrivateAgentDraft(Guid? Id, int? Revision, string Title, st
     public bool CardOutput { get; init; }
 }
 
-public sealed record PrivateAgentToolDraft(string Id, bool Required, string? Source);
+public sealed record PrivateAgentToolDraft(string Id, bool Required, string? Source)
+{
+    /// <summary>Whether the owner lets this agent view the tool's images. Off unless the owner turns it on.</summary>
+    public bool AllowImages { get; init; }
+}
 
 public sealed record PrivateAgentToolChoice(string Id, string Label, string Description, string Scope,
-    IReadOnlyList<BuiltInSourceOption> Options, bool IsNamed, string? EmptyHint);
+    IReadOnlyList<BuiltInSourceOption> Options, bool IsNamed, string? EmptyHint)
+{
+    /// <summary>The label of the tool's image opt-in, or null when the tool never returns images.</summary>
+    public string? ImageOptIn { get; init; }
+}
 
 public sealed class PrivateAgentException(string message) : Exception(message);
 
@@ -139,7 +147,11 @@ public sealed record AgentSchedulesPage(IReadOnlyList<AgentScheduleCard> Schedul
     IReadOnlyList<string> TimeZones, string? RunBlocked);
 
 /// <summary>An agent that can be scheduled. Built-in agents list their sources; private agents use their saved sources.</summary>
-public sealed record ScheduleAgentChoice(string Key, string Title, IReadOnlyList<BuiltInSourceChoice> Sources);
+public sealed record ScheduleAgentChoice(string Key, string Title, IReadOnlyList<BuiltInSourceChoice> Sources)
+{
+    /// <summary>Whether the agent is allowed to view images, which its runs send to hosted inference.</summary>
+    public bool ViewsImages { get; init; }
+}
 
 public sealed record AgentScheduleDraft(Guid? Id, int? Revision, string AgentKey, string Cron, string TimeZone,
     IReadOnlyDictionary<string, string> Sources);

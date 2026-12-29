@@ -271,11 +271,40 @@ target format and list their choices in the agent editor:
 |---|---|---|
 | `tayos.weather.forecast` | A saved place whose host has an `IForecastFeature` | Current conditions and 1-7 days in the owner's units, with the provider's credit and licence |
 | `tayos.weather.alerts` | A saved place whose host has an `IAlertFeature` | Up to ten active alert summaries with each issuer's link; the status separates `active`, `none-active`, `not-covered` and `unavailable` |
-| `tayos.traffic.snapshot` | A saved camera whose source has a registered `ITrafficSnapshotReader` | Whether a validated snapshot is cached, its reported capture time and the provider's credit |
+| `tayos.traffic.snapshot` | A saved camera whose source has a registered `ITrafficSnapshotReader` | Whether a validated snapshot is cached, its reported capture time and the provider's credit; with the image opt-in, the cached snapshot image too |
 
 The handlers read only the bound place or camera through the user's provider-neutral place features or the snapshot
-reader whose provider ID matches the camera's source. The snapshot tool never returns image bytes or image URLs and
-doesn't describe road conditions. None of these tools is added to existing agents or Daily Briefing.
+reader whose provider ID matches the camera's source. The snapshot tool never returns image URLs and doesn't describe
+road conditions itself. None of these tools is added to existing agents or Daily Briefing.
+
+### Image results
+
+A tool that can show the model an image registers with `builder.AddAgentImageTool<THandler, TResource, TArguments,
+TResult>(id, description, imageOptIn, validateArguments, validateResult)` and implements
+`IAgentToolImageHandler<TResource, TArguments, TResult>`. `imageOptIn` is the owner-facing label, such as
+"Let this agent view camera images". Image access is a separate per-agent opt-in in **My agents**, off by default:
+
+- The opt-in is stored on the private agent's tool selection (`AllowImages`) and is part of the approved selection, so
+  turning it on needs a new approval. Existing agents, schedules approved without it, built-in agents and briefings
+  never get images; built-in snapshots that ask for images are rejected, and the opt-in is rejected for text-only tools.
+- Without the opt-in the runner calls `ReadAsync` and the model gets the JSON result unchanged. With it the runner calls
+  `ReadWithImageAsync`, which returns the JSON result and at most one `AgentToolImage`.
+- An image must be JPEG or PNG, at most `AgentToolImage.MaxBytes` (512 KiB), and its bytes must carry the declared type's
+  signature. GIF (which can animate), WebP and every other type are rejected. A run sends at most
+  `AgentRunToolSession.MaxImages` (4) images; one more read fails the run with `agent_tool_limit`.
+- An image comes only from data the provider already holds for the exact bound resource. Never accept a URL,
+  ID or image address from the model, and never fetch an address found in a result or image. The Traffic tool reads
+  the bytes the camera's own snapshot reader cached, through the `ICachedImageReader` that serves its same-origin path;
+  reading that cache never fetches.
+- The usual owner, source, grant and revision checks run before retrieval and again before the image is sent. The
+  Traffic handler also checks the camera and its provider again after reading the cache, so a removed or paused camera
+  or a provider that's turned off fails closed with `AgentToolAccessException`. Images over the limits or of another
+  type aren't sent; the result says `unsupported`, or `unavailable` when there's no cached snapshot.
+- Each image carries a citation naming its source and capture time and saying that conditions are interpreted from
+  the image. The run adds it to the result's sources, and the model is told to cite it when its answer uses the image.
+- Image bytes and prompts aren't logged. The Copilot session journal keeps a tool's text and records an image only as
+  `{"omitted":"binary"}`. The agent editor, private agent card and schedule approval tell owners that each image the
+  agent views is sent to hosted GitHub Copilot.
 
 A place or camera is selectable only while it is saved, not waiting to be resumed, has the capability and a provider
 supplying it is set up. Otherwise the option is disabled and resolution returns null. A saved place's revision is

@@ -72,6 +72,15 @@
                                            @onchange="args => SetRequired(tool.Id, args.Value is true)" />
                                     <span>Require a source for @tool.Label</span>
                                 </label>
+                                @if (tool.ImageOptIn is { } imageOptIn)
+                                {
+                                    <label class="agent-choice">
+                                        <input type="checkbox" checked="@saved.AllowImages" data-image-opt-in="@tool.Id"
+                                               @onchange="args => SetAllowImages(tool.Id, args.Value is true)" />
+                                        <span>@imageOptIn</span>
+                                    </label>
+                                    <p class="agent-hint">Off by default. When it's on, each image the agent views is sent to hosted GitHub Copilot with the run, and conditions the agent describes are interpreted from the image.</p>
+                                }
                                 @if (tool.EmptyHint is { } hint)
                                 {
                                     <p class="agent-hint">@hint</p>
@@ -125,7 +134,7 @@
                             @foreach (var tool in definition.Tools)
                             {
                                 <li @key="tool.Id">
-                                    @Label(page, tool.Id): @(card.UnavailableTools.Contains(tool.Id) ? "Source unavailable or access revoked" : SourceLabel(page, tool))
+                                    @Label(page, tool.Id): @(card.UnavailableTools.Contains(tool.Id) ? "Source unavailable or access revoked" : SourceLabel(page, tool))@(tool.AllowImages ? " (can view images)" : "")
                                 </li>
                             }
                         </ul>
@@ -168,6 +177,10 @@
                                    @onchange="args => Model.OnApprove.InvokeAsync(args.Value is true)" />
                             <span>Send this revision's instructions and the selected source data to hosted GitHub Copilot for this run.</span>
                         </label>
+                        @if (definition.Tools.Any(tool => tool.AllowImages && !string.IsNullOrEmpty(tool.Source)))
+                        {
+                            <p class="agent-hint" data-image-notice>This agent can view images. Each image it views is sent to hosted GitHub Copilot with the run.</p>
+                        }
                         <div class="agent-actions">
                             <button type="button" class="button-primary" disabled="@(blocked || !Model.Approved)"
                                     @onclick="() => Model.OnStart.InvokeAsync(definition)">Run private agent</button>
@@ -191,6 +204,8 @@
     private Task SetSource(string id, string? source) => SetTool(id, tool => tool with { Source = source });
 
     private Task SetRequired(string id, bool required) => SetTool(id, tool => tool with { Required = required });
+
+    private Task SetAllowImages(string id, bool allow) => SetTool(id, tool => tool with { AllowImages = allow });
 
     private Task SetAllowed(string id, bool allowed) => Change(draft =>
     {
