@@ -214,7 +214,8 @@ the provider's `TrafficImageCredit`, linking to WSDOT's camera page, and only sn
 save up to 12 resorts with a name, coordinates, optional elevation in metres and an optional `https` conditions link.
 The host adapts `user.SkiResorts` to `/settings/ski-resorts` and the **Ski** pane in `SkiPaneSource`. Settings adds
 resorts through Core `IWeatherPlaceSearch`, so `TayOs.Mountains` doesn't reference `TayOs.Weather`; renaming changes
-only the display name. The Ski pane, registered after Traffic, is shown once the owner has saved a resort and lists a
+only the display name. `SkiConnections` describes the saved resorts for shared Settings, reusing the tab's
+add, rename and remove controls. The Ski pane, registered after Traffic, is shown once the owner has saved a resort and lists a
 card per resort in saved order with its elevation, in feet when the owner's Weather unit is Fahrenheit and in metres
 when it's Celsius (otherwise from the browser's region), and its conditions link.
 

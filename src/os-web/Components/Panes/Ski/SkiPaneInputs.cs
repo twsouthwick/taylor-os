@@ -15,6 +15,7 @@ internal static class SkiPaneInputs
         var module = typeof(MountainsModule).Assembly;
         if (!services.Any(service => service.ServiceType.Assembly == module))
             return services;
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IConnectionGroup, SkiConnections>());
         return services.AddSettingsSection<SkiResortsSection>().AddPaneView<SkiPaneView>();
     }
 

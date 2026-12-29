@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.Logging;
 using TayOs.Components.Panes.Layout;
@@ -42,6 +43,35 @@ public sealed class SkiResortsSettingsTab : ControlPane
         return LoadAsync();
     }
 
+    internal static string Subtitle(SavedSkiResort resort) => resort.Link?.Host ?? "Saved resort";
+
+    protected override IEnumerable<PaneControl> DescribeConnectionControls(ConnectionSelection selection)
+    {
+        if (selection.Kind == ConnectionDetailKind.Add)
+        {
+            foreach (var control in DescribeControls().Where(control => control.Id is not ("ski-saved-empty" or "ski-saved-resorts" or "ski-rename")))
+                yield return control;
+            yield break;
+        }
+        if (selection.Kind != ConnectionDetailKind.Row)
+            yield break;
+
+        foreach (var control in DescribeControls().Where(control => control.Id is "ski-write-error" or "ski-write-notice"
+            or "ski-saved-unavailable" or "ski-saved-loading"))
+            yield return control;
+        if (_loadFailed || _resorts is not { } resorts || _search is null)
+            yield break;
+        if (resorts.FirstOrDefault(resort => resort.Id.ToString(CultureInfo.InvariantCulture) == selection.ItemId) is not { } selected)
+        {
+            yield return new PaneStateControl("ski-resort-missing", PaneRegion.Detail, PaneStateKind.Notice, "This resort is no longer saved.");
+            yield break;
+        }
+        yield return new PaneListControl("ski-resort", PaneRegion.Detail, "Saved resort", "ski-resort-title", [ResortRow(selected)]);
+        if (_renaming?.Id == selected.Id)
+            foreach (var control in DescribeControls().Where(control => control.Id == "ski-rename"))
+                yield return control;
+    }
+
     protected override IEnumerable<PaneControl> DescribeControls()
     {
         yield return new PaneTextControl("ski-help", PaneRegion.Intro,
@@ -68,14 +98,7 @@ public sealed class SkiResortsSettingsTab : ControlPane
         else
             yield return new PaneListControl("ski-saved-resorts", PaneRegion.Main,
                 $"Saved resorts ({resorts.Count} of {ISkiResorts.MaxResorts})", "ski-saved-title",
-                [.. resorts.Select(resort => new PaneListRow(resort.Id, resort.Name, resort.Link?.Host, Actions:
-                [
-                    new("Rename", Bind(resort, StartRenameAsync)) { AccessibleLabel = $"Rename {resort.Name}", Disabled = _writing },
-                    new("Remove", Bind(resort, RemoveAsync))
-                    {
-                        Kind = PaneActionKind.Destructive, AccessibleLabel = $"Remove {resort.Name}", Disabled = _writing,
-                    },
-                ]))]);
+                [.. resorts.Select(ResortRow)]);
 
         if (_renaming is { } renaming)
             yield return PaneControl.For<SkiResortForm, SkiResortFormControl>("ski-rename", PaneRegion.Main,
@@ -128,6 +151,15 @@ public sealed class SkiResortsSettingsTab : ControlPane
                 [.. results.Select(result => new PaneListRow(result.Id, result.Name, result.Detail, Actions:
                     [new("Choose", Bind(result, ChooseAsync)) { AccessibleLabel = $"Choose {Describe(result)}", Disabled = _writing }]))]);
     }
+
+    private PaneListRow ResortRow(SavedSkiResort resort) => new(resort.Id, resort.Name, resort.Link?.Host, Actions:
+    [
+        new("Rename", Bind(resort, StartRenameAsync)) { AccessibleLabel = $"Rename {resort.Name}", Disabled = _writing },
+        new("Remove", Bind(resort, RemoveAsync))
+        {
+            Kind = PaneActionKind.Destructive, AccessibleLabel = $"Remove {resort.Name}", Disabled = _writing,
+        },
+    ]);
 
     private static string Describe(SkiPlaceResult place) => place.Detail.Length == 0 ? place.Name : $"{place.Name}, {place.Detail}";
 

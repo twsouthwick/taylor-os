@@ -7,10 +7,11 @@ namespace TayOs.Components.Panes.Ski;
 public sealed class SkiPaneView : ControlPaneView<SkiTab>, IPaneView
 {
     public const string PaneId = "ski";
+    public const string PaneIcon = "⛷";
 
     public override string Id => PaneId;
     public override string Title => "Ski";
-    public override string Icon => "⛷";
+    public override string Icon => PaneIcon;
 
     public PaneVisibility Visibility => PaneVisibility.WhenUserHas<ISkiResort>(RefreshResortsAsync);
     public PaneDestination? SetupDestination => SkiResortsSection.Destination();
