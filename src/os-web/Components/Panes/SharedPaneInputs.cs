@@ -10,6 +10,7 @@ internal static class SharedPaneInputs
     {
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<IPaneFailures, PaneFailures>();
+        services.TryAddScoped<ConnectionGroups>();
         // Calendar and the Today Paper read missing calendar access through this host-owned contract.
         return services.AddConnectedAccountAccessGaps();
     }
