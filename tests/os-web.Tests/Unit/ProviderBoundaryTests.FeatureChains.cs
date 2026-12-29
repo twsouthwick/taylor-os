@@ -57,7 +57,7 @@ public sealed partial class ProviderBoundaryTests
     public void SharedChainCodeCannotDispatchOnOwnedIds()
     {
         var fixture = typeof(SharedChainFixture);
-        var violations = FindOwnershipViolations([new(fixture.Assembly, null, [fixture])]);
+        var violations = FindOwnershipViolations([new(null, [fixture])]);
 
         Assert.Equal(["\"IForecastFeature\"", "\"graph\"", "\"weather\""],
             violations.Select(violation => violation.Target).Order(StringComparer.Ordinal));
