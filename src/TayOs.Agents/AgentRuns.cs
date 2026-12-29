@@ -366,7 +366,7 @@ internal static class AgentRunRegistration
             services.TryAddSingleton<AgentWorkflows>();
             services.TryAddScoped<IAgentWorkflowRuns, AgentWorkflowRuns>();
             return builder.AddUserAgents().AddAgentSourceAccess().AddBuiltInAgentCatalog()
-                .AddAgentSchedules()
+                .AddAgentSchedules().AddAgentDefinitionReviews()
                 .AddJob<AgentRunPayload, AgentRunJobHandler>(AgentJobKinds.Run, replaySafe: true, lane: "agent-runs",
                 connection: JobConnection.None, createPayload: request => new(AgentRunAdmission.Read(request).SnapshotId));
         }
