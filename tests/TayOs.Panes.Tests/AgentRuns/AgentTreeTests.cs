@@ -121,6 +121,26 @@ public sealed class AgentTreeTests
     }
 
     [Fact]
+    public async Task RestoringASelectionInsideACollapsedBranchShowsAndFocusesIt()
+    {
+        await using var ui = CreateContext(out _);
+        var card = Card();
+        var data = AgentTrees.ForPrivate(card, Agents(card));
+        var tree = Render(ui, data);
+        await Item(tree, "Level one").ClickAsync(new());
+        Assert.DoesNotContain(tree.FindAll("[role=treeitem]"), item => Title(item) == "Level two");
+
+        tree.Render(parameters => parameters.Add(c => c.Model, data with { Selected = data.Root.Children[0].Children[0].Key }));
+
+        Assert.Equal("true", Item(tree, "Level one").GetAttribute("aria-expanded"));
+        Assert.Equal("0", Item(tree, "Level two").GetAttribute("tabindex"));
+        tree.Render(parameters => parameters.Add(c => c.Model, data with { Selected = data.Root.Children[0].Children[0].Key }));
+        await Item(tree, "Level one").ClickAsync(new());
+        tree.Render(parameters => parameters.Add(c => c.Model, data with { Selected = data.Root.Children[0].Children[0].Key }));
+        Assert.Equal("false", Item(tree, "Level one").GetAttribute("aria-expanded"));
+    }
+
+    [Fact]
     public async Task ArrowKeysMoveFocusAndExpandOrCollapseNodes()
     {
         await using var ui = CreateContext(out var module);

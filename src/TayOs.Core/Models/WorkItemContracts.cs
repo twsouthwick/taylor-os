@@ -168,6 +168,10 @@ public sealed record WorkItemProgress(
     public Guid? ConfirmedCalendarPreviewId { get; init; }
     public string? ErrorCode { get; init; }
 
+    /// <summary>Optional public-safe progress metadata projected by the kind's registration, not the raw job result.</summary>
+    [JsonIgnore]
+    public IWorkItemProgressDetail? Detail { get; init; }
+
     /// <summary>
     /// The work this job repeats, when its owner registered it so that a newer job of the same kind (and, for per-account
     /// work, the same connection) replaces an older one, such as a refresh. A later finished job with the same scope
@@ -188,3 +192,5 @@ public sealed record WorkItemProgress(
     public bool CanCancel => !IsTerminal && !CancelRequested;
     public bool CanRetry => ReplaySafe && Status is WorkItemStatus.Failed or WorkItemStatus.Reconnect;
 }
+
+public interface IWorkItemProgressDetail;
