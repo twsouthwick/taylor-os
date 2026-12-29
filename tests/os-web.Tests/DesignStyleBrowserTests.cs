@@ -138,6 +138,83 @@ public sealed class DesignStyleBrowserTests
     }
 
     [BrowserTheory]
+    [InlineData("material", 375)]
+    [InlineData("material", 768)]
+    [InlineData("material", 1280)]
+    [InlineData("material", 1920)]
+    [InlineData("fluent", 375)]
+    [InlineData("fluent", 768)]
+    [InlineData("fluent", 1280)]
+    [InlineData("fluent", 1920)]
+    [InlineData("cupertino", 375)]
+    [InlineData("cupertino", 768)]
+    [InlineData("cupertino", 1280)]
+    [InlineData("cupertino", 1920)]
+    public async Task AgentEditorStacksRowsFitsAndMovesFocusPredictably(string style, int width)
+    {
+        var designs = new FakeDesignStyles();
+        designs.Save(Alice, style);
+        var agents = Substitute.For<IUserAgents>();
+        agents.History.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
+        agents.PrivateAgents.LoadAsync(Arg.Any<CancellationToken>()).Returns(new PrivateAgentsPage([],
+        [
+            new("fixture.feed", "Fixture feed reader", "Reads one followed fixture feed.", "Followed feed",
+                [new("feed-1", "Fixture morning feed"), new("feed-2", "Fixture evening feed with a much longer name")], false, null),
+            new("fixture.notes", "Fixture notes reader", "Reads saved fixture notes.", "Plugin source", [], true, null)
+        ], null));
+        agents.Schedules.LoadAsync(Arg.Any<CancellationToken>()).Returns(new AgentSchedulesPage([], [], [], null));
+        await using var app = await StartAsync(designs, agents);
+        var origin = new Uri(app.Urls.Single());
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
+        var page = await OpenAsync(browser, origin, Alice, new() { Width = width, Height = 850 });
+        await page.RouteAsync("**/*", route => route.Request.Url.StartsWith(origin.AbsoluteUri, StringComparison.Ordinal)
+            ? route.ContinueAsync() : route.AbortAsync());
+        await page.GotoAsync(new Uri(origin, "/agents").AbsoluteUri);
+        await ReadyAsync(page);
+
+        await page.GetByRole(AriaRole.Navigation, new() { Name = "Agents sections" })
+            .GetByRole(AriaRole.Button, new() { Name = "My agents", Exact = true }).ClickAsync();
+        await page.GetByRole(AriaRole.Button, new() { Name = "New agent", Exact = true }).ClickAsync();
+        var editor = page.Locator(".agent-editor");
+        await Expect(editor.Locator(".agent-editor-row h4")).ToHaveTextAsync(["Instructions", "Tools & sources"]);
+        await Expect(page.GetByRole(AriaRole.Textbox, new() { Name = "Agent name" })).ToBeFocusedAsync();
+        var add = page.GetByRole(AriaRole.Button, new() { Name = "Add tool", Exact = true });
+        await Expect(add).ToBeDisabledAsync();
+
+        var picker = page.GetByRole(AriaRole.Combobox, new() { Name = "Tool to add" });
+        await picker.SelectOptionAsync("fixture.feed");
+        await add.ClickAsync();
+        var source = page.GetByRole(AriaRole.Combobox, new() { Name = "Fixture feed reader source (Followed feed)" });
+        await Expect(source).ToBeFocusedAsync();
+        await source.SelectOptionAsync("feed-2");
+        await picker.SelectOptionAsync("fixture.notes");
+        await add.ClickAsync();
+        await Expect(page.GetByRole(AriaRole.Textbox, new() { Name = "Fixture notes reader source (Plugin source)" })).ToBeFocusedAsync();
+        await page.Locator("[data-tool-id='fixture.notes']").GetByRole(AriaRole.Checkbox, new() { Name = "Require a source to run" }).CheckAsync();
+        await Expect(page.Locator("[data-state='agent-editor-summary']")).ToContainTextAsync("1 source selected.");
+
+        await page.GetByRole(AriaRole.Button, new() { Name = "Save agent", Exact = true }).ClickAsync();
+        await Expect(page.GetByRole(AriaRole.Alert)).ToContainTextAsync("Enter an agent name.");
+        await Expect(page.GetByRole(AriaRole.Textbox, new() { Name = "Agent name" })).ToBeFocusedAsync();
+        await agents.PrivateAgents.DidNotReceive().SaveAsync(Arg.Any<PrivateAgentDraft>(), Arg.Any<CancellationToken>());
+        Assert.True(await editor.EvaluateAsync<bool>("""
+            editor => editor.scrollWidth <= editor.clientWidth + 1 &&
+                editor.getBoundingClientRect().right <= innerWidth + 1 &&
+                document.documentElement.scrollWidth <= innerWidth
+            """), $"{style} at {width}px overflows");
+        foreach (var button in await editor.Locator(".agent-tool button, .agent-tool-picker button").AllAsync())
+        {
+            var box = await button.BoundingBoxAsync();
+            Assert.NotNull(box);
+            Assert.True(box.X >= 0 && box.X + box.Width <= width + 1);
+        }
+
+        await page.Locator("[data-tool-id='fixture.feed']").GetByRole(AriaRole.Button, new() { Name = "Remove Fixture feed reader" }).ClickAsync();
+        await Expect(picker).ToBeFocusedAsync();
+    }
+
+    [BrowserTheory]
     [InlineData("material", 390)]
     [InlineData("material", 1440)]
     [InlineData("fluent", 390)]

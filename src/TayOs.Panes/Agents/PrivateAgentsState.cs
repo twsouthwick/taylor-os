@@ -30,6 +30,15 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
     public PrivateAgentCard? PendingEditor { get; private set; }
     private PrivateAgentDraft? _baseline;
 
+    private bool _validated;
+
+    /// <summary>The open draft's invalid fields, checked live once the owner has tried to save it.</summary>
+    public IReadOnlyList<AgentEditorError> Errors => _validated && Draft is { } draft && Page is { } page
+        ? AgentEditorValidation.Validate(page, draft) : [];
+
+    /// <summary>Moves focus to the first invalid field after a save is refused.</summary>
+    public FocusRequest? ErrorFocus { get; private set; }
+
     public bool HasUnsavedChanges => Draft is { } draft && (_baseline is null || !SameText(draft, _baseline));
 
     /// <summary>The latest requested review. It's kept while the draft changes and while other views are open.</summary>
@@ -118,6 +127,8 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
         PendingEditor = null;
         PriorDraftCards = [];
         SubagentError = null;
+        _validated = false;
+        ErrorFocus = null;
         Approved = ConfirmArchive = ReviewApproved = false;
         Notice = null;
         // Reopening the same agent keeps its review; any other draft starts without one.
@@ -144,6 +155,8 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
     public void CancelEdit()
     {
         Draft = _baseline = null;
+        _validated = false;
+        ErrorFocus = null;
         PendingEditor = null;
         PriorDraftCards = [];
         SubagentError = null;
@@ -329,17 +342,29 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
         return discard && pending?.Draft.Id is { } id && OpenEditor(id, discard: true);
     }
 
-    public Task SaveAsync() => PerformAsync(async ct =>
+    public Task SaveAsync()
     {
-        if (Draft is not { } draft) return;
-        SubagentError = null;
-        await agents.SaveAsync(draft, ct);
-        Draft = _baseline = null;
-        PendingEditor = null;
-        PriorDraftCards = [];
-        Notice = "Private agent revision saved.";
-        await LoadAsync();
-    });
+        if (Draft is { } open && Page is { } page && AgentEditorValidation.Validate(page, open).Count > 0)
+        {
+            _validated = true;
+            ErrorFocus = new();
+            Notice = null;
+            return Task.CompletedTask;
+        }
+        return PerformAsync(async ct =>
+        {
+            if (Draft is not { } draft) return;
+            SubagentError = null;
+            await agents.SaveAsync(draft, ct);
+            Draft = _baseline = null;
+            _validated = false;
+            ErrorFocus = null;
+            PendingEditor = null;
+            PriorDraftCards = [];
+            Notice = "Agent saved.";
+            await LoadAsync();
+        });
+    }
 
     // The shown revision is sent, so a definition changed elsewhere since it was read isn't archived or run unseen.
     public Task ArchiveAsync(Guid id, int revision) => PerformAsync(async ct =>
