@@ -191,6 +191,20 @@ public sealed class PaneViewRegistrationTests
         Assert.Equal(mountains, skiPane is not null);
         if (skiPane is not null)
             Assert.Equal(ConnectionRoutes.Add(SkiResortsSection.SectionId), skiPane.SetupDestination);
+        Assert.Equal(mountains, scope.ServiceProvider.GetServices<ISkiResortCardRegion>()
+            .Any(region => region.Id == SkiNearbyCamerasRegion.RegionId));
+    }
+
+    [Fact]
+    public async Task SkiCardsShowNearbyCamerasOnlyWithTheTrafficModule()
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+        builder.AddDashboard();
+        builder.TayOs.AddMountains();
+
+        await using var app = builder.Build();
+
+        Assert.DoesNotContain(app.Services.GetServices<ISkiResortCardRegion>(), region => region.Id == SkiNearbyCamerasRegion.RegionId);
     }
 
     [Fact]
