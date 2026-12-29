@@ -136,7 +136,7 @@ public sealed class SkiNearbyCamerasTests
         clock.Advance(TrafficSnapshot.RefreshInterval);
         region.WaitForAssertion(() => Assert.Equal(2, feature.Reads));
 
-        region.Dispose();
+        await context.DisposeComponentsAsync();
         clock.Advance(TrafficSnapshot.RefreshInterval * 3);
         Assert.Equal(2, feature.Reads);
     }
