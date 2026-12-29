@@ -161,9 +161,7 @@ public sealed partial class AgentRunTests
             Assert.False(Assert.Single((await bobUser.Agents.BuiltIn.LoadAsync(default)).Agents).Hidden);
             Assert.True(Assert.Single((await reopened.Agents.Schedules.LoadAsync(default)).Schedules).Enabled);
             Assert.Equal(run.Id, Assert.Single((await reopened.Agents.History.ListAsync(null, default)).Runs).Id);
-            Assert.Null(await reopened.Agents.BuiltIn.SetHiddenAsync(builtIn.Id, builtIn.Version, false, default));
         }
-        Assert.False(Assert.Single((await aliceUser.Agents.BuiltIn.LoadAsync(default)).Agents).Hidden);
         Assert.Equal(("Scheduled read", "1", "Scheduled"), (run.Definition, run.Revision, run.Trigger));
         var enabled = Assert.Single((await schedules.LoadAsync(default)).Schedules);
         Assert.Equal(("Tue 2026-12-22 09:00 (UTC-08:00)", run.Id), (enabled.LastDispatch, enabled.LastRunId));
@@ -185,7 +183,7 @@ public sealed partial class AgentRunTests
         using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);
         Assert.True(await worker.ClaimAndRunAsync(default));
 
-        // After three days of downtime only the latest missed tick runs.
+        // Only the latest missed tick runs; hiding its built-in didn't stop dispatch.
         clock.Advance(TimeSpan.FromDays(3));
         Assert.Equal(1, await first.DispatchDueAsync(default));
         Assert.Equal(0, await second.DispatchDueAsync(default));
@@ -194,6 +192,8 @@ public sealed partial class AgentRunTests
         Assert.Null(caughtUp.Error);
         Assert.Equal(2, (await history.ListAsync(null, default)).Runs.Count);
         Assert.True(await worker.ClaimAndRunAsync(default));
+        Assert.Null(await aliceUser.Agents.BuiltIn.SetHiddenAsync(builtIn.Id, builtIn.Version, false, default));
+        Assert.False(Assert.Single((await aliceUser.Agents.BuiltIn.LoadAsync(default)).Agents).Hidden);
 
         // A dispatch prepared before a concurrent edit is rejected; the edit also pauses the schedule.
         var beforeEdit = (await store.FindAsync(id, default))!;
