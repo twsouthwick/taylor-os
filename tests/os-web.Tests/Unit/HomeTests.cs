@@ -466,8 +466,8 @@ public sealed class HomeTests
         Assert.Equal("Agents", home.Find("#pane-list [aria-label=Manage] [aria-current=true]").TextContent.Trim());
         Assert.Equal("Activity", home.Find("main [aria-label='Agents sections'] [aria-current=page]").TextContent);
         Assert.Equal(new PaneDestination("agents", section, ItemId: item), home.FindComponent<AgentsTab>().Instance.Navigation?.Current);
-        Assert.Equal(section == "runs" ? "Runs" : "Agent sessions",
-            home.Find("main [aria-label='Activity views'] [aria-current=page]").TextContent);
+        Assert.Equal(item is not null ? "All activity" : section == "runs" ? "Runs" : "Sessions",
+            home.Find("main .activity-filter [aria-pressed=true]").TextContent);
     }
 
     [Fact]

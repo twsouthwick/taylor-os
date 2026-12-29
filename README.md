@@ -188,8 +188,9 @@ The dashboard opens on **Today**, which shows your schedule and Inbox when those
 plus jobs that need attention and up to three recommendations. The other dashboard tabs are
 **Weather**, **Calendar**, **Tasks**, **Mail**, **News**, and **Messages**, subject to the enabled
 features. Under **Manage** are **Agents**, **Queue**, and **Settings**. **Agents** opens **Activity** by default,
-where you can switch between **Runs** and **Agent sessions**. Open **My agents** to manage private or built-in
-agents, or **Schedules** to manage when agents run.
+which lists recent agent runs and agent sessions together, newest first. Filter it to **Runs** or **Sessions**, or
+use the **Needs attention**, **Runs in progress** and **Live sessions** tiles. Open **My agents** to manage private
+or built-in agents, or **Schedules** to manage when agents run.
 
 In **Tasks**, pick an account and list to browse or refresh its tasks. Accounts with Tasks access also
 refresh automatically every 15 minutes; this only reads tasks and never changes them. To create, edit, complete, or
@@ -211,7 +212,7 @@ progress and lets you cancel. Select a job to follow its recent log as it runs. 
 cache one hour after the last entry for each attempt. **All stories** shows saved feed excerpts and
 reports source errors separately, without clearing saved entries when a source fails. In **Grouped
 digest**, select **Refresh digest** to ask hosted Copilot to group up to 24 recent saved articles from the
-previous 24 hours. The operator must allow hosted agent inference. Follow or cancel the digest under **Agents → Activity → Runs**; feed refresh is unchanged.
+previous 24 hours. The operator must allow hosted agent inference. Follow or cancel the digest under **Agents → Activity**; feed refresh is unchanged.
 **What matters** ranks developments by distinct publisher and then latest
 coverage. Each statement links to its sources; conflicting reports and excerpt-only sources are
 labeled. A failed or canceled digest does not replace the last saved one. Under **Your preferences**, boost or

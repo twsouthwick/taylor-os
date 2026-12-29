@@ -1,4 +1,3 @@
-using System.Globalization;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -13,7 +12,6 @@ public sealed partial class AgentsTab : ControlPane
     private IUserAgents? Agents => User?.Features.Get<IUserAgents>();
     [Inject] private IPaneFailures Failures { get; set; } = default!;
     [Inject] private ILogger<AgentsTab> Logger { get; set; } = default!;
-    [Inject] private IEnumerable<ISettingsSection> Settings { get; set; } = default!;
 
     private AgentRunHistoryState? _history;
 
@@ -22,7 +20,6 @@ public sealed partial class AgentsTab : ControlPane
     private PrivateAgentsState? _private;
     private AgentSchedulesState? _schedules;
 
-    private AgentsView _defaultActivity;
     private AgentsView _view;
     private bool _viewInitialized;
     private PaneDestination? _destination;
@@ -32,26 +29,13 @@ public sealed partial class AgentsTab : ControlPane
     private FocusRequest? _privateEditorFocus;
     private FocusRequest? _editorFocus;
 
-    protected override string? Badge => _view == AgentsView.Sessions && SessionsSource is not null
-        ? $"{_sessions.Count(s => s.IsActive)} active" : null;
-    protected override string? RailSummary => _view == AgentsView.Sessions ? _filter.Label() : null;
-    protected override string DetailBackLabel => _view == AgentsView.Sessions ? "Back to sessions" : "Back to run history";
-    protected override EventCallback DetailBack => _view == AgentsView.History && Navigates
-        ? Bind(Destination(AgentsView.History), Navigation!.Navigate.InvokeAsync)
-        : default;
+    protected override string DetailBackLabel => "Back to activity";
 
     private bool Navigates => Navigation is { Navigate.HasDelegate: true };
 
-    protected override async Task OnInitializedAsync()
-    {
-        Watch(ChangeTopic.Jobs, () => _view == AgentsView.Sessions && SessionsSource is not null
+    protected override void OnInitialized() =>
+        Watch(ChangeTopic.Jobs, () => _view == AgentsView.Activity && SessionsSource is not null
             && Context.WorkItems.Any(job => !job.IsTerminal) ? LoadSessionsAsync() : Task.CompletedTask);
-
-        _defaultActivity = SessionsSource is not null && (Agents is null
-            || User is { } user && user.Features.Get<OwnerCopilotSessions>() is not null
-                && await AgentsPaneView.RunsRequirement(Settings).ReadAsync(user, Failures, Logger, Lifetime) is false)
-            ? AgentsView.Sessions : AgentsView.History;
-    }
 
     protected override Task OnParametersSetAsync()
     {
@@ -62,17 +46,15 @@ public sealed partial class AgentsTab : ControlPane
             _destination = destination;
             var view = destination?.Section switch
             {
-                AgentsPaneView.RunsSection => AgentsView.History,
-                AgentsPaneView.SessionsSection => AgentsView.Sessions,
                 AgentsPaneView.MyAgentsSection when destination.ItemId == AgentsPaneView.BuiltInSection => AgentsView.BuiltIn,
                 AgentsPaneView.MyAgentsSection => AgentsView.Private,
                 AgentsPaneView.SchedulesSection => AgentsView.Schedules,
-                _ => _defaultActivity,
+                _ => AgentsView.Activity,
             };
             return ApplyViewAsync(view, destination);
         }
 
-        return _view == AgentsView.Sessions && SessionsSource is not null ? UpdateSessionsAsync() : Task.CompletedTask;
+        return _view == AgentsView.Activity && SessionsSource is not null ? UpdateSessionsAsync() : Task.CompletedTask;
     }
 
     // Route changes can select an item to read but never start or change work.
@@ -82,49 +64,13 @@ public sealed partial class AgentsTab : ControlPane
         if (switched)
         {
             CloseDetail();
-            if (_view == AgentsView.Sessions)
+            if (_view == AgentsView.Activity)
                 _loadedFor = null;
         }
         _view = view;
 
-        if (view == AgentsView.Sessions && SessionsSource is not null)
-        {
-            if (destination is not null)
-            {
-                if (Guid.TryParseExact(destination.ItemId, "D", out var session))
-                {
-                    if (switched || _selectedId != session)
-                        SelectSession(session);
-                }
-                else
-                {
-                    _selectedId = null;
-                    CloseDetail();
-                }
-            }
-            return UpdateSessionsAsync();
-        }
-
-        if (view == AgentsView.History && Agents is { } agents)
-        {
-            var firstVisit = _history is null;
-            var history = EnsureHistory(agents);
-            var list = firstVisit ? history.LoadListAsync() : Task.CompletedTask;
-            if (Guid.TryParseExact(destination?.ItemId, "D", out var run))
-            {
-                _selectedRunNode = int.TryParse(destination?.SubItemId, NumberStyles.None, CultureInfo.InvariantCulture, out var node) ? node : 0;
-                if (switched || history.Selected != run)
-                    ShowDetail();
-                return history.Selected != run ? Task.WhenAll(list, history.SelectAsync(run)) : list;
-            }
-            if (destination is not null)
-            {
-                _selectedRunNode = 0;
-                history.Deselect();
-                CloseDetail();
-            }
-            return list;
-        }
+        if (view == AgentsView.Activity)
+            return ApplyActivityAsync(destination, switched);
 
         return LoadManagementAsync(view);
     }
@@ -141,29 +87,23 @@ public sealed partial class AgentsTab : ControlPane
 
     protected override IEnumerable<PaneControl> DescribeControls()
     {
-        var activity = _view is AgentsView.History or AgentsView.Sessions;
         yield return NavigationControl("agents-sections", PaneRegion.CommandInfo, "Agents sections",
-            [("Activity", _defaultActivity, activity), ("My agents", AgentsView.Private, _view is AgentsView.Private or AgentsView.BuiltIn),
+            [("Activity", AgentsView.Activity, _view == AgentsView.Activity), ("My agents", AgentsView.Private, _view is AgentsView.Private or AgentsView.BuiltIn),
                 ("Schedules", AgentsView.Schedules, _view == AgentsView.Schedules)]);
 
-        if (activity && Agents is not null && SessionsSource is not null)
-            yield return NavigationControl("activity-views", PaneRegion.Intro, "Activity views",
-                [("Runs", AgentsView.History, _view == AgentsView.History), ("Agent sessions", AgentsView.Sessions, _view == AgentsView.Sessions)]);
         if (_view is AgentsView.Private or AgentsView.BuiltIn && Agents is not null)
             yield return NavigationControl("my-agents-views", PaneRegion.Intro, "My agents views",
                 [("Private agents", AgentsView.Private, _view == AgentsView.Private), ("Built-in agents", AgentsView.BuiltIn, _view == AgentsView.BuiltIn)]);
 
         var controls = _view switch
         {
-            AgentsView.History when _history is { } history => HistoryControls(history),
-            AgentsView.Sessions when SessionsSource is not null => SessionControls(),
+            AgentsView.Activity when Agents is not null || SessionsSource is not null => ActivityControls(),
             AgentsView.BuiltIn when _builtIn is { } builtIn => BuiltInControls(builtIn),
             AgentsView.Private when _private is { } privateAgents => PrivateControls(privateAgents),
             AgentsView.Schedules when _schedules is { } schedules => ScheduleControls(schedules),
             _ => [new PaneStateControl("agents-view-unavailable", PaneRegion.Main, PaneStateKind.Empty, _view switch
             {
-                AgentsView.History => "Agent runs aren't available.",
-                AgentsView.Sessions => "Agent sessions aren't available.",
+                AgentsView.Activity => "Agent activity isn't available.",
                 AgentsView.Schedules => "Agent schedules aren't available.",
                 _ => "Agent management isn't available.",
             })],
@@ -177,38 +117,8 @@ public sealed partial class AgentsTab : ControlPane
     private PaneControl NavigationControl(string id, PaneRegion region, string label, IReadOnlyList<(string, AgentsView, bool)> items) =>
         PaneControl.For<AgentsNavigation, AgentsNavigationData>(id, region, new(label, items, Handle<AgentsView>(ShowAsync)));
 
-    private IEnumerable<PaneControl> HistoryControls(AgentRunHistoryState history)
+    private IEnumerable<PaneControl> RunDetailControls(AgentRunHistoryState history)
     {
-        if (history.ListFailed)
-        {
-            yield return new PaneStateControl("history-load-failed", PaneRegion.Top, PaneStateKind.Error, history.Page is null
-                ? "Agent history is temporarily unavailable."
-                : "Couldn't refresh run history. Showing the last loaded runs.", new("Try again", Handle(history.LoadListAsync)));
-        }
-        else if (history.Page is null)
-        {
-            yield return new PaneStateControl("history-loading", PaneRegion.Top, PaneStateKind.Loading, "Loading agent runs…");
-        }
-
-        yield return PaneControl.For<RunHistory, RunHistoryData>("run-history", PaneRegion.Main,
-            new(history.Page, history.Cursor is null, history.Selected,
-                Handle<Guid>(id =>
-                {
-                    // The route already selects this run, so only reopen its detail, such as after switching views.
-                    if (Navigates && history.Selected != id)
-                    {
-                        return Navigation!.Navigate.InvokeAsync(AgentsPaneView.Run(id));
-                    }
-                    if (history.Selected == id)
-                    {
-                        ShowDetail();
-                        return Task.CompletedTask;
-                    }
-                    _selectedRunNode = 0;
-                    ShowDetail();
-                    return history.SelectAsync(id);
-                }),
-                Handle<long?>(history.PageAsync)));
         yield return PaneControl.For<RunDetail, RunDetailData>("run-detail", PaneRegion.Detail,
             new(history.Selected, history.Detail, history.DetailLoading, history.DetailFailed)
             {
@@ -219,7 +129,7 @@ public sealed partial class AgentsTab : ControlPane
                 CancelNoticeKind = history.CancelNoticeKind,
                 OnRetry = Handle(history.RetryDetailAsync),
                 OnCancel = Handle<Guid>(history.CancelAsync),
-                OnBack = DetailBack,
+                OnBack = Navigates ? Bind(Destination(AgentsView.Activity), Navigation!.Navigate.InvokeAsync) : default,
             });
         if (history.Detail is { Tree: { } root, Run: var run })
         {
@@ -422,8 +332,7 @@ public sealed partial class AgentsTab : ControlPane
 
     private static PaneDestination Destination(AgentsView view) => view switch
     {
-        AgentsView.History => new(AgentsPaneView.PaneId, AgentsPaneView.RunsSection),
-        AgentsView.Sessions => new(AgentsPaneView.PaneId, AgentsPaneView.SessionsSection),
+        AgentsView.Activity => new(AgentsPaneView.PaneId, AgentsPaneView.ActivitySection),
         AgentsView.Private => new(AgentsPaneView.PaneId, AgentsPaneView.MyAgentsSection),
         AgentsView.BuiltIn => new(AgentsPaneView.PaneId, AgentsPaneView.MyAgentsSection, ItemId: AgentsPaneView.BuiltInSection),
         AgentsView.Schedules => new(AgentsPaneView.PaneId, AgentsPaneView.SchedulesSection),
@@ -468,11 +377,12 @@ public sealed partial class AgentsTab : ControlPane
 
     private async Task FollowRunAsync(Guid run, bool queued)
     {
-        if (_view != AgentsView.History)
+        if (_view != AgentsView.Activity)
         {
             _detailFocus = new();
         }
-        _view = AgentsView.History;
+        _view = AgentsView.Activity;
+        _selection = new(AgentActivityKind.Run, run);
         _selectedRunNode = 0;
         ShowDetail();
         // Select first, so the route change for the same run keeps the queued notice.

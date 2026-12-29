@@ -169,7 +169,7 @@ queues each due tick at most once, so no singleton is needed. A schedule is off 
 its upcoming times, confirms the disclosure and enables it. Turning `AgentRuns__AllowHostedInference`
 off or losing source access pauses due schedules with an error the owner can act on.
 
-The News digest starts from **News → Grouped digest** and appears in **Agents → Activity → Runs**. It uses
+The News digest starts from **News → Grouped digest** and appears in **Agents → Activity**. It uses
 the same hosted-inference settings, but keeps its existing public News source policy and does not
 enable a schedule.
 

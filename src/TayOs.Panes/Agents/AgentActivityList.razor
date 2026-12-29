@@ -1,0 +1,37 @@
+@inherits PaneControlComponent<AgentActivityListData>
+
+<AgentRunsRegion Label="Recent activity">
+    <ul class="activity-list" aria-label="Recent activity" tabindex="0">
+        @foreach (var item in Model.Items)
+        {
+            var selected = item.Selection == Model.Selected;
+            <li @key="item.Selection">
+                <button type="button" class="activity-row" data-activity-kind="@item.Kind"
+                        data-run-id="@(item.Kind == AgentActivityKind.Run ? item.Id : null)"
+                        data-session-id="@(item.Kind == AgentActivityKind.Session ? item.Id : null)"
+                        aria-current="@(selected ? "true" : null)" @onclick="() => Model.OnSelected.InvokeAsync(item)">
+                    <span class="activity-row__heading">
+                        <span class="activity-row__kind">@item.Kind.Label()</span>
+                        <strong class="activity-row__title">@item.Title</strong>
+                        <StatusChip Tone="@item.Tone">@item.StatusLabel</StatusChip>
+                    </span>
+                    <span class="activity-row__context">@item.Context</span>
+                    <span class="activity-row__facts">
+                        <time datetime="@item.StartedAt.UtcDateTime.ToString("O")">@item.StartedAt.UtcDateTime.ToString("MMM d, HH:mm") UTC</time>
+                        @if (item.Duration(Model.Now) is { } duration)
+                        {
+                            <text> · @duration</text>
+                        }
+                    </span>
+                </button>
+            </li>
+        }
+    </ul>
+    @if (Model.HasOlderRuns)
+    {
+        <div class="run-actions">
+            <button type="button" class="activity-list__older" disabled="@Model.LoadingOlder" aria-busy="@(Model.LoadingOlder ? "true" : null)"
+                    @onclick="Model.OnLoadOlder">@(Model.LoadingOlder ? "Loading older runs…" : "Show older runs")</button>
+        </div>
+    }
+</AgentRunsRegion>
