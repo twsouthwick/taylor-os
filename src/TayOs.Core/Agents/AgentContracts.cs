@@ -62,7 +62,7 @@ public sealed record AgentRunNode(int Id, string Title, bool BuiltIn, string? Re
 }
 
 public sealed record AgentRunCall(AgentRunCallStatus Status, DateTimeOffset? StartedAt, DateTimeOffset? CompletedAt,
-    int SourceCount)
+    int? SourceCount)
 {
     public int? ToolCalls { get; init; }
     public IReadOnlyList<AgentRunSource> Sources { get; init; } = [];

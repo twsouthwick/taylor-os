@@ -16,11 +16,12 @@ internal static class AgentRunTree
 
         try
         {
-            if (result.GetSection<AgentRunStepProgress[]>(AgentRunTurns.ProgressSection) is { } steps)
+            // A retry copies its original job's result, so only a marker naming this job and attempt identifies its progress.
+            if (result.GetSection<AgentRunStepProgress[]>(AgentRunTurns.ProgressSection) is { } steps
+                && result.GetSection<AgentRunAttempt>(AgentRunTurns.AttemptSection) is { } attempt)
             {
-                // Checkpoints written before the attempt marker existed only belong to the original attempt.
-                var attempt = result.GetSection<AgentRunAttempt>(AgentRunTurns.AttemptSection)?.Number ?? 1;
-                return work with { Detail = new AgentRunCheckpoint(attempt, [.. steps.Select(step => step with { ToolCalls = 0 })]) };
+                return work with { Detail = new AgentRunCheckpoint(attempt.JobId, attempt.Number,
+                    [.. steps.Select(step => step with { ToolCalls = 0 })]) };
             }
         }
         catch (JsonException)
@@ -67,7 +68,7 @@ internal static class AgentRunTree
             }
             if (root && calls.Length == 0 && run.StartedAt is not null && status != AgentRunCallStatus.Queued)
             {
-                calls = [new(status, run.StartedAt, run.CompletedAt, 0)];
+                calls = [new(status, run.StartedAt, run.CompletedAt, null)];
             }
             return new(id, snapshot?.PrivateTitle ?? snapshot?.BuiltInTitle ?? snapshot?.Id ?? run.Definition ?? "Unknown agent",
                 snapshot?.PrivateTitle is null, snapshot?.Revision ?? run.Revision, status)

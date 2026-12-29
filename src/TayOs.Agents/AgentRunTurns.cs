@@ -19,8 +19,8 @@ internal sealed record AgentRunStepProgress(string Path, string Title, AgentRunS
 
 internal sealed record AgentRunStep(AgentRunStepProgress Progress, string Revision, AgentRunSource[] Sources, string OutputExcerpt);
 
-internal sealed record AgentRunAttempt(int Number);
-internal sealed record AgentRunCheckpoint(int Attempt, AgentRunStepProgress[] Steps) : IWorkItemProgressDetail;
+internal sealed record AgentRunAttempt(Guid JobId, int Number);
+internal sealed record AgentRunCheckpoint(Guid JobId, int Attempt, AgentRunStepProgress[] Steps) : IWorkItemProgressDetail;
 
 internal sealed class AgentRunTurns(JobContext context, AgentRunToolBindings tools, AgentRunToolBindings.BoundNode[] bound,
     IReadOnlyDictionary<string, BuiltInAgentDefinition> catalog, AgentRunOptions limits, TimeProvider time,
@@ -282,7 +282,7 @@ internal sealed class AgentRunTurns(JobContext context, AgentRunToolBindings too
             }
             var result = new JobResult([], [], _progress.Count(item => item.Status == AgentRunStepStatus.Completed),
                 _progress.Count(item => item.Status == AgentRunStepStatus.Failed))
-                .WithSection(ProgressSection, _progress).WithSection(AttemptSection, new AgentRunAttempt(context.Job.Attempt));
+                .WithSection(ProgressSection, _progress).WithSection(AttemptSection, new AgentRunAttempt(context.Job.Id, context.Job.Attempt));
             await context.ReportAsync(context.Checkpoint + 1, context.Progress, "Agent tree is running.", result, ct);
             return slot;
         }

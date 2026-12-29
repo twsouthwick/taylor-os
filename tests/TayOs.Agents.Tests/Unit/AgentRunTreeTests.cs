@@ -13,7 +13,8 @@ public sealed class AgentRunTreeTests
     [Fact]
     public void ProgressUsesOnlyTheCheckpointAndHighlightsTheDeepestRunningCall()
     {
-        var job = new JobResult([], [], 0, 0).WithSection(AgentRunTurns.AttemptSection, new AgentRunAttempt(2))
+        var jobId = Guid.NewGuid();
+        var job = new JobResult([], [], 0, 0).WithSection(AgentRunTurns.AttemptSection, new AgentRunAttempt(jobId, 2))
             .WithSection(AgentRunTurns.ProgressSection, new[]
             {
                 Step("root", AgentRunStepStatus.Running),
@@ -25,7 +26,9 @@ public sealed class AgentRunTreeTests
             });
         var work = new WorkItemProgress("run", "agents", "Run agent", WorkItemStatus.Running, 0, "Running", Now, [], []);
         var checkpoint = Assert.IsType<AgentRunCheckpoint>(AgentRunTree.ProjectProgress(work, job).Detail);
-        Assert.Equal(2, checkpoint.Attempt);
+        Assert.Equal((jobId, 2), (checkpoint.JobId, checkpoint.Attempt));
+        var unmarked = new JobResult([], [], 0, 0).WithSection(AgentRunTurns.ProgressSection, checkpoint.Steps);
+        Assert.Null(AgentRunTree.ProjectProgress(work, unmarked).Detail);
         Assert.Null(AgentRunTree.ProjectProgress(work with { Status = WorkItemStatus.Queued }, job).Detail);
         var tree = AgentRunTree.Build(Summary(WorkItemStatus.Running), Definition(), checkpoint.Steps, []);
         Assert.False(tree.Working);
@@ -64,6 +67,13 @@ public sealed class AgentRunTreeTests
             Assert.Null(call.OutputExcerpt);
             Assert.Null(call.ToolCalls);
         });
+    }
+
+    [Fact]
+    public void ASingleNodeRunWithoutProgressDoesNotReportZeroSources()
+    {
+        var root = AgentRunTree.Build(Summary(WorkItemStatus.Failed), new("root", "1", "Answer.", []) { PrivateTitle = "Root" }, [], []);
+        Assert.Null(Assert.Single(root.Calls).SourceCount);
     }
 
     [Fact]

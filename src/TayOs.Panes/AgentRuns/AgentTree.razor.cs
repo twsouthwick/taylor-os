@@ -20,6 +20,7 @@ public partial class AgentTree
     private ElementReference _tree;
     private IJSObjectReference? _module;
     private string? _treeId;
+    private string? _selected;
     private string? _active;
     private bool _focusPending;
     private bool _disposed;
@@ -30,12 +31,23 @@ public partial class AgentTree
         {
             _treeId = Model.Id;
             _collapsed.Clear();
+            _selected = null;
             _active = Model.Selected;
         }
 
         _ids.Clear();
         Index(Model.Root);
         _collapsed.RemoveWhere(key => !_ids.ContainsKey(key));
+        if (_selected != Model.Selected)
+        {
+            // A restored selection, such as browser Back, must be visible even if the user collapsed its ancestors.
+            _selected = Model.Selected;
+            if (_selected is not null && Ancestors(Model.Root, _selected) is { } ancestors)
+            {
+                _collapsed.ExceptWith(ancestors);
+                _active = _selected;
+            }
+        }
         if (_active is null || !Visible().Any(row => row.Node.Key == _active))
         {
             _active = Model.Root.Key;
@@ -76,6 +88,23 @@ public partial class AgentTree
         catch (JSDisconnectedException)
         {
         }
+    }
+
+    private static List<string>? Ancestors(AgentTreeNode node, string key)
+    {
+        if (node.Key == key)
+        {
+            return [];
+        }
+        foreach (var child in node.Children)
+        {
+            if (Ancestors(child, key) is { } path)
+            {
+                path.Add(node.Key);
+                return path;
+            }
+        }
+        return null;
     }
 
     private string Id(AgentTreeNode node) => $"{_prefix}-{_ids.GetValueOrDefault(node.Key)}";

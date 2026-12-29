@@ -70,7 +70,7 @@ internal sealed class AgentRunHistory(ITayOsUser user, IJobStateStore jobStates,
                          await jobs.GetByIdAsync(current.Id.ToString(), ct) is { } work &&
                          work.Status == current.Status && work.UpdatedAt == current.UpdatedAt)
                 {
-                    if (work.Detail is AgentRunCheckpoint checkpoint && checkpoint.Attempt == current.Attempts)
+                    if (work.Detail is AgentRunCheckpoint checkpoint && checkpoint.JobId == current.Id && checkpoint.Attempt == current.Attempts)
                     {
                         progress = checkpoint.Steps;
                     }

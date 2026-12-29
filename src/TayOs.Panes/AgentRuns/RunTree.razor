@@ -35,7 +35,7 @@
                     <dl>
                         <dt>Started</dt><dd><RunTime Value="call.StartedAt" /></dd>
                         <dt>Finished</dt><dd><RunTime Value="call.CompletedAt" /></dd>
-                        <dt>Sources read</dt><dd>@call.SourceCount</dd>
+                        <dt>Sources read</dt><dd>@(call.SourceCount?.ToString(CultureInfo.InvariantCulture) ?? "Not recorded")</dd>
                         @if (!live && call.ToolCalls is { } count)
                         {
                             <dt>Tool calls</dt><dd>@count</dd>
