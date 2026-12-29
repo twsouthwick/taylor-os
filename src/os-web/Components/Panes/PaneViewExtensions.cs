@@ -8,7 +8,6 @@ using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Messages;
 using TayOs.Components.Panes.News;
 using TayOs.Components.Panes.Onboarding;
-using TayOs.Components.Panes.Providers;
 using TayOs.Components.Panes.Settings;
 using TayOs.Components.Panes.Ski;
 using TayOs.Components.Panes.Tasks;
@@ -54,7 +53,6 @@ internal static class PaneViewExtensions
             .AddPaneView<OnboardingPaneView>()
             .AddSettingsSection<ConnectionsSection>()
             .AddAccountsPaneInputs()
-            .AddSettingsSection<ProvidersSection>()
             .AddWeatherPaneInputs()
             .AddTrafficPaneInputs()
             .AddSkiPaneInputs()

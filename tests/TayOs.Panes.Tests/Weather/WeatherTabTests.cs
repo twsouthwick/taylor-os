@@ -1515,7 +1515,7 @@ public sealed class WeatherTabTests
             .AddSingleton<TimeProvider>(clock ?? new(Now)).AddSingleton(Substitute.For<IPaneFailures>())
             .AddSingleton(orchestrator ?? Substitute.For<IAgentOrchestratorService>())
             .AddSingleton(new PaneRoutes([new WeatherPaneView(),
-                new SettingsPaneView([new TayOs.Components.Panes.Settings.ConnectionsSection(), new WeatherPlacesSection(), new TayOs.Components.Panes.Providers.ProvidersSection()])]))
+                new SettingsPaneView([new TayOs.Components.Panes.Settings.ConnectionsSection(), new WeatherPlacesSection()])]))
             .AddSingleton<IOwnerChanges>(new FakeOwnerChanges(OwnerId));
         context.AddCurrentUser();
         return context;

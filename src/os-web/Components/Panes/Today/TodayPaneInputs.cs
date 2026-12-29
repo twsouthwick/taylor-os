@@ -1,7 +1,9 @@
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Models;
 using TayOs.Services;
 using TayOs.Services.News;
+using TayOs.Today;
 using static TayOs.Components.Panes.InboxPaneMapping;
 
 namespace TayOs.Components.Panes.Today;
@@ -12,7 +14,18 @@ internal static class TodayPaneInputs
     {
         services.TryAddSingleton(new TodayPaneFeatures(services.HasJob(MailJobKinds.SyncInbox),
             services.HasJob(CalendarJobKinds.SyncCalendar), services.HasJob(NewsJobKinds.RefreshNews)));
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IAssistanceUsage, DailyEditionUsage>());
         return services;
+    }
+
+    private sealed class DailyEditionUsage(IEnumerable<ITodayPaperSchedule> schedules) : IAssistanceUsage
+    {
+        public IReadOnlyList<ChangeTopic> ChangeTopics => [ChangeTopic.TodayPaperSchedule];
+
+        public async Task<string?> ReadReasonAsync(ITayOsUser user, IntegrationProvider provider, CancellationToken ct) =>
+            provider.Capabilities.Contains(typeof(IChatClient)) &&
+            schedules.SingleOrDefault() is { } schedule && await schedule.ReadAsync(user, ct) is { Enabled: true }
+                ? "Your daily Today Paper edition needs this service." : null;
     }
 
     internal sealed class Link : IFeatureProvider<IUserFeatureContext>

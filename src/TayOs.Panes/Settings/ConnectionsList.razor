@@ -5,7 +5,7 @@
 
 @{
     var loaded = Model.Groups.All(group => group.Rows is not null || group.Failed);
-    var empty = loaded && Model.Groups.Count > 0 && Model.Groups.All(group => !group.Failed && group.Rows is { Rows.Count: 0 });
+    var empty = loaded && Model.Groups.Count > 0 && Model.Groups.All(group => !group.Failed && group.Rows is { Rows.Count: 0 } && group.Services.Count == 0);
 }
 
 <div class="connections">
@@ -17,8 +17,8 @@
                 <ul role="list">
                     @foreach (var item in Model.Attention)
                     {
-                        <li @key="(item.GroupId, item.Row.Id)">
-                            <a class="connection-row" href="@item.Href" aria-current="@Current(item.GroupId, item.Row.Id)">
+                        <li @key="(item.GroupId, item.Row.Id, item.Kind)">
+                            <a class="connection-row" href="@item.Href" aria-current="@Current(item.GroupId, item.Row.Id, item.Kind)">
                                 <span class="connection-row__copy">
                                     <span class="connection-row__title">@item.Row.Title</span>
                                     <span class="connection-row__text">
@@ -56,9 +56,9 @@
                             <a class="connections-empty__settings" href="@settings"
                                aria-current="@Current(group.Id, null, ConnectionDetailKind.Group)">@group.SettingsLabel</a>
                         }
-                        @if (group.AddHref is { } addHref && group.AddLabel is { } addLabel)
+                        @if (group.AddLabel is { } addLabel)
                         {
-                            <PaneControlButton Button="@(new PaneButton(addLabel, default) { Href = addHref, SameTab = true, Icon = "+ " })" />
+                            <PaneControlButton Button="@(new PaneButton(addLabel, default) { Href = group.AddHref, SameTab = true, Icon = "+ " })" />
                         }
                     </li>
                 }
@@ -85,16 +85,16 @@
                     </h3>
                     @if (group.Rows is { } rows)
                     {
-                        <span class="connections-group__count">@rows.CountLabel</span>
+                        <span class="connections-group__count">@(group.AddLabel is null ? $"{group.Services.Count} services" : rows.CountLabel)</span>
                     }
                     @if (group.SettingsLabel is { } settingsLabel)
                     {
                         <span id="@($"{titleId}-settings")" class="connections-group__settings">@settingsLabel</span>
                     }
-                    @if (group.AddHref is { } addHref)
+                    @if (group.AddLabel is { } addLabel)
                     {
-                        <a class="connections-group__add" href="@addHref"
-                           aria-current="@Current(group.Id, null, ConnectionDetailKind.Add)"><span aria-hidden="true">+ </span>@group.AddLabel</a>
+                        <a class="connections-group__add" href="@group.AddHref"
+                           aria-current="@Current(group.Id, null, ConnectionDetailKind.Add)"><span aria-hidden="true">+ </span>@addLabel</a>
                     }
                 </div>
                 @if (group.Failed)
@@ -130,14 +130,28 @@
                         }
                     </ul>
                 }
+                @if (group.Services.Count > 0)
+                {
+                    <ul class="connections-group__rows" role="list" aria-label="@($"{group.Title} services")">
+                        @foreach (var service in group.Services)
+                        {
+                            <li @key="service.Row.Id">
+                                <a class="connection-row" href="@service.Href" aria-current="@Current(group.Id, service.Row.Id, ConnectionDetailKind.Service)">
+                                    <span class="connections-group__icon" aria-hidden="true">@group.Icon</span>
+                                    <span class="connection-row__copy">
+                                        <span class="connection-row__title">@service.Row.Title</span>
+                                        <span class="connection-row__text">@service.Row.Subtitle</span>
+                                    </span>
+                                    <span class="connection-row__chevron" aria-hidden="true">›</span>
+                                </a>
+                            </li>
+                        }
+                    </ul>
+                }
             </section>
         }
     }
 
-    @if (Model.ServicesHref is { } services)
-    {
-        <p class="connections-services"><a href="@services">Services you can turn on</a></p>
-    }
 </div>
 
 @code {

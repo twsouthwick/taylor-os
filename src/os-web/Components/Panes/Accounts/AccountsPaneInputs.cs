@@ -31,7 +31,6 @@ internal static class AccountsPaneInputs
                     })],
             };
         });
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IProviderGroup, AccountsSection.Group>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IConnectionGroup, AccountConnectionGroup>());
         return services.AddSettingsSection<AccountsSection>();
 
@@ -102,7 +101,7 @@ internal static class AccountsPaneInputs
             var unavailable = user.Features.GetAll<AccountProviderUnavailable>()
                 .Where(account => user.Account(account.Alias) is null)
                 .Select(account => new PaneAccount(account.Alias, account.DisplayName,
-                    account.DisabledProviderName is { } disabled ? $"{disabled} (disabled in Providers)"
+                    account.DisabledProviderName is { } disabled ? $"{disabled} (unavailable)"
                         : settings.Kind(account.ProviderId)?.Label ?? account.ProviderId, null,
                     $"{ConnectedAccountOAuth.RoutePrefix}/remove/{account.Alias}", account.Access, null)
                 {

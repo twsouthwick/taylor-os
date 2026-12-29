@@ -198,7 +198,7 @@ registered shows as unavailable and can still be removed. Search, route browsing
 catalog the owner can use, each checked on its own: a source that's off or can't be read gets its own notice and doesn't
 block the others. Every result and saved camera shows its source's name, route groups keep source-scoped opaque IDs, and
 groups are labeled with their source when more than one source lists them. Shared Traffic code never names a provider.
-The Traffic group in Settings › Providers links there and claims
+The Traffic cameras group in Settings › Connections claims
 providers declaring `ITrafficCameraCatalog` in their capabilities or setup capabilities. A catalog is read when the
 owner searches, browses, maps, or saves a camera there, or has saved places for nearby results. When the provider
 supports browsing, **Browse by route** lists its groups and counts from the same cached catalog as search. A selected

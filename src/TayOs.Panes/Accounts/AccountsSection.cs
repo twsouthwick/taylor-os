@@ -12,20 +12,6 @@ public sealed record AccountPaneProviders(IReadOnlyDictionary<string, AccountPro
 
 public sealed class AccountsSection(AccountPaneProviders providers) : SettingsSectionView<AccountsTab>, IOnboardingSource
 {
-    public sealed class Group(AccountPaneProviders providers) : IProviderGroup
-    {
-        public string Id => AccountSetupLinks.Section;
-        public string Title => "Accounts";
-        public string Description => "Bring in mail, calendars, and tasks from your accounts.";
-        public bool Claims(IntegrationProvider provider) =>
-            providers.Registered?.Contains(provider.Id) ?? providers.ById.ContainsKey(provider.Id);
-        public PaneButton NextStep => ConnectAccount;
-        public PaneButton Configure(IntegrationProvider provider) =>
-            new("Manage accounts", default) { Href = AccountSetupLinks.ForProvider(provider.Id), SameTab = true };
-        public string? SetupNotice(IntegrationProvider provider) => providers.ById.ContainsKey(provider.Id)
-            ? null : "New connections are not configured on this server.";
-    }
-
     private static PaneButton ConnectAccount { get; } = new("Connect an account", default)
     {
         Href = AccountSetupLinks.Open(returnTo: ""),

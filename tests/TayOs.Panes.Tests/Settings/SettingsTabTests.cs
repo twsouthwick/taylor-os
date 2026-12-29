@@ -47,36 +47,18 @@ public sealed class SettingsTabTests
     }
 
     [Fact]
-    public void SectionShownInConnectionsHasNoIndexEntryOrRouteAndAnUnlistedSectionKeepsItsRoute()
+    public void SectionShownInConnectionsHasNoIndexEntryOrRoute()
     {
-        ISettingsSection[] sections = [new ConnectionsFixture(), new FirstSection { Group = "places" }, new SecondSection { Unlisted = true }];
+        ISettingsSection[] sections = [new ConnectionsFixture(), new FirstSection { Group = "places" }, new SecondSection()];
         using var ui = CreateContext(sections);
         var tab = Render(ui, new("settings"), sections);
         var routes = ui.Services.GetRequiredService<PaneRoutes>();
 
-        Assert.Equal(["./settings/connections"],
+        Assert.Equal(["./settings/connections", "./settings/second"],
             tab.FindAll("nav[aria-label='Settings sections'] a").Select(link => link.GetAttribute("href")));
         Assert.Null(routes.Match("settings/first"));
         Assert.Null(routes.Match("settings/first/edit"));
         Assert.Equal(new PaneDestination("settings", "second"), routes.Match("settings/second"));
-    }
-
-    [Fact]
-    public void UnlistedPageGoesBackToConnectionsAndMarksItCurrent()
-    {
-        ISettingsSection[] sections = [new ConnectionsFixture(), new SecondSection { Unlisted = true }];
-        using var ui = CreateContext(sections);
-        var tab = Render(ui, new("settings", "second"), sections);
-
-        var current = Assert.Single(tab.FindAll("nav[aria-label='Settings sections'] a[aria-current]"));
-        Assert.Equal("./settings/connections", current.GetAttribute("href"));
-        Assert.Equal("true", current.GetAttribute("aria-current"));
-        var back = tab.Find(".settings-page > a:first-child");
-        Assert.Equal("./settings/connections", back.GetAttribute("href"));
-        Assert.Equal("‹ Connections", back.TextContent.Trim());
-        var breadcrumb = tab.Find(".settings-page nav[aria-label='Breadcrumb']");
-        Assert.Equal("Settings › Connections › Second", string.Join(" ", breadcrumb.TextContent.Split(default(char[]),
-            StringSplitOptions.RemoveEmptyEntries)));
     }
 
     [Fact]
@@ -137,8 +119,6 @@ public sealed class SettingsTabTests
         public override string Title => "Second";
         public override string Icon => "2";
         public override string Summary => "Manage your sample data";
-        public bool Unlisted { get; init; }
-        public override bool Listed => !Unlisted;
         public override UserFeatureRequirement ConfiguredWhen => UserFeatureRequirement.Never;
     }
 

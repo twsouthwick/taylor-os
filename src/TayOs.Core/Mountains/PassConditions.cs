@@ -9,7 +9,10 @@ public interface IPassConditionsFeature
     Task<PassConditionsReport?> ReadAsync(CancellationToken ct);
 }
 
-public sealed record PassConditionsReport(IReadOnlyList<MountainPassCondition> Passes, bool NeedsSetup = false);
+public sealed record PassConditionsReport(IReadOnlyList<MountainPassCondition> Passes)
+{
+    public IReadOnlyList<string> SetupServiceIds { get; init; } = [];
+}
 
 public sealed record PassConditionsCredit(string Name);
 
@@ -40,8 +43,10 @@ public static class PassConditions
             var earlier = await first.ReadAsync(ct);
             var later = await second.ReadAsync(ct);
             return earlier is null && later is null ? null
-                : new(Nearest((earlier?.Passes ?? []).Concat(later?.Passes ?? [])),
-                    earlier?.NeedsSetup == true || later?.NeedsSetup == true);
+                : new(Nearest((earlier?.Passes ?? []).Concat(later?.Passes ?? [])))
+                {
+                    SetupServiceIds = [.. (earlier?.SetupServiceIds ?? []).Union(later?.SetupServiceIds ?? [], StringComparer.Ordinal)],
+                };
         }
     }
 }

@@ -164,11 +164,10 @@ public sealed class WeatherPlacesSettingsTab : ControlPane
 
     private PaneListRow CompanionRow(IntegrationProviderChoice choice) =>
         new(choice.Provider.Id, choice.Provider.DisplayName, choice.Provider.Description,
-            Status: choice.Enabled ? new("Added", StatusTone.Neutral) : null,
-            Actions: [new(choice.Enabled ? "Remove" : "Add", Bind(choice, SaveCompanionAsync))
+            Status: new(!choice.Configured ? "Not configured on this server" : choice.Enabled ? "On" : "Off", StatusTone.Neutral),
+            Actions: [Link("Manage", ConnectionRoutes.Service(WeatherPlacesSection.SectionId, choice.Provider.Id)) with
             {
-                AccessibleLabel = $"{(choice.Enabled ? "Remove" : "Add")} {choice.Provider.DisplayName} for weather places",
-                Disabled = _writing,
+                AccessibleLabel = $"Manage {choice.Provider.DisplayName} for weather places",
             }]);
 
     private PaneButton Link(string label, PaneDestination destination) =>
@@ -242,13 +241,6 @@ public sealed class WeatherPlacesSettingsTab : ControlPane
             if (!Lifetime.IsCancellationRequested && version == _providerVersion) _providersFailed = true;
         }
     }
-
-    private Task SaveCompanionAsync(IntegrationProviderChoice choice) => WriteAsync(async () =>
-    {
-        if (User is not { } user) return;
-        await user.Providers.SetEnabledAsync(choice.Provider.Id, !choice.Enabled, Lifetime);
-        await LoadProvidersAsync();
-    });
 
     private Task AddAnotherAsync()
     {

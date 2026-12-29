@@ -58,7 +58,7 @@ public sealed class WsdotPassConditionsTests
         Assert.True(providers[PassProvider].RequiresSetup);
         Assert.False(providers["wsdot"].RequiresSetup);
         var feature = await BindAsync(services, new User(wsdot, optedIn), new(47.50));
-        Assert.True((await feature!.ReadAsync(default))!.NeedsSetup);
+        Assert.Equal([PassProvider], (await feature!.ReadAsync(default))!.SetupServiceIds);
         Assert.Empty(feed.Requests);
     }
 
@@ -83,7 +83,7 @@ public sealed class WsdotPassConditionsTests
         Assert.All((await second.ReadAsync(default))!.Passes, pass => Assert.True(pass.IsStale));
         Assert.Equal(4, feed.Requests.Count);
         var off = (await BindAsync(services, new User(true, false), new(47.50)))!;
-        Assert.True((await off.ReadAsync(default))!.NeedsSetup);
+        Assert.Equal([PassProvider], (await off.ReadAsync(default))!.SetupServiceIds);
         Assert.True((await first.ReadAsync(default))!.Passes[0].IsStale);
         Assert.Equal(4, feed.Requests.Count);
 

@@ -16,6 +16,13 @@ public interface IConnectionGroup
     string? AddDescription => null;
     ConnectionDetail? GroupDetail => null;
     IReadOnlyList<PaneControl> RowDetail(string itemId);
+    /// <summary>Whether this group owns the display and setup of a registered integration.</summary>
+    bool ClaimsService(IntegrationProvider provider) => false;
+    /// <summary>Why a disabled service is needed, or null if it does not need the owner's attention.</summary>
+    ConnectionAttention? ServiceAttention(ITayOsUser user, IntegrationProviderChoice choice) => null;
+    IReadOnlyList<ChangeTopic> ServiceAttentionTopics => [];
+    Task<ConnectionAttention?> ReadServiceAttentionAsync(ITayOsUser user, IntegrationProviderChoice choice, CancellationToken ct) =>
+        Task.FromResult<ConnectionAttention?>(null);
 
     /// <summary>How a narrow pane shows the selected detail. Use <see cref="PaneDetailPresentation.TallSheet"/> for longer tasks.</summary>
     PaneDetailPresentation Presentation(ConnectionSelection selection) => PaneDetailPresentation.Sheet;
@@ -44,7 +51,7 @@ public sealed class ConnectionGroups(IEnumerable<IConnectionGroup> groups)
             .Select(row => (group.GroupId, row)));
 }
 
-public enum ConnectionDetailKind { Row, Group, Add }
+public enum ConnectionDetailKind { Row, Group, Add, Service }
 
 public sealed record ConnectionSelection(ConnectionDetailKind Kind, string? ItemId = null);
 

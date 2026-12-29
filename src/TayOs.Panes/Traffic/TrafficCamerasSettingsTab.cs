@@ -99,8 +99,6 @@ public sealed class TrafficCamerasSettingsTab : ControlPane
             yield break;
         }
 
-        var providersLink = new PaneButton("Open Traffic providers", default)
-            { Href = SettingsPaneView.ProviderGroupHref(TrafficCamerasSection.GroupId), SameTab = true };
         if (!data.Enabled)
             yield return new PaneStateControl("traffic-provider-off", PaneRegion.Main, PaneStateKind.Notice,
                 data.Sources.Count switch
@@ -108,13 +106,16 @@ public sealed class TrafficCamerasSettingsTab : ControlPane
                     0 => "No traffic camera provider is available.",
                     1 => $"The {data.Sources[0].Name} camera catalog isn't available on this server.",
                     _ => $"The {TrafficSourceNames.Join([.. data.Sources.Select(source => source.Name)])} camera catalogs aren't available on this server.",
-                },
-                providersLink);
-        else
-            foreach (var source in data.Sources.Where(source => !source.Enabled))
-                yield return new PaneStateControl($"traffic-source-off-{source.Id}", PaneRegion.Main, PaneStateKind.Notice,
-                    $"The {source.Name} camera catalog isn't available on this server. Cameras from other sources are still shown.",
-                    providersLink);
+                });
+        foreach (var source in data.Sources.Where(source => !source.Enabled))
+            yield return new PaneStateControl($"traffic-source-off-{source.Id}", PaneRegion.Main, PaneStateKind.Notice,
+                data.Enabled ? $"The {source.Name} camera catalog isn't available. Cameras from other sources are still shown."
+                    : $"The {source.Name} camera catalog isn't available.",
+                new($"Manage {source.Name}", default)
+                {
+                    Href = ConnectionRoutes.Href(ConnectionRoutes.Service(TrafficCamerasSection.SectionId, source.Id)),
+                    SameTab = true
+                });
 
         if (data.Cameras.Count == 0)
             yield return new PaneStateControl("traffic-saved-empty", PaneRegion.Main, PaneStateKind.Empty,
@@ -153,7 +154,7 @@ public sealed class TrafficCamerasSettingsTab : ControlPane
 
     private PaneListRow CameraRow(TrafficCameraRow camera, TrafficSettingsData data) =>
         new(camera.Id, camera.Name, Source: camera.SourceName,
-            Status: TrafficConnections.Attention(camera) is { } attention ? new(attention.Label, StatusTone.Warning) : null,
+            Status: TrafficConnections.Attention(camera, data.Source(camera.Source)) is { } attention ? new(attention.Label, StatusTone.Warning) : null,
             Actions: CameraActions(camera, data.Source(camera.Source)?.Enabled == true));
 
     private IReadOnlyList<PaneButton> CameraActions(TrafficCameraRow camera, bool sourceEnabled)

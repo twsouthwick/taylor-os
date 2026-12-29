@@ -1,4 +1,7 @@
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Data;
+using TayOs.Mail;
 using TayOs.Models;
 using TayOs.Services;
 using static TayOs.Components.Panes.InboxPaneMapping;
@@ -11,7 +14,36 @@ internal static class MailPaneInputs
     {
         if (!services.HasJob(MailJobKinds.SyncInbox))
             return services;
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IAssistanceUsage, MailAssistanceUsage>());
         return services.AddPaneView<MailPaneView>();
+    }
+
+    private sealed class MailAssistanceUsage(IServiceProvider services) : IAssistanceUsage
+    {
+        public IReadOnlyList<ChangeTopic> ChangeTopics => [ChangeTopic.Account(), MailChangeTopics.Inbox()];
+
+        public async Task<string?> ReadReasonAsync(ITayOsUser user, IntegrationProvider provider, CancellationToken ct)
+        {
+            if (user.Features.Get<IUserMail>() is not { } mail)
+                return null;
+
+            var chat = provider.Capabilities.Contains(typeof(IChatClient));
+            var embeddings = provider.Capabilities.Any(typeof(IEmbeddingGenerator).IsAssignableFrom);
+            if (!chat && !embeddings)
+                return null;
+
+            foreach (var mailbox in await mail.Briefings.MailboxesAsync(ct))
+            {
+                if (!mailbox.CanReadMail)
+                    continue;
+                if (chat && await mail.Triage.StatusAsync(mailbox.Alias, ct) is { Enabled: true })
+                    return "Automatic Inbox triage needs this service.";
+                if (embeddings && mailbox.LastSuccessAtUtc is not null &&
+                    services.GetKeyedService<AccountProviderMetadata>(mailbox.Provider)?.Features.Get<MailThreadSource>() is not null)
+                    return "The semantic Inbox index for your synced mail needs this service.";
+            }
+            return null;
+        }
     }
 
     internal sealed class Link : IFeatureProvider<IUserFeatureContext>

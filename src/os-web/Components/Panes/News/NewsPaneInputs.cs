@@ -12,7 +12,6 @@ internal static class NewsPaneInputs
     {
         if (!services.HasJob(NewsJobKinds.RefreshNews))
             return services;
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IProviderGroup, NewsSourcesSection.Group>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IConnectionGroup, NewsConnections>());
         return services.AddSettingsSection<NewsSourcesSection>().AddPaneView<NewsPaneView>();
     }
