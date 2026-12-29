@@ -237,8 +237,9 @@ for places saved during its initial pass and reads those too. Until readings
 arrive, the Weather pane and Today distinguish a pending forecast from a completed read with no temperature.
 A radar reading is served for an hour at most, since its image URLs expire with the provider's frame cache. Readings don't
 survive a restart; the pane then reads live as before.
-`WeatherRadarView` loops the cached frames itself on the injected `TimeProvider`, with the frame time overlaid on the map and
-a short hold on the latest frame. Its `weather/radar.js` module reports reduced-motion preference, which starts it paused,
+`WeatherRadarView` loops the cached frames itself on the injected `TimeProvider`, with a short hold on the latest frame. The
+frame images carry their own timestamps, so the card adds no time text; the map itself is the button that pauses and resumes
+the loop. Its `weather/radar.js` module reports reduced-motion preference, which starts it paused,
 and stops the loop while the card is off screen or the tab is hidden.
 
 `TayOs.Today` owns `today.paper_schedules`, with its own `today.__ef_migrations_today` history.
