@@ -3,7 +3,7 @@
 
 @if (Model.Blocks.Count > 0)
 {
-    <div class="page-layout">
+    <div class="page-layout @Model.Style?.CssClass">
         @foreach (var row in Model.Layout.Rows)
         {
             var columns = row.Columns.Select(column => column.Blocks
@@ -29,5 +29,8 @@
 }
 
 @code {
-    public sealed record Content(PageLayout Layout, IReadOnlyDictionary<string, PaneControl> Blocks);
+    public sealed record Content(PageLayout Layout, IReadOnlyDictionary<string, PaneControl> Blocks)
+    {
+        public PageLayoutStyle? Style { get; init; }
+    }
 }

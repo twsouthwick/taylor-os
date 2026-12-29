@@ -115,6 +115,12 @@ with that metadata just before dispatch, including from jobs and previously boun
 handed user; never infer consent for a `RequiresSetup` provider from credentials or grants. Preserve the
 usual configuration, grant, approval, and revision checks.
 
+A provider that needs a shared, host-level API key registers with `AddKeyedIntegrationProvider` instead. It
+reads the key once from `Providers:<id>:ApiKey` and registers a `ProviderHostKey` keyed by the provider ID. The
+AppHost forwards each configured `<id>-api-key` parameter as that setting, as a secret. Without a key, Settings ›
+Providers lists the provider as not configured and `RequireEnabledAsync` fails for every owner, so it makes no
+requests. There are no per-owner keys.
+
 - **Connected accounts:** Development Authelia signs you into Taylor OS; it does not grant mailbox
   or calendar access. To try those integrations locally, configure the Microsoft or Google OAuth
   parameters in the [connected-account setup](../../src/os-web/Data/README.md#connected-outlook-and-gmail-accounts).

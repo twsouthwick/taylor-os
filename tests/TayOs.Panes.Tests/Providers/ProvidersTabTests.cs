@@ -181,17 +181,25 @@ public sealed class ProvidersTabTests
         {
             SetupCapabilities = [typeof(ITrafficCameraCatalog)],
         };
+        var keyed = new IntegrationProvider("keyed", "Keyed cameras")
+        {
+            Capabilities = [typeof(ITrafficCameraCatalog)],
+            RequiresSetup = true,
+        };
         var choices = Substitute.For<IUserProviders>();
         choices.ListAsync(Arg.Any<CancellationToken>()).Returns([
-            new(snapshots, true), new(setup, true), new(new("other", "Other service"), true),
+            new(snapshots, true), new(setup, true), new(keyed, false) { Configured = false }, new(new("other", "Other service"), true),
         ]);
         RegisterUser(ui, choices);
 
         var tab = ui.Render<ProvidersTab>();
         const string region = "section#provider-goal-traffic[aria-label='Traffic']";
         var traffic = tab.Find(region);
-        Assert.Equal(["Snapshot service", "Camera search"],
+        Assert.Equal(["Snapshot service", "Camera search", "Keyed cameras"],
             traffic.QuerySelectorAll(".provider-row strong").Select(name => name.TextContent));
+        var unconfigured = Row(tab, "Keyed cameras");
+        Assert.Contains("Not configured on this server.", unconfigured.TextContent);
+        Assert.Empty(unconfigured.QuerySelectorAll("button, a"));
         Assert.Equal("Other service", tab.Find("section[aria-label='Other providers'] .provider-row strong").TextContent);
         var nested = Assert.Single(traffic.QuerySelectorAll(".provider-group__sections a"));
         Assert.Contains("Traffic cameras", nested.TextContent);

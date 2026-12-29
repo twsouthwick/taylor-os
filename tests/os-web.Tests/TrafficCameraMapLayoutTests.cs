@@ -28,10 +28,10 @@ public sealed class TrafficCameraMapLayoutTests
         var traffic = ui.Render<TrafficCameraMap>(parameters => parameters
             .Add(component => component.Context, context)
             .Add(component => component.Model, new TrafficMapControl(
-                [new(15, 15, [new("a", "Ramp overhead"), new("b", "Ramp other direction")], false),
-                 new(15, 47, [new("c", "Main crossing")], false),
-                 new(85, 85, [new("d", "Bridge")], false)], [],
-                new HashSet<string> { "a" }, "Cameras near Ramp overhead", "a",
+                [new(15, 15, [Camera("a", "Ramp overhead"), Camera("b", "Ramp other direction")], false),
+                 new(15, 47, [Camera("c", "Main crossing")], false),
+                 new(85, 85, [Camera("d", "Bridge")], false)], [],
+                new HashSet<string> { "fixture:a" }, "Cameras near Ramp overhead", "fixture:a",
                 new PaneListControl("selection", PaneRegion.Main, "Cameras at this pin", "selection-title",
                     [new("a", "Ramp overhead", Actions: [new("Saved", default) { Disabled = true }]),
                      new("b", "Ramp other direction with a long road name at the waterfront pedestrian crossing",
@@ -88,4 +88,6 @@ public sealed class TrafficCameraMapLayoutTests
             """);
         Assert.True(layoutProblems.Length == 0, $"{design} at {width}px: {string.Join("; ", layoutProblems)}");
     }
+
+    private static TayOs.Traffic.TrafficCameraListing Camera(string id, string name) => new(id, name) { Source = "fixture" };
 }

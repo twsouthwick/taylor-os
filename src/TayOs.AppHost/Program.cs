@@ -115,6 +115,11 @@ if (!isSignInTest)
                 builder.AddParameter(CopilotTokenSource.ParameterName, () => ghToken.Value!, secret: true).AsOptional());
             break;
     }
+
+    foreach (var (parameter, providerId) in ProviderHostKeyParameters.Configured(builder.Configuration))
+    {
+        web.WithEnvironment(ProviderHostKeyParameters.EnvironmentVariable(providerId), builder.AddParameter(parameter, secret: true));
+    }
 }
 
 builder.Build().Run();
