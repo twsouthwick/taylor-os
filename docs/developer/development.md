@@ -121,6 +121,9 @@ AppHost forwards each configured `<id>-api-key` parameter as that setting, as a 
 Providers lists the provider as not configured and `RequireEnabledAsync` fails for every owner, so it makes no
 requests. There are no per-owner keys.
 
+- **TripCheck:** Set the AppHost secret `Parameters:tripcheck-api-key` to a subscription key from
+  the [ODOT TripCheck Data portal](https://apiportal.odot.state.or.us/product#product=tripcheck-api-data).
+  Owners then opt in under **Settings → Providers** before browsing or saving cameras in **Settings → Traffic cameras**.
 - **Connected accounts:** Development Authelia signs you into Taylor OS; it does not grant mailbox
   or calendar access. To try those integrations locally, configure the Microsoft or Google OAuth
   parameters in the [connected-account setup](../../src/os-web/Data/README.md#connected-outlook-and-gmail-accounts).

@@ -468,6 +468,7 @@ Outbound, allow only what the enabled providers need:
 | Idaho 511 and UDOT Traffic cameras | `511.idaho.gov` and `www.udottraffic.utah.gov`, respectively, for keyed catalogs (at most one attempt per source per day) and public snapshots of saved cameras, each reused for up to a minute |
 | WSDOT mountain passes | `wsdot.wa.gov`, for the keyless RSS report and KML locations, at most once per ten minutes across owners; fetched only after an owner enables Mountain pass conditions and opens the Ski pane |
 | Avalanche.org | `api.avalanche.org`, for the public zone catalog shared across opted-in owners and refreshed at most once every 30 minutes. Forecast links are opened by the browser, not fetched by the server. |
+| ODOT TripCheck traffic cameras | `api.odot.state.or.us`, for the camera inventory, at most once every 24 hours; `tripcheck.com` and `www.tripcheck.com`, for snapshots of saved cameras. Both go through shared server-side caches. The host reads the subscription key from the secret setting `Providers__tripcheck__ApiKey` and sends it only with the inventory request. |
 | Mail cleanup unsubscribe | DNS TXT lookups through the host's resolver for senders' DKIM keys when a cleanup review is prepared, and one HTTPS POST (port 443) to a public sender address for each unsubscribe an owner approves |
 
 News deliberately reaches arbitrary public sites; it refuses private and loopback addresses unless

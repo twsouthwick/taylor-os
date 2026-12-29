@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Services;
+using TayOs.Services.Agents;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -37,11 +38,15 @@ public sealed class PrivateAgentTreeTests
         var tree = Tree(services, [.. nodes]);
         Assert.Equal(5, tree.Resolve(nodes[^2]).Descendants().Count());
         Assert.Contains("5 levels", Assert.Throws<JobFailedException>(() => tree.Resolve(nodes[^1])).UserMessage);
+        Assert.Equal(1, Assert.Throws<PrivateAgentException>(() =>
+            tree.Resolve(Agent(Pin("leaf", nodes[0]), Pin("deep", nodes[^2])), saving: true)).SubagentIndex);
 
         var children = Enumerable.Range(0, 6).Select(i => Pin($"child_{i}", nodes[0])).ToArray();
         Assert.Equal(5, tree.Resolve(Agent(children[..5])).Subagents.Length);
         Assert.Contains("5 direct subagents", Assert.Throws<JobFailedException>(() => tree.Resolve(Agent(children))).UserMessage);
         Assert.Contains("already used", Assert.Throws<JobFailedException>(() => tree.Resolve(Agent(children[0], children[0]))).UserMessage);
+        Assert.Equal(5, Assert.Throws<PrivateAgentException>(() => tree.Resolve(Agent(children), saving: true)).SubagentIndex);
+        Assert.Equal(1, Assert.Throws<PrivateAgentException>(() => tree.Resolve(Agent(children[0], children[0]), saving: true)).SubagentIndex);
     }
 
     [Fact]
@@ -58,6 +63,8 @@ public sealed class PrivateAgentTreeTests
         Assert.Equal(["third", "second", "first", "leaf"], snapshot.Subagents.Select(child => child.FunctionName));
         Assert.Contains("16 subagents", Assert.Throws<JobFailedException>(() =>
             tree.Resolve(Agent([.. siblings, Pin("extra", leaf)]))).UserMessage);
+        Assert.Equal(4, Assert.Throws<PrivateAgentException>(() =>
+            tree.Resolve(Agent([.. siblings, Pin("extra", leaf)]), saving: true)).SubagentIndex);
     }
 
     private static SavedPrivateAgent Agent(params PinnedSubagent[] children) =>
