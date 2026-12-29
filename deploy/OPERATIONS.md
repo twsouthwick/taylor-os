@@ -392,6 +392,12 @@ does not affect readiness. The endpoints return plain `Healthy` (200) or `Unheal
 dependency details or credentials. Probes can use the same HTTPS hostname as the dashboard, or the
 container's internal port with an allowed `Host` header.
 
+An open dashboard first tries to reconnect to its existing Blazor circuit. During a web restart,
+the visible tab stays on the recovery dialog and periodically checks `/health` after the initial
+retries. Once the app is ready, if the old circuit cannot be recovered, the tab reloads its current
+URL. A restart clears in-memory sign-in sessions, so users may need to sign in again. Unsaved
+changes in the old circuit may be lost; saved data is not affected.
+
 To opt in to OpenTelemetry, pass `OTEL_EXPORTER_OTLP_ENDPOINT` and any required OTLP protocol or
 authentication settings to the `taylor-os` container environment (for example, via a Compose override).
 Leave the endpoint unset to disable export. Only inbound request timing, method, route template and
