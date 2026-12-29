@@ -54,11 +54,54 @@ public sealed class WsdotCameraCatalogTests
     {
         var items = string.Concat(Enumerable.Range(1, 30).Select(index =>
             $"<item><guid>{index}</guid><link>https://images.wsdot.wa.gov/cam/{index}.jpg</link><title>I-5 camera {index}</title></item>"));
-        var catalog = Catalog(new FakeFeed($"<rss version=\"2.0\"><channel>{items}</channel></rss>"));
+        var feed = new FakeFeed($"<rss version=\"2.0\"><channel>{items}</channel></rss>");
+        var catalog = Catalog(feed);
+        var user = new TestUser();
 
-        var matches = await catalog.SearchAsync(new TestUser(), "I-5", default);
+        var matches = await catalog.SearchAsync(user, "I-5", default);
 
         Assert.Equal(Enumerable.Range(1, 25).Select(index => index.ToString()), matches.Select(camera => camera.CameraId));
+        var group = Assert.Single(await catalog.ListGroupsAsync(user, default));
+        Assert.Equal(30, group.Count);
+        var cameras = await catalog.ListGroupAsync(user, group.Id, default);
+        Assert.Equal(Enumerable.Range(1, 30).Select(index => index.ToString()), cameras.Select(camera => camera.CameraId));
+        Assert.Single(feed.Requests);
+    }
+
+    [Fact]
+    public async Task BrowsingGroupsEveryCameraOnceInNumericRouteAndCatalogOrder()
+    {
+        string[] names = ["SR520 east", "US 97A at turn", "I-82 west", "I-5 Airport interchange", "SR 9 north",
+            "WSF Airport terminal", "County AIRFIELD", "US 2 at junction", "Hyak Looking East", "sr 520 west",
+            "US 97 at turn", "Regional Airport", "I-5 south", "US 97b ramp", "SR 520Connector"];
+        var items = string.Concat(names.Select((name, index) =>
+            $"<item><guid>{index}</guid><link>https://images.wsdot.wa.gov/{index}.jpg</link><title>{name}</title></item>"));
+        var feed = new FakeFeed($"<rss version=\"2.0\"><channel>{items}</channel></rss>");
+        var clock = new FakeTimeProvider();
+        var catalog = Catalog(feed, clock);
+        var user = new TestUser();
+
+        var groups = await catalog.ListGroupsAsync(user, default);
+        Assert.Equal(
+            [("I-5", 2), ("I-82", 1), ("US 2", 1), ("US 97", 1), ("US 97A", 1), ("US 97B", 1),
+                ("SR 9", 1), ("SR 520", 2), ("Washington State Ferries", 1), ("Airports", 2), ("Other", 2)],
+            groups.Select(group => (group.Name, group.Count)));
+        int[][] expected = [[3, 12], [2], [7], [10], [1], [13], [4], [0, 9], [5], [6, 11], [8, 14]];
+        for (var index = 0; index < groups.Count; index++)
+        {
+            var group = groups[index];
+            var cameras = await catalog.ListGroupAsync(user, group.Id, default);
+            Assert.Equal(expected[index].Select(id => (id.ToString(), names[id])),
+                cameras.Select(camera => (camera.CameraId, camera.Name)));
+        }
+        Assert.Empty(await catalog.ListGroupAsync(user, "not-a-group", default));
+        Assert.Single(feed.Requests);
+
+        feed.Body = Fixture;
+        clock.Advance(TimeSpan.FromHours(24));
+        var refreshed = await catalog.ListGroupsAsync(user, default);
+        Assert.DoesNotContain(refreshed, group => group.Name == "I-5");
+        Assert.Equal(2, feed.Requests.Count);
     }
 
     [Fact]
@@ -70,6 +113,8 @@ public sealed class WsdotCameraCatalogTests
         Assert.Empty(await catalog.SearchAsync(new TestUser(), "   ", default));
         await Assert.ThrowsAsync<ProviderDisabledException>(() => catalog.SearchAsync(new TestUser(enabled: false), "I-90", default));
         await Assert.ThrowsAsync<ProviderDisabledException>(() => catalog.FindAsync(new TestUser(enabled: false), "8205", default));
+        await Assert.ThrowsAsync<ProviderDisabledException>(() => catalog.ListGroupsAsync(new TestUser(enabled: false), default));
+        await Assert.ThrowsAsync<ProviderDisabledException>(() => catalog.ListGroupAsync(new TestUser(enabled: false), "i-90", default));
         Assert.Empty(feed.Requests);
         Assert.Equal("wsdot", catalog.Provider.Id);
     }

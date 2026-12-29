@@ -216,7 +216,8 @@ public sealed class HostRegistrationTests
         Assert.All(registrations.Where(r => !r.Kind.IsAnyOf(CalendarJobKinds.PreviewCalendarChanges, CalendarJobKinds.ApplyCalendarChanges)),
             r => Assert.Null(r.Progress));
 
-        Assert.Equal([(CalendarJobKinds.SyncCalendar, typeof(ICalendarReadFeature)), (MailJobKinds.SyncInbox, typeof(IInboxChangesFeature))],
+        Assert.Equal([(TaskJobKinds.Refresh, typeof(ITaskReadFeature)), (CalendarJobKinds.SyncCalendar, typeof(ICalendarReadFeature)),
+                (MailJobKinds.SyncInbox, typeof(IInboxChangesFeature))],
             app.Services.GetServices<AccountSyncSchedule>().Select(s => (s.Kind, s.Feature)).OrderBy(s => s.Kind.Name));
     }
 

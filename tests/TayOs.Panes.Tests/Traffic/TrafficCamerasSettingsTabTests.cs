@@ -20,7 +20,7 @@ public sealed class TrafficCamerasSettingsTabTests
     [Fact]
     public async Task AnUnavailableCatalogStillAllowsRemovalWithoutSearching()
     {
-        var inputs = new TrafficInputsFake { Enabled = false };
+        var inputs = new TrafficInputsFake { Enabled = false, SupportsBrowsing = true };
         inputs.Saved.Add(new(1, "8205", Summit.Name, false));
         await using var context = CreateContext(inputs);
 
@@ -32,8 +32,10 @@ public sealed class TrafficCamerasSettingsTabTests
         Assert.Equal("Open Traffic providers", link.TextContent.Trim());
         Assert.Equal("./settings/providers#provider-goal-traffic", link.GetAttribute("href"));
         Assert.Empty(tab.FindAll("#traffic-query"));
+        Assert.DoesNotContain("Browse by route", tab.Markup);
         Assert.Contains(Summit.Name, tab.Find("[aria-labelledby=traffic-saved-title]").TextContent);
         Assert.Empty(inputs.Queries);
+        Assert.Equal(0, inputs.GroupReads);
 
         await tab.Find($"button[aria-label='Remove {Summit.Name}']").ClickAsync(new());
         Assert.Equal([1L], inputs.Removed);
@@ -77,6 +79,59 @@ public sealed class TrafficCamerasSettingsTabTests
         Assert.Contains(EastSummit.Name, tab.Find("[aria-labelledby=traffic-saved-title]").TextContent);
         Assert.True(tab.Find($"button[aria-label='{EastSummit.Name} is saved']").HasAttribute("disabled"));
         Assert.False(tab.Find($"button[aria-label='Add {Summit.Name}']").HasAttribute("disabled"));
+        Assert.DoesNotContain("Browse by route", tab.Markup);
+    }
+
+    [Fact]
+    public async Task BrowseShowsGroupCountsAndSharesSavedActionsAndNoticesWithSearch()
+    {
+        var inputs = new TrafficInputsFake { SupportsBrowsing = true };
+        for (var index = 1; index < ITrafficCameras.MaxCameras; index++)
+            inputs.Saved.Add(new(index, $"{index}", $"Camera {index}", false));
+        inputs.Catalog.AddRange([Summit, EastSummit]);
+        await using var context = CreateContext(inputs);
+        var tab = context.Render<TrafficCamerasSettingsTab>();
+
+        await tab.Find("#traffic-query").InputAsync("snoqualmie");
+        await tab.Find("form").SubmitAsync();
+        Assert.Equal(0, inputs.GroupReads);
+
+        await tab.FindAll("button").Single(button => button.TextContent.Trim() == "Browse by route").ClickAsync(new());
+        Assert.Empty(tab.FindAll("form"));
+        Assert.Equal(["Choose a group", "I-90 (2)", "Other (3)"],
+            tab.FindAll("#traffic-camera-group option").Select(option => option.TextContent.Trim()));
+        await tab.Find("#traffic-camera-group").ChangeAsync("fixture-route");
+
+        Assert.Equal([Summit.Name, EastSummit.Name], tab.FindAll("[aria-labelledby=traffic-group-title] li strong")
+            .Select(camera => camera.TextContent.Trim()));
+        await tab.Find($"button[aria-label='Add {Summit.Name}']").ClickAsync(new());
+        Assert.True(tab.Find($"button[aria-label='{Summit.Name} is saved']").HasAttribute("disabled"));
+        Assert.True(tab.Find($"button[aria-label='Add {EastSummit.Name}']").HasAttribute("disabled"));
+
+        await tab.FindAll("button").Single(button => button.TextContent.Trim() == "Search by name").ClickAsync(new());
+        Assert.Equal(["snoqualmie"], inputs.Queries);
+        Assert.Equal("snoqualmie", tab.Find("#traffic-query").GetAttribute("value"));
+        Assert.Contains($"Added {Summit.Name}.", tab.Find("[data-state=traffic-write-notice]").TextContent);
+        Assert.Contains(Summit.Name, tab.Find("[aria-labelledby=traffic-saved-title]").TextContent);
+        Assert.True(tab.Find($"button[aria-label='{Summit.Name} is saved']").HasAttribute("disabled"));
+        Assert.Empty(tab.FindAll("#traffic-camera-group"));
+    }
+
+    [Fact]
+    public async Task BrowseUsesTheCatalogUnavailableMessage()
+    {
+        var inputs = new TrafficInputsFake { SupportsBrowsing = true, CatalogUnavailable = true };
+        await using var context = CreateContext(inputs);
+        var tab = context.Render<TrafficCamerasSettingsTab>();
+
+        await tab.FindAll("button").Single(button => button.TextContent.Trim() == "Browse by route").ClickAsync(new());
+
+        Assert.Contains("WSDOT's camera list is temporarily unavailable", tab.Find("[data-state=traffic-browse-error]").TextContent);
+        Assert.Empty(tab.FindAll("#traffic-camera-group"));
+
+        inputs.CatalogUnavailable = false;
+        await tab.Find("[data-state=traffic-browse-error] button").ClickAsync(new());
+        Assert.NotEmpty(tab.FindAll("#traffic-camera-group option"));
     }
 
     [Fact]
@@ -176,6 +231,8 @@ public sealed class TrafficCamerasSettingsTabTests
 
         public string? ProviderName { get; init; } = "WSDOT";
         public bool Enabled { get; init; } = true;
+        public bool SupportsBrowsing { get; init; }
+        public int GroupReads { get; private set; }
         public bool CatalogUnavailable { get; set; }
         public Exception? SearchFailure { get; set; }
         public bool ForceLimit { get; set; }
@@ -185,7 +242,18 @@ public sealed class TrafficCamerasSettingsTabTests
         public List<long> Removed { get; } = [];
 
         public Task<TrafficSettingsData> ReadAsync(CancellationToken ct) =>
-            Task.FromResult(new TrafficSettingsData(ProviderName, Enabled, [.. Saved]));
+            Task.FromResult(new TrafficSettingsData(ProviderName, Enabled, [.. Saved]) { SupportsBrowsing = SupportsBrowsing });
+
+        public Task<IReadOnlyList<TrafficCameraGroup>> ListGroupsAsync(CancellationToken ct)
+        {
+            GroupReads++;
+            if (CatalogUnavailable)
+                throw new TrafficCatalogUnavailableException();
+            return Task.FromResult<IReadOnlyList<TrafficCameraGroup>>([new("fixture-route", "I-90", 2), new("fallback", "Other", 3)]);
+        }
+
+        public Task<IReadOnlyList<TrafficCameraListing>> ListGroupAsync(string groupId, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<TrafficCameraListing>>(groupId == "fixture-route" ? Catalog : []);
 
         public Task<IReadOnlyList<TrafficCameraListing>> SearchAsync(string query, CancellationToken ct)
         {

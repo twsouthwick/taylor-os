@@ -182,7 +182,8 @@ plus jobs that need attention and up to three recommendations. The other dashboa
 features. Below the divider are **Agent activity**, **Queue**, and **Settings**. In **Agent activity**, you can switch between
 **Agent runs** and **Copilot sessions**.
 
-In **Tasks**, pick an account and list to browse or refresh its tasks. To create, edit, complete, or
+In **Tasks**, pick an account and list to browse or refresh its tasks. Accounts with Tasks access also
+refresh automatically every 15 minutes; this only reads tasks and never changes them. To create, edit, complete, or
 reopen tasks, grant **Read and change** under **Accounts → Change access → Tasks**. Each change saves
 to the selected account and list. If the task changed elsewhere, review the current version before
 retrying. If a creation isn't confirmed, refresh and check the list before creating it again.

@@ -1,0 +1,56 @@
+using Bunit;
+using Microsoft.Playwright;
+using TayOs.Components.Panes;
+using TayOs.Components.Panes.Traffic;
+using TayOs.Traffic;
+using Xunit;
+using static Microsoft.Playwright.Assertions;
+
+namespace TayOs.Tests;
+
+[Trait("Category", "Integration")]
+[Trait("Browser", "Chromium")]
+public sealed class TrafficCameraBrowseLayoutTests
+{
+    [BrowserTheory]
+    [InlineData(390, "material")]
+    [InlineData(1280, "material")]
+    [InlineData(390, "fluent")]
+    [InlineData(1280, "fluent")]
+    [InlineData(390, "cupertino")]
+    [InlineData(1280, "cupertino")]
+    public async Task BrowseControlsAndCameraActionsFitWithoutHorizontalScrolling(int width, string design)
+    {
+        await using var ui = new BunitContext();
+        ui.JSInterop.Mode = JSRuntimeMode.Loose;
+        var group = new TrafficCameraGroup("fixture", "Washington State Ferries", 2);
+        var picker = ui.Render<TrafficCameraBrowse>(parameters => parameters
+            .Add(component => component.Model, new TrafficBrowseControl(true, false, [group], group.Id, default, default)));
+        var list = ui.Render<TrafficCameraGroupList>(parameters => parameters
+            .Add(component => component.Model, new TrafficGroupControl(group,
+                [new("1", "Washington State Ferries: South Terminal Upper Approach holding lane before the waterfront pedestrian crossing"),
+                    new("2", "North terminal")],
+                camera => new PaneButton(camera.CameraId == "1" ? "Add" : "Saved", default)
+                    { Disabled = camera.CameraId == "2" })));
+        var html = PaneLayoutPage.Html($"""<main style="padding: 0 30px">{picker.Markup}{list.Markup}</main>""", design: design);
+
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
+        var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 850 } });
+        await page.RouteAsync("https://traffic.test/**", route => PaneLayoutPage.Serve(route, html));
+        await page.GotoAsync("https://traffic.test/");
+
+        await Expect(page.GetByRole(AriaRole.Button, new() { Name = "Browse by route" })).ToBeVisibleAsync();
+        await Expect(page.GetByRole(AriaRole.Combobox, new() { Name = "Camera group" })).ToBeVisibleAsync();
+        await Expect(page.GetByRole(AriaRole.Button, new() { Name = "Add", Exact = true })).ToBeEnabledAsync();
+        await Expect(page.GetByRole(AriaRole.Button, new() { Name = "Saved", Exact = true })).ToBeDisabledAsync();
+        Assert.True(await page.EvaluateAsync<bool>("""
+            () => document.documentElement.scrollWidth <= innerWidth &&
+                  [...document.querySelectorAll('.traffic-group-row')].every(row => {
+                      const name = row.querySelector('strong').getBoundingClientRect();
+                      const action = row.querySelector('button').getBoundingClientRect();
+                      return name.right <= action.left && action.right <= row.getBoundingClientRect().right;
+                  })
+            """));
+    }
+}
