@@ -65,7 +65,7 @@ public sealed class AccountsTabTests
             return;
         }
 
-        Assert.Equal("./settings/accounts/add", tab.Find(".pane-command-bar a[data-action=primary]").GetAttribute("href"));
+        Assert.Equal("./settings/connections/accounts/add", tab.Find(".pane-command-bar a[data-action=primary]").GetAttribute("href"));
         tab = Render(component, setup: AccountSetupContext.Read(Routes, null, null));
         component.JSInterop.VerifyFocusAsyncInvoke();
         Assert.Equal(count, tab.FindAll("#add-account input[name=connect-provider]").Count);
@@ -84,7 +84,7 @@ public sealed class AccountsTabTests
         AssertPost(tab, Outlook.ConnectAction, "Continue to Microsoft sign-in");
         Assert.Equal(["4", "8"], SelectedChoices(tab, "#add-account"));
 
-        Assert.Equal("./settings/accounts#dashboard-heading", tab.Find("#add-account .connect-account__cancel").GetAttribute("href"));
+        Assert.Equal("./settings/connections#dashboard-heading", tab.Find("#add-account .connect-account__cancel").GetAttribute("href"));
     }
 
     [Theory]
@@ -197,7 +197,7 @@ public sealed class AccountsTabTests
         Assert.Equal(["0", "2"], SelectedChoices(tab, "#add-account"));
         AssertPost(tab, Outlook.ConnectAction, "Continue to Microsoft sign-in");
         Assert.Equal("./calendar#dashboard-heading", tab.Find("#add-account .connect-account__cancel").GetAttribute("href"));
-        Assert.Equal("./settings/accounts/add?intent=calendar&returnTo=calendar&account=work", tab.Find(".connect-account__existing a").GetAttribute("href"));
+        Assert.Equal("./settings/connections/accounts/add?intent=calendar&returnTo=calendar&account=work", tab.Find(".connect-account__existing a").GetAttribute("href"));
         Assert.Empty(tab.FindAll("[data-section=access] .account-section__body:not([hidden])"));
 
         var change = Render(component, changeAlias: "work", setup: setup);
@@ -205,6 +205,12 @@ public sealed class AccountsTabTests
         Assert.Equal(saved.ChangeAccessAction, chooser.QuerySelector("form")?.GetAttribute("action"));
         Assert.Equal(["1", "2"], SelectedChoices(change, "[data-section=access] .account-section__body:not([hidden])"));
         Assert.Equal("calendar", chooser.QuerySelector("form input[name=intent]")?.GetAttribute("value"));
+
+        var detail = Render(component, changeAlias: "work", setup: setup, selection: new(ConnectionDetailKind.Add));
+        Assert.Single(detail.FindAll("#add-account"));
+        var detailChooser = Assert.Single(detail.FindAll("[data-section=access] .account-section__body:not([hidden])"));
+        Assert.Equal(saved.ChangeAccessAction, detailChooser.QuerySelector("form")?.GetAttribute("action"));
+        Assert.Empty(Render(component, setup: setup, selection: new(ConnectionDetailKind.Add)).FindAll("[data-section=access]"));
     }
 
     [Fact]
@@ -243,7 +249,7 @@ public sealed class AccountsTabTests
         Assert.Contains(message, tab.Find("#add-account [role=status]").TextContent);
         Assert.Empty(tab.FindAll("#add-account form"));
         Assert.Empty(tab.FindAll(".accounts-outcome"));
-        Assert.Equal("./settings/accounts#dashboard-heading", tab.Find("#add-account .connect-account__cancel").GetAttribute("href"));
+        Assert.Equal("./settings/connections#dashboard-heading", tab.Find("#add-account .connect-account__cancel").GetAttribute("href"));
     }
 
     [Fact]
@@ -510,8 +516,9 @@ public sealed class AccountsTabTests
 
     internal static IRenderedComponent<AccountsTab> Render(BunitContext component, string? outcome = null, Guid? owner = null,
         string? changeAlias = null, ConnectedAccountAccess? addAccess = null, AccountSetupContext? setup = null,
-        string? setupProvider = null) =>
+        string? setupProvider = null, ConnectionSelection? selection = null) =>
         component.Render<AccountsTab>(parameters => parameters.Add(t => t.Title, "Accounts")
+            .Add(t => t.ConnectionDetailSelection, selection)
             .AddCascadingValue(new PaneNavigation(setup is not null ? AccountSetupLinks.Destination : AccountSetupLinks.AccountsDestination, default))
             .Add(t => t.Context, new PaneViewContext([], outcome, default, default, OwnerId: owner)
                 { ChangeAccessAlias = changeAlias, AddAccess = addAccess, AccountSetup = setup, AccountSetupProvider = setupProvider }));

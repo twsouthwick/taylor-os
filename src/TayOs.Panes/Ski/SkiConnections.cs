@@ -18,6 +18,9 @@ public sealed class SkiConnections : IConnectionGroup
     public IReadOnlyList<PaneControl> RowDetail(string itemId) =>
         [new OwnedConnectionControl<SkiResortsSettingsTab>($"resort-{itemId}", new(ConnectionDetailKind.Row, itemId))];
 
+    // Adding searches for a place and names the resort, and a saved resort's detail holds its rename form.
+    public PaneDetailPresentation Presentation(ConnectionSelection selection) => PaneDetailPresentation.TallSheet;
+
     public async Task<ConnectionGroupRows> ReadAsync(ITayOsUser user, PaneViewContext context, CancellationToken ct)
     {
         var resorts = await user.Features.GetRequiredFeature<ISkiSettingsInputs>().ListAsync(ct);

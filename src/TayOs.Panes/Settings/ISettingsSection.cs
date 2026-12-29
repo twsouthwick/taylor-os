@@ -10,10 +10,13 @@ public interface ISettingsSection
     string Summary => "";
 
     /// <summary>
-    /// The <see cref="IProviderGroup.Id"/> this section belongs to. While that group is registered, the section leaves the
-    /// Settings index and is linked from the group's card on Providers. Null, or an unregistered group, keeps it top-level.
+    /// The <see cref="IConnectionGroup.Id"/> that shows this section's content in Connections. Such a section has no Settings
+    /// route or index entry of its own; it still supplies its setup actions and onboarding.
     /// </summary>
-    string? ProviderGroup => null;
+    string? ConnectionGroup => null;
+
+    /// <summary>Whether the Settings index lists the section. An unlisted section keeps its route.</summary>
+    bool Listed => true;
     RenderFragment<PaneViewContext> Content { get; }
     IReadOnlyList<PaneDetailRoute> DetailRoutes => [];
     UserFeatureRequirement ConfiguredWhen { get; }
@@ -27,15 +30,16 @@ public static class SettingsSections
         sections.Select(section => section.ConfiguredWhen).Aggregate((UserFeatureRequirement?)null,
             (any, next) => any?.Or(next) ?? next);
 
-    /// <summary>The registered group a section is nested in, or null when the section is top-level.</summary>
-    public static IProviderGroup? NestedIn(ISettingsSection section, IEnumerable<IProviderGroup> groups) =>
-        section.ProviderGroup is { } id ? groups.FirstOrDefault(group => group.Id == id) : null;
+    /// <summary>Sections with their own Settings route, in registration order.</summary>
+    public static IEnumerable<ISettingsSection> Routed(IEnumerable<ISettingsSection> sections) =>
+        sections.Where(section => section.ConnectionGroup is null);
 }
 
 public abstract class SettingsSectionView<TControl> : ControlPaneView<TControl>, ISettingsSection where TControl : ControlPane
 {
     public virtual string Summary => "";
-    public virtual string? ProviderGroup => null;
+    public virtual string? ConnectionGroup => null;
+    public virtual bool Listed => true;
     public abstract UserFeatureRequirement ConfiguredWhen { get; }
     public virtual IReadOnlyList<PaneDetailRoute> DetailRoutes => [];
     public virtual IEnumerable<PaneControl> SetupActions => [];

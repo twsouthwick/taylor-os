@@ -17,6 +17,10 @@ public sealed class WeatherConnections : IConnectionGroup
     public IReadOnlyList<PaneControl> RowDetail(string itemId) =>
         [new OwnedConnectionControl<WeatherPlacesSettingsTab>($"place-{itemId}", new(ConnectionDetailKind.Row, itemId))];
 
+    // Renaming a place and searching for one are forms that need the room.
+    public PaneDetailPresentation Presentation(ConnectionSelection selection) =>
+        selection.Kind == ConnectionDetailKind.Group ? PaneDetailPresentation.Sheet : PaneDetailPresentation.TallSheet;
+
     public async Task<ConnectionGroupRows> ReadAsync(ITayOsUser user, PaneViewContext context, CancellationToken ct)
     {
         var places = await user.WeatherPlaces.ListAsync(ct);
