@@ -31,7 +31,7 @@ internal sealed class AgentSchedules(AgentScheduleStore schedules, BuiltInAgentC
             {
                 agents.Add(new(key, agent.Configuration.Title, [])
                 {
-                    ViewsImages = agent.Configuration.Tools.Any(tool => tool.AllowImages && tool.Target is not null),
+                    ViewsImages = nodes.Any(node => node.Tools.Any(tool => tool.AllowImages)),
                     Revision = agent.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture)
                 });
                 privateSources.Add(key, nodes);
@@ -132,8 +132,7 @@ internal sealed class AgentSchedules(AgentScheduleStore schedules, BuiltInAgentC
                 && Guid.TryParseExact(schedule.AgentId.AsSpan(SavedPrivateAgent.IdPrefix.Length), "N", out var privateId)
                 ? await privateAgents.ReadForStartAsync(privateId, ct)
                 : throw Invalid("This schedule's agent is no longer available.");
-        AgentSubagents.RequireExecutionAvailable(snapshot);
-        if (schedule.AgentVersion is null && (agentRevision is not null || snapshot.Tools.Any(tool => tool.AllowImages))
+        if (schedule.AgentVersion is null && (agentRevision is not null || snapshot.Nodes().Any(node => node.Definition.Tools.Any(tool => tool.AllowImages)))
             && agentRevision != snapshot.Revision)
         {
             // The owner approved what they saw; image access added since then needs a fresh review.

@@ -151,6 +151,8 @@ public sealed record PrivateAgentCard(PrivateAgentDraft Draft, bool Archived, IR
 {
     public IReadOnlyList<AgentSubagentState> Subagents { get; init; } = [];
     public IReadOnlyList<AgentApprovalNode> ApprovalNodes { get; init; } = [];
+    /// <summary>Whether this agent or any of its pinned subagents can view images during a run.</summary>
+    public bool ViewsImages { get; init; }
 }
 
 /// <summary>One occurrence of an agent in approval order, identified by the path of pinned function names from the root.</summary>

@@ -25,22 +25,11 @@ internal static class AgentSubagents
     internal const string RootPath = "root";
 
     internal const string UnavailableCode = "agent_subagent_unavailable";
-    internal const string ExecutionUnavailableCode = "agent_subagents_unavailable";
 
     internal static JobFailedException Unavailable(string name, string reason) =>
         new(UnavailableCode, $"Subagent '{name}' {reason} Remove or replace its reference and try again.");
 
     internal static JobFailedException Invalid(string message) => new("agent_subagent_invalid", message);
-
-    // Until delegation is available, a saved tree cannot run as a root-only agent.
-    internal static void RequireExecutionAvailable(AgentDefinitionSnapshot definition)
-    {
-        if (definition.Subagents.Length != 0)
-        {
-            throw new JobFailedException(ExecutionUnavailableCode,
-                "This agent has pinned subagents. Runs with subagents aren't supported yet.");
-        }
-    }
 
     internal static bool TryParsePrivatePin(string id, string revision, out (Guid Id, int Revision) key)
     {

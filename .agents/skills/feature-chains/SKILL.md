@@ -1,6 +1,6 @@
 ---
 name: feature-chains
-description: Add or change feature-host contexts, provider and decorator links, or keyed features for Taylor OS users, connected accounts, feeds, and saved weather places.
+description: Add or change feature-host contexts, provider and decorator links, or keyed features for Taylor OS users, connected accounts, feeds, saved weather places, and saved ski resorts.
 ---
 
 # Feature chains
@@ -19,6 +19,7 @@ Add a link, not a host, when the capability belongs to an existing host:
 | `IAccountFeatureContext` | `IConnectedAccount` | When the user link or a revision-fenced job binds a readable grant |
 | `IFeedFeatureContext` | `IFeedSource` | When News binds followed sources or a preview |
 | `IWeatherPlaceFeatureContext` | `IWeatherPlace` | On the first `user.WeatherPlaces` list or lookup |
+| `ISkiResortFeatureContext` | `ISkiResort` | On the first `user.SkiResorts` list or lookup |
 
 Calendar capabilities stay on accounts;
 weather place search stays a module service. Account rows already belong to providers: map an
@@ -123,6 +124,16 @@ as `IForecastFeature.Credit`. Place search stays `IWeatherPlaceSearch`. Read pla
 Cover readings outside provider coverage and a positive-order override. The Weather module's
 `LatestWeatherLink` (order 100, `src/TayOs.Weather/WeatherReadings.cs`) wraps the place's features to
 record the latest reads. Register a replacement before order 100 if its results should be recorded.
+
+## Ski resort links
+
+Saved ski resorts are `ISkiResort` hosts (`Id`, `Name`, `Latitude`, `Longitude`, `Elevation`, `Link`) from
+`TayOs.Mountains`. Bind a resort capability from a provider's `IFeatureProvider<ISkiResortFeatureContext>` at order 0,
+using the resort's coordinates and the provider's own coverage check. Read resorts through `user.SkiResorts`
+(`ListAsync`, `GetAsync(id)`); they load lazily, are keyed by ID on `user.Features`, and only a changed resort is
+rebuilt. To show a capability on the Ski pane's resort cards, register an `ISkiResortCardRegion` (for example
+`SkiResortCardRegion<TFeature, TRenderer>`) from the owner's pane inputs. Test links with
+`tests/TayOs.Mountains.Tests/SkiResortHostTests.cs`.
 A decorator after order 100 receives the recording wrappers; the store records the inner result,
 not any changes the outer decorator makes to it.
 
@@ -187,7 +198,8 @@ Readers call `user.ReadPresenceAsync<TMarker>(ct)` before `Features.Get<TMarker>
    and `RemoveKeyedAsync<T>` for a removed entry.
 3. Put change-token reconciliation in the owner's entries adapter. See `UserAccountEntries` in
    `src/os-web/Services/TayOsUserFeatures.cs` for account refresh without eagerly resolving the
-   OAuth binder, `UserFeedsLink.cs` for feed refresh, and `UserWeatherPlaces.cs` for lazy place reads.
+   OAuth binder, `UserFeedsLink.cs` for feed refresh, `UserWeatherPlaces.cs` for lazy place reads, and
+   `src/TayOs.Mountains/UserSkiResorts.cs` for lazy reads that rebuild only the changed entry.
 4. Add tests alongside the owning link's tests to cover discovery by key, adding and removing
    entries after invalidation, and leaving unrelated user features intact. See
    `tests/TayOs.Core.Tests/KeyedFeatureCollectionTests.cs` for collection behavior.

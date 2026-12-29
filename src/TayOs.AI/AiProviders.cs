@@ -16,6 +16,8 @@ internal sealed record AgentRequest(string Name, string Instructions, JsonElemen
     public IReadOnlyList<AIFunction> Tools { get; init; } = [];
 
     internal bool DiscardSessionFiles { get; init; }
+    internal bool SuppressSessionJournal { get; init; }
+    internal TimeSpan? TurnTimeout { get; init; }
 
     /// <summary>Whether <paramref name="toolName"/> is one of this request's own tools.</summary>
     public bool AllowsTool(string? toolName) => toolName is not null && Tools.Any(tool => tool.Name == toolName);

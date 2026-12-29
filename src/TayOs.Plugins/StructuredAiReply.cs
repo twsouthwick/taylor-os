@@ -128,4 +128,10 @@ public static class AiChatOptions
     /// whose prompt carries private source data.
     /// </summary>
     public const string DiscardSessionFiles = "tayos.discardSessionFiles";
+
+    /// <summary>A host-supplied <see cref="TimeSpan"/> for a turn that must wait for nested inference.</summary>
+    public const string TurnTimeout = "tayos.turnTimeout";
+
+    /// <summary><c>true</c> for turns whose prompts, tools and replies must not be published in the job journal.</summary>
+    public const string SuppressSessionJournal = "tayos.suppressSessionJournal";
 }

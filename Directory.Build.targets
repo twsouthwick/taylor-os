@@ -18,7 +18,7 @@
   <PropertyGroup>
     <TayOsHostProjects>os-web</TayOsHostProjects>
     <TayOsPlatformProjects>TayOs.Jobs;TayOs.AI;TayOs.Data;TayOs.Data.Postgres</TayOsPlatformProjects>
-    <TayOsModuleProjects>TayOs.Agents;TayOs.Calendar;TayOs.Mail;TayOs.News;TayOs.Tasks;TayOs.Today;TayOs.Traffic;TayOs.Weather</TayOsModuleProjects>
+    <TayOsModuleProjects>TayOs.Agents;TayOs.Calendar;TayOs.Mail;TayOs.Mountains;TayOs.News;TayOs.Tasks;TayOs.Today;TayOs.Traffic;TayOs.Weather</TayOsModuleProjects>
     <TayOsProviderProjects>TayOs.Provider.CalDav;TayOs.Provider.Google;TayOs.Provider.Ics;TayOs.Provider.Microsoft;TayOs.Provider.Rss;TayOs.Provider.Noaa;TayOs.Provider.OpenMeteo;TayOs.Provider.Test;TayOs.Provider.Wsdot</TayOsProviderProjects>
     <TayOsSharedProjects>TayOs.Core;TayOs.Plugins;TayOs.Panes;TayOs.ServiceDefaults;TayOs.AppHost</TayOsSharedProjects>
     <_TayOsImplementationProjects>;$(TayOsPlatformProjects);$(TayOsModuleProjects);$(TayOsProviderProjects);</_TayOsImplementationProjects>

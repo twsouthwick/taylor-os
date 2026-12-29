@@ -542,7 +542,7 @@ public sealed class AgentRunsTabTests
         history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
         var saved = new PrivateAgentDraft(id, 1, "Commute", "Check the camera.", [new("plugin.camera", true, "cam-1")]);
         var agents = Substitute.For<IPrivateAgents>();
-        agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(_ => new PrivateAgentsPage([new(saved, false, [])],
+        agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(_ => new PrivateAgentsPage([new(saved, false, []) { ViewsImages = saved.Tools.Any(tool => tool.AllowImages) }],
         [
             new("plugin.camera", "Traffic camera", "Read a camera.", "Saved traffic camera", [new("cam-1", "Summit")], false, null)
             {

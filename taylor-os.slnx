@@ -26,6 +26,7 @@
     <Project Path="src/TayOs.Plugins/TayOs.Plugins.csproj" />
     <Project Path="src/TayOs.ServiceDefaults/TayOs.ServiceDefaults.csproj" />
     <Project Path="src/TayOs.Today/TayOs.Today.csproj" />
+    <Project Path="src/TayOs.Mountains/TayOs.Mountains.csproj" />
     <Project Path="src/TayOs.Traffic/TayOs.Traffic.csproj" />
     <Project Path="src/TayOs.Weather/TayOs.Weather.csproj" />
     <Project Path="src/TayOs.Tasks/TayOs.Tasks.csproj" />
@@ -52,6 +53,7 @@
     <Project Path="tests/TayOs.Testing.Plugin/TayOs.Testing.Plugin.csproj" />
     <Project Path="tests/TayOs.Testing.Postgres/TayOs.Testing.Postgres.csproj" />
     <Project Path="tests/TayOs.Today.Tests/TayOs.Today.Tests.csproj" />
+    <Project Path="tests/TayOs.Mountains.Tests/TayOs.Mountains.Tests.csproj" />
     <Project Path="tests/TayOs.Traffic.Tests/TayOs.Traffic.Tests.csproj" />
     <Project Path="tests/TayOs.Weather.Tests/TayOs.Weather.Tests.csproj" />
   </Folder>

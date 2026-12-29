@@ -1,0 +1,15 @@
+.ski-form {
+    display: grid;
+    gap: 0.4rem;
+}
+
+.ski-form__row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.ski-form__row input {
+    flex: 1 1 12rem;
+    min-width: 0;
+}

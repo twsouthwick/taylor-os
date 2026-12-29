@@ -288,7 +288,7 @@
                                    @onchange="args => Model.OnApprove.InvokeAsync(args.Value is true)" />
                             <span>Send this revision's instructions and the selected source data to hosted GitHub Copilot for this run.</span>
                         </label>
-                        @if (definition.Tools.Any(tool => tool.AllowImages && !string.IsNullOrEmpty(tool.Source)))
+                        @if (card.ViewsImages)
                         {
                             <p class="agent-hint" data-image-notice>This agent can view images. Each image it views is sent to hosted GitHub Copilot with the run.</p>
                         }

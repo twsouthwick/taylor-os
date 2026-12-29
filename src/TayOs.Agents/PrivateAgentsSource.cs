@@ -52,7 +52,8 @@ internal sealed class PrivateAgents(PrivateAgentStore store, AgentRunToolBinding
             }, agent.Archived, unavailable)
             {
                 Subagents = subagents,
-                ApprovalNodes = await choices.DescribeNodesAsync(sourceNodes, registrations, options, ct)
+                ApprovalNodes = await choices.DescribeNodesAsync(sourceNodes, registrations, options, ct),
+                ViewsImages = sourceNodes.Any(node => node.Tools.Any(tool => tool.AllowImages))
             });
         }
         return new(cards, toolChoices, await choices.BlockerAsync(ct));

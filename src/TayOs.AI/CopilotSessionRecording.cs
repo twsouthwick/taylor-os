@@ -108,6 +108,11 @@ internal sealed class CopilotSessionRecordingAgentFactory(IAgentFactory inner, b
             throw new InvalidOperationException("A job can only run Copilot sessions for its own owner.");
         }
 
+        if (request.SuppressSessionJournal)
+        {
+            return await inner.CreateAsync(ownerId, request, cancellationToken);
+        }
+
         var recorder = new CopilotSessionRecorder(attempt, request.Name);
         var recorded = request.Tools.Count == 0
             ? request
