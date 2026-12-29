@@ -15,6 +15,7 @@ public sealed class SkiConnections : IConnectionGroup
     public IReadOnlyList<ChangeTopic> ChangeTopics => [ISkiResorts.Changed, IUserProviders.Changed];
     public ConnectionDetail AddAction => new("Add a ski resort",
         [new OwnedConnectionControl<SkiResortsSettingsTab>("add-ski-resort", new(ConnectionDetailKind.Add))]);
+    public string AddDescription => "See snow and conditions for a resort you visit.";
     public IReadOnlyList<PaneControl> RowDetail(string itemId) =>
         [new OwnedConnectionControl<SkiResortsSettingsTab>($"resort-{itemId}", new(ConnectionDetailKind.Row, itemId))];
 

@@ -32,7 +32,9 @@ public sealed class ConnectionsTab : ControlPane
     protected override PaneDetailPresentation DetailPresentation =>
         _selected is { } selected ? selected.Group.Presentation(selected.Selection) : PaneDetailPresentation.Sheet;
 
-    protected override string DetailLabel => _selected is { } selected ? DetailTitle(selected.Group, selected.Selection) : "Connection";
+    protected override string DetailLabel => Choosing ? "Add connection"
+        : _selected is { } selected ? DetailTitle(selected.Group, selected.Selection) : "Connection";
+    private bool Choosing => _destination == ConnectionRoutes.Chooser;
 
     protected override Task OnInitializedAsync()
     {
@@ -58,7 +60,7 @@ public sealed class ConnectionsTab : ControlPane
                 _selected = (group, route.Selection);
         }
 
-        if (_selected is not null || _missingGroup is not null)
+        if (Choosing || _selected is not null || _missingGroup is not null)
             ShowDetail();
         else
             CloseDetail();
@@ -66,6 +68,18 @@ public sealed class ConnectionsTab : ControlPane
 
     protected override IEnumerable<PaneControl> DescribeControls()
     {
+        var choices = new List<ConnectionAddChoice>();
+        foreach (var entry in Groups.InOrder)
+            if (entry.AddAction is { } action)
+                choices.Add(new(entry.Id, entry.Icon, action.Title, entry.AddDescription, ConnectionRoutes.StartFromChooser(entry.Id)));
+        if (choices.Count > 0)
+            yield return new PaneButtonControl("add-connection", PaneRegion.CommandActions,
+                new("Add connection", default) { Kind = PaneActionKind.Primary, Icon = "+ ", Href = Routes.Href(ConnectionRoutes.Chooser), SameTab = true });
+
+        if (Context.ConnectionAddConfirmation is { } confirmation)
+            yield return new PaneStateControl("connection-added", _selected is null ? PaneRegion.Top : PaneRegion.Detail,
+                PaneStateKind.Notice, confirmation);
+
         var groups = Groups.InOrder.Select(group => new ConnectionsListGroup(group.Id, group.Title, group.Icon,
             _rows.GetValueOrDefault(group.Id), _failed.Contains(group.Id), Routes.Href(ConnectionRoutes.Add(group.Id)),
             group.AddAction.Title, group.GroupDetail is { } settings ? Routes.Href(ConnectionRoutes.Group(group.Id)) : null,
@@ -84,8 +98,11 @@ public sealed class ConnectionsTab : ControlPane
         yield return PaneControl.For<ConnectionsList, ConnectionsListData>("connections", PaneRegion.Main,
             new(groups, attention, selected, services));
 
-        foreach (var control in DetailControls())
-            yield return control;
+        if (Choosing)
+            yield return PaneControl.For<ConnectionsChooser, IReadOnlyList<ConnectionAddChoice>>("connection-chooser", PaneRegion.Detail, choices);
+        else
+            foreach (var control in DetailControls())
+                yield return control;
     }
 
     private IEnumerable<PaneControl> DetailControls()

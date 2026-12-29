@@ -32,9 +32,9 @@ public sealed class SkiResortsTests(PostgresFixture postgres)
         await using var aliceUser = await OpenAsync(services, alice);
         await using var bobUser = await OpenAsync(services, bob);
 
-        Assert.Equal(AddSkiResortResult.Added, await aliceUser.SavedSkiResorts.AddAsync(Stevens with { Name = "  Stevens Pass " }, default));
-        Assert.Equal(AddSkiResortResult.Added, await aliceUser.SavedSkiResorts.AddAsync(Crystal, default));
-        Assert.Equal(AddSkiResortResult.Added, await aliceUser.SavedSkiResorts.AddAsync(Crystal with { Name = "Crystal again" }, default));
+        Assert.Equal(AddSkiResortResult.Added, (await aliceUser.SavedSkiResorts.AddAsync(Stevens with { Name = "  Stevens Pass " }, default)).Outcome);
+        Assert.Equal(AddSkiResortResult.Added, (await aliceUser.SavedSkiResorts.AddAsync(Crystal, default)).Outcome);
+        Assert.Equal(AddSkiResortResult.Added, (await aliceUser.SavedSkiResorts.AddAsync(Crystal with { Name = "Crystal again" }, default)).Outcome);
 
         var saved = await aliceUser.SavedSkiResorts.ListAsync(default);
         Assert.Equal(
@@ -74,10 +74,10 @@ public sealed class SkiResortsTests(PostgresFixture postgres)
         await using var bobUser = await OpenAsync(services, bob);
 
         for (var index = 1; index <= ISkiResorts.MaxResorts; index++)
-            Assert.Equal(AddSkiResortResult.Added, await aliceUser.SavedSkiResorts.AddAsync(Crystal with { Name = $"Resort {index}" }, default));
+            Assert.Equal(AddSkiResortResult.Added, (await aliceUser.SavedSkiResorts.AddAsync(Crystal with { Name = $"Resort {index}" }, default)).Outcome);
 
-        Assert.Equal(AddSkiResortResult.LimitReached, await aliceUser.SavedSkiResorts.AddAsync(Stevens, default));
-        Assert.Equal(AddSkiResortResult.Added, await bobUser.SavedSkiResorts.AddAsync(Stevens, default));
+        Assert.Equal(AddSkiResortResult.LimitReached, (await aliceUser.SavedSkiResorts.AddAsync(Stevens, default)).Outcome);
+        Assert.Equal(AddSkiResortResult.Added, (await bobUser.SavedSkiResorts.AddAsync(Stevens, default)).Outcome);
         Assert.Equal(ISkiResorts.MaxResorts, (await aliceUser.SavedSkiResorts.ListAsync(default)).Count);
         Assert.Equal(ISkiResorts.MaxResorts + 1, published.Changes.Count);
 
@@ -89,7 +89,7 @@ public sealed class SkiResortsTests(PostgresFixture postgres)
         await Assert.ThrowsAsync<ArgumentException>(() => aliceUser.SavedSkiResorts.RenameAsync(first.Id, " ", default));
 
         Assert.True(await aliceUser.SavedSkiResorts.RemoveAsync(first.Id, default));
-        Assert.Equal(AddSkiResortResult.Added, await aliceUser.SavedSkiResorts.AddAsync(Stevens, default));
+        Assert.Equal(AddSkiResortResult.Added, (await aliceUser.SavedSkiResorts.AddAsync(Stevens, default)).Outcome);
         Assert.Equal("Stevens Pass", (await aliceUser.SavedSkiResorts.ListAsync(default))[^1].Name);
         Assert.Single(await bobUser.SavedSkiResorts.ListAsync(default));
     }

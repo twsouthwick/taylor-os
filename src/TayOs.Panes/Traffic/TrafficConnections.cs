@@ -14,6 +14,7 @@ public sealed class TrafficConnections : IConnectionGroup
     public IReadOnlyList<ChangeTopic> ChangeTopics => [ITrafficCameras.Changed, IUserProviders.Changed];
     public ConnectionDetail AddAction => new("Choose traffic cameras",
         [new OwnedConnectionControl<TrafficCamerasSettingsTab>("choose-cameras", new(ConnectionDetailKind.Add))]);
+    public string AddDescription => "See snapshots from cameras along your routes.";
     public ConnectionDetail GroupDetail => new("Camera catalog",
         [new OwnedConnectionControl<TrafficCamerasSettingsTab>("camera-catalog", new(ConnectionDetailKind.Group))]);
     public IReadOnlyList<PaneControl> RowDetail(string itemId) =>

@@ -207,7 +207,7 @@ public sealed class DriveBCCameraTests
         public Task<IReadOnlyList<SavedTrafficCamera>> ListAsync(CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<SavedTrafficCamera>>([.. ids.Select((id, index) => new SavedTrafficCamera(index + 1, "drivebc", id, id))]);
 
-        public Task<AddTrafficCameraResult> AddAsync(string source, TrafficCameraListing camera, CancellationToken ct) =>
+        public Task<(AddTrafficCameraResult Outcome, long? Id)> AddAsync(string source, TrafficCameraListing camera, CancellationToken ct) =>
             throw new NotSupportedException();
         public Task<bool> RemoveAsync(long id, CancellationToken ct) => throw new NotSupportedException();
         public Task<bool> ResumeAsync(long id, CancellationToken ct) => throw new NotSupportedException();

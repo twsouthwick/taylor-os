@@ -1078,14 +1078,14 @@ public sealed class NewsTabTests
         public Task<IReadOnlyList<NewsCredentialView>> ListAsync(CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<NewsCredentialView>>(Access.ToList());
 
-        public Task<bool> SaveAsync(Guid? subscription, NewsCredentialUse use, string target,
+        public Task<Guid?> SaveAsync(Guid? subscription, NewsCredentialUse use, string target,
             NewsCredentialInput input, CancellationToken ct)
         {
             Assert.Equal(OwnerId, owner);
             Assert.Equal(NewsCredentialScheme.Bearer, input.Scheme);
             Assert.Equal("synthetic-fixture-token", input.Secret);
             Access.Add(new(subscription!.Value, use, target, NewsCredentialStatus.Connected, false));
-            return Task.FromResult(true);
+            return Task.FromResult(subscription);
         }
 
         public Task<bool> RevokeAsync(Guid subscription, NewsCredentialUse use, CancellationToken ct) =>
@@ -1136,21 +1136,22 @@ public sealed class NewsTabTests
             return Task.FromResult<IReadOnlyList<NewsDigestEntry>>(digest.ToList());
         }
 
-        public Task<bool> AddAsync(string url, CancellationToken ct = default)
+        public Task<Guid?> AddAsync(string url, CancellationToken ct = default)
         {
             if (AddFailure is not null)
             {
-                return Task.FromException<bool>(AddFailure);
+                return Task.FromException<Guid?>(AddFailure);
             }
 
             Added.Add((owner, url));
             if (feeds.Any(feed => feed.FeedUrl == url))
             {
-                return Task.FromResult(false);
+                return Task.FromResult<Guid?>(null);
             }
 
-            feeds.Add(new(Guid.NewGuid(), url, "New feed", null, null, false, null, null, 1));
-            return Task.FromResult(true);
+            var id = Guid.NewGuid();
+            feeds.Add(new(id, url, "New feed", null, null, false, null, null, 1));
+            return Task.FromResult<Guid?>(id);
         }
 
         public Task<NewsImportPreview> PreviewAsync(Stream opml, CancellationToken ct = default)

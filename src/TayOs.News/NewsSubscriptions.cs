@@ -22,16 +22,17 @@ internal sealed class NewsSubscriptions(NewsSubscriptionStore store, FeedSourceB
         return await store.ReadDigestAsync(ct, local.Select(source => source.Id).ToArray());
     }
 
-    public async Task<bool> AddAsync(string url, CancellationToken ct = default)
+    public async Task<Guid?> AddAsync(string url, CancellationToken ct = default)
     {
         var uri = PublicHttpFetcher.ParseUrl(url);
         if ((await store.ExistingAsync([uri.AbsoluteUri], ct)).Contains(uri.AbsoluteUri))
         {
-            return false;
+            return null;
         }
 
         var feed = await ValidateAsync(uri, ct);
-        return await store.InsertAsync([(feed, null)], ct) == 1;
+        var inserted = await store.InsertFeedsAsync([(feed, null)], ct);
+        return inserted.Length == 1 ? inserted[0] : null;
     }
 
     public async Task<NewsImportPreview> PreviewAsync(Stream opml, CancellationToken ct = default)

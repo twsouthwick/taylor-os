@@ -26,7 +26,7 @@ public interface ITrafficSettingsInputs
     Task<TrafficResults<TrafficNearbyPlace>> ListNearbyAsync(CancellationToken ct);
 
     /// <summary>Saves <paramref name="camera"/> from the catalog its <see cref="TrafficCameraListing.Source"/> names.</summary>
-    Task<AddTrafficCameraResult> AddAsync(TrafficCameraListing camera, CancellationToken ct);
+    Task<(AddTrafficCameraResult Outcome, long? Id)> AddAsync(TrafficCameraListing camera, CancellationToken ct);
     Task<bool> RemoveAsync(long id, CancellationToken ct);
     Task<bool> ResumeAsync(long id, CancellationToken ct);
 }

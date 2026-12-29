@@ -21,6 +21,8 @@ public sealed record PaneViewContext(
     public ConnectedAccountAccess? AddAccess { get; init; }
     public AccountSetupContext? AccountSetup { get; init; }
     public string? AccountSetupProvider { get; init; }
+    public EventCallback<ConnectionAddResult> ConnectionAdded { get; init; }
+    public string? ConnectionAddConfirmation { get; init; }
     public IReadOnlySet<string>? HiddenPanes { get; init; }
     public bool DefaultPaneConfirmed { get; init; }
 }

@@ -78,7 +78,7 @@ public interface ITrafficCameras
     Task<IReadOnlyList<SavedTrafficCamera>> ListAsync(CancellationToken ct);
 
     /// <summary>Saves <paramref name="camera"/> from the catalog whose provider ID is <paramref name="source"/>.</summary>
-    Task<AddTrafficCameraResult> AddAsync(string source, TrafficCameraListing camera, CancellationToken ct);
+    Task<(AddTrafficCameraResult Outcome, long? Id)> AddAsync(string source, TrafficCameraListing camera, CancellationToken ct);
 
     /// <summary>Removes the saved camera with <paramref name="id"/>, returning whether the owner had saved it.</summary>
     Task<bool> RemoveAsync(long id, CancellationToken ct);

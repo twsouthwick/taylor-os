@@ -68,6 +68,11 @@ public abstract class ControlPane : PaneComponent
     protected abstract IEnumerable<PaneControl> DescribeControls();
     protected virtual IEnumerable<PaneControl> DescribeConnectionControls(ConnectionSelection selection) => [];
 
+    protected Task FinishConnectionAddAsync(string groupId, string? itemId, string confirmation) =>
+        ConnectionDetailSelection?.Kind == ConnectionDetailKind.Add && !Lifetime.IsCancellationRequested
+            ? Context.ConnectionAdded.InvokeAsync(new(itemId is null ? ConnectionRoutes.List : ConnectionRoutes.Item(groupId, itemId), confirmation))
+            : Task.CompletedTask;
+
     protected EventCallback Handle(Func<Task> handler) =>
         EventCallback.Factory.Create(this, () => Lifetime.IsCancellationRequested ? Task.CompletedTask : handler());
 

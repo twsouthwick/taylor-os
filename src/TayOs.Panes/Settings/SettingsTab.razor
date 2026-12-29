@@ -9,7 +9,8 @@
     var parent = selected is { Listed: false } ? routed.FirstOrDefault(section => section.Id == ConnectionRoutes.SectionId) : null;
     var current = parent ?? selected;
     // A selected connection takes the whole Settings width, so its detail can sit beside the list; the breadcrumb leads back.
-    var focused = selected?.Id == ConnectionRoutes.SectionId && ConnectionRoutes.Read(Navigation?.Current) is not null;
+    var focused = selected?.Id == ConnectionRoutes.SectionId
+        && (Navigation?.Current == ConnectionRoutes.Chooser || ConnectionRoutes.Read(Navigation?.Current) is not null);
 }
 
 <div class="settings-layout @(selected is null ? null : "settings-layout--section") @(focused ? "settings-layout--focused" : null)">

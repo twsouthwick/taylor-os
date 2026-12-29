@@ -88,7 +88,8 @@ internal sealed class SkiPaneSource(ITayOsUser owner, Module.IWeatherPlaceSearch
         }
     }
 
-    public Task<AddSkiResortResult> AddAsync(NewSkiResort resort, CancellationToken ct) => owner.SavedSkiResorts.AddAsync(resort, ct);
+    public Task<(AddSkiResortResult Outcome, long? Id)> AddAsync(NewSkiResort resort, CancellationToken ct) =>
+        owner.SavedSkiResorts.AddAsync(resort, ct);
 
     public Task<bool> RenameAsync(long id, string name, CancellationToken ct) => owner.SavedSkiResorts.RenameAsync(id, name, ct);
 

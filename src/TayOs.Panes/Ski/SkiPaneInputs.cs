@@ -16,7 +16,7 @@ public interface ISkiSettingsInputs
     /// <exception cref="TayOs.Services.ProviderDisabledException">The owner has turned off the place search provider.</exception>
     Task<IReadOnlyList<SkiPlaceResult>> SearchAsync(string query, CancellationToken ct);
 
-    Task<AddSkiResortResult> AddAsync(NewSkiResort resort, CancellationToken ct);
+    Task<(AddSkiResortResult Outcome, long? Id)> AddAsync(NewSkiResort resort, CancellationToken ct);
     Task<bool> RenameAsync(long id, string name, CancellationToken ct);
     Task<bool> RemoveAsync(long id, CancellationToken ct);
 }

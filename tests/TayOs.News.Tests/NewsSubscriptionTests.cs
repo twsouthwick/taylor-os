@@ -43,8 +43,9 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
 
         var concurrent = await Task.WhenAll(subscriptions(alice).AddAsync(Feed),
             subscriptions(alice).AddAsync("HTTPS://feeds.example:443/feed.xml#fragment"));
-        Assert.Single(concurrent, result => result);
+        var savedId = Assert.Single(concurrent.Where(result => result is not null));
         var aliceFeed = Assert.Single(await subscriptions(alice).ListAsync());
+        Assert.Equal(savedId, aliceFeed.Id);
         Assert.Equal("Synthetic feed", aliceFeed.Title);
         Assert.Equal("https://publisher.example/", aliceFeed.SiteUrl);
         Assert.Null(aliceFeed.LastSuccessfulRefreshAtUtc);
@@ -120,13 +121,13 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
         await using var bobUser = await services.OpenNewsUserAsync(bob);
         INewsSubscriptionStore subscriptions(Guid owner) => (owner == alice ? aliceUser : bobUser).News.Subscriptions;
 
-        Assert.True(await subscriptions(alice).AddAsync(Feed));
-        Assert.False(await subscriptions(alice).AddAsync("https://old.example/feed"));
+        Assert.NotNull(await subscriptions(alice).AddAsync(Feed));
+        Assert.Null(await subscriptions(alice).AddAsync("https://old.example/feed"));
         Assert.Equal(Feed, Assert.Single(await subscriptions(alice).ListAsync()).FeedUrl);
 
         // Subscribing by the old address saves the redirect target, so the new address is a duplicate.
-        Assert.True(await subscriptions(bob).AddAsync("https://old.example/feed"));
-        Assert.False(await subscriptions(bob).AddAsync(Feed));
+        Assert.NotNull(await subscriptions(bob).AddAsync("https://old.example/feed"));
+        Assert.Null(await subscriptions(bob).AddAsync(Feed));
         Assert.Equal(Feed, Assert.Single(await subscriptions(bob).ListAsync()).FeedUrl);
     }
 

@@ -342,6 +342,10 @@ public sealed class WeatherPlacesSettingsTab : ControlPane
                     Logger.LogWarning("Cannot queue a refresh after saving a weather place ({FailureType}).", ex.GetType().Name);
                     if (!Lifetime.IsCancellationRequested) _added = (location, result == SaveWeatherPlaceResult.SavedAsDefault, true);
                 }
+                await FinishConnectionAddAsync(WeatherPlacesSection.SectionId, WeatherPaneView.FormatPlaceId(location.Id),
+                    _added is { RefreshFailed: true } ? $"Saved {location.City}. The forecast refresh couldn't be queued."
+                    : result == SaveWeatherPlaceResult.SavedAsDefault ? $"Saved {location.City} as your default place."
+                    : $"Saved {location.City}.");
                 break;
             case SaveWeatherPlaceResult.AlreadySaved:
                 _notice = "That place is already saved.";

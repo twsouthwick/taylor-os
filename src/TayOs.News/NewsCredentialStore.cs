@@ -27,13 +27,17 @@ internal sealed class NewsCredentialStore(ITayOsUser user, IDataProtectionProvid
                 row.SubscriptionId, row.Use, row.Origin, row.Status, row.AllowRemoteArticleText)).ToListAsync(ct);
         });
 
-    public Task<bool> SaveAsync(Guid? subscription, Uri? newFeed, NewsCredentialUse use, string origin,
-        NewsCredentialInput input, CancellationToken ct) => ChangeAsync(async db =>
+    public async Task<bool> SaveAsync(Guid? subscription, Uri? newFeed, NewsCredentialUse use, string origin,
+        NewsCredentialInput input, CancellationToken ct) =>
+        await SaveSubscriptionAsync(subscription, newFeed, use, origin, input, ct) is not null;
+
+    internal Task<Guid?> SaveSubscriptionAsync(Guid? subscription, Uri? newFeed, NewsCredentialUse use, string origin,
+        NewsCredentialInput input, CancellationToken ct) => ChangeAsync<Guid?>(async db =>
     {
         if (!Uri.TryCreate(origin, UriKind.Absolute, out var target) || target.Scheme != Uri.UriSchemeHttps
             || target.UserInfo.Length != 0 || target.GetLeftPart(UriPartial.Authority) != origin)
         {
-            return false;
+            return null;
         }
         NewsSubscription? feed;
         if (newFeed is not null)
@@ -42,7 +46,7 @@ internal sealed class NewsCredentialStore(ITayOsUser user, IDataProtectionProvid
                 || newFeed.Query.Length != 0 || newFeed.Fragment.Length != 0
                 || await db.NewsSubscriptions.AnyAsync(row => row.FeedUrl == newFeed.AbsoluteUri, ct))
             {
-                return false;
+                return null;
             }
             feed = new NewsSubscription { FeedUrl = newFeed.AbsoluteUri, Title = newFeed.IdnHost };
             db.NewsSubscriptions.Add(feed);
@@ -52,19 +56,19 @@ internal sealed class NewsCredentialStore(ITayOsUser user, IDataProtectionProvid
             feed = await NewsLocalFeeds.WebSubscriptions(db).SingleOrDefaultAsync(row => row.Id == subscription, ct);
             if (feed is null)
             {
-                return false;
+                return null;
             }
             if (use == NewsCredentialUse.Feed && !string.Equals(
                 new Uri(feed.FeedUrl).GetLeftPart(UriPartial.Authority), origin, StringComparison.Ordinal))
             {
-                return false;
+                return null;
             }
         }
 
         var credential = await Find(db, feed.Id, use).SingleOrDefaultAsync(ct);
         if (credential is not null && credential.Origin != origin)
         {
-            return false;
+            return null;
         }
         if (credential is null)
         {
@@ -83,8 +87,8 @@ internal sealed class NewsCredentialStore(ITayOsUser user, IDataProtectionProvid
             feed.RefreshErrorIsTransient = false;
         }
         await ResetArticlesAsync(db, feed.Id, use == NewsCredentialUse.Feed ? null : origin, null, ct);
-        return true;
-    }, ct);
+        return feed.Id;
+    }, id => id is not null, ct);
 
     public Task<bool> RevokeAsync(Guid subscription, NewsCredentialUse use, CancellationToken ct) =>
         ChangeAsync(async db =>
@@ -226,18 +230,20 @@ internal sealed class NewsCredentialStore(ITayOsUser user, IDataProtectionProvid
         db.NewsCredentials.Where(row => row.SubscriptionId == subscription && row.Use == use);
 
     private Task<bool> ChangeAsync(Func<TayOsDbContextBase, Task<bool>> change, CancellationToken ct) =>
+        ChangeAsync(change, changed => changed, ct);
+
+    private Task<T> ChangeAsync<T>(Func<TayOsDbContextBase, Task<T>> change, Func<T, bool> changed, CancellationToken ct) =>
         PersistenceAccessException.TranslateAsync(async () =>
         {
             await using var db = await user.Data.CreateDbContextAsync(ct);
             await using var transaction = await db.Database.BeginTransactionAsync(ct);
             await db.LockUserAsync(ct);
-            if (!await change(db))
-            {
-                return false;
-            }
+            var result = await change(db);
+            if (!changed(result))
+                return result;
             await db.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
             changes?.Publish(db.RequiredOwnerId, ChangeTopic.FeedSources);
-            return true;
+            return result;
         });
 }

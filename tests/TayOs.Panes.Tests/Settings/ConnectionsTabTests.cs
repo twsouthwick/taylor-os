@@ -54,6 +54,37 @@ public sealed class ConnectionsTabTests
     }
 
     [Fact]
+    public async Task AddConnectionOffersOwnerChoicesInRegistrationOrder()
+    {
+        var accounts = new FakeGroup("accounts", "Accounts", "Connect an account", []) { AddDescription = "Bring in mail." };
+        var places = new FakeGroup("places", "Places", "Save a place", []) { AddDescription = "See local forecasts." };
+        await using var ui = CreateContext(accounts, places);
+        var routes = ui.Services.GetRequiredService<PaneRoutes>();
+        var list = Render(ui, ConnectionRoutes.List);
+        var start = list.Find("a[href='./settings/connections/add']");
+        Assert.Contains("Add connection", start.TextContent);
+        var tab = Render(ui, routes.Match(start.GetAttribute("href")![2..])!);
+
+        var chooser = tab.Find("[aria-labelledby=connection-chooser-title]");
+        Assert.Equal(["Connect an account", "Save a place"], chooser.QuerySelectorAll("strong").Select(node => node.TextContent));
+        Assert.Equal(["Bring in mail.", "See local forecasts."], chooser.QuerySelectorAll("small").Select(node => node.TextContent));
+        Assert.Equal(ConnectionRoutes.Add("places"), routes.Match(chooser.QuerySelectorAll("a")[1].GetAttribute("href")![2..]));
+        Assert.Contains("fromChooser=true", chooser.QuerySelectorAll("a")[1].GetAttribute("href"));
+    }
+
+    [Fact]
+    public async Task CompletionShowsConfirmationWithTheSelectedItem()
+    {
+        await using var ui = CreateContext(new FakeGroup("places", "Places", "Save a place", [new("7", "Cabin", "Leavenworth")]));
+        var tab = Render(ui, ConnectionRoutes.Item("places", "7"), confirmation: "Saved Cabin.");
+        var detail = tab.Find(".pane-layout__detail");
+
+        Assert.Contains("Saved Cabin.", detail.QuerySelector("[role=status]")?.TextContent);
+        Assert.Equal("Row 7", detail.QuerySelector("[data-owner]")?.TextContent);
+        Assert.Equal("./settings/connections/places/7", tab.Find("a[aria-current=true]").GetAttribute("href"));
+    }
+
+    [Fact]
     public async Task WithNothingConnectedExplainsEachKindIsOptionalAndOffersEveryAddAction()
     {
         await using var ui = CreateContext(new FakeGroup("accounts", "Accounts", "Connect an account", []) { HasSettings = true },
@@ -181,6 +212,7 @@ public sealed class ConnectionsTabTests
 
     [Theory]
     [InlineData("settings/connections", null, null, false)]
+    [InlineData("settings/connections/add", null, null, true)]
     [InlineData("settings/connections/accounts", "accounts", null, false)]
     [InlineData("settings/connections/accounts/work", "accounts", "work", false)]
     [InlineData("settings/connections/accounts/add", "accounts", null, true)]
@@ -189,7 +221,7 @@ public sealed class ConnectionsTabTests
     public void ConnectionRoutesRoundTripThroughPaneRoutes(string path, string? group, string? item, bool add)
     {
         var routes = new PaneRoutes([new SettingsPaneView([new ConnectionsSection()])]);
-        var destination = group is null ? ConnectionRoutes.List
+        var destination = group is null ? add ? ConnectionRoutes.Chooser : ConnectionRoutes.List
             : add ? ConnectionRoutes.Add(group)
             : item is null ? ConnectionRoutes.Group(group)
             : ConnectionRoutes.Item(group, item);
@@ -237,11 +269,12 @@ public sealed class ConnectionsTabTests
     }
 
     private static IRenderedComponent<CascadingValue<PaneNavigation>> Render(BunitContext ui, PaneDestination destination,
-        Action<PaneDestination>? navigate = null) =>
+        Action<PaneDestination>? navigate = null, string? confirmation = null) =>
         ui.Render<CascadingValue<PaneNavigation>>(parameters => parameters
             .Add(cascade => cascade.Value, new(destination,
                 EventCallback.Factory.Create<PaneDestination>(new object(), target => navigate?.Invoke(target))))
-            .AddChildContent<ConnectionsTab>(tab => tab.Add(component => component.Context, new([], null, default, default))));
+            .AddChildContent<ConnectionsTab>(tab => tab.Add(component => component.Context,
+                new PaneViewContext([], null, default, default) { ConnectionAddConfirmation = confirmation })));
 
     private sealed class FakeGroup(string id, string title, string addLabel, IReadOnlyList<ConnectionRow> rows) : IConnectionGroup
     {
@@ -254,6 +287,7 @@ public sealed class ConnectionsTabTests
         public string Icon => title[..1];
         public IReadOnlyList<ChangeTopic> ChangeTopics => [Topic];
         public ConnectionDetail AddAction => new(addLabel, [Owner("add", "Adding")]);
+        public string? AddDescription { get; init; }
         public ConnectionDetail? GroupDetail => HasSettings ? new("Account settings", [Owner("settings", "Settings")]) : null;
         public IReadOnlyList<PaneControl> RowDetail(string itemId) => [Owner($"row-{itemId}", $"Row {itemId}")];
 

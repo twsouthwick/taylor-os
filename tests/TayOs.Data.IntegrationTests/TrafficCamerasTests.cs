@@ -32,11 +32,11 @@ public sealed class TrafficCamerasTests(PostgresFixture postgres)
 
         var summit = new TrafficCameraListing("8205", "I-90 at MP 52: Snoqualmie Summit");
         var bridge = new TrafficCameraListing("9000", "SR 520 @ MP 0.07: I-5 Interchange");
-        Assert.Equal(AddTrafficCameraResult.Added, await aliceUser.TrafficCameras.AddAsync(Source, bridge, default));
-        Assert.Equal(AddTrafficCameraResult.Added, await aliceUser.TrafficCameras.AddAsync(Source, summit, default));
+        Assert.Equal(AddTrafficCameraResult.Added, (await aliceUser.TrafficCameras.AddAsync(Source, bridge, default)).Outcome);
+        Assert.Equal(AddTrafficCameraResult.Added, (await aliceUser.TrafficCameras.AddAsync(Source, summit, default)).Outcome);
         Assert.Equal(AddTrafficCameraResult.AlreadySaved,
-            await aliceUser.TrafficCameras.AddAsync(Source, summit with { Name = "Renamed" }, default));
-        Assert.Equal(AddTrafficCameraResult.Added, await aliceUser.TrafficCameras.AddAsync("other", summit, default));
+            (await aliceUser.TrafficCameras.AddAsync(Source, summit with { Name = "Renamed" }, default)).Outcome);
+        Assert.Equal(AddTrafficCameraResult.Added, (await aliceUser.TrafficCameras.AddAsync("other", summit, default)).Outcome);
 
         var saved = await aliceUser.TrafficCameras.ListAsync(default);
         Assert.Equal([(Source, "9000", bridge.Name), (Source, "8205", summit.Name), ("other", "8205", summit.Name)],
@@ -44,7 +44,7 @@ public sealed class TrafficCamerasTests(PostgresFixture postgres)
         Assert.Empty(await bobUser.TrafficCameras.ListAsync(default));
         Assert.False(await bobUser.TrafficCameras.RemoveAsync(saved[0].Id, default));
 
-        Assert.Equal(AddTrafficCameraResult.Added, await bobUser.TrafficCameras.AddAsync(Source, summit, default));
+        Assert.Equal(AddTrafficCameraResult.Added, (await bobUser.TrafficCameras.AddAsync(Source, summit, default)).Outcome);
         Assert.True(await aliceUser.TrafficCameras.RemoveAsync(saved[0].Id, default));
         Assert.False(await aliceUser.TrafficCameras.RemoveAsync(saved[0].Id, default));
         Assert.Equal(["8205", "8205"], (await aliceUser.TrafficCameras.ListAsync(default)).Select(camera => camera.CameraId));
@@ -67,17 +67,17 @@ public sealed class TrafficCamerasTests(PostgresFixture postgres)
 
         for (var index = 1; index <= ITrafficCameras.MaxCameras; index++)
             Assert.Equal(AddTrafficCameraResult.Added,
-                await aliceUser.TrafficCameras.AddAsync(Source, new($"{index}", $"Camera {index}"), default));
+                (await aliceUser.TrafficCameras.AddAsync(Source, new($"{index}", $"Camera {index}"), default)).Outcome);
 
-        Assert.Equal(AddTrafficCameraResult.LimitReached, await aliceUser.TrafficCameras.AddAsync(Source, new("13", "Camera 13"), default));
-        Assert.Equal(AddTrafficCameraResult.AlreadySaved, await aliceUser.TrafficCameras.AddAsync(Source, new("1", "Camera 1"), default));
-        Assert.Equal(AddTrafficCameraResult.Added, await bobUser.TrafficCameras.AddAsync(Source, new("13", "Camera 13"), default));
+        Assert.Equal(AddTrafficCameraResult.LimitReached, (await aliceUser.TrafficCameras.AddAsync(Source, new("13", "Camera 13"), default)).Outcome);
+        Assert.Equal(AddTrafficCameraResult.AlreadySaved, (await aliceUser.TrafficCameras.AddAsync(Source, new("1", "Camera 1"), default)).Outcome);
+        Assert.Equal(AddTrafficCameraResult.Added, (await bobUser.TrafficCameras.AddAsync(Source, new("13", "Camera 13"), default)).Outcome);
         Assert.Equal(ITrafficCameras.MaxCameras, (await aliceUser.TrafficCameras.ListAsync(default)).Count);
         Assert.Equal(ITrafficCameras.MaxCameras + 1, published.Owners.Count);
 
         var first = (await aliceUser.TrafficCameras.ListAsync(default))[0];
         Assert.True(await aliceUser.TrafficCameras.RemoveAsync(first.Id, default));
-        Assert.Equal(AddTrafficCameraResult.Added, await aliceUser.TrafficCameras.AddAsync(Source, new("13", "Camera 13"), default));
+        Assert.Equal(AddTrafficCameraResult.Added, (await aliceUser.TrafficCameras.AddAsync(Source, new("13", "Camera 13"), default)).Outcome);
         Assert.Equal("13", (await aliceUser.TrafficCameras.ListAsync(default))[^1].CameraId);
     }
 
