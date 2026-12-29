@@ -8,6 +8,8 @@ namespace TayOs.Tasks;
 
 public static class TasksModule
 {
+    internal static readonly TimeSpan RefreshInterval = TimeSpan.FromMinutes(15);
+
     extension(ITayOsBuilder builder)
     {
         public ITayOsBuilder AddTasks()
@@ -18,6 +20,7 @@ public static class TasksModule
                 .AddJob<DashboardJobPayload, TaskRefresh>(TaskJobKinds.Refresh, replaySafe: true,
                     coalescing: JobCoalescing.SameKindAndConnection, connection: JobConnection.Required,
                     createPayload: _ => new("Tasks", "Refresh tasks", null), recordCopilotSessions: false)
+                .AddAccountSync<ITaskReadFeature>(TaskJobKinds.Refresh, RefreshInterval, "Tasks", "Scheduled Tasks refresh")
                 .AddJob<DashboardJobPayload, TaskWriteJob>(TaskJobKinds.Write, connection: JobConnection.Required,
                     requestInputType: typeof(TaskWriteRequest), recordCopilotSessions: false)
                 .AddFeatureProvider<IUserFeatureContext, TasksUserLink>();

@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using TayOs.Data;
 using TayOs.Jobs;
@@ -97,6 +98,33 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
         Assert.Empty(reconnected.Lists);
         Assert.NotNull(await alice.AccountConnections().RemoveAsync(personal, default));
         Assert.Equal(work, Assert.Single(await alice.Tasks.Snapshots.ReadAsync(default)).Source.AccountAlias);
+    }
+
+    [PostgresFact]
+    public async Task ScheduledRefreshReadsEveryTasksReadAccountAndSharesTheManualRefreshJob()
+    {
+        await using var host = await TasksHost.CreateAsync(postgres);
+        await using var alice = await host.OpenAsync("alice");
+        await using var bob = await host.OpenAsync("bob");
+        var personal = await host.ConnectAsync(alice, "Personal", Read);
+        var other = await host.ConnectAsync(bob, "Other owner", Read);
+        await host.ConnectAsync(alice, "Mail only", ConnectedAccountAccess.MailRead | ConnectedAccountAccess.CalendarRead);
+        var manual = await alice.Jobs.QueueAsync(
+            new(Guid.NewGuid().ToString("N"), "Tasks", "Refresh", Kind: TaskJobKinds.Refresh, ConnectionAlias: personal));
+
+        Assert.Equal(1, await host.EnqueueScheduledAsync());
+        Assert.Equal(Guid.Parse(manual.Id), Assert.Single(await alice.JobQueue.ListAsync(default)).Id);
+        var scheduled = Assert.Single(await bob.JobQueue.ListAsync(default));
+        Assert.Equal((TaskJobKinds.Refresh, other), (scheduled.Kind, scheduled.ConnectionAlias));
+        var writes = host.Provider.Writes.Count;
+
+        await host.RunRefreshAsync(await host.ClaimAsync(manual));
+        await host.RunRefreshAsync(await host.ClaimAsync(scheduled.Id));
+
+        Assert.Equal(TaskSourceStatus.Fresh, (await SourceAsync(alice, personal)).Status);
+        Assert.Equal("Other owner: Primary", Item(await SourceAsync(bob, other)).Fields.Title);
+        Assert.Equal(writes, host.Provider.Writes.Count);
+        Assert.Equal(0, await host.EnqueueScheduledAsync());
     }
 
     [PostgresFact]
@@ -495,6 +523,14 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
         internal async Task RefreshAsync(ITayOsUser owner, string alias) =>
             await RunRefreshAsync(await ClaimRefreshAsync(owner, alias));
 
+        internal Task<int> EnqueueScheduledAsync()
+        {
+            var schedule = Assert.Single(_services.GetServices<AccountSyncSchedule>());
+            return new AccountSyncScheduler(_services.GetRequiredService<IOwnerScopeFactory>(), [schedule], Clock,
+                    _services.GetRequiredService<ITransientFailureDetector>(), NullLogger<AccountSyncScheduler>.Instance)
+                .EnqueueDueAsync(schedule, default);
+        }
+
         internal async Task<JobSnapshot> ClaimRefreshAsync(ITayOsUser owner, string alias) =>
             await ClaimAsync(await owner.Jobs.QueueAsync(
                 new(Guid.NewGuid().ToString("N"), "Tasks", "Refresh", Kind: TaskJobKinds.Refresh, ConnectionAlias: alias)));
@@ -503,11 +539,13 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
             owner.Jobs.QueueAsync(new(Guid.NewGuid().ToString("N"), "Tasks",
                 "Change", Kind: TaskJobKinds.Write, ConnectionAlias: request.Source.AccountAlias) { Input = request });
 
-        internal async Task<JobSnapshot> ClaimAsync(WorkItemProgress work)
+        internal Task<JobSnapshot> ClaimAsync(WorkItemProgress work) => ClaimAsync(Guid.Parse(work.Id));
+
+        internal async Task<JobSnapshot> ClaimAsync(Guid id)
         {
             var system = _system.ServiceProvider;
             var job = Assert.IsType<JobSnapshot>(await system.GetRequiredService<IJobClaimStore>().ClaimAsync(default));
-            Assert.Equal(Guid.Parse(work.Id), job.Id);
+            Assert.Equal(id, job.Id);
             return job;
         }
 
