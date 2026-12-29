@@ -29,7 +29,23 @@ public sealed class NewsSourcesSettingsTab : ControlPane
         await _state.InitializeAsync(user.Id, Context.WorkItems);
     }
 
-    protected override Task OnParametersSetAsync() => _state?.SyncJobsAsync(Context.WorkItems) ?? Task.CompletedTask;
+    protected override Task OnParametersSetAsync()
+    {
+        if (ConnectionDetailSelection is { Kind: ConnectionDetailKind.Row, ItemId: { } itemId })
+            _feed = Guid.TryParseExact(itemId, "D", out var id) ? id : null;
+        return _state?.SyncJobsAsync(Context.WorkItems) ?? Task.CompletedTask;
+    }
+
+    protected override IEnumerable<PaneControl> DescribeConnectionControls(ConnectionSelection selection) =>
+        DescribeControls().Where(control => control.Id is "news-notices" or "news-source-saved" or "loading" or "load-failed"
+            || selection.Kind switch
+            {
+                ConnectionDetailKind.Row => control.Id == "feed-detail",
+                ConnectionDetailKind.Group => control.Id.StartsWith("opml-lists-", StringComparison.Ordinal) || control.Id == "publishers",
+                ConnectionDetailKind.Add => control.Id is "subscription-tools" or "private-feed-credential" or "opml-preview"
+                    || control.Id.StartsWith("source-helpers-", StringComparison.Ordinal),
+                _ => false,
+            });
 
     protected override IEnumerable<PaneControl> DescribeControls()
     {

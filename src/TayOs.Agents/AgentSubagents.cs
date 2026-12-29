@@ -14,12 +14,15 @@ internal sealed record PinnedSubagent(string FunctionName, string Description, s
 
 internal sealed record AgentSubagentSnapshot(string FunctionName, string Description, AgentDefinitionSnapshot Definition);
 
+internal sealed record AgentSourceSelectionNode(string Path, string Title, string Revision, AgentRunToolSelection[] Tools);
+
 internal static class AgentSubagents
 {
     internal const int MaxDepth = 5;
     internal const int MaxDirect = 5;
     internal const int MaxTotal = 16;
     internal const int MaxDescriptionLength = 512;
+    internal const string RootPath = "root";
 
     internal const string UnavailableCode = "agent_subagent_unavailable";
     internal const string ExecutionUnavailableCode = "agent_subagents_unavailable";
@@ -29,7 +32,7 @@ internal static class AgentSubagents
 
     internal static JobFailedException Invalid(string message) => new("agent_subagent_invalid", message);
 
-    // Until tree-wide approval and execution are available, a saved tree cannot run as a root-only agent.
+    // Until delegation is available, a saved tree cannot run as a root-only agent.
     internal static void RequireExecutionAvailable(AgentDefinitionSnapshot definition)
     {
         if (definition.Subagents.Length != 0)
@@ -69,6 +72,21 @@ internal static class AgentSubagents
 
     internal static HashSet<string> FunctionNames(IEnumerable<AgentRunToolSelection> tools) =>
         tools.Select(tool => tool.Id.Replace('.', '_')).ToHashSet(StringComparer.Ordinal);
+
+    internal static string ChildPath(string parent, string functionName) => $"{parent}/{functionName}";
+
+    internal static IEnumerable<(string Path, AgentDefinitionSnapshot Definition)> Nodes(this AgentDefinitionSnapshot definition,
+        string path = RootPath)
+    {
+        yield return (path, definition);
+        foreach (var child in definition.Subagents)
+        {
+            foreach (var node in child.Definition.Nodes(ChildPath(path, child.FunctionName)))
+            {
+                yield return node;
+            }
+        }
+    }
 
     internal static IEnumerable<AgentSubagentSnapshot> Descendants(this AgentDefinitionSnapshot definition)
     {
@@ -131,24 +149,37 @@ internal sealed class PrivateAgentTree(BuiltInAgentCatalog builtIns, IReadOnlyDi
         }
     }
 
-    internal AgentSubagentState[] Describe(SavedPrivateAgent root) => DescribeChildren(root, AgentSubagents.MaxDepth);
-
-    private AgentSubagentState[] DescribeChildren(SavedPrivateAgent agent, int remainingDepth) => remainingDepth == 0 ? []
-        : [.. agent.Configuration.Subagents.Select(pin => DescribePin(pin, remainingDepth - 1))];
-
-    private AgentSubagentState DescribePin(PinnedSubagent pin, int remainingDepth)
+    internal (AgentSubagentState[] Subagents, AgentSourceSelectionNode[] SourceNodes) Describe(SavedPrivateAgent root)
     {
-        if (pin.BuiltInFingerprint is not null)
+        var snapshot = root.Snapshot();
+        var sources = new List<AgentSourceSelectionNode>
         {
-            return builtIns.DescribePin(pin);
+            new(AgentSubagents.RootPath, root.Configuration.Title, snapshot.Revision, snapshot.Tools)
+        };
+        var children = DescribeChildren(root, AgentSubagents.RootPath, AgentSubagents.MaxDepth);
+        return (children, [.. sources]);
+
+        AgentSubagentState[] DescribeChildren(SavedPrivateAgent agent, string parent, int remainingDepth) => remainingDepth == 0 ? []
+            : [.. agent.Configuration.Subagents.Select(pin => DescribePin(pin, AgentSubagents.ChildPath(parent, pin.FunctionName), remainingDepth - 1))];
+
+        AgentSubagentState DescribePin(PinnedSubagent pin, string path, int remainingDepth)
+        {
+            if (pin.BuiltInFingerprint is not null)
+            {
+                var state = builtIns.DescribePin(pin);
+                sources.Add(new(path, state.Title ?? pin.AgentId, pin.Revision, pin.Tools));
+                return state;
+            }
+            var target = FindPrivate(pin);
+            var title = target?.Configuration.Title;
+            sources.Add(new(path, title ?? pin.AgentId, pin.Revision, target?.Snapshot().Tools ?? []));
+            var children = target is null ? [] : DescribeChildren(target, path, remainingDepth);
+            var status = target is not { Archived: false }
+                || children.Any(child => child.Status == AgentSubagentStatus.NeedsReview)
+                ? AgentSubagentStatus.NeedsReview
+                : target.CurrentRevision > target.Revision ? AgentSubagentStatus.UpdateAvailable : AgentSubagentStatus.Current;
+            return new(pin.Draft(), title, status, children);
         }
-        var target = FindPrivate(pin);
-        var children = target is null ? [] : DescribeChildren(target, remainingDepth);
-        var status = target is not { Archived: false }
-            || children.Any(child => child.Status == AgentSubagentStatus.NeedsReview)
-            ? AgentSubagentStatus.NeedsReview
-            : target.CurrentRevision > target.Revision ? AgentSubagentStatus.UpdateAvailable : AgentSubagentStatus.Current;
-        return new(pin.Draft(), target?.Configuration.Title, status, children);
     }
 
     internal bool References(SavedPrivateAgent root, string key) => References(root, key, AgentSubagents.MaxDepth);

@@ -101,7 +101,7 @@ internal sealed class AgentScheduleStore(ITayOsUser user, IDataProtectionProvide
         }
         var cron = Parse(schedule);
         var sources = Read(schedule).Sources;
-        if (!run.Authorization.Matches(run.Definition.Tools) || run.Authorization.OwnerId != schedule.OwnerId)
+        if (!run.Authorization.Matches(run.Definition) || run.Authorization.OwnerId != schedule.OwnerId)
         {
             throw AgentRunToolBindings.NotAuthorized();
         }

@@ -48,11 +48,104 @@ public sealed class AgentReadToolTests
         var selected = await test.SelectAsync("a");
         Assert.Equal(new AgentNamedTarget("a"), selected.Target);
         await Assert.ThrowsAsync<JobFailedException>(() => test.SelectAsync("b"));
-        var approved = await test.Bindings.AuthorizeAsync([selected], default);
-        Assert.Equal(test.Resource, Assert.Single(await test.Bindings.BindApprovedAsync(approved, default)).Resource);
+        var definition = Definition(selected);
+        var approved = await test.Bindings.AuthorizeAsync(definition, default);
+        var root = Assert.Single(await test.Bindings.BindApprovedAsync(definition, approved, default));
+        Assert.Equal(test.Resource, Assert.Single(root.Tools).Resource);
         test.GrantRevision = Guid.NewGuid();
-        var denied = await Assert.ThrowsAsync<JobFailedException>(() => test.Bindings.BindApprovedAsync(approved, default));
+        var denied = await Assert.ThrowsAsync<JobFailedException>(() => test.Bindings.BindApprovedAsync(definition, approved, default));
         Assert.Equal("agent_target_access", denied.ErrorCode);
+    }
+
+    [Fact]
+    public async Task TreeApprovalBindsToolsInPreorderByOccurrenceAndKeepsReadsOnTheirNode()
+    {
+        await using var test = await Harness.OpenAsync(TestAgentTools.Feed);
+        var tree = Tree(test);
+        var approved = await test.Bindings.AuthorizeAsync(tree, default);
+
+        var saved = Assert.IsType<AgentScheduleRun>(
+            JsonSerializer.Deserialize<AgentScheduleRun>(JsonSerializer.Serialize(new AgentScheduleRun(tree, approved))));
+        Assert.True(saved.Authorization.Matches(tree));
+        var bound = await test.Bindings.BindApprovedAsync(saved.Definition, saved.Authorization, default);
+        Assert.Equal(["root", "root/child", "root/child/nested", "root/sibling"], bound.Select(node => node.Path));
+        Assert.Equal([test.Target, test.OtherTarget, test.Target],
+            bound.SelectMany(node => node.Tools.Select(tool => tool.Approval.Selection.Target)));
+        Assert.Empty(bound[3].Tools);
+
+        var root = test.Bindings.OpenSession(bound[0], () => { }, default);
+        var child = test.Bindings.OpenSession(bound[1], () => { }, default);
+        await child.Create(Assert.Single(bound[1].Tools)).InvokeAsync(new());
+        var rejected = await Assert.ThrowsAsync<JobFailedException>(() =>
+            root.Create(Assert.Single(bound[1].Tools)).InvokeAsync(new()).AsTask());
+        Assert.Equal("agent_run_not_authorized", rejected.ErrorCode);
+        await child.CloseAsync(default);
+        Assert.Equal([(test.Owner, test.OtherResource)], test.Reads);
+    }
+
+    [Fact]
+    public async Task ChangingOnlyAChildGrantRejectsTheTreeAndStopsThatNodesReads()
+    {
+        await using var test = await Harness.OpenAsync(TestAgentTools.Feed);
+        var tree = Tree(test);
+        var approved = await test.Bindings.AuthorizeAsync(tree, default);
+        var bound = await test.Bindings.BindApprovedAsync(tree, approved, default);
+        var child = test.Bindings.OpenSession(bound[1], () => { }, default);
+        test.ReadText = () =>
+        {
+            test.OtherGrantRevision = Guid.NewGuid();
+            return "Must not be disclosed.";
+        };
+
+        var read = await Assert.ThrowsAsync<JobFailedException>(() =>
+            child.Create(Assert.Single(bound[1].Tools)).InvokeAsync(new()).AsTask());
+        Assert.Equal("agent_target_access", read.ErrorCode);
+        Assert.DoesNotContain("Must not be disclosed.", read.Message);
+        await test.Bindings.RecheckAsync(bound[0], default);
+        var recheck = await Assert.ThrowsAsync<JobFailedException>(() => test.Bindings.RecheckAsync(bound[1], default));
+        Assert.Equal("agent_target_access", recheck.ErrorCode);
+        var dispatch = await Assert.ThrowsAsync<JobFailedException>(() => test.Bindings.BindApprovedAsync(tree, approved, default));
+        Assert.Equal("agent_target_access", dispatch.ErrorCode);
+        Assert.Equal([(test.Owner, test.OtherResource)], test.Reads);
+    }
+
+    [Fact]
+    public async Task BindRejectsMissingExtraReorderedOrChangedNodeApprovals()
+    {
+        await using var test = await Harness.OpenAsync(TestAgentTools.Feed);
+        var tree = Tree(test);
+        var approved = await test.Bindings.AuthorizeAsync(tree, default);
+        var nodes = approved.Nodes;
+        var altered = nodes[1] with { Sources = nodes[0].Sources };
+        AgentNodeApproval[][] invalid =
+        [
+            nodes[..^1],
+            [.. nodes, new("root/extra", [])],
+            [nodes[0], nodes[2], nodes[1], nodes[3]],
+            [nodes[0], altered, nodes[2], nodes[3]],
+            [nodes[0], nodes[1], nodes[2], nodes[2]]
+        ];
+        foreach (var candidate in invalid)
+        {
+            var approval = approved with { Nodes = candidate };
+            Assert.False(approval.Matches(tree));
+            var error = await Assert.ThrowsAsync<JobFailedException>(() => test.Bindings.BindApprovedAsync(tree, approval, default));
+            Assert.Equal("agent_run_not_authorized", error.ErrorCode);
+        }
+    }
+
+    private static AgentDefinitionSnapshot Definition(params AgentRunToolSelection[] selections) =>
+        new("personal.agent", "v1", "Read selected data.", selections);
+
+    private static AgentDefinitionSnapshot Tree(Harness test)
+    {
+        var root = Private("Root", test.Selection);
+        var child = Private("Child", test.Selection with { Target = test.OtherTarget });
+        var nested = child with { Subagents = [new("nested", "Read the same source as the root.", Private("Nested", test.Selection))] };
+        return root with { Subagents = [new("child", "Read another source.", nested), new("sibling", "Work without sources.", Private("Sibling"))] };
+
+        static AgentDefinitionSnapshot Private(string title, params AgentRunToolSelection[] tools) =>
+            new($"private:{Guid.NewGuid():N}", "1", "Read selected data.", tools) { PrivateTitle = title };
     }
 
     [Fact]
@@ -121,13 +214,15 @@ public sealed class AgentReadToolTests
         Assert.Throws<InvalidOperationException>(() => builder.TayOs.AddTestAgentTools());
 
         var unknown = await Assert.ThrowsAsync<JobFailedException>(() =>
-            test.Bindings.AuthorizeAsync([new("unregistered.tool", test.Target)], default));
+            test.Bindings.AuthorizeAsync(Definition(new AgentRunToolSelection("unregistered.tool", test.Target)), default));
         Assert.Equal("agent_tool_not_configured", unknown.ErrorCode);
         var wrongScope = await Assert.ThrowsAsync<JobFailedException>(() =>
-            test.Bindings.AuthorizeAsync([new(TestAgentTools.Mail, test.Target)], default));
+            test.Bindings.AuthorizeAsync(Definition(new AgentRunToolSelection(TestAgentTools.Mail, test.Target)), default));
         Assert.Equal("agent_target_access", wrongScope.ErrorCode);
-        var approval = await test.Bindings.AuthorizeAsync([test.Selection], default);
-        await Assert.ThrowsAsync<JobFailedException>(() => test.Bindings.BindApprovedAsync(approval with { OwnerId = Guid.NewGuid() }, default));
+        var definition = Definition(test.Selection);
+        var approval = await test.Bindings.AuthorizeAsync(definition, default);
+        await Assert.ThrowsAsync<JobFailedException>(() =>
+            test.Bindings.BindApprovedAsync(definition, approval with { OwnerId = Guid.NewGuid() }, default));
         Assert.Empty(test.Reads);
     }
 
@@ -137,10 +232,12 @@ public sealed class AgentReadToolTests
     public async Task AnotherOwnersAuthorizationCannotDispatchARead(bool briefing)
     {
         await using var test = await Harness.OpenAsync(TestAgentTools.Feed);
-        var approval = await test.Bindings.AuthorizeAsync([test.Selection], default);
-        var binding = Assert.Single(await test.Bindings.BindApprovedAsync(approval, default));
+        var definition = Definition(test.Selection);
+        var approval = await test.Bindings.AuthorizeAsync(definition, default);
+        var bound = Assert.Single(await test.Bindings.BindApprovedAsync(definition, approval, default));
+        var binding = Assert.Single(bound.Tools);
         using var token = new CancellationTokenSource();
-        var session = test.Bindings.OpenSession(approval with { OwnerId = Guid.NewGuid() }, () => { }, token.Token);
+        var session = test.Bindings.OpenSession(bound with { OwnerId = Guid.NewGuid() }, () => { }, token.Token);
 
         var error = await Assert.ThrowsAsync<JobFailedException>(async () =>
         {
@@ -159,7 +256,7 @@ public sealed class AgentReadToolTests
     {
         await using var test = await Harness.OpenAsync(TestAgentTools.Mail);
         var definition = new AgentDefinitionSnapshot("plugin.built-in", "v1", "Read selected data.", [test.Selection]);
-        var approval = await test.Bindings.AuthorizeAsync(definition.Tools, default);
+        var approval = await test.Bindings.AuthorizeAsync(definition, default);
         test.GrantRevision = Guid.NewGuid();
 
         await using var db = new TayOsDbContext(new DbContextOptionsBuilder<TayOsDbContext>().Options);
@@ -264,9 +361,11 @@ public sealed class AgentReadToolTests
         public ITayOsUser User => _user ?? throw new InvalidOperationException("The test user hasn't been opened.");
         public Guid Owner { get; } = Guid.NewGuid();
         public Guid? GrantRevision { get; set; } = Guid.NewGuid();
+        public Guid? OtherGrantRevision { get; set; } = Guid.NewGuid();
         public AgentRunTarget Target { get; }
         public AgentRunTarget OtherTarget { get; }
         public AgentToolResource Resource { get; }
+        public AgentToolResource OtherResource { get; }
         public AgentRunToolSelection Selection { get; }
         public AgentRunToolBindings Bindings => UserAgents.Of(User).Tools;
         public BuiltInAgentCatalog Definitions { get; }
@@ -298,8 +397,8 @@ public sealed class AgentReadToolTests
             var source = Substitute.For<ITestAgentReadSource>();
             source.ReadRevisionAsync(Owner, Resource, Arg.Any<CancellationToken>()).Returns(_ => GrantRevision);
             source.List(Owner, typeof(TestAgentTools.NamedResource)).Returns([new("a", "Available"), new("b", "Disabled", Disabled: true)]);
-            var other = AgentTargetValues.Resource(OtherTarget) ?? new TestAgentTools.NamedResource("b");
-            source.ReadRevisionAsync(Owner, other, Arg.Any<CancellationToken>()).Returns(Guid.NewGuid());
+            OtherResource = AgentTargetValues.Resource(OtherTarget) ?? new TestAgentTools.NamedResource("b");
+            source.ReadRevisionAsync(Owner, OtherResource, Arg.Any<CancellationToken>()).Returns(_ => OtherGrantRevision);
             source.ReadAsync(Arg.Any<Guid>(), Arg.Any<AgentToolResource>(), Arg.Any<CancellationToken>()).Returns(call =>
             {
                 Reads.Add((call.ArgAt<Guid>(0), call.ArgAt<AgentToolResource>(1)));
@@ -365,7 +464,7 @@ public sealed class AgentReadToolTests
 
         public async Task<JobOutcome> ExecuteAsync(AgentDefinitionSnapshot definition, IChatClient chat)
         {
-            var approval = await Bindings.AuthorizeAsync(definition.Tools, default);
+            var approval = await Bindings.AuthorizeAsync(definition, default);
             var input = new AgentRunInput(Guid.NewGuid(), definition, AgentRunTrigger.Manual, true, approval);
             var payload = new AgentRunPayload(input.SnapshotId);
             var job = new JobSnapshot

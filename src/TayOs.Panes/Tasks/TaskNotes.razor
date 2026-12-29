@@ -1,23 +1,38 @@
 @inherits PaneControlComponent<TaskNotesData>
 
 <div class="task-notes-detail">
-    <PaneCard Title="@Model.Title" HeadingId="task-notes-title">
-        <p>@Model.Source</p>
-        <p>@Model.Status</p>
-        <h4>Notes</h4>
-        @if (string.IsNullOrWhiteSpace(Model.Notes))
+    <PaneDetail Title="@Model.Title" Meta="@Meta">
+        @if (ActionButtons.Length > 0)
         {
-            <p>No notes for this task.</p>
+            <div class="task-note-actions" role="group" aria-label="Task actions"><PaneActionGroup Actions="ActionButtons" /></div>
+        }
+        <section class="task-notes-section" aria-labelledby="task-notes-heading">
+            <h4 id="task-notes-heading" class="task-notes-section__heading">Notes</h4>
+            @if (string.IsNullOrWhiteSpace(Model.Notes))
+            {
+                <p class="task-notes-section__empty">No notes for this task.</p>
+            }
+            else
+            {
+                <p class="task-notes">@Model.Notes</p>
+            }
+        </section>
+    </PaneDetail>
+</div>
+
+@code {
+    private PaneButton[] ActionButtons => new[] { Model.Edit, Model.Action }.OfType<PaneButton>().ToArray();
+
+    private RenderFragment Meta => __builder =>
+    {
+        <span>@Model.Source</span>
+        @if (Model.Status.Tone == StatusTone.Neutral)
+        {
+            <span>@Model.Status.Text</span>
         }
         else
         {
-            <p class="task-notes">@Model.Notes</p>
+            <StatusChip Tone="Model.Status.Tone">@Model.Status.Text</StatusChip>
         }
-        @if (Model.Edit is not null || Model.Action is not null)
-        {
-            <div class="task-note-actions">
-                <PaneActionGroup Actions="@(new[] { Model.Edit, Model.Action }.OfType<PaneButton>().ToArray())" />
-            </div>
-        }
-    </PaneCard>
-</div>
+    };
+}

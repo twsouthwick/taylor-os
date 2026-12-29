@@ -13,6 +13,7 @@ internal static class TrafficPaneInputs
         if (!services.Any(service => service.ServiceType.Assembly == module))
             return services;
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IProviderGroup, TrafficCamerasSection.Group>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IConnectionGroup, TrafficConnections>());
         return services.AddSettingsSection<TrafficCamerasSection>().AddPaneView<TrafficPaneView>();
     }
 

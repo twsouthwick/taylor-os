@@ -32,6 +32,8 @@ public abstract class ControlPane : PaneComponent
 
     [Parameter, EditorRequired] public string Title { get; set; } = "";
 
+    [Parameter] public ConnectionSelection? ConnectionDetailSelection { get; set; }
+
     protected CancellationToken Lifetime { get; }
     protected virtual string? Badge => null;
     protected virtual string? CommandTitle => null;
@@ -45,6 +47,15 @@ public abstract class ControlPane : PaneComponent
     protected virtual string DetailBackLabel => "Back to list";
     protected virtual EventCallback DetailBack => default;
 
+    /// <summary>
+    /// How a narrow pane shows the selected item's detail: in place of the list (the default) or as a sheet over it.
+    /// A sheet's close button, Escape and a tap outside it also invoke <see cref="DetailBack"/>.
+    /// </summary>
+    protected virtual PaneDetailPresentation DetailPresentation => PaneDetailPresentation.Replace;
+
+    /// <summary>Names the detail region, and titles the detail's sheet on narrow panes.</summary>
+    protected virtual string DetailLabel => "Details";
+
     private int _detailRequest;
 
     /// <summary>
@@ -55,6 +66,7 @@ public abstract class ControlPane : PaneComponent
     protected void ShowDetail() => _detailRequest++;
     protected void CloseDetail() => _detailRequest = 0;
     protected abstract IEnumerable<PaneControl> DescribeControls();
+    protected virtual IEnumerable<PaneControl> DescribeConnectionControls(ConnectionSelection selection) => [];
 
     protected EventCallback Handle(Func<Task> handler) =>
         EventCallback.Factory.Create(this, () => Lifetime.IsCancellationRequested ? Task.CompletedTask : handler());
@@ -105,6 +117,19 @@ public abstract class ControlPane : PaneComponent
 
     protected sealed override void BuildRenderTree(RenderTreeBuilder builder)
     {
+        if (ConnectionDetailSelection is { } selection)
+        {
+            foreach (var control in DescribeConnectionControls(selection).Where(control => control.Visible))
+            {
+                builder.OpenComponent<PaneControlContent>(0);
+                builder.SetKey(control.Id);
+                builder.AddComponentParameter(1, nameof(PaneControlContent.Control), control);
+                builder.AddComponentParameter(2, nameof(PaneControlContent.Context), Context);
+                builder.CloseComponent();
+            }
+            return;
+        }
+
         builder.OpenComponent<PaneControlShell>(0);
         builder.AddComponentParameter(1, nameof(PaneControlShell.Title), Title);
         builder.AddComponentParameter(2, nameof(PaneControlShell.Badge), Badge);
@@ -117,6 +142,8 @@ public abstract class ControlPane : PaneComponent
         builder.AddComponentParameter(9, nameof(PaneControlShell.BackLabel), DetailBackLabel);
         builder.AddComponentParameter(10, nameof(PaneControlShell.DetailRequest), _detailRequest);
         builder.AddComponentParameter(11, nameof(PaneControlShell.DetailBack), DetailBack);
+        builder.AddComponentParameter(12, nameof(PaneControlShell.DetailPresentation), DetailPresentation);
+        builder.AddComponentParameter(13, nameof(PaneControlShell.DetailLabel), DetailLabel);
         builder.CloseComponent();
     }
 
