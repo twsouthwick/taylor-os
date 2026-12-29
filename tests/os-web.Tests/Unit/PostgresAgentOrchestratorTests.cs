@@ -197,6 +197,22 @@ public sealed class PostgresAgentOrchestratorTests : IDisposable
         Assert.Equal([null, "Test.Refresh", "Test.Sync/work"], listed.Select(job => job.RepeatScope));
     }
 
+    [Fact]
+    public async Task JobsGetTheFirstViewTheirOwnerRegistered()
+    {
+        JobKind owned = new("Test.Owned"), other = new("Test.Other");
+        var view = new WorkItemView("View it", "Owner", "owner-pane", "items", "id");
+        var first = Substitute.For<IWorkItemViewSource>();
+        first.Find(Arg.Is<WorkItemProgress>(job => job.Kind == owned)).Returns(view);
+        var second = Substitute.For<IWorkItemViewSource>();
+        second.Find(Arg.Any<WorkItemProgress>()).Returns(view with { Label = "Too late" });
+        var orchestrator = new AgentOrchestrator(TestUsers.Features(_owner), _queue, _jobData,
+            [JobRegistration.For<DashboardJobPayload>(owned), JobRegistration.For<DashboardJobPayload>(other)], views: [first, second]);
+        SetListedJobs(Job("Owned") with { Kind = owned }, Job("Other") with { Kind = other });
+
+        Assert.Equal([view, view with { Label = "Too late" }], (await orchestrator.GetAllAsync()).Select(job => job.View));
+    }
+
     private JobSnapshot WithResult(JobSnapshot job, string summary) => job with
     {
         Result = _jobData.SealResult(job.OwnerId, job.ExecutionId, JsonSerializer.Serialize(
