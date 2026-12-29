@@ -5,8 +5,7 @@ using TayOs.Services.Weather;
 namespace TayOs.Today;
 
 public sealed record TodayPaperEdition(DateTimeOffset PreparedAt, TimeZoneInfo Zone, string? ZoneNotice,
-    PaperSection<PaperAppointment> Agenda, PaperSection<PaperCorrespondence> Correspondence, PaperSection<PaperReport> Reports,
-    PaperStory? Lead)
+    IReadOnlyList<PaperEditionSection> Sections, PaperStory? Lead)
 {
     public DateOnly Date => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(PreparedAt, Zone).DateTime);
 
@@ -16,28 +15,9 @@ public sealed record TodayPaperEdition(DateTimeOffset PreparedAt, TimeZoneInfo Z
     /// <summary>The day's forecast at the owner's default place, shown in the masthead. It is never a story.</summary>
     public PaperSection<DailyWeather> Weather { get; init; } = new([], []);
 
-    /// <summary>Registered sections in editorial order, including sections supplied by plugins.</summary>
-    public IReadOnlyList<PaperEditionSection> Sections { get; init; } = [];
-
     public static TodayPaperEdition FromSections(DateTimeOffset preparedAt, TimeZoneInfo zone, string? zoneNotice,
         IReadOnlyList<PaperEditionSection> sections, PaperStory? lead) =>
-        new(preparedAt, zone, zoneNotice,
-            Project<PaperAppointment>(sections, PaperSectionPresentation.Schedule),
-            Project<PaperCorrespondence>(sections, PaperSectionPresentation.Correspondence),
-            Project<PaperReport>(sections, PaperSectionPresentation.Reports), lead)
-        {
-            Sections = sections,
-        };
-
-    private static PaperSection<T> Project<T>(IReadOnlyList<PaperEditionSection> sections,
-        PaperSectionPresentation presentation) where T : PaperStory
-    {
-        var matching = sections.Where(section => section.Descriptor.Presentation == presentation).ToArray();
-        return matching.Length == 0
-            ? new([], [PaperSourceNotice.DisabledSection])
-            : new(matching.SelectMany(section => section.Content.Items).OfType<T>().ToArray(),
-                matching.SelectMany(section => section.Content.Notices).ToArray());
-    }
+        new(preparedAt, zone, zoneNotice, sections, lead);
 }
 
 public enum PaperSectionPresentation { Articles, Schedule, Correspondence, Reports }
@@ -47,7 +27,13 @@ public sealed record PaperSectionDescriptor(string Id, string Label, int Order,
     PaperSectionDisplay? Display = null);
 
 public sealed record PaperSectionDisplay(string Heading, string Kicker, string LeadLabel,
-    string Empty, string? Unselected = null, string? PaneId = null, string? LinkLabel = null);
+    string Empty, string? Unselected = null, string? PaneId = null, string? LinkLabel = null)
+{
+    public string? UnavailableStoryLinkLabel { get; init; }
+    public string? UnavailableStoryPrintNote { get; init; }
+    public string? PrintStorySingular { get; init; }
+    public string? PrintStoryPlural { get; init; }
+}
 
 public sealed record PaperEditionSection(PaperSectionDescriptor Descriptor, PaperSection<PaperStory> Content);
 

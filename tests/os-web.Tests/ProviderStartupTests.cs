@@ -434,11 +434,11 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         Assert.Equal(mail, panes.Contains("messages"));
         Assert.Equal(calendar, panes.Contains("calendar"));
         Assert.Equal(news, panes.Contains("news"));
-        // Only installed modules contribute; the paper's remaining layout slots show as disabled.
+        // Only installed modules contribute sections.
         var paper = await services.GetRequiredService<ITodayPaperSource>().ReadAsync(user, TimeZoneInfo.Utc, null, ct);
-        Assert.Equal(news, !paper.Reports.Notices.Any(notice => notice.State == PaperSourceState.Disabled));
-        Assert.Equal(mail, !paper.Correspondence.Notices.Any(notice => notice.State == PaperSourceState.Disabled));
-        Assert.Equal(calendar, !paper.Agenda.Notices.Any(notice => notice.State == PaperSourceState.Disabled));
+        Assert.Equal(news, paper.Sections.Any(section => section.Descriptor.Id == "news"));
+        Assert.Equal(mail, paper.Sections.Any(section => section.Descriptor.Id == "mail"));
+        Assert.Equal(calendar, paper.Sections.Any(section => section.Descriptor.Id == "agenda"));
         // Today is a starter page now: the owner's pages lead navigation, starting with the Today page.
         Assert.Equal("today", (await user.Pages.ListAsync(ct))[0].TemplateId);
         Assert.Contains("workstreams", panes);
@@ -776,8 +776,9 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         Assert.Contains(CalendarAgenda.Create(agenda.Select(account => account.Included), clock.GetUtcNow(), TimeZoneInfo.Utc)
             .Days[0].Events, entry => entry.Id == "sample-demo-day");
         var paper = await alice.ServiceProvider.GetRequiredService<ITodayPaperSource>().ReadAsync(alice, TimeZoneInfo.Utc, null, ct);
-        Assert.Empty(paper.Agenda.Items);
-        Assert.DoesNotContain(paper.Correspondence.Items, item => item.Facts.MailboxAlias == alias);
+        Assert.Empty(paper.Sections.Single(section => section.Descriptor.Id == "agenda").Content.Items);
+        Assert.DoesNotContain(paper.Sections.Single(section => section.Descriptor.Id == "mail").Content.Items.OfType<PaperCorrespondence>(),
+            item => item.Facts.MailboxAlias == alias);
 
         var staleMailJob = await QueueAsync(alias, MailJobKinds.SyncInbox);
         await settings.SetEnabledAsync("mail", false, ct);
