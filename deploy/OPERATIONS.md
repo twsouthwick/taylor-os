@@ -239,6 +239,13 @@ coverage (the United States and its territories) say that alerts aren't availabl
 shows that alerts are temporarily unavailable and doesn't affect current conditions, the forecast or radar.
 There are no push notifications.
 
+Ski resorts inside the bundled NWS coverage use the same `Weather__AlertsUrl` and User-Agent for
+`/points` and `/gridpoints` requests when the owner enables NOAA under **Settings → Weather places**.
+Resorts outside that footprint
+use Open-Meteo when configured and enabled; the Ski pane shows unavailable forecasts rather than
+treating unknown snow as zero. See [ski resort links](../docs/developer/features-and-chains.md#ski-resort-links)
+for the offline coverage source and cache lifetimes.
+
 ## Data retention
 
 Retention runs at startup and hourly. Summary of the

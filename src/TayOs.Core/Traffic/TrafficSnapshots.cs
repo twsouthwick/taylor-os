@@ -21,12 +21,18 @@ public enum TrafficSnapshotState
 /// </summary>
 public sealed record TrafficSnapshot(TrafficSnapshotState State, string? ImageUrl = null, DateTimeOffset? CapturedAt = null)
 {
+    public string? Caption { get; init; }
+    public string? AdditionalCredit { get; init; }
+
     public static TrafficSnapshot Unavailable { get; } = new(TrafficSnapshotState.Unavailable);
     public static TrafficSnapshot NotListed { get; } = new(TrafficSnapshotState.NotListed);
 }
 
 /// <summary>The attribution shown with every snapshot from a provider, linking to <paramref name="Link"/>.</summary>
-public sealed record TrafficImageCredit(string Text, Uri Link);
+public sealed record TrafficImageCredit(string Text, Uri Link)
+{
+    public Uri? LicenseLink { get; init; }
+}
 
 /// <summary>
 /// Reads current snapshots for the owner's saved cameras, implemented by each camera provider and registered with
