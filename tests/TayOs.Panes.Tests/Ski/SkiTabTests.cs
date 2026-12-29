@@ -86,6 +86,44 @@ public sealed class SkiTabTests
         Assert.Empty(cards[1].QuerySelectorAll(".ski-resort__region"));
     }
 
+    [Theory]
+    [InlineData(SkiElevationUnit.Feet, "10 in", "3,937 ft")]
+    [InlineData(SkiElevationUnit.Metres, "25.4 cm", "1,200 m")]
+    public async Task SnowForecastShowsRollingTotalsDailyAmountsAndCredit(SkiElevationUnit unit, string snow, string level)
+    {
+        var inputs = new SkiInputsFake { Unit = unit };
+        var resort = Resort(1, "Stevens Pass", null, null);
+        var now = new DateTimeOffset(2026, 12, 29, 0, 0, 0, TimeSpan.Zero);
+        var days = Enumerable.Range(0, 5)
+            .Select(i => new SnowForecastDay(new DateOnly(2026, 12, 29).AddDays(i), i == 2 ? null : i)).ToArray();
+        resort.Features.Set<ISnowForecastFeature>(new Forecast(new(now, now, now.AddDays(5), 25.4, null, days, 1200)));
+        inputs.Resorts.Add(resort);
+        await using var context = CreateContext(inputs, new SkiResortCardRegion<ISnowForecastFeature, SnowForecastRegion>("snow"));
+
+        var tab = context.Render<SkiTab>();
+
+        Assert.Equal([snow, "Unavailable", level], tab.FindAll(".snow-totals dd").Select(item => item.TextContent));
+        Assert.Equal(5, tab.FindAll(".snow-days dd").Count);
+        Assert.Equal("Unavailable", tab.FindAll(".snow-days dd")[2].TextContent);
+        Assert.Equal("https://weather.example.test/", tab.Find(".snow-source a").GetAttribute("href"));
+        Assert.Equal(now.ToString("O"), tab.Find(".snow-source time").GetAttribute("datetime"));
+    }
+
+    [Fact]
+    public async Task AnUnavailableSnowReportDoesNotLookLikeNoNewSnow()
+    {
+        var inputs = new SkiInputsFake();
+        var resort = Resort(1, "Stevens Pass", null, null);
+        resort.Features.Set<ISnowForecastFeature>(new Forecast(null));
+        inputs.Resorts.Add(resort);
+        await using var context = CreateContext(inputs, new SkiResortCardRegion<ISnowForecastFeature, SnowForecastRegion>("snow"));
+
+        var tab = context.Render<SkiTab>();
+
+        Assert.Contains("Snow forecast unavailable.", tab.Find("[data-region=snow]").TextContent);
+        Assert.Empty(tab.FindAll(".snow-totals dd"));
+    }
+
     [Fact]
     public async Task TheCardsReloadWhenTheOwnersResortsChange()
     {
@@ -125,6 +163,12 @@ public sealed class SkiTabTests
         IFeatureCollection Features, IChangeToken ChangeToken) : ISkiResort;
 
     private sealed record SnowFeature(int Centimetres);
+
+    private sealed class Forecast(SnowForecast? report) : ISnowForecastFeature
+    {
+        public SnowForecastCredit Credit { get; } = new("Weather Service", new("https://weather.example.test/"));
+        public Task<SnowForecast?> ReadAsync(CancellationToken ct) => Task.FromResult(report);
+    }
 
     private sealed class SnowRegion : SkiResortRegionComponent<SnowFeature>
     {

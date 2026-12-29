@@ -1,0 +1,93 @@
+@using System.Globalization
+@using TayOs.Mountains
+@using TayOs.Services
+@using Microsoft.Extensions.Logging
+@inherits SkiResortRegionComponent<ISnowForecastFeature>
+@implements IDisposable
+@inject ILogger<SnowForecastRegion> Logger
+
+<h4 class="snow-title">Forecast snowfall</h4>
+@if (_loading)
+{
+    <p role="status">Loading snow forecast…</p>
+}
+else if (_forecast is not { } forecast
+    || (forecast.Next24Hours is null && forecast.Next72Hours is null && forecast.SnowLevel is null
+        && forecast.Days.All(day => day.Centimetres is null)))
+{
+    <p>Snow forecast unavailable.</p>
+}
+else
+{
+    <dl class="snow-totals">
+        <div><dt>Next 24 hours</dt><dd>@Snow(forecast.Next24Hours)</dd></div>
+        <div><dt>Next 72 hours</dt><dd>@Snow(forecast.Next72Hours)</dd></div>
+        <div><dt>Snow level</dt><dd>@(forecast.SnowLevel is { } level ? SkiUnits.Format(level, Context.Unit) : Unavailable)</dd></div>
+    </dl>
+    <dl class="snow-days" aria-label="Five-day snowfall outlook">
+        @foreach (var day in forecast.Days)
+        {
+            <div @key="day.Date">
+                <dt><time datetime="@day.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)">@(day.Date == forecast.Days[0].Date ? "Rest of today" : day.Date.ToString("ddd", CultureInfo.CurrentCulture))</time></dt>
+                <dd>@Snow(day.Centimetres)</dd>
+            </div>
+        }
+    </dl>
+    <p class="snow-source">
+        <a href="@Feature.Credit.ForecastLink.AbsoluteUri">@Feature.Credit.Name</a>
+        · As of <time datetime="@forecast.AsOf.ToString("O", CultureInfo.InvariantCulture)">@forecast.AsOf.ToString("u", CultureInfo.InvariantCulture)</time>
+    </p>
+}
+
+@code {
+    private const string Unavailable = "Unavailable";
+    private ISnowForecastFeature? _loadedFeature;
+    private CancellationTokenSource? _read;
+    private SnowForecast? _forecast;
+    private bool _loading;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (ReferenceEquals(_loadedFeature, Feature))
+            return;
+
+        _read?.Cancel();
+        var read = new CancellationTokenSource();
+        _read = read;
+        _loadedFeature = Feature;
+        _forecast = null;
+        _loading = true;
+        try
+        {
+            var forecast = await Feature.ReadAsync(read.Token);
+            if (!read.IsCancellationRequested)
+                _forecast = forecast;
+        }
+        catch (OperationCanceledException) when (read.IsCancellationRequested) { }
+        catch (ProviderDisabledException) { }
+        catch (SnowForecastUnavailableException)
+        {
+            Logger.LogDebug("The resort snow forecast is temporarily unavailable.");
+        }
+        finally
+        {
+            if (ReferenceEquals(_read, read))
+            {
+                _read = null;
+                _loading = false;
+            }
+            read.Dispose();
+        }
+    }
+
+    private string Snow(double? centimetres) => centimetres is not { } amount ? Unavailable
+        : Context.Unit == SkiElevationUnit.Feet
+            ? string.Create(CultureInfo.CurrentCulture, $"{amount / 2.54:0.#} in")
+            : string.Create(CultureInfo.CurrentCulture, $"{amount:0.#} cm");
+
+    public void Dispose()
+    {
+        _read?.Cancel();
+        _read = null;
+    }
+}
