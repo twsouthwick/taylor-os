@@ -80,6 +80,117 @@
                         </div>
                     }
                 </fieldset>
+                @{
+                    var view = Model.Review;
+                    var reviewing = view is { Review: { Error: null, Progress.IsTerminal: false } };
+                    var reviewBlocked = page.RunBlocked is not null || reviewing;
+                }
+                <section class="agent-review" aria-labelledby="agent-review-heading">
+                    <h4 id="agent-review-heading">Review</h4>
+                    <p class="agent-hint">An agent reads this draft's text and proposes clearer, safer wording. Accepted changes apply only to this unsaved draft.</p>
+                    @if (page.RunBlocked is { } blockedReason)
+                    {
+                        <PaneState Kind="PaneStateKind.Notice">@blockedReason</PaneState>
+                    }
+                    <label class="agent-choice">
+                        <input type="checkbox" checked="@Model.ReviewApproved" disabled="@reviewBlocked"
+                               @onchange="args => Model.OnApproveReview.InvokeAsync(args.Value is true)" />
+                        <span>Send this draft's name, instructions, result format, tool and source names, and subagent names and descriptions to hosted GitHub Copilot for a review. No source data, tool results or run history is sent.</span>
+                    </label>
+                    <div class="agent-actions">
+                        <button type="button" disabled="@(reviewBlocked || !Model.ReviewApproved)" @onclick="Model.OnReview">Review draft</button>
+                    </div>
+                    @if (view is not null)
+                    {
+                        var review = view.Review;
+                        @if (view.LoadError is { } loadError)
+                        {
+                            <PaneState Kind="PaneStateKind.Error" State="review-load-failed">@loadError</PaneState>
+                        }
+                        @if (review.Error is { } reviewError)
+                        {
+                            <PaneState Kind="PaneStateKind.Error" State="review-failed">@reviewError Your draft wasn't changed.</PaneState>
+                        }
+                        else if (!review.Progress.IsTerminal)
+                        {
+                            <PaneState Kind="PaneStateKind.Loading" State="review-progress">
+                                @(review.Progress.Status == WorkItemStatus.Queued ? "Review queued…" : "Reviewing your draft…")
+                            </PaneState>
+                        }
+                        @if (view.Outdated)
+                        {
+                            <PaneState Kind="PaneStateKind.Notice" State="review-outdated">You've changed this draft since the review. Review it again to check your latest changes.</PaneState>
+                        }
+                        @if (review is { Error: null, Progress.Status: WorkItemStatus.Completed, Proposals.Count: 0, Notes.Count: 0 })
+                        {
+                            <PaneState Kind="PaneStateKind.Notice" State="review-empty">The review didn't propose any changes.</PaneState>
+                        }
+                        @if (review.Proposals.Count > 0)
+                        {
+                            <ol class="agent-proposals" aria-label="Proposed changes">
+                                @for (var index = 0; index < review.Proposals.Count; index++)
+                                {
+                                    var at = index;
+                                    var proposal = review.Proposals[at];
+                                    var state = view.Proposals[at];
+                                    <li @key="at" class="agent-proposal" data-proposal-state="@state.ToString().ToLowerInvariant()">
+                                        <h5>@FieldLabel(proposal)</h5>
+                                        <p>@proposal.Reason</p>
+                                        <p class="agent-diff" role="group" aria-label="@($"Proposed change: {FieldLabel(proposal)}")">
+                                            @foreach (var part in TextDiff.Compute(proposal.Before, proposal.After))
+                                            {
+                                                @switch (part.Kind)
+                                                {
+                                                    case TextDiffKind.Removed:
+                                                        <del>@part.Text</del>
+                                                        break;
+                                                    case TextDiffKind.Added:
+                                                        <ins>@part.Text</ins>
+                                                        break;
+                                                    default:
+                                                        @part.Text
+                                                        break;
+                                                }
+                                            }
+                                        </p>
+                                        @switch (state)
+                                        {
+                                            case PrivateAgentProposalState.Pending:
+                                                <div class="agent-actions">
+                                                    <button type="button" @onclick="() => Model.OnAcceptProposal.InvokeAsync(at)">Accept</button>
+                                                    <button type="button" @onclick="() => Model.OnDismissProposal.InvokeAsync(at)">Dismiss</button>
+                                                </div>
+                                                break;
+                                            case PrivateAgentProposalState.Accepted:
+                                                <p class="agent-hint">Accepted. Save the revision to keep it.</p>
+                                                break;
+                                            case PrivateAgentProposalState.Dismissed:
+                                                <p class="agent-hint">Dismissed.</p>
+                                                break;
+                                            default:
+                                                <p class="agent-hint">This field changed after the review, so this proposal can't be accepted.</p>
+                                                <div class="agent-actions">
+                                                    <button type="button" @onclick="() => Model.OnDismissProposal.InvokeAsync(at)">Dismiss</button>
+                                                </div>
+                                                break;
+                                        }
+                                    </li>
+                                }
+                            </ol>
+                        }
+                        @if (review.Notes.Count > 0)
+                        {
+                            <h5>Notes</h5>
+                            <p class="agent-hint">Notes aren't applied. Change tools, sources and subagents yourself.</p>
+                            <ul aria-label="Review notes">
+                                @foreach (var note in review.Notes)
+                                {
+                                    <li>@note</li>
+                                }
+                            </ul>
+                        }
+                    }
+                </section>
                 <div class="agent-actions">
                     <button type="button" class="button-primary" @onclick="Model.OnSave">Save revision</button>
                     <button type="button" @onclick="Model.OnCancelEdit">Cancel editing</button>
@@ -200,6 +311,13 @@
 
     private Task SetTool(string id, Func<PrivateAgentToolDraft, PrivateAgentToolDraft> change) =>
         Change(draft => draft with { Tools = [.. draft.Tools.Select(item => item.Id == id ? change(item) : item)] });
+
+    private static string FieldLabel(PrivateAgentProposal proposal) => proposal.Field switch
+    {
+        PrivateAgentReviewField.Title => "Agent name",
+        PrivateAgentReviewField.Instructions => "Instructions",
+        _ => $"Description of {proposal.Subagent}"
+    };
 
     private static string Label(PrivateAgentsPage page, string id) => page.Tools.FirstOrDefault(tool => tool.Id == id)?.Label ?? id;
 

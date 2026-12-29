@@ -32,10 +32,18 @@
         <div class="pane-layout__main">@ChildContent</div>
         @if (Detail is not null)
         {
-            <div class="pane-layout__detail" tabindex="-1" role="region" aria-label="@DetailLabel">
+            <div class="pane-layout__detail" tabindex="-1" role="region" aria-label="@DetailLabel"
+                 data-sheet="@SheetKind">
                 @if (_detailOpen)
                 {
                     <button type="button" class="pane-layout__back" @onclick="BackAsync">@BackLabel</button>
+                }
+                @if (UsesSheet)
+                {
+                    <div class="pane-layout__sheet-head">
+                        <span class="pane-layout__sheet-title" id="@_detailTitleId" tabindex="-1">@DetailLabel</span>
+                        <button type="button" class="pane-layout__sheet-close" @onclick="CloseDetailSheetAsync">Close</button>
+                    </div>
                 }
                 @Detail
             </div>
@@ -46,6 +54,7 @@
 @code {
     private static int s_nextId;
     private readonly string _railId = $"pane-rail-{Interlocked.Increment(ref s_nextId)}";
+    private readonly string _detailTitleId = $"pane-detail-title-{Interlocked.Increment(ref s_nextId)}";
     private ElementReference _section;
     private IJSObjectReference? _module;
     private DotNetObjectReference<PaneLayout>? _self;
@@ -58,6 +67,9 @@
     // The phone sheet is tracked apart from the inline rail, so opening or closing it never reveals the rail inline.
     private bool _railSheet;
     private bool _railClosePending;
+    // On a narrow pane with a sheet presentation, the detail is open as a sheet over the list instead of replacing it.
+    private bool _detailSheet;
+    private bool _detailSheetClosePending;
     private bool _disposed;
 
     /// <summary>Accessible name of the pane region.</summary>
@@ -83,11 +95,27 @@
     [Parameter] public string BackLabel { get; set; } = "Back to list";
 
     /// <summary>
-    /// Increases each time the user explicitly selects an item. On a narrow pane the detail then replaces the list until
-    /// the user goes back; on a wide pane the list and detail stay side by side.
+    /// Increases each time the user explicitly selects an item. On a narrow pane the detail then replaces the list, or rises
+    /// as a sheet over it (see <see cref="DetailPresentation"/>), until the user goes back; on a wide pane the list and
+    /// detail stay side by side. Setting it back to 0 returns a narrow pane to its list.
     /// </summary>
     [Parameter] public int DetailRequest { get; set; }
     [Parameter] public EventCallback OnBack { get; set; }
+
+    /// <summary>
+    /// How a narrow pane shows the detail when <see cref="DetailRequest"/> increases. The sheet's close button, Escape and
+    /// a tap outside it invoke <see cref="OnBack"/>.
+    /// </summary>
+    [Parameter] public PaneDetailPresentation DetailPresentation { get; set; }
+
+    private bool UsesSheet => DetailPresentation is PaneDetailPresentation.Sheet or PaneDetailPresentation.TallSheet;
+
+    private string? SheetKind => DetailPresentation switch
+    {
+        PaneDetailPresentation.Sheet => "default",
+        PaneDetailPresentation.TallSheet => "tall",
+        _ => null,
+    };
 
     [Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
 
@@ -105,9 +133,18 @@
             if (DetailRequest == 0)
                 ReturnToList();
         }
+        if (Detail is null || !UsesSheet)
+        {
+            CloseSheetLater();
+        }
         if (Detail is null)
         {
             _detailOpen = false;
+        }
+        else if (UsesSheet && _detailOpen)
+        {
+            // A pane that switches to a sheet while its detail replaces the list shows the list again.
+            ReturnToList();
         }
         if (Rail is null)
         {
@@ -176,8 +213,53 @@
         return OnBack.InvokeAsync();
     }
 
+    private async Task CloseDetailSheetAsync()
+    {
+        if (_detailSheet)
+        {
+            _detailSheet = false;
+            try
+            {
+                if (_module is not null)
+                {
+                    await _module.InvokeVoidAsync("closeDetailSheet", _section);
+                }
+            }
+            catch (JSDisconnectedException)
+            {
+            }
+        }
+        await OnBack.InvokeAsync();
+    }
+
+    /// <summary>
+    /// Called by the script when the detail's sheet closes on its own: Escape or a tap outside dismisses it and goes back,
+    /// while a pane widening past the stacked layout shows the detail beside the list again and keeps the selection.
+    /// </summary>
+    [JSInvokable]
+    public async Task DetailSheetClosed(bool dismissed)
+    {
+        if (!_detailSheet)
+        {
+            return;
+        }
+        _detailSheet = false;
+        if (dismissed)
+        {
+            await OnBack.InvokeAsync();
+        }
+        StateHasChanged();
+    }
+
+    private void CloseSheetLater()
+    {
+        _detailSheetClosePending |= _detailSheet;
+        _detailSheet = false;
+    }
+
     private void ReturnToList()
     {
+        CloseSheetLater();
         _restorePending |= _detailOpen;
         _detailOpen = false;
         _focusDetailPending = false;
@@ -185,7 +267,8 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!_showPending && !_focusDetailPending && !_restorePending && !_detailOpen && !_railClosePending)
+        if (!_showPending && !_focusDetailPending && !_restorePending && !_detailOpen && !_railClosePending
+            && !_detailSheet && !_detailSheetClosePending)
         {
             return;
         }
@@ -198,7 +281,29 @@
                 _railClosePending = false;
                 await module.InvokeVoidAsync("closeRailSheet", _section);
             }
-            if (_showPending)
+            if (_detailSheetClosePending)
+            {
+                _detailSheetClosePending = false;
+                await module.InvokeVoidAsync("closeDetailSheet", _section);
+            }
+            if (_showPending && UsesSheet)
+            {
+                _showPending = false;
+                // Only a stacked (narrow) pane raises the sheet; the script moves focus to its title.
+                if (!_detailSheet)
+                {
+                    if (_railSheet)
+                    {
+                        // Only one modal sheet can hold focus, so the rail's sheet closes first.
+                        _railSheet = false;
+                        await module.InvokeVoidAsync("closeRailSheet", _section);
+                        StateHasChanged();
+                    }
+                    _detailSheet = await module.InvokeAsync<bool>("openDetailSheet", _section,
+                        _self ??= DotNetObjectReference.Create(this), _detailTitleId);
+                }
+            }
+            else if (_showPending)
             {
                 _showPending = false;
                 // Only a stacked (narrow) pane swaps the list for the detail; the script also remembers the list's place.
@@ -224,7 +329,7 @@
                 _restorePending = false;
                 await module.InvokeVoidAsync("restoreList", _section);
             }
-            else if (_detailOpen && !await module.InvokeAsync<bool>("hasSelection", _section))
+            else if ((_detailOpen || _detailSheet) && !await module.InvokeAsync<bool>("hasSelection", _section))
             {
                 // The selected item went away, for example a finished job leaving the Active filter.
                 ReturnToList();
@@ -250,6 +355,10 @@
                 if (_railSheet)
                 {
                     await _module.InvokeVoidAsync("closeRailSheet", _section);
+                }
+                if (_detailSheet)
+                {
+                    await _module.InvokeVoidAsync("closeDetailSheet", _section);
                 }
             }
             catch (JSDisconnectedException)

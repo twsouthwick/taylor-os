@@ -107,6 +107,36 @@ internal sealed class AgentSourceChoices(IOptionsMonitor<AgentRunOptions> option
         return new(tool.Id, Label(tool, scope), tool.Description, requirement.Required, available, Missing(scope, available), scope?.IsNamed == true);
     }
 
+    internal async Task<AgentApprovalNode[]> DescribeNodesAsync(IReadOnlyList<AgentSourceSelectionNode> nodes,
+        IReadOnlyDictionary<string, AgentToolRegistration> catalog, Dictionary<Type, IReadOnlyList<BuiltInSourceOption>> cache,
+        CancellationToken ct)
+    {
+        var result = new List<AgentApprovalNode>(nodes.Count);
+        foreach (var node in nodes)
+        {
+            var sources = new List<AgentSelectedSource>(node.Tools.Length);
+            foreach (var selection in node.Tools)
+            {
+                if (!catalog.TryGetValue(selection.Id, out var tool))
+                {
+                    sources.Add(new(selection.Id, selection.Id, NotInstalled));
+                    continue;
+                }
+                if (!cache.TryGetValue(tool.ResourceType, out var available))
+                {
+                    cache.Add(tool.ResourceType, available = await AvailableAsync(tool.ResourceType, ct));
+                }
+                var scope = Scope(tool);
+                var value = AgentTargetValues.Value(selection.Target);
+                var label = scope?.IsNamed == true ? value
+                    : available.FirstOrDefault(option => option.Value == value)?.Label ?? "Saved source unavailable";
+                sources.Add(new(tool.Id, Label(tool, scope), label));
+            }
+            result.Add(new(node.Path, node.Title, node.Revision, sources));
+        }
+        return [.. result];
+    }
+
     internal static string Label(AgentToolRegistration tool, AgentToolScopeProvider? scope) => scope?.ToolLabel ?? tool.Id;
     internal static string? Missing(AgentToolScopeProvider? scope, IReadOnlyList<BuiltInSourceOption> available) =>
         scope?.IsNamed != true && available.All(option => option.Disabled) ? scope?.Missing ?? CheckSource : null;
