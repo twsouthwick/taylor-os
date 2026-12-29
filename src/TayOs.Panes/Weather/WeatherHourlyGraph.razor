@@ -1,0 +1,140 @@
+@using System.Globalization
+
+@if (Hours.Count == 0)
+{
+    <p data-state="weather-hourly-unavailable">The hourly forecast is unavailable.</p>
+}
+else
+{
+    var hours = Ordered;
+    var scale = Scale(hours);
+    <div class="weather-graph">
+        <p class="weather-graph__legend" aria-hidden="true">
+            <span class="weather-graph__key weather-graph__key--temperature">Temperature</span>
+            <span class="weather-graph__key weather-graph__key--precipitation">Precipitation chance</span>
+            <span class="weather-graph__hint">Scroll sideways for later hours →</span>
+        </p>
+        <div class="weather-graph__scroll" tabindex="0" role="region" aria-labelledby="@HeadingId">
+            <div class="weather-graph__plot" style="@PlotStyle(hours.Length)">
+                @* Each hour's values are read in order; the drawn line, bars and labels repeat them for sighted readers. *@
+                <ol class="weather-graph__hours" role="list">
+                    @{
+                        DateOnly? previous = null;
+                    }
+                    @for (var index = 0; index < hours.Length; index++)
+                    {
+                        var hour = hours[index];
+                        var local = WeatherFormat.Local(hour.Time, Zone);
+                        var date = DateOnly.FromDateTime(local.DateTime);
+                        var dayStart = date != previous;
+                        previous = date;
+                        var current = IsCurrent(hour);
+                        var labelled = local.Hour % 3 == 0 && !current;
+                        <li @key="hour.Time" class="@CellClass(dayStart, current)" aria-current="@(current ? "time" : null)">
+                            <span class="weather-graph__marks">
+                                <span class="@(dayStart ? "weather-graph__day" : "visually-hidden")">@WeatherFormat.Day(date)</span>
+                                @if (current)
+                                {
+                                    <span class="weather-graph__now">Now</span>
+                                }
+                            </span>
+                            <span class="weather-graph__sky"><WeatherConditionLabel Condition="hour.Condition" IsDay="hour.IsDay" /></span>
+                            <span class="weather-graph__chart">
+                                @if (hour.PrecipitationChance is { } chance)
+                                {
+                                    <span class="weather-graph__bar" style="@Height(chance)" aria-hidden="true"></span>
+                                }
+                                @if (labelled && Y(hour.Temperature, scale) is { } y)
+                                {
+                                    <span class="weather-graph__point" style="@Top(y)" aria-hidden="true"></span>
+                                }
+                                <span class="@TemperatureClass(hour, labelled)" style="@(Y(hour.Temperature, scale) is { } top ? Top(top) : null)"><span class="visually-hidden">Temperature </span>@WeatherFormat.Temperature(hour.Temperature, Unit, whole: true)</span>
+                            </span>
+                            <time class="@(labelled ? "weather-graph__time" : "weather-graph__time visually-hidden")" datetime="@hour.Time.ToString("O", CultureInfo.InvariantCulture)">@WeatherFormat.Time(hour.Time, Zone)</time>
+                            <span class="@(labelled && hour.PrecipitationChance is not null ? "weather-graph__chance" : "weather-graph__chance visually-hidden")"><span class="visually-hidden">Precipitation chance </span>@WeatherFormat.Percent(hour.PrecipitationChance)</span>
+                            <span class="weather-graph__wind visually-hidden">Wind @WeatherFormat.Wind(hour.WindSpeed, Unit)</span>
+                            <span class="weather-graph__wind visually-hidden">Gusts @WeatherFormat.Wind(hour.WindGusts, Unit)</span>
+                        </li>
+                    }
+                </ol>
+                <svg class="weather-graph__line" viewBox="@($"0 0 {hours.Length} 100")" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+                    @foreach (var points in Segments(hours, scale))
+                    {
+                        <polyline points="@points" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"
+                                  vector-effect="non-scaling-stroke" />
+                    }
+                </svg>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    // The line keeps clear of the chart's top, where labels sit above it, and its bottom, where the bars are tallest.
+    private const double Highest = 25, Lowest = 75;
+
+    /// <summary>The hours to show, in any order; they're shown by time.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<HourlyForecast> Hours { get; set; } = [];
+
+    /// <summary>The place's time zone, used for clock times and day boundaries.</summary>
+    [Parameter, EditorRequired] public TimeZoneInfo Zone { get; set; } = TimeZoneInfo.Utc;
+
+    [Parameter] public TemperatureUnit Unit { get; set; }
+
+    /// <summary>The current instant; the hour containing it is highlighted. Null highlights no hour.</summary>
+    [Parameter] public DateTimeOffset? Now { get; set; }
+
+    /// <summary>The id of the heading that names the graph.</summary>
+    [Parameter, EditorRequired] public string HeadingId { get; set; } = "";
+
+    private HourlyForecast[] Ordered => [.. Hours.OrderBy(hour => hour.Time)];
+
+    private bool IsCurrent(HourlyForecast hour) => Now is { } now && hour.Time <= now && now < hour.Time.AddHours(1);
+
+    private static string CellClass(bool dayStart, bool current) =>
+        "weather-graph__hour" + (dayStart ? " weather-graph__hour--day-start" : "") + (current ? " weather-graph__hour--now" : "");
+
+    private static string TemperatureClass(HourlyForecast hour, bool labelled) =>
+        labelled && hour.Temperature is not null ? "weather-graph__temperature" : "weather-graph__temperature visually-hidden";
+
+    private static string PlotStyle(int hours) => string.Create(CultureInfo.InvariantCulture, $"--weather-hours: {hours}");
+
+    /// <summary>The coldest and warmest hourly temperatures, in °C, or null when no hour has one.</summary>
+    private static (double Min, double Max)? Scale(HourlyForecast[] hours)
+    {
+        var temperatures = hours.Where(hour => hour.Temperature is not null).Select(hour => hour.Temperature!.Value).ToArray();
+        return temperatures.Length == 0 ? null : (temperatures.Min(), temperatures.Max());
+    }
+
+    /// <summary>A temperature's height on the chart as a percentage from the top; the same every hour centres the line.</summary>
+    private static double? Y(double? temperature, (double Min, double Max)? scale)
+    {
+        if (temperature is not { } value || scale is not var (min, max))
+            return null;
+        var position = max == min ? 0.5 : (value - min) / (max - min);
+        return Lowest - position * (Lowest - Highest);
+    }
+
+    /// <summary>The line's runs of consecutive hours with a temperature; a missing temperature breaks the line.</summary>
+    private static IEnumerable<string> Segments(HourlyForecast[] hours, (double Min, double Max)? scale)
+    {
+        var points = new List<string>();
+        for (var index = 0; index <= hours.Length; index++)
+        {
+            if (index < hours.Length && Y(hours[index].Temperature, scale) is { } y)
+            {
+                points.Add(string.Create(CultureInfo.InvariantCulture, $"{index + 0.5:0.##},{y:0.##}"));
+                continue;
+            }
+            if (points.Count > 1)
+                yield return string.Join(' ', points);
+            // A lone hour between gaps still shows its point and label.
+            points.Clear();
+        }
+    }
+
+    private static string Top(double y) => string.Create(CultureInfo.InvariantCulture, $"top: {y:0.##}%");
+
+    private static string Height(double chance) =>
+        string.Create(CultureInfo.InvariantCulture, $"height: {Math.Clamp(chance, 0, 100):0.#}%");
+}

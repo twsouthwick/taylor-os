@@ -57,7 +57,7 @@ must not need PostgreSQL or Aspire:
   Chrome or Chromium, or a Playwright browser download; without one it skips locally and fails in CI. PDFs and preview
   screenshots go to `TAYOS_PRINT_ARTIFACTS`, or `today-paper-print` under the test output.
 - The Weather layout tests (`WeatherOverviewLayoutTests`, `WeatherConditionsLayoutTests`,
-  `WeatherHourlyStripLayoutTests`, `WeatherDailyOutlookLayoutTests` and `WeatherTodayCardLayoutTests`)
+  `WeatherHourlyGraphLayoutTests`, `WeatherDailyOutlookLayoutTests` and `WeatherTodayCardLayoutTests`)
   carry the same traits and find Chromium the same way. They lay out bUnit-rendered markup at
   375, 768, 1280 and 1920 CSS px with the app's style sheets, served by `PaneLayoutPage`, and
   check layout and overflow. Build `TayOs.Panes` first so its scoped styles exist.

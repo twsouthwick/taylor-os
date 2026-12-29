@@ -10,13 +10,13 @@ using WeatherCondition = TayOs.Weather.WeatherCondition;
 namespace TayOs.Tests;
 
 /// <summary>
-/// Lays out Weather's hourly strip in Chromium with the app's styles for a full 48 hours, a daylight-saving change, missing
-/// values and an empty forecast. It checks that the strip scrolls sideways (also from the keyboard) but never vertically,
-/// that every value stays inside its hour, and that the page doesn't overflow.
+/// Lays out Weather's hourly graph in Chromium with the app's styles for a full 48 hours, a daylight-saving change, missing
+/// values and an empty forecast. It checks that the graph scrolls sideways (also from the keyboard) on narrower cards but
+/// never vertically, fits a wide card, keeps its labels apart and inside the plot, and that the page doesn't overflow.
 /// </summary>
 [Trait("Category", "Integration")]
 [Trait("Browser", "Chromium")]
-public sealed class WeatherHourlyStripLayoutTests : IAsyncLifetime
+public sealed class WeatherHourlyGraphLayoutTests : IAsyncLifetime
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 22, 16, 0, 0, TimeSpan.Zero);
     private static readonly TimeZoneInfo Pacific = TimeZoneInfo.FindSystemTimeZoneById("America/Los_Angeles");
@@ -59,7 +59,7 @@ public sealed class WeatherHourlyStripLayoutTests : IAsyncLifetime
     [InlineData(768)]
     [InlineData(1280)]
     [InlineData(1920)]
-    public async Task TheStripScrollsSidewaysOnlyAndKeepsEveryValueInsideItsHour(int width)
+    public async Task TheGraphScrollsSidewaysOnlyWhenNarrowAndKeepsItsLabelsApart(int width)
     {
         var html = await RenderAsync();
         var page = await _browser!.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 1000 } });
@@ -69,50 +69,69 @@ public sealed class WeatherHourlyStripLayoutTests : IAsyncLifetime
         var layout = (await page.EvaluateAsync<JsonElement>(Measure)).Deserialize<Layout>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
 
         Assert.True(layout.PageWidth <= width, $"The page is {layout.PageWidth} px wide at {width} px.");
-        Assert.Equal(Cases.Select(c => c.Case), layout.Strips.Select(strip => strip.Case));
-        foreach (var strip in layout.Strips.Where(strip => strip.Case != "empty"))
+        Assert.Equal(Cases.Select(c => c.Case), layout.Graphs.Select(graph => graph.Case));
+        foreach (var graph in layout.Graphs.Where(graph => graph.Case != "empty"))
         {
-            Assert.NotNull(strip.Region);
-            Assert.True(strip.Region.Right <= strip.Card.Right + 0.5, $"{strip.Case}: the strip leaves its card at {width} px.");
-            Assert.Equal("hidden", strip.OverflowY);
-            Assert.True(strip.ScrollHeight <= strip.ClientHeight, $"{strip.Case}: the strip scrolls vertically at {width} px.");
-            Assert.All(strip.Overflowing, name => Assert.Fail($"{strip.Case}: {name} overflows its hour at {width} px."));
+            Assert.NotNull(graph.Region);
+            Assert.True(graph.Region.Right <= graph.Card.Right + 0.5, $"{graph.Case}: the graph leaves its card at {width} px.");
+            Assert.Equal("hidden", graph.OverflowY);
+            Assert.True(graph.ScrollHeight <= graph.ClientHeight, $"{graph.Case}: the graph scrolls vertically at {width} px.");
+            Assert.True(Math.Abs(graph.Line.Width - graph.Plot.Width) <= 0.5, $"{graph.Case}: the line doesn't span the hours at {width} px.");
+            foreach (var label in graph.Labels)
+                Assert.True(label.Box.Top >= graph.Plot.Top - 0.5 && label.Box.Bottom <= graph.Plot.Bottom + 0.5,
+                    $"{graph.Case}: {label.Name} leaves the graph at {width} px.");
+            foreach (var (a, b) in graph.Labels.SelectMany((a, i) => graph.Labels.Skip(i + 1).Select(b => (a, b))))
+                Assert.False(Overlap(a.Box, b.Box), $"{graph.Case}: {a.Name} and {b.Name} overlap at {width} px.");
         }
-        var full = layout.Strips[0];
-        Assert.True(full.ScrollWidth > full.ClientWidth, $"The 48 hours don't scroll sideways at {width} px.");
-        Assert.True(layout.Strips[^1].Empty, "The empty forecast isn't marked unavailable.");
+        Assert.True(layout.Graphs[^1].Empty, "The empty forecast isn't marked unavailable.");
 
-        await page.FocusAsync("[data-case=full] .weather-hourly");
+        var full = layout.Graphs[0];
+        Assert.Contains(full.Labels, label => label.Name.StartsWith("temperature", StringComparison.Ordinal));
+        // A card at least 72rem wide, as at 1280 px with this page's inset, fits all 48 hours.
+        if (width >= 1280)
+        {
+            Assert.True(full.ScrollWidth <= full.ClientWidth, $"The 48 hours scroll sideways at {width} px.");
+            Assert.False(full.Hint, $"The scroll hint shows at {width} px.");
+            return;
+        }
+        Assert.True(full.ScrollWidth > full.ClientWidth, $"The 48 hours don't scroll sideways at {width} px.");
+        Assert.True(full.Hint, $"The scroll hint is hidden at {width} px.");
+        await page.FocusAsync("[data-case=full] .weather-graph__scroll");
         await page.Keyboard.PressAsync("ArrowRight");
-        await page.WaitForFunctionAsync("() => document.querySelector('[data-case=full] .weather-hourly').scrollLeft > 0");
+        await page.WaitForFunctionAsync("() => document.querySelector('[data-case=full] .weather-graph__scroll').scrollLeft > 0");
     }
 
     private const string Measure = """
         () => {
             const box = element => { const r = element.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }; };
+            const visible = element => !element.classList.contains('visually-hidden');
             return {
                 pageWidth: document.documentElement.scrollWidth,
-                strips: [...document.querySelectorAll('[data-case]')].map(wrapper => {
-                    const region = wrapper.querySelector('.weather-hourly');
-                    const overflowing = [];
-                    for (const cell of wrapper.querySelectorAll('.weather-hourly__hour')) {
-                        const outer = cell.getBoundingClientRect();
-                        for (const part of cell.querySelectorAll(':scope > :not(.visually-hidden), .weather-hourly__marks > :not(.visually-hidden)')) {
-                            const inner = part.getBoundingClientRect();
-                            if (inner.left < outer.left - 0.5 || inner.right > outer.right + 0.5 || part.scrollWidth > part.clientWidth + 1)
-                                overflowing.push(`${part.className} in ${cell.querySelector('time').textContent}`);
+                graphs: [...document.querySelectorAll('[data-case]')].map(wrapper => {
+                    const region = wrapper.querySelector('.weather-graph__scroll');
+                    const labels = [];
+                    for (const cell of wrapper.querySelectorAll('.weather-graph__hour')) {
+                        const time = cell.querySelector(':scope > time').textContent;
+                        for (const [name, selector] of [['day', '.weather-graph__day'], ['now', '.weather-graph__now'], ['time', ':scope > time'],
+                            ['temperature', '.weather-graph__temperature'], ['chance', '.weather-graph__chance']]) {
+                            const element = cell.querySelector(selector);
+                            if (element && visible(element))
+                                labels.push({ name: `${name} at ${time}`, box: box(element) });
                         }
                     }
                     return {
                         case: wrapper.dataset.case,
                         card: box(wrapper.querySelector('.pane-card')),
                         region: region ? box(region) : null,
+                        plot: region ? box(region.querySelector('.weather-graph__plot')) : null,
+                        line: region ? box(region.querySelector('.weather-graph__line')) : null,
                         overflowY: region ? getComputedStyle(region).overflowY : null,
                         scrollWidth: region?.scrollWidth ?? 0,
                         clientWidth: region?.clientWidth ?? 0,
                         scrollHeight: region?.scrollHeight ?? 0,
                         clientHeight: region?.clientHeight ?? 0,
-                        overflowing,
+                        hint: !!wrapper.querySelector('.weather-graph__hint')?.getClientRects().length,
+                        labels,
                         empty: !!wrapper.querySelector('[data-state=weather-hourly-unavailable]'),
                     };
                 }),
@@ -133,10 +152,17 @@ public sealed class WeatherHourlyStripLayoutTests : IAsyncLifetime
         return PaneLayoutPage.Html($"""<main style="padding: 0 30px">{string.Concat(cards)}</main>""");
     }
 
-    private sealed record Box(double Left, double Top, double Right, double Bottom);
+    private static bool Overlap(Box a, Box b) => a.Left < b.Right - 0.5 && b.Left < a.Right - 0.5 && a.Top < b.Bottom - 0.5 && b.Top < a.Bottom - 0.5;
 
-    private sealed record Strip(string Case, Box Card, Box? Region, string? OverflowY, double ScrollWidth, double ClientWidth,
-        double ScrollHeight, double ClientHeight, string[] Overflowing, bool Empty);
+    private sealed record Box(double Left, double Top, double Right, double Bottom)
+    {
+        public double Width => Right - Left;
+    }
 
-    private sealed record Layout(double PageWidth, Strip[] Strips);
+    private sealed record Label(string Name, Box Box);
+
+    private sealed record Graph(string Case, Box Card, Box? Region, Box? Plot, Box? Line, string? OverflowY, double ScrollWidth, double ClientWidth,
+        double ScrollHeight, double ClientHeight, bool Hint, Label[] Labels, bool Empty);
+
+    private sealed record Layout(double PageWidth, Graph[] Graphs);
 }

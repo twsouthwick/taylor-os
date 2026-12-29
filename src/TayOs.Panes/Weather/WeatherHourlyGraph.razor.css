@@ -1,0 +1,210 @@
+.weather-graph {
+    container-type: inline-size;
+    margin-bottom: 0.75rem;
+}
+
+.weather-graph__legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 1rem;
+    margin: 0 0 0.4rem;
+    color: var(--text-muted);
+    font-size: 0.85rem;
+}
+
+.weather-graph__key {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.weather-graph__key::before {
+    content: "";
+    display: inline-block;
+    width: 1rem;
+}
+
+.weather-graph__key--temperature::before {
+    border-top: 2px solid var(--text);
+}
+
+.weather-graph__key--precipitation::before {
+    height: 0.6rem;
+    border-radius: var(--radius-xsmall);
+    background: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.weather-graph__hint {
+    margin-inline-start: auto;
+}
+
+/* Wide cards fit every hour of a 48-hour forecast, so there's nothing to scroll to. */
+@container (min-width: 72rem) {
+    .weather-graph__hint {
+        display: none;
+    }
+}
+
+.weather-graph__scroll {
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    border-radius: var(--radius-small);
+    /* Shadows at an edge with more hours past it, so sideways scrolling is visible. */
+    background:
+        linear-gradient(to right, var(--surface) 30%, transparent) left / 2rem 100% no-repeat local,
+        linear-gradient(to left, var(--surface) 30%, transparent) right / 2rem 100% no-repeat local,
+        radial-gradient(farthest-side at 0 50%, color-mix(in srgb, var(--text) 25%, transparent), transparent) left / 0.75rem 100% no-repeat scroll,
+        radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, var(--text) 25%, transparent), transparent) right / 0.75rem 100% no-repeat scroll;
+}
+
+.weather-graph__scroll:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: 2px;
+}
+
+.weather-graph__plot {
+    --weather-marks: 2.2rem;
+    --weather-sky: 1.75rem;
+    --weather-chart: 7.5rem;
+    position: relative;
+    min-width: calc(var(--weather-hours) * 1.5rem);
+}
+
+.weather-graph__hours {
+    display: flex;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.weather-graph__hour {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    align-items: center;
+    min-width: 0;
+    position: relative;
+    padding-bottom: 0.4rem;
+}
+
+.weather-graph__hour--day-start:not(:first-child)::before {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 0;
+    border-inline-start: 1px dashed var(--text-muted);
+}
+
+.weather-graph__hour--now {
+    border-radius: var(--radius-small);
+    background: var(--accent-soft);
+}
+
+.weather-graph__marks {
+    display: flex;
+    flex-direction: column;
+    align-self: stretch;
+    height: var(--weather-marks);
+    padding-inline-start: 0.25rem;
+    font-weight: 600;
+    line-height: 1.1rem;
+    white-space: nowrap;
+}
+
+/* The day's name runs on over the hours after its boundary. */
+.weather-graph__day {
+    position: relative;
+    z-index: 1;
+}
+
+.weather-graph__now {
+    margin-inline-start: -0.25rem;
+    align-self: center;
+    color: var(--accent);
+}
+
+.weather-graph__sky {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: var(--weather-sky);
+}
+
+/* The condition's icon is shown and its name is read. */
+.weather-graph__sky ::deep .weather-condition > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+.weather-graph__chart {
+    position: relative;
+    align-self: stretch;
+    height: var(--weather-chart);
+}
+
+.weather-graph__bar {
+    position: absolute;
+    bottom: 0;
+    inset-inline: 15%;
+    border-radius: var(--radius-xsmall) var(--radius-xsmall) 0 0;
+    background: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.weather-graph__point {
+    position: absolute;
+    left: 50%;
+    width: 0.45rem;
+    height: 0.45rem;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    background: var(--text);
+}
+
+.weather-graph__temperature {
+    position: absolute;
+    left: 50%;
+    transform: translate(-50%, calc(-100% - 0.3rem));
+    font-size: 0.85rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.weather-graph__time {
+    margin-top: 0.3rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.weather-graph__chance {
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+
+.weather-graph__line {
+    position: absolute;
+    top: var(--weather-marks);
+    margin-top: var(--weather-sky);
+    left: 0;
+    width: 100%;
+    height: var(--weather-chart);
+    overflow: visible;
+    color: var(--text);
+    pointer-events: none;
+}
+
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
