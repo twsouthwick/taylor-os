@@ -11,11 +11,11 @@
     }
     else
     {
-        @if (Inbox.NeedsYou.Messages.Count == 0 && Inbox.Mailboxes.Any(mailbox => mailbox.CanReadMail))
+        @if (Inbox.NeedsYou.Total == 0 && Inbox.Mailboxes.Any(mailbox => mailbox.CanReadMail))
         {
             <p class="pane-card__empty">Nothing needs your attention.</p>
         }
-        else if (Inbox.Mailboxes.Count > 0)
+        else if (Inbox.NeedsYou.Total > 0)
         {
             var messages = Inbox.NeedsYou.Messages.Take(PaneInboxToday.DisplayLimit).ToArray();
             <PaneCardList ListId="today-needs-you-messages" Items="messages" Context="visible">

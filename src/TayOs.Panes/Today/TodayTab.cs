@@ -356,7 +356,10 @@ public abstract class TodayPagePane : PageLayoutPane
         var loadingAgenda = State.Accounts is null && State.CalendarError is null
             || State.Accounts is { Length: > 0 } && State.Time.Zone is null;
         var showHighlights = Features.Calendar && (State.HasCalendars || State.Accounts is null && State.CalendarError is null);
-        var showNeedsYou = Features.Mail && (inbox is null ? State.InboxError is null : inbox.Mailboxes.Count > 0 || State.InboxError is not null);
+        var undo = State.UndoLabel;
+        var showNeedsYou = Features.Mail && (undo is not null || (inbox is null
+            ? State.InboxError is null
+            : inbox.NeedsYou.Total > 0 || inbox.Mailboxes.Any(mailbox => mailbox.CanReadMail)));
         if (showHighlights)
         {
             yield return PaneControl.For<TodayNowNextItem, TodayHighlights>(TodayBlockInfo.NowNext, PaneRegion.Top,
@@ -367,7 +370,7 @@ public abstract class TodayPagePane : PageLayoutPane
         }
         if (showNeedsYou)
             yield return PaneControl.For<TodayNeedsYouItem, TodayNeedsYouData>(TodayBlockInfo.NeedsYou, PaneRegion.Primary,
-                new(inbox, State.Working, now, State.UndoLabel, Handle(State.UndoDismissalAsync),
+                new(inbox, State.Working, now, undo, Handle(State.UndoDismissalAsync),
                     Handle<(PaneInboxMessage, PaneInboxDismissal)>(State.DismissMessageAsync), Handle<PaneDestination>(NavigateAsync)));
 
         if (Features.HasSources && (State.HasSources || State.CalendarError is not null || State.InboxError is not null))

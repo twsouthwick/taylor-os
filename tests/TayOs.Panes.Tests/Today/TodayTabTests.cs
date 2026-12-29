@@ -282,6 +282,18 @@ public sealed partial class TodayTabTests
     }
 
     [Fact]
+    public async Task UnreadableMailboxesWithoutSavedMessagesOnlyAppearInRecovery()
+    {
+        var inbox = new FakeInbox(new PaneInboxToday([Gmail with { CanReadMail = false }], new(PaneInboxGroup.NeedsYou, 0, [])));
+        await using var context = CreateContext(new FakeCalendars(Account(("work", "Work", []))), inbox);
+        var tab = Render(context);
+
+        Assert.Single(tab.FindAll("#today-now-next-heading"));
+        Assert.Empty(tab.FindAll("#today-needs-you-heading, a[href='#today-needs-you-heading']"));
+        Assert.Equal("Add read mail access", tab.Find("[data-state=today-recovery] a").TextContent);
+    }
+
+    [Fact]
     public async Task AgendaShowsOwnedEventsConflictsAndFreeTimeInTheDeviceTimeZone()
     {
         var calendars = new FakeCalendars(Account(
