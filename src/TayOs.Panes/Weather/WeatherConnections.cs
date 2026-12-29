@@ -10,7 +10,8 @@ public sealed class WeatherConnections : IConnectionGroup
     public string Id => WeatherPlacesSection.SectionId;
     public string Title => "Weather places";
     public string Icon => "☀";
-    public IReadOnlyList<ChangeTopic> ChangeTopics => [WeatherPaneView.SavedPlacesChanged, WeatherPaneView.PreferencesChanged];
+    public IReadOnlyList<ChangeTopic> ChangeTopics =>
+        [WeatherPaneView.SavedPlacesChanged, WeatherPaneView.PreferencesChanged, IUserProviders.Changed, IIntegrationProviderFeatures.Changed];
     public bool ClaimsService(IntegrationProvider provider) => provider.Capabilities.Any(capability =>
         capability == typeof(IForecastFeature) || capability == typeof(IWeatherPlaceSearch) ||
         capability == typeof(IAlertFeature) || capability == typeof(IRadarFeature));

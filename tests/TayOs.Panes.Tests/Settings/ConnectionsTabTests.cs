@@ -292,6 +292,46 @@ public sealed class ConnectionsTabTests
     }
 
     [Fact]
+    public async Task WeatherRowsRefreshWhenSampleWeatherIsEnabledOrItsProviderIsDisabled()
+    {
+        var cabin = Substitute.For<IWeatherPlace>();
+        cabin.Id.Returns(1);
+        cabin.Name.Returns("Cabin");
+        var sample = Substitute.For<IWeatherPlace>();
+        sample.Name.Returns("Sample Weather Place");
+        var places = Substitute.For<IUserWeatherPlaces>();
+        var showSample = false;
+        places.ListAsync(Arg.Any<CancellationToken>()).Returns(_ =>
+            Task.FromResult<IReadOnlyList<IWeatherPlace>>(showSample ? [cabin, sample] : [cabin]));
+        var saved = Substitute.For<IWeatherPlaces>();
+        saved.ListAsync(Arg.Any<CancellationToken>()).Returns([]);
+        await using var ui = CreateContext([new WeatherConnections()], user =>
+        {
+            user.Features.Set(places);
+            user.Features.Set(saved);
+        });
+        var tab = Render(ui, ConnectionRoutes.List);
+        const string weather = "[data-group=weather]";
+        Assert.Equal("1 saved", tab.Find($"{weather} .connections-group__count").TextContent);
+
+        showSample = true;
+        await tab.InvokeAsync(() => Changes(ui).Publish(OwnerId, IIntegrationProviderFeatures.Changed));
+        tab.WaitForAssertion(() =>
+        {
+            Assert.Contains("Sample Weather Place", tab.Find(weather).TextContent);
+            Assert.Equal("2 saved", tab.Find($"{weather} .connections-group__count").TextContent);
+        });
+
+        showSample = false;
+        await tab.InvokeAsync(() => Changes(ui).Publish(OwnerId, IUserProviders.Changed));
+        tab.WaitForAssertion(() =>
+        {
+            Assert.DoesNotContain("Sample Weather Place", tab.Find(weather).TextContent);
+            Assert.Equal("1 saved", tab.Find($"{weather} .connections-group__count").TextContent);
+        });
+    }
+
+    [Fact]
     public async Task AFailedGroupOffersRetryWithoutHidingTheOthers()
     {
         var failing = new FakeGroup("accounts", "Accounts", "Connect an account", [new("work", "Work", "Outlook")]) { Fail = true };
