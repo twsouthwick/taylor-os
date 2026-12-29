@@ -3,6 +3,17 @@
 
 <PaneCard Title="@Model.Title" HeadingId="@($"{Model.Id}-title")">
     <form class="custom-page-form" @onsubmit="() => Model.Save.InvokeAsync()" @onsubmit:preventDefault>
+        @if (Model.Templates.Count > 0)
+        {
+            <label for="@($"{Model.Id}-template")">Start from</label>
+            <select id="@($"{Model.Id}-template")" disabled="@Model.Busy" @bind:get="Model.TemplateId" @bind:set="Model.TemplateChanged.InvokeAsync">
+                <option value="">Blank page</option>
+                @foreach (var template in Model.Templates)
+                {
+                    <option value="@template.Id">@template.Title template</option>
+                }
+            </select>
+        }
         <label for="@($"{Model.Id}-name")">Page title</label>
         <input id="@($"{Model.Id}-name")" value="@Model.Name" @oninput="e => Model.NameChanged.InvokeAsync(e.Value?.ToString() ?? string.Empty)"
                maxlength="@IUserPages.MaxTitleLength" autocomplete="off" required disabled="@Model.Busy" />

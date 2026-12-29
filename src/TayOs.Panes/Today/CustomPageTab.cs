@@ -12,89 +12,20 @@ namespace TayOs.Components.Panes.Today;
 /// </summary>
 public sealed class CustomPageTab : TodayPagePane
 {
-    [Inject] private ILogger<CustomPageTab> Logger { get; set; } = default!;
+    protected override string HomePageId => CustomPagePaneView.PaneId;
 
-    private ITayOsUser? _user;
-    private Guid? _owner;
-    private CustomPage? _page;
-    private bool _pageLoaded;
-    private bool _pageUnavailable;
-    private int _pageRead;
-
-    // The shell keys this pane by page, so the routed page is fixed for the controller's lifetime.
-    private string? RoutedPageId => Navigation?.Current is { PaneId: CustomPagePaneView.PaneId, ItemId: var id }
-        && PageLayout.IsValidPageId(id) ? id : null;
-
-    protected override string PageId => RoutedPageId ?? CustomPagePaneView.PaneId;
-    protected override PageLayout DefaultLayout => PageLayout.Empty;
-    protected override string DisplayTitle => _page?.Title ?? Title;
-
-    protected override Task OnParametersSetAsync()
-    {
-        if (RoutedPageId is null)
-        {
-            _pageLoaded = true;
-            return Task.CompletedTask;
-        }
-
-        var user = User;
-        var owner = Context.OwnerId;
-        if (ReferenceEquals(user, _user) && owner == _owner)
-            return base.OnParametersSetAsync();
-
-        _user = user;
-        _owner = owner;
-        _page = null;
-        _pageLoaded = false;
-        _pageUnavailable = false;
-        if (user is null || owner is not { } currentOwner || currentOwner != user.Id)
-        {
-            _pageLoaded = true;
-            return base.OnParametersSetAsync();
-        }
-
-        Watch(IUserPages.Changed, () => ReloadPageAsync(user, currentOwner));
-        return Task.WhenAll(ReloadPageAsync(user, currentOwner), base.OnParametersSetAsync());
-    }
-
-    private bool IsCurrent(ITayOsUser user, Guid owner) =>
-        !Lifetime.IsCancellationRequested && ReferenceEquals(User, user) && user.Id == owner && Context.OwnerId == owner;
-
-    private async Task ReloadPageAsync(ITayOsUser user, Guid owner)
-    {
-        if (!IsCurrent(user, owner) || RoutedPageId is not { } pageId)
-            return;
-        var version = ++_pageRead;
-        var page = _page;
-        var unavailable = false;
-        try
-        {
-            page = await user.Pages.GetAsync(pageId, Lifetime);
-        }
-        catch (OperationCanceledException) when (Lifetime.IsCancellationRequested)
-        {
-            return;
-        }
-        catch (Exception ex) when (Failures.IsTransient(ex) || Failures.IsSavedDataUnavailable(ex))
-        {
-            Logger.LogWarning("Could not read custom page {PageId} ({FailureType}).", pageId, ex.GetType().Name);
-            unavailable = true;
-        }
-
-        if (version != _pageRead || !IsCurrent(user, owner))
-            return;
-        _page = page;
-        _pageUnavailable = unavailable;
-        _pageLoaded = true;
-    }
+    // A page made from a template that has no renderer of its own starts with the template's layout.
+    protected override PageLayout DefaultLayout => Page is { TemplateId: { } templateId } && User is { } user
+        && user.Features.Get<IUserPages>()?.Templates.FirstOrDefault(template => template.Id == templateId) is { Layout: { } layout }
+        ? layout : PageLayout.Empty;
 
     protected override IEnumerable<PaneControl> DescribeControls()
     {
-        if (_page is not { } page)
+        if (Page is not { } page)
         {
-            yield return !_pageLoaded
+            yield return !PageLoaded
                 ? new PaneStateControl("custom-page-loading", PaneRegion.Main, PaneStateKind.Loading, "Loading the page…")
-                : _pageUnavailable
+                : PageUnavailable
                     ? new PaneStateControl("custom-page-unavailable", PaneRegion.Main, PaneStateKind.Error,
                         "This page couldn't be loaded.", new("Try again", Handle(RetryPageAsync)))
                     : new PaneStateControl("custom-page-missing", PaneRegion.Main, PaneStateKind.Empty,
@@ -107,7 +38,7 @@ public sealed class CustomPageTab : TodayPagePane
         foreach (var control in DescribeLayoutEditing(blocks))
             yield return control;
 
-        if (_pageUnavailable)
+        if (PageUnavailable)
             yield return new PaneStateControl("custom-page-stale", PaneRegion.Top, PaneStateKind.Notice,
                 "The page couldn't be refreshed. Showing the last loaded version.", new("Try again", Handle(RetryPageAsync)));
         if (State.ZoneNotice is { } zoneNotice)
@@ -130,12 +61,8 @@ public sealed class CustomPageTab : TodayPagePane
                 EditLayoutAction);
 
         // An empty page keeps its blocks mounted, so one that becomes available again replaces the empty state.
-        yield return RenderPageLayout(layout, blocks, PageLayoutStyles.Find(page.LayoutStyleId) ?? PageLayoutStyles.Default,
-            hidden: empty);
+        yield return RenderPageLayout(layout, blocks, PageStyle, hidden: empty);
     }
-
-    private Task RetryPageAsync() =>
-        _user is { } user && _owner is { } owner ? ReloadPageAsync(user, owner) : Task.CompletedTask;
 
     private Task DismissZoneNoticeAsync()
     {

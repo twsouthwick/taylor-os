@@ -44,6 +44,54 @@ public sealed class CustomPagesSettingsTabTests
     }
 
     [Fact]
+    public async Task NewPageCanStartFromATemplateWhichFillsInItsTitleIconAndStyle()
+    {
+        var pages = new PagesFake(Page("a", "Alpha")) { Templates = [Starter] };
+        await using var context = CreateContext(pages);
+        var tab = context.Render<CustomPagesSettingsTab>();
+
+        await Button(tab, "New page").ClickAsync(new());
+        Assert.Equal(["", "today"], tab.FindAll("#pages-form-template option").Select(option => option.GetAttribute("value")));
+        await tab.Find("#pages-form-template").ChangeAsync(new() { Value = "today" });
+        Assert.Equal("Today", tab.Find("#pages-form-name").GetAttribute("value"));
+        Assert.True(tab.Find("input[type=radio][value=clock]").HasAttribute("checked"));
+        await tab.Find("#pages-form-name").InputAsync("Work day");
+        await tab.Find("form").SubmitAsync();
+
+        var page = pages.Pages[1];
+        Assert.Equal(("Work day", "clock", "grid", "today"), (page.Title, page.IconId, page.LayoutStyleId, page.TemplateId));
+        Assert.Contains("Created Work day.", tab.Find("[data-state=pages-notice]").TextContent);
+        Assert.Contains("From the Today template", tab.Find("[aria-labelledby=pages-list-title]").TextContent);
+
+        // Editing a page doesn't offer templates.
+        await Label(tab, "Edit Alpha's title, icon and style").ClickAsync(new());
+        Assert.Empty(tab.FindAll("#pages-form-template"));
+    }
+
+    [Fact]
+    public async Task ResetToDefaultRestoresATemplatePageAfterConfirmation()
+    {
+        var pages = new PagesFake(Page("a", "Alpha"), Page("today", "Mine") with { TemplateId = "today" }) { Templates = [Starter] };
+        await using var context = CreateContext(pages);
+        var tab = context.Render<CustomPagesSettingsTab>();
+        Assert.Empty(tab.FindAll("[aria-label='Reset Alpha to the Today default']"));
+
+        await Label(tab, "Reset Mine to the Today default").ClickAsync(new());
+        Assert.Contains("Reset Mine to the Today default?", tab.Find("[data-state=pages-reset-confirm]").TextContent);
+        await Button(tab, "Keep changes").ClickAsync(new());
+        Assert.Empty(pages.ResetPages);
+
+        await Label(tab, "Reset Mine to the Today default").ClickAsync(new());
+        await Button(tab, "Reset page").ClickAsync(new());
+        Assert.Equal(["today"], pages.ResetPages);
+        Assert.Equal(("Today", "clock"), (pages.Pages[1].Title, pages.Pages[1].IconId));
+        Assert.Contains("Reset Mine to its default.", tab.Find("[data-state=pages-notice]").TextContent);
+        Assert.Empty(tab.FindAll("[data-state=pages-reset-confirm]"));
+    }
+
+    private static readonly PageTemplate Starter = new("today", "Today", "clock", "grid") { IsStarter = true };
+
+    [Fact]
     public async Task EditingReorderingAndHidingUpdateThePageAndKeepOnePageVisible()
     {
         var pages = new PagesFake(Page("a", "Alpha"), Page("b", "Beta"));
@@ -198,6 +246,32 @@ public sealed class CustomPagesSettingsTabTests
             Pages.Insert(order, page with { Title = title.Trim(), IconId = iconId, LayoutStyleId = layoutStyleId, IsHidden = isHidden });
             return Task.CompletedTask;
         }
+
+        public IReadOnlyList<PageTemplate> Templates { get; init; } = [];
+
+        public Task<CustomPage> CreateFromTemplateAsync(string templateId, string title, string iconId, string layoutStyleId,
+            CancellationToken ct)
+        {
+            var template = Templates.FirstOrDefault(template => template.Id == templateId) ?? throw new ArgumentException("No template.");
+            var page = CreateAsync(title, iconId, layoutStyleId, PageLayout.Empty, ct).Result with { TemplateId = template.Id };
+            Pages[^1] = page;
+            return Task.FromResult(page);
+        }
+
+        public Task ResetAsync(string pageId, CancellationToken ct)
+        {
+            Fail();
+            var index = Pages.FindIndex(page => page.Id == pageId);
+            if (index < 0)
+                throw new KeyNotFoundException();
+            var template = Templates.FirstOrDefault(template => template.Id == Pages[index].TemplateId)
+                ?? throw new InvalidOperationException("No template.");
+            ResetPages.Add(pageId);
+            Pages[index] = Pages[index] with { Title = template.Title, IconId = template.IconId, LayoutStyleId = template.LayoutStyleId };
+            return Task.CompletedTask;
+        }
+
+        public List<string> ResetPages { get; } = [];
 
         public Task DeleteAsync(string pageId, CancellationToken ct)
         {
