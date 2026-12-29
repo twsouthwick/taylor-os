@@ -8,6 +8,7 @@ using Microsoft.Extensions.Primitives;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using TayOs.Components.Panes;
+using TayOs.Components.Panes.Providers;
 using TayOs.Components.Panes.Ski;
 using TayOs.Mountains;
 using TayOs.Services;
@@ -297,7 +298,7 @@ public sealed class SkiTabTests
         context.Services.AddLogging().AddSingleton<ISkiPaneInputs>(inputs)
             .AddSingleton(failures)
             .AddSingleton<TimeProvider>(new FakeTimeProvider())
-            .AddSingleton(new PaneRoutes([new SettingsPaneView([new TayOs.Components.Panes.Settings.ConnectionsSection(), new SkiResortsSection()])]))
+            .AddSingleton(new PaneRoutes([new SettingsPaneView([new TayOs.Components.Panes.Settings.ConnectionsSection(), new SkiResortsSection(), new ProvidersSection()])]))
             .AddSingleton(changes)
             .AddSingleton<IOwnerChanges>(changes);
         foreach (var region in regions)
