@@ -50,10 +50,9 @@ public sealed partial class TodayTabTests
 
         Assert.Empty(tab.FindAll("[role=toolbar] a[href='today/paper']"));
         Assert.Empty(tab.FindAll("[role=toolbar] .today-sources-toggle, .today-refresh"));
-        Assert.Equal(calendar, tab.FindAll("#today-now-next-heading").Count > 0);
-        Assert.Equal(calendar, tab.FindAll("#today-now-next-heading ~ * .now-next__agenda, .today-highlights .now-next__agenda").Count > 0);
-        Assert.Empty(tab.FindAll("#today-agenda-heading, #today-week-heading, a[href='#today-agenda-heading'], a[href='#today-week-heading']"));
-        Assert.Equal(mail, tab.FindAll("#today-needs-you-heading").Count > 0);
+        Assert.Equal(calendar ? 1 : 0, tab.FindAll(".page-layout.page-style-grid #today-now-next-heading").Count);
+        Assert.Equal(calendar ? 1 : 0, tab.FindAll(".page-layout #today-agenda-heading").Count);
+        Assert.Equal(mail ? 1 : 0, tab.FindAll(".page-layout #today-needs-you-heading").Count);
         Assert.Equal(mail, tab.FindAll("#inbox-digest-title").Count > 0);
         Assert.Equal(mail && calendar, tab.FindAll("a[href='#today-needs-you-heading']").Count > 0);
         Assert.Equal(calendar, tab.FindAll(".now-next__links button").Any(button => button.TextContent == "Open Calendar"));
@@ -62,7 +61,7 @@ public sealed partial class TodayTabTests
 
         if (features.HasSources)
         {
-            Assert.Contains(freshness!, tab.Find(".today-sources-toggle").TextContent);
+            Assert.Contains(freshness!, tab.Find(".page-layout .today-sources-toggle").TextContent);
             Assert.Empty(tab.FindAll("[data-state=today-empty]"));
             await ToggleSources(tab);
             Assert.Equal(calendar, tab.FindAll("#today-calendars-heading").Count > 0);
@@ -150,7 +149,7 @@ public sealed partial class TodayTabTests
 
         Assert.Empty(tab.FindAll("[data-state=today-empty], .summary-card, [role=meter]"));
         Assert.Equal(["today-job-attention-heading", "today-recommendations-heading"],
-            tab.FindAll(".pane-controls__side h3").Select(heading => heading.Id));
+            tab.FindAll(".page-layout h3").Select(heading => heading.Id));
         const string attention = "section[aria-labelledby=today-job-attention-heading]";
         const string recommendations = "section[aria-labelledby=today-recommendations-heading]";
         Assert.Equal(["Build daily brief", "Sync status"], tab.FindAll($"{attention} li strong").Select(title => title.TextContent));
@@ -193,7 +192,7 @@ public sealed partial class TodayTabTests
             setup.QuerySelectorAll("a").Select(link => (link.TextContent, link.GetAttribute("href"), link.GetAttribute("data-action"))));
         Assert.Empty(tab.FindAll("a[href='today/paper'], .today-sources-toggle, .now-next__links, .today-add-sources, "
             + "#today-now-next-heading, #today-needs-you-heading, #today-agenda-heading, #today-week-heading, #inbox-digest-title, "
-            + "[data-state=today-empty], :is(.pane-controls__side, .pane-controls__primary, .pane-controls__main):not(:empty)"));
+            + "[data-state=today-empty], .page-layout__column:not(:empty)"));
         // Adding a place replaces the welcome with a compact entry and promotes the Paper.
         user.Features.Set(new WeatherSource());
         await tab.InvokeAsync(() => changes.Publish(OwnerId, WeatherSetupTopic));
@@ -253,8 +252,7 @@ public sealed partial class TodayTabTests
 
         var tab = Render(context, OwnerContext());
 
-        Assert.Equal(["today-needs-you-heading"], tab.FindAll(".pane-controls h3[id]").Select(heading => heading.Id));
-        Assert.NotNull(tab.Find(".pane-controls__top #today-needs-you-heading"));
+        Assert.Equal(["today-needs-you-heading"], tab.FindAll(".page-layout h3[id]").Select(heading => heading.Id));
         Assert.Empty(tab.FindAll(".now-next__links, #today-setup-heading, #today-agenda-heading, #today-week-heading"));
         Assert.Single(tab.FindAll("a[href='today/paper']"));
         await ToggleSources(tab);
@@ -305,7 +303,7 @@ public sealed partial class TodayTabTests
         Assert.Contains("Overlaps Design review", tab.Find(".now-next").TextContent);
         Assert.Contains(Now.AddHours(1).ToString("t"), tab.Find(".now-next").TextContent);
         Assert.Equal("Mon, Mar 9", tab.Find(".pane-command-bar__badge").TextContent);
-        var today = tab.Find(".today-highlights .now-next__agenda .agenda-day");
+        var today = tab.Find(".page-layout .agenda-day");
         Assert.Contains("Early call", today.QuerySelector(".agenda-event[data-past]")!.TextContent);
         Assert.Contains("Now", today.QuerySelector(".agenda-now")!.TextContent);
         Assert.Equal(2, today.QuerySelector(".agenda-overlap")!.QuerySelectorAll(".agenda-event").Length);
@@ -326,7 +324,7 @@ public sealed partial class TodayTabTests
         var card = tab.Find(".today-highlights");
         Assert.Equal("No more events today.", card.QuerySelector("[data-state=no-events]")!.TextContent);
         Assert.Contains(Now.AddHours(1).ToString("t"), card.QuerySelector(".now-next")!.TextContent);
-        Assert.Contains("Early call", card.QuerySelector(".now-next__agenda .agenda-day")!.TextContent);
+        Assert.Contains("Early call", tab.Find(".page-layout .agenda-day").TextContent);
         Assert.DoesNotContain("Tomorrow planning", tab.Markup);
         Assert.Single(tab.FindAll(".agenda-day"));
         await card.QuerySelectorAll(".now-next__links button").Single(button => button.TextContent == "Open Calendar").ClickAsync(new());
@@ -341,14 +339,14 @@ public sealed partial class TodayTabTests
 
         var tab = Render(context);
 
-        Assert.Equal(["today-now-next-heading", "today-needs-you-heading"],
-            tab.FindAll(".pane-controls h3").Select(heading => heading.Id));
+        Assert.Equal(["today-now-next-heading", "today-needs-you-heading", "today-agenda-heading"],
+            tab.FindAll(".page-layout h3").Select(heading => heading.Id));
         Assert.Equal(["First contribution", "Second contribution", "Third contribution"],
-            tab.FindAll(".pane-controls__side .control-text").Select(control => control.TextContent));
+            tab.FindAll(".page-layout .control-text").Select(control => control.TextContent));
     }
 
     [Fact]
-    public async Task LayoutChangesSwitchBetweenLegacyTodayAndSavedGrid()
+    public async Task LayoutChangesSwitchBetweenTheDefaultAndSavedLayouts()
     {
         var changes = new FakeOwnerChanges(OwnerId);
         var layout = new FakeLayouts();
@@ -361,9 +359,8 @@ public sealed partial class TodayTabTests
         context.Services.AddSingleton<IPageBlock>(unavailable);
 
         var tab = Render(context, OwnerContext());
-        Assert.NotEmpty(tab.FindAll(".pane-controls__top .now-next__agenda"));
-        Assert.Single(tab.FindAll(".pane-controls__primary #today-needs-you-heading"));
-        Assert.Empty(tab.FindAll(".page-layout"));
+        Assert.Single(tab.FindAll(".page-layout #today-agenda-heading"));
+        Assert.Single(tab.FindAll(".page-layout #today-needs-you-heading"));
         Assert.Null(available.User);
 
         layout.Today = new([
@@ -372,7 +369,7 @@ public sealed partial class TodayTabTests
             new PageRow([new PageColumn(["today-agenda", "today-now-next"])]),
         ]);
         await tab.InvokeAsync(() => changes.Publish(OwnerId, IUserPageLayouts.Changed("newspaper")));
-        Assert.Empty(tab.FindAll(".page-layout"));
+        Assert.DoesNotContain("Contributed content", tab.Markup);
         await tab.InvokeAsync(() => changes.Publish(OwnerId, IUserPageLayouts.Changed("today")));
         tab.WaitForAssertion(() =>
         {
@@ -381,7 +378,7 @@ public sealed partial class TodayTabTests
                 tab.FindAll(".page-layout .adaptive-card p, .page-layout #today-needs-you-heading, .page-layout #today-agenda-heading")
                     .Select(element => element.TextContent.Trim()));
             Assert.Single(tab.FindAll(".page-layout #today-now-next-heading"));
-            Assert.Empty(tab.FindAll(".now-next__agenda"));
+            Assert.Empty(tab.FindAll(".today-highlights .agenda-day"));
             Assert.DoesNotContain("Block failed", tab.Markup);
             Assert.Equal(OwnerId, available.User?.Id);
             Assert.Same(available.User, unavailable.User);
@@ -396,8 +393,8 @@ public sealed partial class TodayTabTests
         await tab.InvokeAsync(() => changes.Publish(OwnerId, IUserPageLayouts.Changed("today")));
         tab.WaitForAssertion(() =>
         {
-            Assert.Empty(tab.FindAll(".page-layout"));
-            Assert.Single(tab.FindAll(".pane-controls__top .now-next__agenda"));
+            Assert.DoesNotContain("Contributed content", tab.Markup);
+            Assert.Single(tab.FindAll(".page-layout #today-agenda-heading"));
         });
     }
 
@@ -415,7 +412,7 @@ public sealed partial class TodayTabTests
         context.Services.AddSingleton<IUserPageLayouts>(layout);
 
         var tab = Render(context, OwnerContext());
-        Assert.Single(tab.FindAll(".pane-controls__top .now-next__agenda"));
+        Assert.Single(tab.FindAll(".page-layout #today-agenda-heading"));
         Assert.Contains("Showing the default layout.", tab.Find("[data-state=page-layout-unavailable]").TextContent);
 
         layout.ReadFailure = null;
@@ -511,11 +508,11 @@ public sealed partial class TodayTabTests
 
         var tab = Render(context, new PaneViewContext([], null, default, default, OwnerId: OwnerId));
 
-        Assert.Equal("Top card", tab.Find(".pane-controls__top .adaptive-card").TextContent.Trim());
+        Assert.Equal("Top card", tab.Find(".page-layout__row:first-child .adaptive-card").TextContent.Trim());
         Assert.Equal(["Earlier card", "Later card"],
-            tab.FindAll(".pane-controls__side .adaptive-card p").Select(text => text.TextContent.Trim()));
+            tab.FindAll(".page-layout__row:nth-child(2) .adaptive-card p").Select(text => text.TextContent.Trim()));
         Assert.Equal((1, 1, 1), (top.Reads, later.Reads, earlier.Reads));
-        await tab.Find(".pane-controls__side .card-actions button").ClickAsync(new());
+        await tab.Find(".page-layout .card-actions button").ClickAsync(new());
         Assert.Equal((JobCards.Verb, "module"), (Assert.Single(handler.Requests).Verb, handler.Requests[0].Data["id"]));
 
         await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.News));
@@ -550,8 +547,8 @@ public sealed partial class TodayTabTests
         var tab = Render(context, new PaneViewContext([], null, default, default, OwnerId: OwnerId));
 
         Assert.Equal(["The module card is unavailable.", "The invalid module card is unavailable.", "The slow module card timed out."],
-            tab.FindAll(".pane-controls__side .control-text").Select(text => text.TextContent.Trim()));
-        Assert.Contains("Working card", tab.Find(".pane-controls__side .adaptive-card").TextContent);
+            tab.FindAll(".page-layout .control-text").Select(text => text.TextContent.Trim()));
+        Assert.Contains("Working card", tab.Find(".page-layout .adaptive-card").TextContent);
     }
 
     [Fact]
@@ -583,7 +580,7 @@ public sealed partial class TodayTabTests
 
         tab.WaitForAssertion(() =>
         {
-            Assert.Contains("Fresh card", tab.Find(".pane-controls__side .adaptive-card").TextContent);
+            Assert.Contains("Fresh card", tab.Find(".page-layout .adaptive-card").TextContent);
             Assert.DoesNotContain("Stale card", tab.Markup);
         });
         Assert.Equal(2, reads);
@@ -665,9 +662,9 @@ public sealed partial class TodayTabTests
 
         var tab = Render(context);
 
-        Assert.Equal("This control couldn't be shown.", tab.Find(".pane-controls__side [role=alert] p").TextContent);
-        Assert.Single(tab.FindAll(".pane-controls__top #today-now-next-heading"));
-        Assert.Single(tab.FindAll(".pane-controls__primary h3"));
+        Assert.Equal("This control couldn't be shown.", tab.Find(".page-layout [role=alert] p").TextContent);
+        Assert.Single(tab.FindAll(".page-layout #today-now-next-heading"));
+        Assert.Single(tab.FindAll(".page-layout #today-needs-you-heading"));
     }
 
     [Fact]
@@ -958,8 +955,10 @@ public sealed partial class TodayTabTests
 
         var tab = Render(context);
 
-        Assert.Contains("Calendar data is temporarily unavailable.", tab.Markup);
-        Assert.Contains("Inbox data is temporarily unavailable.", tab.Markup);
+        var recovery = tab.Find(".pane-controls__top [data-state=today-recovery]");
+        Assert.Contains("Calendar data is temporarily unavailable.", recovery.TextContent);
+        Assert.Contains("Inbox data is temporarily unavailable.", recovery.TextContent);
+        Assert.Empty(tab.FindAll("#today-agenda-heading, #today-needs-you-heading"));
         Assert.Equal("true", tab.Find(".today-sources-toggle").GetAttribute("data-warning"));
         Assert.Empty(tab.FindAll(".today-jobs-pill"));
     }

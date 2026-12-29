@@ -1,11 +1,3 @@
-.now-next-body { container: now-next / inline-size; }
-
-.now-next-day {
-    display: grid;
-    gap: 1rem;
-    align-items: start;
-}
-
 .now-next {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
@@ -25,13 +17,6 @@
 .now-next p { margin: 0.25rem 0 0; }
 .now-next__overlap { color: var(--warning); font-size: 0.875rem; }
 
-.now-next__agenda {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-    min-width: 0;
-}
-
 .now-next__links {
     display: flex;
     flex-wrap: wrap;
@@ -46,14 +31,8 @@
     padding-inline: 0.5rem;
 }
 
-/* With room, the at-a-glance blocks sit beside the day's agenda. */
-@container now-next (min-width: 44rem) {
-    .now-next-day:has(> .now-next):has(> .now-next__agenda) { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
-    .now-next-day:has(> .now-next__agenda) > .now-next { grid-template-columns: minmax(0, 1fr); }
-}
-
 @media (max-width: 56rem), (pointer: coarse) {
-    .now-next, .now-next-day { gap: 0.5rem; }
+    .now-next { gap: 0.5rem; }
     .now-next > div { padding: 0.5rem 0.75rem; }
     .now-next__links a { min-inline-size: var(--touch-target); min-block-size: var(--touch-target); }
 }

@@ -1,12 +1,4 @@
 <PaneCard Title="Needs you" HeadingId="today-needs-you-heading" Class="today-needs-you" Count="@Inbox?.NeedsYou.Total" Collapsible>
-    @if (ShowRecovery && Error is not null)
-    {
-        <p class="today-card__warning" role="status">@Error</p>
-    }
-    @if (ShowRecovery && DismissalError is not null)
-    {
-        <p class="today-card__warning" role="status">@DismissalError</p>
-    }
     @if (UndoLabel is not null)
     {
         <div class="today-undo" role="status">
@@ -15,23 +7,10 @@
     }
     @if (Inbox is null)
     {
-        if (Error is null)
-        {
-            <TodaySkeleton Label="Loading Needs you" />
-        }
+        <TodaySkeleton Label="Loading Needs you" />
     }
     else
     {
-        @if (ShowRecovery && Inbox.Mailboxes.Any(mailbox => mailbox.SyncFailed || mailbox.LastError is not null))
-        {
-            <p class="today-card__warning">An Inbox couldn't be refreshed. See Sources for details.</p>
-        }
-        @foreach (var mailbox in Inbox.Mailboxes.Where(mailbox => ShowRecovery && !mailbox.CanReadMail))
-        {
-            <p @key="mailbox.Alias">Taylor OS can't read mail for @mailbox.DisplayName.
-                <MissingAccountAccess Alias="@mailbox.Alias" Access="TayOs.Accounts.ConnectedAccountAccess.MailRead" />
-            </p>
-        }
         @if (Inbox.NeedsYou.Messages.Count == 0 && Inbox.Mailboxes.Any(mailbox => mailbox.CanReadMail))
         {
             <p class="pane-card__empty">Nothing needs your attention.</p>
@@ -80,10 +59,7 @@
 @code {
     [Parameter] public PaneInboxToday? Inbox { get; set; }
     [Parameter] public bool Busy { get; set; }
-    [Parameter] public bool ShowRecovery { get; set; } = true;
     [Parameter] public DateTimeOffset Now { get; set; }
-    [Parameter] public string? Error { get; set; }
-    [Parameter] public string? DismissalError { get; set; }
     [Parameter] public string? UndoLabel { get; set; }
     [Parameter] public EventCallback<(PaneInboxMessage, PaneInboxDismissal)> OnDismiss { get; set; }
     [Parameter] public EventCallback OnUndo { get; set; }
