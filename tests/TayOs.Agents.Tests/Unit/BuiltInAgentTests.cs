@@ -105,10 +105,12 @@ public sealed class BuiltInAgentTests
 
         var snapshot = catalog.ResolvePin(pin);
         Assert.Equal([Feed], snapshot.Tools);
+        Assert.False(catalog.DescribePin(pin).Unavailable);
         Assert.Equal(AgentSubagentStatus.Current, catalog.DescribePin(pin).Status);
         foreach (var unavailable in new[] { pin with { Revision = "removed" }, pin with { BuiltInFingerprint = new('A', 64) } })
         {
             Assert.Equal(AgentSubagentStatus.NeedsReview, catalog.DescribePin(unavailable).Status);
+            Assert.True(catalog.DescribePin(unavailable).Unavailable);
             Assert.Equal("agent_subagent_unavailable",
                 Assert.Throws<JobFailedException>(() => catalog.ResolvePin(unavailable)).ErrorCode);
             Assert.Equal("agent_subagent_unavailable", Assert.Throws<JobFailedException>(() => catalog.RequireAvailablePin(

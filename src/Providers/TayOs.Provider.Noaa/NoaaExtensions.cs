@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using TayOs.Mountains;
 using TayOs.Plugins;
 using TayOs.Services;
 
@@ -10,8 +11,8 @@ public static class NoaaExtensions
 {
     internal static IntegrationProvider Registration { get; } = new("noaa", "NOAA / National Weather Service")
     {
-        Description = "Alerts and radar for US places.",
-        Capabilities = [typeof(IAlertFeature), typeof(IRadarFeature)],
+        Description = "Alerts and radar for US places, and snowfall forecasts for covered ski resorts.",
+        Capabilities = [typeof(IAlertFeature), typeof(IRadarFeature), typeof(ISnowForecastFeature)],
         RequiresSetup = true
     };
 
@@ -32,6 +33,7 @@ public static class NoaaExtensions
             services.TryAddSingleton<IRadarImageReader>(provider => provider.GetRequiredService<RadarImageCache>());
             services.TryAddSingleton<NoaaRadarProvider>();
             services.TryAddSingleton<NwsAlertProvider>();
+            services.TryAddSingleton<NwsSnowForecast>();
             WeatherHttp.AddClient(services, NoaaRadarProvider.RadarClient, "Weather:RadarUrl", NoaaRadarProvider.MaxImageBytes);
             WeatherHttp.AddClient(services, NwsAlertProvider.AlertsClient, "Weather:AlertsUrl", 1024 * 1024);
             // The NWS API requires a User-Agent that identifies the application. It names the deployment, never the user.
@@ -44,7 +46,8 @@ public static class NoaaExtensions
             });
             return builder.AddIntegrationProvider(Registration)
                 .AddFeatureProvider<IWeatherPlaceFeatureContext, NoaaRadarLink>()
-                .AddFeatureProvider<IWeatherPlaceFeatureContext, NwsAlertLink>();
+                .AddFeatureProvider<IWeatherPlaceFeatureContext, NwsAlertLink>()
+                .AddFeatureProvider<ISkiResortFeatureContext, NwsSnowLink>();
         }
     }
 }

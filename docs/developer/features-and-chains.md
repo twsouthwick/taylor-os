@@ -33,7 +33,7 @@
 | [`IUserFeatureContext`](../../src/TayOs.Core/Services/ITayOsUser.cs) → `ITayOsUser` | Publish owner-bound features on `Host.Features`; use `Watch(ChangeTopic)` to include an owner topic in the user's change token. | [News user link](../../src/TayOs.News/UserFeedsLink.cs) and [registration](../../src/TayOs.News/FeedSourceBinder.cs) |
 | [`IAccountFeatureContext`](../../src/TayOs.Core/Accounts/AccountProviders.cs) → [`IConnectedAccount`](../../src/TayOs.Core/Services/ConnectedAccounts.cs) | Match your exact row with `ProviderRow<TRow>()`, then use `Bind<T>(create)` to publish only when allowed and the factory returns a feature. Map each capability with [`AddAccountScopes` or `AddCredentialAccountAccess`](../../src/TayOs.Plugins/TayOsBuilder.cs). A decorator can use `Deny<T>()` to remove a bound feature and record the denial for `account.IsNotAllowed<T>()`. | [Google binding](../../src/Providers/TayOs.Provider.Google/GoogleAccountProvider.cs) and [OAuth scopes](../../src/Providers/TayOs.Provider.Google/GoogleExtensions.cs); [CalDAV binding](../../src/Providers/TayOs.Provider.CalDav/CalDavAccountProvider.cs) and [credential access](../../src/Providers/TayOs.Provider.CalDav/CalDavExtensions.cs) |
 | [`IFeedFeatureContext`](../../src/TayOs.Core/Feeds/FeedSources.cs) → `IFeedSource` | Publish features only for supported kinds and when any required credential is present. Fetch through the host-provided `FetchAsync(FeedValidators? validators, CancellationToken ct)` to preserve its SSRF and credential checks. When `IsPreview` is true, do not read or write stored provider state. | [RSS/OPML binding](../../src/Providers/TayOs.Provider.Rss/RssFeedProvider.cs) and [registration](../../src/Providers/TayOs.Provider.Rss/RssExtensions.cs) |
-| [`ISkiResortFeatureContext`](../../src/TayOs.Core/Mountains/SkiResorts.cs) → `ISkiResort` | Use `Host.Latitude`, `Host.Longitude` and `Host.Elevation` to publish features only where supported. No provider binds resort features yet. | [Ski resort host tests](../../tests/TayOs.Mountains.Tests/SkiResortHostTests.cs) |
+| [`ISkiResortFeatureContext`](../../src/TayOs.Core/Mountains/SkiResorts.cs) → `ISkiResort` | Use `Host.Latitude`, `Host.Longitude` and `Host.Elevation` to publish features only where supported. | [Snow forecast links](#ski-resort-links) |
 | [`IWeatherPlaceFeatureContext`](../../src/TayOs.Core/Weather/WeatherProviders.cs) → `IWeatherPlace` | Use `Host.Latitude` and `Host.Longitude` to publish features only where supported. Look up capabilities on the place's `Features`. | [NOAA radar and alert links](../../src/Providers/TayOs.Provider.Noaa/NoaaPlaceLinks.cs) and [registration](../../src/Providers/TayOs.Provider.Noaa/NoaaExtensions.cs) |
 
 **Host infrastructure, not provider authoring:** Host creators use
@@ -150,11 +150,27 @@ compares the saved rows with the built hosts, replaces a changed resort with `Se
 with `RemoveKeyedAsync`. A resort's `ChangeToken` fires only when that read replaces or removes it; owner-change watches
 also expire on a poll without a write, so they stay internal to the reread check.
 
-The Ski pane renders a capability on a resort's card through an `ISkiResortCardRegion`; regions apply only to resorts
-with their feature. Avalanche providers key `IAvalancheDangerFeature` by provider ID, so neither overwrites evidence
+The Ski pane renders a capability on a resort's card through an
+`ISkiResortCardRegion` that the capability's owner registers; regions apply only to resorts with their feature.
+Avalanche providers key `IAvalancheDangerFeature` by provider ID, so neither overwrites evidence
 from another center at a shared boundary. The owner must enable a source in Settings before it fetches anything.
 Public zone catalogs use bounded, shared 30-minute refreshes with last-good fallback. The Ski pane labels expired
 ratings as stale and always links a displayed zone to the authoritative forecast.
+
+`ISnowForecastFeature` provides rolling 24-hour and 72-hour snowfall, a five-day local outlook, and snow
+level when the source provides it. Today's amount covers only the rest of the day. Accumulations that cross
+a window boundary are prorated; gaps are unavailable, not zero. Each read checks the owner's provider choice
+before looking up the forecast. Forecasts are cached for 15 minutes by NWS gridpoint or Open-Meteo coordinates
+and elevation. NWS point-to-grid mappings are cached for 24 hours.
+While a resort card is open, it refreshes its rolling windows every five minutes and retries failed
+reads after one minute. Closing the pane cancels pending reads.
+
+The NWS provider prefers its forecast over Open-Meteo within a conservative offline footprint. The bundled
+geometry comes from the public-domain [NWS Public Forecast Zones](https://www.weather.gov/gis/publiczones)
+release **z_16ap26** (April 16, 2026). The [generator](../../scripts/generate-nws-snow-coverage.py) unions
+state zones, simplifies at 0.005 degrees around a 0.02-degree inward buffer, and verifies that the
+result stays inside the published coverage. Resorts near borders or coasts and in small excluded pockets
+can consequently use Open-Meteo even where NWS could serve them; routing never calls either provider.
 
 ### Worked examples
 

@@ -24,6 +24,7 @@ public sealed class AgentRunsTab : ControlPane
     private PaneDestination? _destination;
     private FocusRequest? _detailFocus;
     private FocusRequest? _privateFocus;
+    private FocusRequest? _privateEditorFocus;
     private FocusRequest? _editorFocus;
 
     protected override string DetailBackLabel => "Back to run history";
@@ -158,6 +159,12 @@ public sealed class AgentRunsTab : ControlPane
                 OnCopy = Handle(() => state.Copy() is { } copy ? CopyAsync(copy) : Task.CompletedTask),
             });
 
+        if (selected is not null)
+        {
+            yield return PaneControl.For<AgentTree, AgentTreeData>("built-in-agent-tree", PaneRegion.Main,
+                AgentTrees.ForBuiltIn(selected, state.Selections));
+        }
+
         if (state.LoadFailed)
         {
             yield return new PaneStateControl("built-in-load-failed", PaneRegion.Main, PaneStateKind.Error,
@@ -188,6 +195,7 @@ public sealed class AgentRunsTab : ControlPane
             new(state.LoadError is null ? state.Page : null, state.Draft, state.Selected, state.Approved, state.ConfirmArchive, state.Busy,
                 _privateFocus)
             {
+                EditorFocus = _privateEditorFocus,
                 OnCreate = Handle(() => Run(state.Create)),
                 OnRefresh = Handle(async () =>
                 {
@@ -211,6 +219,25 @@ public sealed class AgentRunsTab : ControlPane
                 OnAcceptProposal = Handle<int>(index => Run(() => state.AcceptProposal(index))),
                 OnDismissProposal = Handle<int>(index => Run(() => state.DismissProposal(index))),
             });
+
+        if (state.LoadError is null && state.Draft is null && state.Selected is { Draft: { Id: not null, Revision: not null } } card)
+        {
+            yield return PaneControl.For<AgentTree, AgentTreeData>("private-agent-tree", PaneRegion.Main, AgentTrees.ForPrivate(card, state.Page!.Agents) with
+            {
+                OnEdit = state.Busy ? default : Handle<Guid>(id =>
+                {
+                    // An archive or other change can finish after the button was rendered.
+                    if (!state.Busy && state.Draft is null
+                        && state.Page?.Agents.FirstOrDefault(agent => agent.Draft.Id == id) is { Archived: false } holder)
+                    {
+                        state.Select(id);
+                        state.Edit(holder.Draft);
+                        _privateEditorFocus = new();
+                    }
+                    return Task.CompletedTask;
+                }),
+            });
+        }
 
         if (state.LoadError is { } error)
         {

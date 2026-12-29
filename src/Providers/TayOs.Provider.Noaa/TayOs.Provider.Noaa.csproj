@@ -5,6 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="NwsSnowCoverage.z_16ap26.json" LogicalName="TayOs.Provider.Noaa.NwsSnowCoverage.z_16ap26.json" />
     <ProjectReference Include="..\..\TayOs.Core\TayOs.Core.csproj" />
     <ProjectReference Include="..\..\TayOs.Plugins\TayOs.Plugins.csproj" />
     <Using Include="TayOs.Weather" />

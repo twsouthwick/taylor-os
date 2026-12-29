@@ -5,19 +5,20 @@ using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
+using TayOs.Mountains;
 using TayOs.Plugins;
 using TayOs.Services;
 using TayOs.Services.Weather;
 
 namespace TayOs.Provider.OpenMeteo;
 
-internal sealed class OpenMeteoProvider(IHttpClientFactory clients, WeatherRequestBudget budget, TimeProvider clock,
+internal sealed partial class OpenMeteoProvider(IHttpClientFactory clients, WeatherRequestBudget budget, TimeProvider clock,
     ILogger<OpenMeteoProvider> logger, OpenMeteoAvailability availability) : IWeatherPlaceSearch
 {
     internal static IntegrationProvider Registration { get; } = new("open-meteo", "Open-Meteo")
     {
-        Description = "Forecasts and place search.",
-        Capabilities = [typeof(IForecastFeature), typeof(IWeatherPlaceSearch)]
+        Description = "Weather and snowfall forecasts, and place search.",
+        Capabilities = [typeof(IForecastFeature), typeof(IWeatherPlaceSearch), typeof(ISnowForecastFeature)]
     };
 
     internal const string GeocodingClient = "weather-geocoding";
@@ -305,6 +306,7 @@ public static class OpenMeteoExtensions
                 bool.TryParse(builder.Builder.Configuration["Weather:AllowNonCommercialOpenMeteo"], out var enabled) && enabled);
             services.TryAddSingleton(availability);
             services.TryAddSingleton<OpenMeteoProvider>();
+            services.TryAddSingleton<OpenMeteoSnowForecast>();
             services.TryAddSingleton<IWeatherPlaceSearch>(provider => provider.GetRequiredService<OpenMeteoProvider>());
             WeatherHttp.AddClient(services, OpenMeteoProvider.GeocodingClient, "Weather:GeocodingUrl", 128 * 1024);
             WeatherHttp.AddClient(services, OpenMeteoProvider.ForecastClient, "Weather:ForecastUrl", 128 * 1024);
@@ -312,7 +314,8 @@ public static class OpenMeteoExtensions
                 ? OpenMeteoProvider.Registration with { SetupCapabilities = [typeof(IWeatherPlaceSearch)] }
                 : OpenMeteoProvider.Registration with { Description = "Forecasts and place search are unavailable on this server." };
             return builder.AddIntegrationProvider(provider)
-                .AddFeatureProvider<IWeatherPlaceFeatureContext, OpenMeteoForecastLink>();
+                .AddFeatureProvider<IWeatherPlaceFeatureContext, OpenMeteoForecastLink>()
+                .AddFeatureProvider<ISkiResortFeatureContext, OpenMeteoSnowLink>();
         }
     }
 }
