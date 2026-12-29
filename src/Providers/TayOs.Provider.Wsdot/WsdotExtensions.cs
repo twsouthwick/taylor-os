@@ -12,7 +12,7 @@ public static class WsdotExtensions
     extension(ITayOsBuilder builder)
     {
         /// <summary>
-        /// Adds WSDOT's public highway camera catalog as the <see cref="ITrafficCameraCatalog"/>, an opt-in provider. The
+        /// Adds WSDOT's public highway camera catalog as an <see cref="ITrafficCameraCatalog"/>, an opt-in provider. The
         /// catalog is shared across owners, refreshed at most once a day, and lists only cameras whose snapshots WSDOT hosts.
         /// Also adds the <see cref="ITrafficSnapshotReader"/> for saved and nearby cameras, whose validated snapshots the dashboard serves
         /// from a shared cache.
@@ -25,7 +25,8 @@ public static class WsdotExtensions
 
             services.TryAddSingleton(TimeProvider.System);
             services.TryAddSingleton<WsdotCameraCatalog>();
-            services.TryAddSingleton<ITrafficCameraCatalog>(provider => provider.GetRequiredService<WsdotCameraCatalog>());
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<ITrafficCameraCatalog, WsdotCameraCatalog>(
+                provider => provider.GetRequiredService<WsdotCameraCatalog>()));
             services.AddHttpClient(WsdotCameraCatalog.Client, client =>
                 {
                     client.Timeout = WsdotCameraCatalog.FetchTimeout;
@@ -43,13 +44,13 @@ public static class WsdotExtensions
                 .RemoveAllLoggers();
 
             services.TryAddSingleton<WsdotSnapshotCache>();
-            services.TryAddSingleton<ITrafficSnapshotReader, WsdotSnapshotReader>();
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<ITrafficSnapshotReader, WsdotSnapshotReader>());
             services.AddHttpClient(WsdotSnapshotCache.Client, client =>
                 {
-                    client.Timeout = WsdotSnapshotCache.FetchTimeout;
-                    client.MaxResponseContentBufferSize = WsdotSnapshotCache.MaxImageBytes;
+                    client.Timeout = WsdotSnapshotCache.Options.FetchTimeout;
+                    client.MaxResponseContentBufferSize = WsdotSnapshotCache.Options.MaxImageBytes;
                 })
-                .ConfigurePrimaryHttpMessageHandler(WsdotSnapshotCache.CreateHandler)
+                .ConfigurePrimaryHttpMessageHandler(PublicImageCache.CreateHandler)
                 .RemoveAllLoggers();
             return builder.AddCachedImageReader<WsdotSnapshotImages>()
                 .AddIntegrationProvider(WsdotCameraCatalog.Registration);

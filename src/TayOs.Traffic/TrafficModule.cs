@@ -11,9 +11,10 @@ public static class TrafficModule
     {
         /// <summary>
         /// Adds saved traffic cameras in the <c>traffic</c> schema. Each opened user gets them as <c>user.TrafficCameras</c>.
-        /// Cameras are chosen from an <see cref="ITrafficCameraCatalog"/> that a provider such as <c>AddWsdot()</c> registers.
-        /// Each saved ski resort also gets <see cref="INearbyTrafficCameras"/> from those catalogs, read only after the owner
-        /// turns them on in <see cref="ITrafficPreferences"/>.
+        /// Cameras are chosen from the <see cref="ITrafficCameraCatalog"/>s that camera providers register with
+        /// <c>TryAddEnumerable</c>; each saved camera's source selects its catalog and snapshot reader. Each saved ski resort
+        /// also gets <see cref="INearbyTrafficCameras"/> from those catalogs, read only after the owner turns them on in
+        /// <see cref="ITrafficPreferences"/>.
         /// </summary>
         public ITayOsBuilder AddTraffic() =>
             builder.AddTrafficModel().AddTrafficAgentTools().AddFeatureProvider<IUserFeatureContext, TrafficCameraUserLink>()

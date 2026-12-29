@@ -13,6 +13,7 @@ namespace TayOs.Tests.Unit;
 public sealed class TrafficPaneSourceTests
 {
     private static readonly IntegrationProvider Provider = new("catalog", "Camera catalog");
+    private static readonly IntegrationProvider Other = new("other", "Other cameras");
 
     [Fact]
     public async Task UntilTheOwnerEnablesTheProviderTheCatalogIsNeverRead()
@@ -23,8 +24,10 @@ public sealed class TrafficPaneSourceTests
 
         var data = await Inputs(user, catalog).ReadAsync(default);
 
-        Assert.Equal(new TrafficSettingsData("Camera catalog", false, data.Cameras), data);
-        Assert.Equal(new TrafficCameraRow(1, "8205", "Summit", false), Assert.Single(data.Cameras));
+        Assert.False(data.Enabled);
+        Assert.Equal([new TrafficSource(Provider.Id, "Camera catalog", false)], data.Sources);
+        Assert.Equal(new TrafficCameraRow(1, Provider.Id, "8205", "Summit", false) { SourceName = "Camera catalog" },
+            Assert.Single(data.Cameras));
         await choices.Received(1).IsEnabledAsync(Provider.Id, Arg.Any<CancellationToken>());
         Assert.DoesNotContain(catalog.ReceivedCalls(), call => call.GetMethodInfo().Name is
             nameof(ITrafficCameraCatalog.SearchAsync) or nameof(ITrafficCameraCatalog.FindAsync)
@@ -33,6 +36,7 @@ public sealed class TrafficPaneSourceTests
 
         var weather = Weather(user, Place(1, "Home", 0, 0));
         var inputs = Inputs(user, catalog);
+        await Assert.ThrowsAsync<ProviderDisabledException>(() => inputs.SearchAsync("I-90", default));
         await Assert.ThrowsAsync<ProviderDisabledException>(() => inputs.ListLocatedAsync(default));
         await Assert.ThrowsAsync<ProviderDisabledException>(() => inputs.ListNearbyAsync(default));
         await weather.DidNotReceiveWithAnyArgs().ListAsync(default);
@@ -51,16 +55,15 @@ public sealed class TrafficPaneSourceTests
             .. Enumerable.Range(1, 11).Reverse().Select(index => Camera($"work-{index}", 1 + index * 0.001)),
         ]);
 
-        var nearby = await Inputs(user, catalog).ListNearbyAsync(default);
+        var nearby = (await Inputs(user, catalog).ListNearbyAsync(default)).Items;
 
         Assert.Equal(["Home", "Work", "Away"], nearby.Select(place => place.Name));
         Assert.Equal(["nearest", "inside"], nearby[0].Cameras.Select(entry => entry.Camera.CameraId));
+        Assert.All(nearby[0].Cameras, entry => Assert.Equal(Provider.Id, entry.Camera.Source));
         Assert.InRange(nearby[0].Cameras[1].DistanceKm, 24.99, 25);
         Assert.Equal(Enumerable.Range(1, 10).Select(index => $"work-{index}"),
             nearby[1].Cameras.Select(entry => entry.Camera.CameraId));
         Assert.Empty(nearby[2].Cameras);
-
-        static TrafficCameraListing Camera(string id, double longitude) => new(id, id) { Location = new(0, longitude) };
     }
 
     [Fact]
@@ -71,47 +74,132 @@ public sealed class TrafficPaneSourceTests
         var catalog = Catalog();
         var inputs = Inputs(user, catalog);
 
-        Assert.Empty(await inputs.ListNearbyAsync(default));
+        Assert.Empty((await inputs.ListNearbyAsync(default)).Items);
         Weather(user);
-        Assert.Empty(await inputs.ListNearbyAsync(default));
+        Assert.Empty((await inputs.ListNearbyAsync(default)).Items);
         await catalog.DidNotReceiveWithAnyArgs().ListLocatedAsync(default!, default);
     }
 
     [Fact]
-    public async Task OnlyCamerasTheEnabledCatalogNoLongerListsAreMarked()
+    public async Task OnlyCamerasTheirEnabledCatalogNoLongerListsAreMarkedAndUnregisteredSourcesAreUnavailable()
     {
         var (user, cameras, choices) = User();
         choices.IsEnabledAsync(Provider.Id, Arg.Any<CancellationToken>()).Returns(true);
         var catalog = Catalog();
+        var other = Catalog(Other);
         catalog.IsListedInCache("8205").Returns(true);
         catalog.IsListedInCache("1234").Returns(false);
+        other.IsListedInCache("1234").Returns(false);
         cameras.ListAsync(default).Returns([
             new SavedTrafficCamera(1, Provider.Id, "8205", "Summit"),
             new SavedTrafficCamera(2, Provider.Id, "1234", "Retired"),
-            new SavedTrafficCamera(3, "other", "1234", "Elsewhere"),
+            new SavedTrafficCamera(3, Other.Id, "1234", "Across the border"),
+            new SavedTrafficCamera(4, "retired-source", "1234", "Elsewhere"),
         ]);
 
-        var data = await Inputs(user, catalog).ReadAsync(default);
+        var data = await Inputs(user, catalog, other).ReadAsync(default);
 
         Assert.True(data.Enabled);
-        Assert.Equal([new(1, "8205", "Summit", false), new(2, "1234", "Retired", true), new(3, null, "Elsewhere", false)], data.Cameras);
+        Assert.Equal([new(Provider.Id, Provider.DisplayName, true), new(Other.Id, Other.DisplayName, false)], data.Sources);
+        Assert.Equal([
+            new(1, Provider.Id, "8205", "Summit", false) { SourceName = Provider.DisplayName },
+            new(2, Provider.Id, "1234", "Retired", true) { SourceName = Provider.DisplayName },
+            new(3, Other.Id, "1234", "Across the border", false) { SourceName = Other.DisplayName },
+            new TrafficCameraRow(4, "retired-source", "1234", "Elsewhere", false),
+        ], data.Cameras);
         await catalog.DidNotReceiveWithAnyArgs().FindAsync(default!, default!, default);
     }
 
     [Fact]
-    public async Task AnUnavailableCatalogMarksNothingAndAddsUseTheCatalogsSource()
+    public async Task SearchCombinesEveryEnabledCatalogAndSkipsTheOthers()
+    {
+        var (user, _, choices) = User();
+        choices.IsEnabledAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(true);
+        choices.IsEnabledAsync("off", Arg.Any<CancellationToken>()).Returns(false);
+        var catalog = Catalog();
+        var other = Catalog(Other);
+        var off = Catalog(new("off", "Turned off"));
+        catalog.SearchAsync(user, "I-5", Arg.Any<CancellationToken>()).Returns([new TrafficCameraListing("5", "I-5 at Seattle")]);
+        other.SearchAsync(user, "I-5", Arg.Any<CancellationToken>()).Returns([new TrafficCameraListing("5", "I-5 at Portland")]);
+
+        var results = await Inputs(user, catalog, other, off).SearchAsync("I-5", default);
+
+        Assert.Equal([new("5", "I-5 at Seattle") { Source = Provider.Id }, new TrafficCameraListing("5", "I-5 at Portland") { Source = Other.Id }],
+            results.Items);
+        Assert.Empty(results.Unavailable);
+        await off.DidNotReceiveWithAnyArgs().SearchAsync(default!, default!, default);
+    }
+
+    [Fact]
+    public async Task OneCatalogFailingDoesNotBlockTheOthersUntilAllFail()
+    {
+        var (user, _, choices) = User();
+        choices.IsEnabledAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(true);
+        var catalog = Catalog();
+        var other = Catalog(Other);
+        catalog.SearchAsync(user, "pass", Arg.Any<CancellationToken>()).Returns([new TrafficCameraListing("1", "Pass")]);
+        other.SearchAsync(user, Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns<IReadOnlyList<TrafficCameraListing>>(_ => throw new TrafficCatalogUnavailableException());
+        other.ListLocatedAsync(user, Arg.Any<CancellationToken>())
+            .Returns<IReadOnlyList<TrafficCameraListing>>(_ => throw new TrafficCatalogUnavailableException());
+        catalog.ListLocatedAsync(user, Arg.Any<CancellationToken>()).Returns([Camera("near", 0.01)]);
+        Weather(user, Place(1, "Home", 0, 0));
+        var inputs = Inputs(user, catalog, other);
+
+        var results = await inputs.SearchAsync("pass", default);
+        Assert.Equal(["1"], results.Items.Select(camera => camera.CameraId));
+        Assert.Equal([Other.DisplayName], results.Unavailable);
+
+        var nearby = await inputs.ListNearbyAsync(default);
+        Assert.Equal(["near"], Assert.Single(nearby.Items).Cameras.Select(entry => entry.Camera.CameraId));
+        Assert.Equal([Other.DisplayName], nearby.Unavailable);
+
+        catalog.SearchAsync(user, "pass", Arg.Any<CancellationToken>())
+            .Returns<IReadOnlyList<TrafficCameraListing>>(_ => throw new TrafficCatalogUnavailableException());
+        await Assert.ThrowsAsync<TrafficCatalogUnavailableException>(() => inputs.SearchAsync("pass", default));
+    }
+
+    [Fact]
+    public async Task RouteGroupsStaySourceScopedAndLabeledWhenSeveralSourcesListThem()
+    {
+        var (user, _, choices) = User();
+        choices.IsEnabledAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(true);
+        var catalog = Catalog();
+        var other = Catalog(Other);
+        foreach (var source in new[] { catalog, other })
+        {
+            source.SupportsBrowsing.Returns(true);
+            source.ListGroupsAsync(user, Arg.Any<CancellationToken>()).Returns([new TrafficCameraGroup("i-5", "I-5", 2)]);
+        }
+        catalog.ListGroupAsync(user, "i-5", Arg.Any<CancellationToken>()).Returns([new TrafficCameraListing("1", "I-5 at Seattle")]);
+        other.ListGroupAsync(user, "i-5", Arg.Any<CancellationToken>()).Returns([new TrafficCameraListing("1", "I-5 at Portland")]);
+        var inputs = Inputs(user, catalog, other);
+
+        var groups = (await inputs.ListGroupsAsync(default)).Items;
+
+        Assert.Equal([new($"{Provider.Id}:i-5", "I-5 · Camera catalog", 2), new TrafficCameraGroup($"{Other.Id}:i-5", "I-5 · Other cameras", 2)],
+            groups);
+        Assert.Equal([new TrafficCameraListing("1", "I-5 at Portland") { Source = Other.Id }],
+            await inputs.ListGroupAsync(groups[1].Id, default));
+        Assert.Empty(await inputs.ListGroupAsync("i-5", default));
+        Assert.Empty(await inputs.ListGroupAsync("unknown:i-5", default));
+        await catalog.DidNotReceiveWithAnyArgs().ListGroupAsync(default!, default!, default);
+
+        other.SupportsBrowsing.Returns(false);
+        Assert.Equal([new TrafficCameraGroup($"{Provider.Id}:i-5", "I-5", 2)], (await inputs.ListGroupsAsync(default)).Items);
+    }
+
+    [Fact]
+    public async Task AddsUseTheSourceOfTheChosenCamera()
     {
         var (user, cameras, choices) = User();
-        choices.IsEnabledAsync(Provider.Id, Arg.Any<CancellationToken>()).Returns(true);
-        var catalog = Catalog();
-        cameras.ListAsync(default).Returns([new SavedTrafficCamera(1, Provider.Id, "8205", "Summit")]);
-        var inputs = Inputs(user, catalog);
-
-        Assert.False(Assert.Single((await inputs.ReadAsync(default)).Cameras).NoLongerListed);
-
+        choices.IsEnabledAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(true);
+        var inputs = Inputs(user, Catalog(), Catalog(Other));
         var camera = new TrafficCameraListing("9000", "Bridge");
-        cameras.AddAsync(Provider.Id, camera, default).Returns(AddTrafficCameraResult.Added);
-        Assert.Equal(AddTrafficCameraResult.Added, await inputs.AddAsync(camera, default));
+        cameras.AddAsync(Other.Id, camera, default).Returns(AddTrafficCameraResult.Added);
+
+        Assert.Equal(AddTrafficCameraResult.Added, await inputs.AddAsync(camera with { Source = Other.Id }, default));
+        await Assert.ThrowsAsync<TrafficCatalogUnavailableException>(() => inputs.AddAsync(camera with { Source = "retired" }, default));
     }
 
     [Fact]
@@ -119,10 +207,10 @@ public sealed class TrafficPaneSourceTests
     {
         var (user, cameras, _) = User();
         cameras.ListAsync(default).Returns([]);
-        var inputs = Inputs(user, null);
+        var inputs = Inputs(user);
 
         var data = await inputs.ReadAsync(default);
-        Assert.Equal((null, false), (data.ProviderName, data.Enabled));
+        Assert.Equal((0, false), (data.Sources.Count, data.Enabled));
         await Assert.ThrowsAsync<TrafficCatalogUnavailableException>(() => inputs.SearchAsync("I-90", default));
     }
 
@@ -135,54 +223,75 @@ public sealed class TrafficPaneSourceTests
 
         var data = await PaneInputs(user, snapshots).ReadAsync(default);
 
-        Assert.Equal(("Camera catalog", false, null), (data.ProviderName, data.Enabled, data.Credit));
+        Assert.Equal([new TrafficSource(Provider.Id, "Camera catalog", false)], data.Sources);
+        Assert.False(data.Enabled);
         Assert.Empty(data.Cameras);
         await snapshots.DidNotReceiveWithAnyArgs().ReadAsync(default!, default!, default);
     }
 
     [Fact]
-    public async Task ThePaneReadsSnapshotsOnlyForTheProvidersSavedCamerasInSavedOrder()
+    public async Task ThePaneRoutesEachSavedCameraToItsSourcesReaderAndCreditInSavedOrder()
     {
         var (user, cameras, choices) = User();
-        choices.IsEnabledAsync(Provider.Id, Arg.Any<CancellationToken>()).Returns(true);
+        choices.IsEnabledAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(true);
+        choices.IsEnabledAsync("off", Arg.Any<CancellationToken>()).Returns(false);
         cameras.ListAsync(default).Returns([
             new SavedTrafficCamera(2, Provider.Id, "9000", "Bridge"),
             new SavedTrafficCamera(1, Provider.Id, "8205", "Summit"),
-            new SavedTrafficCamera(3, "other", "8205", "Elsewhere"),
+            new SavedTrafficCamera(3, Other.Id, "8205", "Across the border"),
+            new SavedTrafficCamera(4, "retired", "8205", "Elsewhere"),
+            new SavedTrafficCamera(5, "off", "8205", "Hidden"),
+            new SavedTrafficCamera(6, Other.Id, "7000", "Paused") { ResumeRequired = true },
         ]);
         var snapshots = Snapshots();
+        var other = Snapshots(Other);
+        var off = Snapshots(new("off", "Turned off"));
         var bridge = new TrafficSnapshot(TrafficSnapshotState.Available, "/images/bridge", null);
+        var border = new TrafficSnapshot(TrafficSnapshotState.Available, "/images/border", null);
         snapshots.ReadAsync(user, "9000", Arg.Any<CancellationToken>()).Returns(bridge);
         snapshots.ReadAsync(user, "8205", Arg.Any<CancellationToken>())
             .Returns<TrafficSnapshot>(_ => throw new ProviderDisabledException(Provider.DisplayName));
+        other.ReadAsync(user, "8205", Arg.Any<CancellationToken>()).Returns(border);
 
-        var data = await PaneInputs(user, snapshots).ReadAsync(default);
+        var data = await PaneInputs(user, snapshots, other, off).ReadAsync(default);
 
         Assert.True(data.Enabled);
-        Assert.Same(snapshots.Credit, data.Credit);
-        Assert.Equal([new(2, "Bridge", bridge), new(1, "Summit", TrafficSnapshot.Unavailable), new(3, "Elsewhere", TrafficSnapshot.Unavailable)],
-            data.Cameras);
+        Assert.Equal([false], data.Sources.Where(source => source.Id == "off").Select(source => source.Enabled));
+        Assert.Equal([
+            new(2, "Bridge", bridge) { SourceName = Provider.DisplayName, Credit = snapshots.Credit },
+            new(1, "Summit", TrafficSnapshot.Unavailable) { SourceName = Provider.DisplayName, Credit = snapshots.Credit },
+            new(3, "Across the border", border) { SourceName = Other.DisplayName, Credit = other.Credit },
+            new TrafficCameraSnapshot(4, "Elsewhere", TrafficSnapshot.Unavailable),
+        ], data.Cameras);
         await snapshots.Received(2).ReadAsync(user, Arg.Any<string>(), Arg.Any<CancellationToken>());
+        await other.Received(1).ReadAsync(user, Arg.Any<string>(), Arg.Any<CancellationToken>());
+        await off.DidNotReceiveWithAnyArgs().ReadAsync(default!, default!, default);
     }
 
-    private static ITrafficSnapshotReader Snapshots()
+    private static TrafficCameraListing Camera(string id, double longitude) => new(id, id) { Location = new(0, longitude) };
+
+    private static ITrafficSnapshotReader Snapshots(IntegrationProvider? provider = null)
     {
+        provider ??= Provider;
         var snapshots = Substitute.For<ITrafficSnapshotReader>();
-        snapshots.Provider.Returns(Provider);
-        snapshots.Credit.Returns(new TrafficImageCredit("Images from the catalog", new("https://catalog.example/cameras")));
+        snapshots.Provider.Returns(provider);
+        snapshots.Credit.Returns(new TrafficImageCredit($"Images from {provider.DisplayName}", new($"https://{provider.Id}.example/cameras")));
         return snapshots;
     }
 
-    private static ITrafficPaneInputs PaneInputs(ITayOsUser user, ITrafficSnapshotReader snapshots)
+    private static ITrafficPaneInputs PaneInputs(ITayOsUser user, params ITrafficSnapshotReader[] readers)
     {
-        TrafficPaneSource.Attach(user, new ServiceCollection().AddSingleton(snapshots).BuildServiceProvider());
+        var services = new ServiceCollection();
+        foreach (var reader in readers)
+            services.AddSingleton(reader);
+        TrafficPaneSource.Attach(user, services.BuildServiceProvider());
         return user.Features.GetRequiredFeature<ITrafficPaneInputs>();
     }
 
-    private static ITrafficCameraCatalog Catalog()
+    private static ITrafficCameraCatalog Catalog(IntegrationProvider? provider = null)
     {
         var catalog = Substitute.For<ITrafficCameraCatalog>();
-        catalog.Provider.Returns(Provider);
+        catalog.Provider.Returns(provider ?? Provider);
         return catalog;
     }
 
@@ -204,10 +313,10 @@ public sealed class TrafficPaneSourceTests
         return place;
     }
 
-    private static ITrafficSettingsInputs Inputs(ITayOsUser user, ITrafficCameraCatalog? catalog)
+    private static ITrafficSettingsInputs Inputs(ITayOsUser user, params ITrafficCameraCatalog[] catalogs)
     {
         var services = new ServiceCollection();
-        if (catalog is not null)
+        foreach (var catalog in catalogs)
             services.AddSingleton(catalog);
         TrafficPaneSource.Attach(user, services.BuildServiceProvider());
         return user.Features.GetRequiredFeature<ITrafficSettingsInputs>();

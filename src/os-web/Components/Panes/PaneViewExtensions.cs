@@ -46,7 +46,7 @@ internal static class PaneViewExtensions
     public static IServiceCollection AddPaneViews(this IServiceCollection services)
     {
         return services.AddSharedPaneInputs()
-            .AddTodayPaneInputs().AddPaneView<TodayPaneView>()
+            .AddTodayPaneInputs().AddPaneView<TodayPaneView>().AddPaneView<NewspaperPaneView>()
             .AddPaneView<OnboardingPaneView>()
             .AddAccountsPaneInputs()
             .AddSettingsSection<ProvidersSection>()

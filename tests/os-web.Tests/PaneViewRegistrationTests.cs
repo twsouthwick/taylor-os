@@ -57,7 +57,7 @@ public sealed class PaneViewRegistrationTests
             services.Where(descriptor => descriptor.ServiceType == typeof(IPaneView)),
             descriptor => Assert.Equal(ServiceLifetime.Scoped, descriptor.Lifetime));
         Assert.Equal(
-            [typeof(TodayPaneView), typeof(OnboardingPaneView), typeof(CalendarPaneView), typeof(TasksPaneView), typeof(MailPaneView), typeof(NewsPaneView),
+            [typeof(TodayPaneView), typeof(NewspaperPaneView), typeof(OnboardingPaneView), typeof(CalendarPaneView), typeof(TasksPaneView), typeof(MailPaneView), typeof(NewsPaneView),
                 typeof(MessagesPaneView), typeof(AgentRunsPaneView), typeof(CopilotSessionsPaneView), typeof(QueuePaneView), typeof(SettingsPaneView)],
             services
                 .Where(descriptor => descriptor.ServiceType == typeof(IPaneView))
@@ -141,7 +141,7 @@ public sealed class PaneViewRegistrationTests
         Assert.Equal(traffic ? ["Accounts", "Weather", "Traffic", "AI and assistance"]
             : new[] { "Accounts", "Weather", "AI and assistance" }, groups);
         var panes = scope.ServiceProvider.GetServices<IPaneView>().Where(pane => pane.Group == PaneGroup.Main).Select(pane => pane.Id);
-        Assert.Equal(traffic ? ["today", "get-started", "weather", "traffic"] : new[] { "today", "get-started", "weather" }, panes);
+        Assert.Equal(traffic ? ["today", "newspaper", "get-started", "weather", "traffic"] : new[] { "today", "newspaper", "get-started", "weather" }, panes);
         var trafficPane = scope.ServiceProvider.GetServices<IPaneView>().SingleOrDefault(pane => pane.Id == TrafficPaneView.PaneId);
         Assert.Equal(traffic, trafficPane is not null);
         if (trafficPane is not null)
@@ -185,8 +185,8 @@ public sealed class PaneViewRegistrationTests
         Assert.Equal(mountains ? ["accounts", "weather", "traffic-cameras", "ski-resorts"] : ["accounts", "weather", "traffic-cameras"],
             scope.ServiceProvider.GetRequiredService<ConnectionGroups>().InOrder.Select(group => group.Id));
         var panes = scope.ServiceProvider.GetServices<IPaneView>().Where(pane => pane.Group == PaneGroup.Main).Select(pane => pane.Id);
-        Assert.Equal(mountains ? ["today", "get-started", "weather", "traffic", "ski"]
-            : new[] { "today", "get-started", "weather", "traffic" }, panes);
+        Assert.Equal(mountains ? ["today", "newspaper", "get-started", "weather", "traffic", "ski"]
+            : new[] { "today", "newspaper", "get-started", "weather", "traffic" }, panes);
         var skiPane = scope.ServiceProvider.GetServices<IPaneView>().SingleOrDefault(pane => pane.Id == SkiPaneView.PaneId);
         Assert.Equal(mountains, skiPane is not null);
         if (skiPane is not null)
@@ -309,7 +309,7 @@ public sealed class PaneViewRegistrationTests
         var manager = context.Services.GetRequiredService<PaneViewManager>();
         var tabs = manager.Compose(new([], null, default, default));
 
-        List<(string, string)> expectedTabs = [("today", "Today"), ("get-started", "Get started")];
+        List<(string, string)> expectedTabs = [("today", "Today"), ("newspaper", "Newspaper"), ("get-started", "Get started")];
         if (weather) expectedTabs.Add(("weather", "Weather"));
         if (calendar) expectedTabs.Add(("calendar", "Calendar"));
         if (tasks) expectedTabs.Add(("tasks", "Tasks"));
@@ -374,8 +374,8 @@ public sealed class PaneViewRegistrationTests
         await using var app = builder.Build();
         await using var scope = app.Services.CreateAsyncScope();
         var panes = scope.ServiceProvider.GetServices<IPaneView>().Where(pane => pane.Group != PaneGroup.RouteOnly).Select(pane => pane.Id);
-        Assert.Equal(expectedWeather ? ["today", "get-started", "weather", "copilot-sessions", "workstreams", "settings"]
-            : new[] { "today", "get-started", "copilot-sessions", "workstreams", "settings" }, panes);
+        Assert.Equal(expectedWeather ? ["today", "newspaper", "get-started", "weather", "copilot-sessions", "workstreams", "settings"]
+            : new[] { "today", "newspaper", "get-started", "copilot-sessions", "workstreams", "settings" }, panes);
         Assert.Equal(addWeather, scope.ServiceProvider.GetServices<ISettingsSection>().Any(section => section is WeatherPlacesSection));
         Assert.Equal(addWeather, scope.ServiceProvider.GetRequiredService<ConnectionGroups>().InOrder.Any(group => group is WeatherConnections));
     }
@@ -391,6 +391,7 @@ public sealed class PaneViewRegistrationTests
         (string Id, Type Controller)[] expected =
         [
             ("today", typeof(TodayTab)),
+            ("newspaper", typeof(NewspaperTab)),
             ("get-started", typeof(OnboardingTab)),
             ("weather", typeof(WeatherTab)),
             ("calendar", typeof(CalendarTab)),
@@ -430,6 +431,7 @@ public sealed class PaneViewRegistrationTests
 
     [Theory]
     [InlineData("today", "Today")]
+    [InlineData("newspaper", "Newspaper")]
     [InlineData("queue", "Queue")]
     [InlineData("tasks", "Tasks")]
     [InlineData("settings", "Settings")]

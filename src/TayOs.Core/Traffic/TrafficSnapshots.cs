@@ -35,8 +35,9 @@ public sealed record TrafficSnapshot(TrafficSnapshotState State, string? ImageUr
 public sealed record TrafficImageCredit(string Text, Uri Link);
 
 /// <summary>
-/// Reads current snapshots for the owner's saved cameras, implemented by a camera provider such as
-/// <c>TayOs.Provider.Wsdot</c>. The provider resolves the image from its own catalog, so only cameras it lists are fetched.
+/// Reads current snapshots for the owner's cameras, implemented by each camera provider and registered with
+/// <c>TryAddEnumerable</c>. Its <see cref="Provider"/> ID matches the <see cref="SavedTrafficCamera.Source"/> of the cameras
+/// it serves. The provider resolves the image from its own catalog, so only cameras it lists are fetched.
 /// <see cref="ReadAsync"/> never fetches a camera the owner hasn't saved; <see cref="ReadListedAsync"/> serves the Traffic
 /// module's nearby cameras.
 /// </summary>

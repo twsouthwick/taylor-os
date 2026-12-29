@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.JSInterop;
 using TayOs.Cards;
@@ -6,6 +7,7 @@ using TayOs.Components.Panes.Layout;
 using TayOs.Models;
 using TayOs.Pages;
 using TayOs.Services;
+using TayOs.Today;
 
 namespace TayOs.Components.Panes.Today;
 
@@ -181,11 +183,14 @@ public abstract class TodayPagePane : PageLayoutPane
     [Inject] private TimeProvider Clock { get; set; } = default!;
     [Inject] private IJSRuntime JS { get; set; } = default!;
     [Inject] private ILogger<TodayPagePane> Logger { get; set; } = default!;
+    [Inject] private IServiceProvider Services { get; set; } = default!;
 
     private protected TodayPaneState State { get; private set; } = default!;
     private readonly StoredCards _cards = new();
     private bool _showSources;
     private (string Id, WorkItemStatus Status)[]? _calendarJobs;
+    private TodayPaperEditionReader? _paper;
+    private string[]? _finishedJobs;
 
     protected virtual bool EmbedAgenda => false;
     private bool PinRecovery => !EmbedAgenda;
@@ -196,6 +201,8 @@ public abstract class TodayPagePane : PageLayoutPane
             Features.Calendar ? RequireUserFeature<ICalendarPaneSource>() : null,
             Features.Mail ? RequireUserFeature<ITodayPaneInbox>() : null,
             Failures, Clock, Logger, User);
+        if (Services.GetService<ITodayPaperSource>() is { } source && Services.GetService<ITodayPaperCurations>() is { } curations)
+            _paper = new(source, curations, Failures, Clock, Logger);
         if (Features.Calendar)
             Watch([CalendarChangeTopics.Calendar(), ChangeTopic.Account()], ReloadCalendarsAsync);
         if (Features.Mail)
@@ -208,16 +215,20 @@ public abstract class TodayPagePane : PageLayoutPane
             .Select(job => (job.Id, job.Status)).ToArray();
         var previous = _calendarJobs;
         _calendarJobs = jobs;
+        // A finished job, such as a source refresh, can change the saved stories the edition is built from.
+        var finished = Context.WorkItems.Where(job => job.IsTerminal).Select(job => job.Id).Order(StringComparer.Ordinal).ToArray();
+        var rebuildEdition = _finishedJobs is { } before && !before.SequenceEqual(finished);
+        _finishedJobs = finished;
         var stateLoad = previous is null
             ? State.LoadAsync(Context.WorkItems, JobsChangedAsync)
             // A sync transition can unblock a due refresh. Other job updates only affect the display.
             : Features.Calendar && !previous.SequenceEqual(jobs) ? ReloadCalendarsAsync() : Task.CompletedTask;
-        return Task.WhenAll(stateLoad, base.OnParametersSetAsync());
+        return Task.WhenAll(stateLoad, base.OnParametersSetAsync(), rebuildEdition ? LoadEditionAsync(rebuild: true) : Task.CompletedTask);
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!firstRender || !Features.HasSources) return;
+        if (!firstRender || !Features.HasSources && _paper is null) return;
         try
         {
             await using var module = await JS.InvokeAsync<IJSObjectReference>("import", Lifetime, "./_content/TayOs.Panes/today.js");
@@ -226,6 +237,8 @@ public abstract class TodayPagePane : PageLayoutPane
             var zone = CalendarAgenda.FindZone(id) ?? TimeZoneInfo.Utc;
             State.SetZone(zone, zone.Id != id && zone.Equals(TimeZoneInfo.Utc)
                 ? "The device time zone was not recognized. Times are shown in UTC." : null);
+            StateHasChanged();
+            await LoadEditionAsync();
             StateHasChanged();
         }
         catch (JSDisconnectedException)
@@ -236,10 +249,39 @@ public abstract class TodayPagePane : PageLayoutPane
             Logger.LogWarning(ex, "Could not read the device time zone.");
             State.SetZone(TimeZoneInfo.Utc, "The device time zone was unavailable. Times are shown in UTC.");
             StateHasChanged();
+            await LoadEditionAsync();
+            StateHasChanged();
         }
         catch (OperationCanceledException) when (Lifetime.IsCancellationRequested)
         {
         }
+    }
+
+    protected override Task OnPageBlocksSelectedAsync() => LoadEditionAsync();
+
+    // The edition is read only once a page places it and the device time zone is known, as on /today/paper. Job updates
+    // reread the curation; a finished job rebuilds the edition from saved sources.
+    // Changes while the block isn't placed only mark the edition stale, so placing it again rereads it.
+    private Task LoadEditionAsync(bool rebuild = false)
+    {
+        if (_paper is not { } paper)
+            return Task.CompletedTask;
+        if (rebuild)
+            paper.MarkStale();
+        if (User is not { } user || Context.OwnerId != user.Id || State.Time.Zone is not { } zone
+            || !IsPageBlockSelected(TodayBlockInfo.Edition) || paper.IsCurrent(user, Clock.GetUtcNow()))
+            return Task.CompletedTask;
+        if (paper.Watch(user))
+            Watch(ChangeTopic.Jobs, () =>
+            {
+                if (!ReferenceEquals(User, user))
+                    return Task.CompletedTask;
+                if (IsPageBlockSelected(TodayBlockInfo.Edition))
+                    return paper.RefreshAsync(user, zone, State.ZoneNotice, Lifetime);
+                paper.MarkStale();
+                return Task.CompletedTask;
+            });
+        return paper.RefreshAsync(user, zone, State.ZoneNotice, Lifetime);
     }
 
     private protected IEnumerable<PaneControl> DescribeBlocks(IReadOnlyList<WorkItemProgress> work, TodayJobSummary jobs)
@@ -312,6 +354,10 @@ public abstract class TodayPagePane : PageLayoutPane
             yield return new PaneListControl(TodayBlockInfo.Jobs, PaneRegion.Side, "Jobs need attention", "today-job-attention-heading",
                 jobs.Attention.Select(item => new PaneListRow(item.Id, item.Title, $"{item.Source} · {item.Message}",
                     Status: new(item.StatusLabel, StatusTones.For(item.Status)), Actions: JobActions(item))).ToArray()) { CompactCard = true };
+
+        if (_paper is { } paper && User is { } user && IsPageBlockSelected(TodayBlockInfo.Edition))
+            yield return PaneControl.For<TodayPaperEditionBlock, TodayPaperEditionBlock.Content>(TodayBlockInfo.Edition, PaneRegion.Main,
+                new(paper.Shown(user), paper.Error(user)));
 
         _cards.NextRender();
         if (jobs.Recommendations.Count > 0)
