@@ -26,7 +26,9 @@ public sealed class ConnectionsTab : ControlPane
     private string? _missingGroup;
     private IReadOnlyList<IConnectionGroup> _groups = [];
     private ILookup<string, IntegrationProviderChoice> _services = Array.Empty<IntegrationProviderChoice>().ToLookup(choice => "");
+    private Dictionary<string, ConnectionAttention> _serviceAttention = new(StringComparer.Ordinal);
     private bool _servicesFailed;
+    private bool _serviceAttentionFailed;
     private bool _servicesLoaded;
     private int _serviceVersion;
 
@@ -49,7 +51,7 @@ public sealed class ConnectionsTab : ControlPane
             : [.. Groups.InOrder, new OtherServices()];
         foreach (var group in _groups)
             Watch(group.ChangeTopics, () => LoadAsync(group));
-        Watch(IUserProviders.Changed, LoadServicesAsync);
+        Watch([IUserProviders.Changed, .. _groups.SelectMany(group => group.ServiceAttentionTopics).Distinct()], LoadServicesAsync);
         return Task.WhenAll(_groups.Select(LoadAsync).Append(LoadServicesAsync()));
     }
 
@@ -103,6 +105,9 @@ public sealed class ConnectionsTab : ControlPane
         if (_servicesFailed)
             yield return new PaneStateControl("services-unavailable", PaneRegion.Main, PaneStateKind.Error,
                 "Service settings are temporarily unavailable.", new("Try again", Handle(LoadServicesAsync)));
+        if (_serviceAttentionFailed)
+            yield return new PaneStateControl("service-attention-unavailable", PaneRegion.Main, PaneStateKind.Error,
+                "Some services couldn't be checked for issues.", new("Try again", Handle(LoadServicesAsync)));
 
         foreach (var control in DetailControls())
             yield return control;
@@ -158,11 +163,12 @@ public sealed class ConnectionsTab : ControlPane
         new(choice.Provider.Id, choice.Provider.DisplayName,
             !choice.Configured ? "Not configured on this server" : choice.Provider.RequiresSetup
                 ? choice.Enabled ? "On" : "Off" : choice.Provider.Description,
-            !choice.Enabled && User is { } user ? group.ServiceAttention(user, choice) : null);
+            !choice.Enabled && User is { } user
+                ? _serviceAttention.GetValueOrDefault(choice.Provider.Id) ?? group.ServiceAttention(user, choice) : null);
 
     private async Task LoadServicesAsync()
     {
-        if (User?.Features.Get<IUserProviders>() is not { } providers)
+        if (User is not { } user || user.Features.Get<IUserProviders>() is not { } providers)
         {
             _servicesLoaded = true;
             return;
@@ -174,10 +180,31 @@ public sealed class ConnectionsTab : ControlPane
             if (version != _serviceVersion || Lifetime.IsCancellationRequested)
                 return;
             var samples = _groups.OfType<DevelopmentSamples>().SingleOrDefault();
-            _services = choices.Where(choice => !choice.Provider.DevelopmentOnly || samples is not null)
+            var services = choices.Where(choice => !choice.Provider.DevelopmentOnly || samples is not null)
                 .ToLookup(choice => choice.Provider.DevelopmentOnly ? samples!.Id
                     : Groups.InOrder.FirstOrDefault(group => group.ClaimsService(choice.Provider))?.Id ?? OtherServices.GroupId,
                     StringComparer.Ordinal);
+            var attention = new Dictionary<string, ConnectionAttention>(StringComparer.Ordinal);
+            var attentionFailed = false;
+            foreach (var group in _groups)
+                foreach (var choice in services[group.Id].Where(choice => !choice.Enabled))
+                {
+                    try
+                    {
+                        if (await group.ReadServiceAttentionAsync(user, choice, Lifetime) is { } reason)
+                            attention.Add(choice.Provider.Id, reason);
+                    }
+                    catch (Exception exception) when (Failures.IsTransient(exception) || Failures.IsSavedDataUnavailable(exception))
+                    {
+                        Logger.LogWarning("Could not check connection service attention ({FailureType}).", exception.GetType().Name);
+                        attentionFailed = true;
+                    }
+                }
+            if (version != _serviceVersion || Lifetime.IsCancellationRequested)
+                return;
+            _services = services;
+            _serviceAttention = attention;
+            _serviceAttentionFailed = attentionFailed;
             _servicesFailed = false;
             _servicesLoaded = true;
         }

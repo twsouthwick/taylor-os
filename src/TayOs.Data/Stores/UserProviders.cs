@@ -7,6 +7,7 @@ internal sealed class ProviderOptIn : IOwnedEntity
 {
     public Guid OwnerId { get; set; }
     public required string ProviderId { get; init; }
+    public bool Enabled { get; set; } = true;
 }
 
 internal sealed class UserProviders(ITayOsUser user, IReadOnlyDictionary<string, IntegrationProvider> registered,
@@ -17,11 +18,11 @@ internal sealed class UserProviders(ITayOsUser user, IReadOnlyDictionary<string,
     public async Task<IReadOnlyList<IntegrationProviderChoice>> ListAsync(CancellationToken ct)
     {
         await using var db = await user.Data.CreatePlatformDbContextAsync(ct);
-        var setUp = await db.ProviderOptIns.Select(choice => choice.ProviderId).ToHashSetAsync(ct);
+        var choices = await db.ProviderOptIns.ToDictionaryAsync(choice => choice.ProviderId, choice => choice.Enabled, ct);
         return [.. registered.Values.OrderBy(provider => provider.DisplayName, StringComparer.OrdinalIgnoreCase)
             .Select(provider => new IntegrationProviderChoice(provider,
-                IsConfigured(provider.Id) && (!provider.RequiresSetup || setUp.Contains(provider.Id)))
-                { Configured = IsConfigured(provider.Id) })];
+                IsConfigured(provider.Id) && (!provider.RequiresSetup || choices.GetValueOrDefault(provider.Id)))
+                { Configured = IsConfigured(provider.Id), PreviouslyEnabled = choices.ContainsKey(provider.Id) })];
     }
 
     public async Task<bool> IsEnabledAsync(string providerId, CancellationToken ct)
@@ -32,7 +33,7 @@ internal sealed class UserProviders(ITayOsUser user, IReadOnlyDictionary<string,
             return true;
 
         await using var db = await user.Data.CreatePlatformDbContextAsync(ct);
-        return await db.ProviderOptIns.AnyAsync(choice => choice.ProviderId == providerId, ct);
+        return await db.ProviderOptIns.AnyAsync(choice => choice.ProviderId == providerId && choice.Enabled, ct);
     }
 
     public async Task SetEnabledAsync(string providerId, bool enabled, CancellationToken ct)
@@ -46,13 +47,13 @@ internal sealed class UserProviders(ITayOsUser user, IReadOnlyDictionary<string,
         await using var locked = await user.Data.CreateOwnerLockedAsync(ct);
         var db = locked.Db;
         var choice = await db.ProviderOptIns.SingleOrDefaultAsync(choice => choice.ProviderId == providerId, ct);
-        if (enabled == (choice is not null))
+        if (enabled == (choice?.Enabled ?? false))
             return;
 
-        if (enabled)
+        if (choice is null)
             db.ProviderOptIns.Add(new ProviderOptIn { OwnerId = user.Id, ProviderId = providerId });
         else
-            db.ProviderOptIns.Remove(choice!);
+            choice.Enabled = enabled;
 
         await db.SaveChangesAsync(ct);
         await locked.CommitAsync(ct);

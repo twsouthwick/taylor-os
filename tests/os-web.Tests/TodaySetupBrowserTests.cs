@@ -27,6 +27,7 @@ using TayOs.Pages;
 using TayOs.Services;
 using TayOs.Services.News;
 using TayOs.Tests.Infrastructure;
+using TayOs.Today;
 using Xunit;
 using static Microsoft.Playwright.Assertions;
 using static TayOs.Weather.WeatherPlaceUserExtensions;
@@ -61,6 +62,43 @@ public sealed class TodaySetupBrowserTests
     ];
 
     [BrowserTheory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task DisabledAssistantNeedsAttentionOnlyAfterOptInAndWithAnActiveDependency(bool previouslyEnabled, bool dailyEditionEnabled)
+    {
+        await using var app = await StartAsync(new Fixture
+        {
+            ShowProviderSettings = true,
+            AssistantPreviouslyEnabled = previouslyEnabled,
+            DailyEditionEnabled = dailyEditionEnabled,
+        });
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
+        var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = 1280, Height = 850 } });
+        var origin = new Uri(app.Urls.Single());
+        await page.GotoAsync(new Uri(origin, "/settings/connections").AbsoluteUri);
+        await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
+        var assistance = page.GetByRole(AriaRole.Region, new() { Name = "AI and assistance", Exact = true });
+        var attention = page.Locator(".connections-attention");
+        await Expect(assistance.GetByRole(AriaRole.Link, new() { Name = "Fixture assistant Off" })).ToBeVisibleAsync();
+        if (!previouslyEnabled || !dailyEditionEnabled)
+        {
+            await Expect(attention).ToHaveCountAsync(0);
+            return;
+        }
+
+        var link = attention.GetByRole(AriaRole.Link, new() { Name = "Fixture assistant", Exact = false });
+        await Expect(link).ToContainTextAsync("Your daily Today Paper edition needs this service.");
+        await link.PressAsync("Enter");
+        await Expect(page).ToHaveURLAsync(new Uri(origin, "/settings/connections/assistance/~s~fixture-assistant").AbsoluteUri);
+        var toggle = page.GetByRole(AriaRole.Switch, new() { Name = "Fixture assistant" });
+        await toggle.PressAsync("Space");
+        await Expect(toggle).ToHaveAttributeAsync("aria-checked", "true");
+        await Expect(attention).ToHaveCountAsync(0);
+    }
+
+    [BrowserTheory]
     [InlineData(360, "taylor")]
     [InlineData(390, "material")]
     [InlineData(1280, "material")]
@@ -84,6 +122,7 @@ public sealed class TodaySetupBrowserTests
         await Expect(sections.GetByRole(AriaRole.Link, new() { Name = "Providers", IncludeHidden = true })).ToHaveCountAsync(0);
         var assistance = page.GetByRole(AriaRole.Region, new() { Name = "AI and assistance", Exact = true });
         var service = assistance.GetByRole(AriaRole.Link, new() { Name = "Fixture assistant Off" });
+        await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Needs attention", Exact = true })).ToHaveCountAsync(0);
         var bounds = (await service.BoundingBoxAsync())!;
         Assert.True(bounds.Width >= 44 && bounds.Height >= 44);
         await service.PressAsync("Enter");
@@ -433,7 +472,12 @@ public sealed class TodaySetupBrowserTests
             .AddScoped<ConnectionGroups>().AddSingleton<IConnectionGroup, AccountConnectionGroup>()
             .AddSingleton<IConnectionGroup, WeatherConnections>().AddSingleton<IConnectionGroup, NewsConnections>();
         if (fixture.ShowProviderSettings)
-            builder.Services.AddSingleton<IConnectionGroup, AgentRunsPaneInputs.AssistanceConnections>();
+        {
+            var schedule = Substitute.For<ITodayPaperSchedule>();
+            schedule.ReadAsync(Arg.Any<ITayOsUser>(), Arg.Any<CancellationToken>()).Returns(
+                new TodayPaperScheduleSettings(fixture.DailyEditionEnabled, new TimeOnly(8, 0), "UTC", null, null));
+            builder.Services.AddSingleton(schedule).AddTodayPaneInputs().AddAgentRunsPaneInputs();
+        }
         var calendars = Substitute.For<ICalendarPaneSource>();
         calendars.ReadAsync(Arg.Any<CancellationToken>()).Returns(_ => fixture.Calendars);
         var inbox = Substitute.For<ITodayPaneInbox>();
@@ -516,8 +560,11 @@ public sealed class TodaySetupBrowserTests
             RequiresSetup = true
         };
         private CancellationTokenSource _placeChanges = new();
+        private CancellationTokenSource _providerChanges = new();
 
         public bool ShowProviderSettings { get; init; }
+        public bool AssistantPreviouslyEnabled { get; init; }
+        public bool DailyEditionEnabled { get; init; }
         public FakeDesignStyles? Designs { get; init; }
         public PageLayout? Layout { get; set; }
         public FixtureAccounts Accounts { get; } = new() { Providers = [Provider] };
@@ -554,8 +601,10 @@ public sealed class TodaySetupBrowserTests
                 user.Features.Set(Designs.For(user.Id));
             user.ChangeToken.Returns(_ => new CancellationChangeToken(Volatile.Read(ref _placeChanges).Token));
             var ownerChanges = Substitute.For<IUserChanges>();
-            ownerChanges.Watch(Arg.Any<ChangeTopic>()).Returns(call => call.Arg<ChangeTopic>() == WeatherPaneView.SavedPlacesChanged
-                ? user.ChangeToken : NullChangeToken.Singleton);
+            ownerChanges.Watch(Arg.Any<ChangeTopic>()).Returns(call =>
+                call.Arg<ChangeTopic>() == WeatherPaneView.SavedPlacesChanged ? user.ChangeToken :
+                call.Arg<ChangeTopic>() == IUserProviders.Changed ? new CancellationChangeToken(_providerChanges.Token) :
+                NullChangeToken.Singleton);
             user.Features.Set(ownerChanges);
             var providers = Substitute.For<IUserProviders>();
             var choices = Providers.Select(provider => new IntegrationProviderChoice(provider, true)).ToList();
@@ -564,11 +613,13 @@ public sealed class TodaySetupBrowserTests
                 choices.AddRange(Enumerable.Range(1, 6).Select(i => new IntegrationProviderChoice(
                     new($"example-{i}", $"Example provider {i}") { Description = "Reads a source you select." }, true)));
                 choices.Add(new(Samples, true));
-                choices.Add(new(Assistant, false));
+                choices.Add(new(Assistant, false) { PreviouslyEnabled = AssistantPreviouslyEnabled });
                 providers.SetEnabledAsync(Assistant.Id, Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(call =>
                 {
                     var index = choices.FindIndex(choice => choice.Provider == Assistant);
-                    choices[index] = choices[index] with { Enabled = call.Arg<bool>() };
+                    choices[index] = choices[index] with { Enabled = call.Arg<bool>(), PreviouslyEnabled = true };
+                    using var previous = Interlocked.Exchange(ref _providerChanges, new());
+                    previous.Cancel();
                     return Task.CompletedTask;
                 });
                 var features = Substitute.For<IIntegrationProviderFeatures>();

@@ -11,6 +11,9 @@ public abstract class ServiceConnectionGroup : IConnectionGroup
     public abstract string Icon { get; }
     public abstract bool ClaimsService(IntegrationProvider provider);
     public virtual ConnectionAttention? ServiceAttention(ITayOsUser user, IntegrationProviderChoice choice) => null;
+    public virtual IReadOnlyList<ChangeTopic> ServiceAttentionTopics => [];
+    public virtual Task<ConnectionAttention?> ReadServiceAttentionAsync(ITayOsUser user, IntegrationProviderChoice choice, CancellationToken ct) =>
+        Task.FromResult<ConnectionAttention?>(null);
 
     IReadOnlyList<ChangeTopic> IConnectionGroup.ChangeTopics => [];
     ConnectionDetail? IConnectionGroup.AddAction => null;

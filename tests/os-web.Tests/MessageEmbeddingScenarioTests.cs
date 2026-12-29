@@ -341,12 +341,17 @@ public sealed class MessageEmbeddingScenarioTests(PostgresFixture postgres)
         var embeddings = UserEmbeddingGenerator.Provider.Id;
         Assert.False(await alice.Providers.IsEnabledAsync(copilot, default));
         Assert.False(await alice.Providers.IsEnabledAsync(embeddings, default));
+        Assert.False(Assert.Single(await alice.Providers.ListAsync(default), choice => choice.Provider.Id == embeddings).PreviouslyEnabled);
         await alice.Providers.SetEnabledAsync(embeddings, true, default);
         await test.SeedAsync(test.OwnerId, alias, Message("a", "Invoice"));
         var queuedBeforeDisable = await QueuedEmbedAsync(test, test.OwnerId);
 
         await alice.Providers.SetEnabledAsync(embeddings, false, default);
         await alice.Providers.SetEnabledAsync(copilot, true, default);
+        var disabled = Assert.Single(await alice.Providers.ListAsync(default), choice => choice.Provider.Id == embeddings);
+        Assert.False(disabled.Enabled);
+        Assert.True(disabled.PreviouslyEnabled);
+        Assert.False(Assert.Single(await bob.Providers.ListAsync(default), choice => choice.Provider.Id == embeddings).PreviouslyEnabled);
         Assert.All(await bob.Providers.ListAsync(default), choice => Assert.Equal(!choice.Provider.RequiresSetup, choice.Enabled));
         using var worker = ActivatorUtilities.CreateInstance<JobWorker>(test.Services);
         await RunAsync(queuedBeforeDisable.ToString(), WorkItemStatus.Failed, "provider_disabled");

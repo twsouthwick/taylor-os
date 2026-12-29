@@ -30,6 +30,9 @@ public sealed record IntegrationProvider(string Id, string DisplayName)
 public sealed record IntegrationProviderChoice(IntegrationProvider Provider, bool Enabled)
 {
     public bool Configured { get; init; } = true;
+
+    /// <summary>Whether the owner has opted into the service at least once.</summary>
+    public bool PreviouslyEnabled { get; init; }
 }
 
 /// <summary>

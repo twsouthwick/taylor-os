@@ -58,6 +58,9 @@ Services open in the same detail surface as saved connections. Configured servic
 switches or **Resume** actions. NOAA radar and alerts are optional services under **Weather places**,
 AI services are under **AI and assistance**, and traffic sources are under **Traffic cameras**. A service
 that needs server configuration explains why it isn't available instead of showing a switch.
+An AI service that has never been enabled shows only as **Off** under **AI and assistance**.
+A previously enabled service that is now off appears in **Needs attention** only while an active
+feature, such as a daily edition schedule, depends on it.
 
 `IPaneView.Visibility` defaults to `PaneVisibility.Always`. For a source-dependent reader, declare
 `PaneVisibility.WhenUserHas<T>()` or `WhenUserHas<THost, TFeature>()` and supply the existing
