@@ -199,7 +199,10 @@ public sealed class UserPagesTests(PostgresFixture postgres)
         await using (var first = await services.GetRequiredService<IOwnerScopeFactory>().OpenUserAsync(owner, default))
         await using (var second = await services.GetRequiredService<IOwnerScopeFactory>().OpenUserAsync(owner, default))
         {
+            // Seeding happens inside the read, so it doesn't publish a change that would make a dashboard read again.
+            var seeded = first.Changes.Watch(IUserPages.Changed);
             var lists = await Task.WhenAll(first.Pages.ListAsync(default), second.Pages.ListAsync(default));
+            Assert.False(seeded.HasChanged);
             Assert.All(lists, list => Assert.Equal(["today", "newspaper"], list.Select(page => page.Id)));
             Assert.Equal([PageLayout.Empty, Layout], lists[0].Select(page => page.Layout));
             Assert.Null(await first.PageLayouts.GetAsync("newspaper", default));

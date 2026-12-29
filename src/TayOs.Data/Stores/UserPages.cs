@@ -161,7 +161,10 @@ internal sealed class UserPages(ITayOsUser user, IOwnerChangePublisher changes, 
         SetOrder(pages);
         locked.Db.CustomPages.AddRange(added);
         locked.Db.CustomPageSeeds.Add(new CustomPageSeedRecord { OwnerId = user.Id });
-        await CommitAsync(locked, ct);
+        // Seeding runs inside a read, and every reader seeds before it lists, so it publishes no change. A change here
+        // would make an owner's first dashboard render discard the visibility it's still reading.
+        await locked.Db.SaveChangesAsync(ct);
+        await locked.CommitAsync(ct);
         _seeded = true;
     }
 
