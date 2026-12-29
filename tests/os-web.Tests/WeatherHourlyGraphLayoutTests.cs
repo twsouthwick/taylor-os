@@ -29,6 +29,9 @@ public sealed class WeatherHourlyGraphLayoutTests : IAsyncLifetime
         {
             Condition = Skies[index % Skies.Length], IsDay = index % 24 < 10,
         }))),
+        // Starting late in a day leaves its name one hour to fit in; starting just after midnight ends on the last day's first hour.
+        ("late-start", Control(Pacific, Enumerable.Range(0, 48).Select(index => new HourlyForecast(Now.AddHours(15 + index), index % 9, 10, 10, 20)))),
+        ("early-start", Control(Pacific, Enumerable.Range(0, 48).Select(index => new HourlyForecast(Now.AddHours(17 + index), index % 9, 10, 10, 20)))),
         ("daylight-saving", Control(Eastern, Enumerable.Range(0, 6).Select(index =>
             new HourlyForecast(new DateTimeOffset(2026, 11, 1, 4, 0, 0, TimeSpan.Zero).AddHours(index), 4, 30, 12, 30)))),
         ("missing", Control(Pacific, Enumerable.Range(0, 12).Select(index => new HourlyForecast(Now.AddHours(index), null, null, null, null)),
@@ -76,9 +79,11 @@ public sealed class WeatherHourlyGraphLayoutTests : IAsyncLifetime
             Assert.True(graph.Region.Right <= graph.Card.Right + 0.5, $"{graph.Case}: the graph leaves its card at {width} px.");
             Assert.Equal("hidden", graph.OverflowY);
             Assert.True(graph.ScrollHeight <= graph.ClientHeight, $"{graph.Case}: the graph scrolls vertically at {width} px.");
-            Assert.True(Math.Abs(graph.Line.Width - graph.Plot.Width) <= 0.5, $"{graph.Case}: the line doesn't span the hours at {width} px.");
+            Assert.True(Math.Abs(graph.Line!.Width - graph.Hours!.Width) <= 0.5, $"{graph.Case}: the line doesn't span the hours at {width} px.");
+            Assert.True(graph.ScrollWidth <= Math.Max(graph.ClientWidth, graph.Plot!.Width) + 0.5, $"{graph.Case}: labels widen the graph at {width} px.");
             foreach (var label in graph.Labels)
-                Assert.True(label.Box.Top >= graph.Plot.Top - 0.5 && label.Box.Bottom <= graph.Plot.Bottom + 0.5,
+                Assert.True(label.Box.Top >= graph.Plot.Top - 0.5 && label.Box.Bottom <= graph.Plot.Bottom + 0.5
+                    && label.Box.Left >= graph.Plot.Left - 0.5 && label.Box.Right <= graph.Plot.Right + 0.5,
                     $"{graph.Case}: {label.Name} leaves the graph at {width} px.");
             foreach (var (a, b) in graph.Labels.SelectMany((a, i) => graph.Labels.Skip(i + 1).Select(b => (a, b))))
                 Assert.False(Overlap(a.Box, b.Box), $"{graph.Case}: {a.Name} and {b.Name} overlap at {width} px.");
@@ -87,10 +92,10 @@ public sealed class WeatherHourlyGraphLayoutTests : IAsyncLifetime
 
         var full = layout.Graphs[0];
         Assert.Contains(full.Labels, label => label.Name.StartsWith("temperature", StringComparison.Ordinal));
-        // A card at least 72rem wide, as at 1280 px with this page's inset, fits all 48 hours.
+        // A card at least 73.5rem wide, as at 1280 px with this page's inset, fits all 48 hours.
         if (width >= 1280)
         {
-            Assert.True(full.ScrollWidth <= full.ClientWidth, $"The 48 hours scroll sideways at {width} px.");
+            Assert.All(layout.Graphs.Take(3), graph => Assert.True(graph.ScrollWidth <= graph.ClientWidth, $"{graph.Case}: the 48 hours scroll sideways at {width} px."));
             Assert.False(full.Hint, $"The scroll hint shows at {width} px.");
             return;
         }
@@ -125,6 +130,7 @@ public sealed class WeatherHourlyGraphLayoutTests : IAsyncLifetime
                         region: region ? box(region) : null,
                         plot: region ? box(region.querySelector('.weather-graph__plot')) : null,
                         line: region ? box(region.querySelector('.weather-graph__line')) : null,
+                        hours: region ? box(region.querySelector('.weather-graph__hours')) : null,
                         overflowY: region ? getComputedStyle(region).overflowY : null,
                         scrollWidth: region?.scrollWidth ?? 0,
                         clientWidth: region?.clientWidth ?? 0,
@@ -161,7 +167,7 @@ public sealed class WeatherHourlyGraphLayoutTests : IAsyncLifetime
 
     private sealed record Label(string Name, Box Box);
 
-    private sealed record Graph(string Case, Box Card, Box? Region, Box? Plot, Box? Line, string? OverflowY, double ScrollWidth, double ClientWidth,
+    private sealed record Graph(string Case, Box Card, Box? Region, Box? Plot, Box? Line, Box? Hours, string? OverflowY, double ScrollWidth, double ClientWidth,
         double ScrollHeight, double ClientHeight, bool Hint, Label[] Labels, bool Empty);
 
     private sealed record Layout(double PageWidth, Graph[] Graphs);

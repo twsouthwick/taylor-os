@@ -221,9 +221,16 @@
 
     private int Current => Math.Clamp(_frame, 0, Math.Max(0, Frames.Count - 1));
 
-    private string MapLabel => $"Precipitation radar around {Model.Place}";
+    private string MapLabel => $"Precipitation radar around {Model.Place}{StateLabel}";
 
-    private string ToggleLabel => $"{(Looping ? "Pause" : "Play")} precipitation radar around {Model.Place}";
+    private string ToggleLabel => $"{(Looping ? "Pause" : "Play")} precipitation radar around {Model.Place}{StateLabel}";
+
+    private string StateLabel => State(Frames[Current]) switch
+    {
+        RadarFrameState.Unavailable => ", frame unavailable",
+        RadarFrameState.NoPrecipitation => ", no precipitation detected",
+        _ => "",
+    };
 
     private RenderFragment Layers(RadarReport report) => __builder =>
     {

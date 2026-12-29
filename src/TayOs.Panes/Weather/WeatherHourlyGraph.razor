@@ -32,7 +32,14 @@ else
                         var labelled = local.Hour % 3 == 0 && !current;
                         <li @key="hour.Time" class="@CellClass(dayStart, current)" aria-current="@(current ? "time" : null)">
                             <span class="weather-graph__marks">
-                                <span class="@(dayStart ? "weather-graph__day" : "visually-hidden")">@WeatherFormat.Day(date)</span>
+                                @if (dayStart)
+                                {
+                                    <span class="weather-graph__day" style="@Span(DayLength(hours, index))" title="@WeatherFormat.Day(date)">@WeatherFormat.Day(date)</span>
+                                }
+                                else
+                                {
+                                    <span class="visually-hidden">@WeatherFormat.Day(date)</span>
+                                }
                                 @if (current)
                                 {
                                     <span class="weather-graph__now">Now</span>
@@ -44,7 +51,7 @@ else
                                 {
                                     <span class="weather-graph__bar" style="@Height(chance)" aria-hidden="true"></span>
                                 }
-                                @if (labelled && Y(hour.Temperature, scale) is { } y)
+                                @if ((labelled || Isolated(hours, index)) && Y(hour.Temperature, scale) is { } y)
                                 {
                                     <span class="weather-graph__point" style="@Top(y)" aria-hidden="true"></span>
                                 }
@@ -128,10 +135,27 @@ else
             }
             if (points.Count > 1)
                 yield return string.Join(' ', points);
-            // A lone hour between gaps still shows its point and label.
+            // A lone hour between gaps has no line; it's drawn as a point instead.
             points.Clear();
         }
     }
+
+    /// <summary>Whether an hour has a temperature but neither neighbour does, so the line can't reach it.</summary>
+    private static bool Isolated(HourlyForecast[] hours, int index) => hours[index].Temperature is not null
+        && (index == 0 || hours[index - 1].Temperature is null)
+        && (index == hours.Length - 1 || hours[index + 1].Temperature is null);
+
+    /// <summary>The number of hours from a day's first hour to the end of that day in the graph.</summary>
+    private int DayLength(HourlyForecast[] hours, int start)
+    {
+        var date = DateOnly.FromDateTime(WeatherFormat.Local(hours[start].Time, Zone).DateTime);
+        var end = start + 1;
+        while (end < hours.Length && DateOnly.FromDateTime(WeatherFormat.Local(hours[end].Time, Zone).DateTime) == date)
+            end++;
+        return end - start;
+    }
+
+    private static string Span(int hours) => string.Create(CultureInfo.InvariantCulture, $"--weather-span: {hours}");
 
     private static string Top(double y) => string.Create(CultureInfo.InvariantCulture, $"top: {y:0.##}%");
 

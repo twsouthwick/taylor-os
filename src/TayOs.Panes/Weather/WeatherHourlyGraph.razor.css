@@ -40,7 +40,7 @@
 }
 
 /* Wide cards fit every hour of a 48-hour forecast, so there's nothing to scroll to. */
-@container (min-width: 72rem) {
+@container (min-width: 73.5rem) {
     .weather-graph__hint {
         display: none;
     }
@@ -69,7 +69,11 @@
     --weather-sky: 1.75rem;
     --weather-chart: 7.5rem;
     position: relative;
-    min-width: calc(var(--weather-hours) * 1.5rem);
+    min-width: calc(var(--weather-hours) * 1.5rem + 2 * var(--weather-edge));
+    /* Room for the first and last hours' centred labels. */
+    --weather-edge: 0.75rem;
+    box-sizing: border-box;
+    padding-inline: var(--weather-edge);
 }
 
 .weather-graph__hours {
@@ -115,10 +119,15 @@
     white-space: nowrap;
 }
 
-/* The day's name runs on over the hours after its boundary. */
+/* The day's name runs on over the day's later hours, and is cut short when the day is too short to fit it. */
 .weather-graph__day {
     position: relative;
     z-index: 1;
+    align-self: flex-start;
+    width: max-content;
+    max-width: calc(var(--weather-span) * (100% + 0.25rem) - 0.5rem);
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .weather-graph__now {
@@ -192,8 +201,8 @@
     position: absolute;
     top: var(--weather-marks);
     margin-top: var(--weather-sky);
-    left: 0;
-    width: 100%;
+    left: var(--weather-edge);
+    width: calc(100% - 2 * var(--weather-edge));
     height: var(--weather-chart);
     overflow: visible;
     color: var(--text);

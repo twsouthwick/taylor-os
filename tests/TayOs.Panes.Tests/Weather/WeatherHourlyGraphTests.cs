@@ -85,6 +85,33 @@ public sealed class WeatherHourlyGraphTests
     }
 
     [Fact]
+    public async Task AnIsolatedTemperatureIsStillDrawnAsAPoint()
+    {
+        await using var context = new BunitContext();
+        HourlyForecast Hour(int offset, double? temperature) => new(Start.AddHours(offset), temperature, null, null, null);
+
+        // 08:00, 10:00 and 11:00 aren't labelled, and 10:00 has no neighbour to draw a line to.
+        var graph = Render(context, [Hour(0, null), Hour(2, 4), Hour(3, null)], now: Start);
+
+        Assert.Empty(graph.FindAll("polyline"));
+        Assert.Equal(["top: 50%"], graph.FindAll(".weather-graph__point").Select(point => point.GetAttribute("style")));
+        Assert.Single(graph.FindAll(".weather-graph__hour")[1].QuerySelectorAll(".weather-graph__point"));
+    }
+
+    [Fact]
+    public async Task EachDaysLabelIsLimitedToItsHoursAndNamedInFull()
+    {
+        await using var context = new BunitContext();
+        // 23:00 on Tuesday, then Wednesday.
+        var hours = Enumerable.Range(0, 4).Select(index => new HourlyForecast(Start.AddHours(15 + index), 1, null, null, null)).ToArray();
+
+        var graph = Render(context, hours);
+
+        Assert.Equal([("Tue 22 Dec", "--weather-span: 1"), ("Wed 23 Dec", "--weather-span: 3")],
+            graph.FindAll(".weather-graph__day").Select(day => (day.GetAttribute("title")!, day.GetAttribute("style")!)));
+    }
+
+    [Fact]
     public async Task DaylightSavingStartKeepsPlaceTimesInOrderAndAnEvenTemperatureCentresTheLine()
     {
         await using var context = new BunitContext();

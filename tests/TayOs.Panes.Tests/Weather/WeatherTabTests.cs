@@ -920,6 +920,7 @@ public sealed class WeatherTabTests
         clock.Advance(RadarFrameInterval);
         tab.WaitForAssertion(() => Assert.Equal("/weather/radar/images/frame1", ShownFrame(tab)));
         Assert.NotNull(radar().QuerySelector("[data-state=weather-radar-no-precipitation]"));
+        Assert.Equal("Pause precipitation radar around Portland, Oregon, United States, no precipitation detected", Toggle(tab).GetAttribute("aria-label"));
         Assert.DoesNotContain("Delayed", radar().TextContent);
 
         clock.Advance(TimeSpan.FromMinutes(20));
@@ -1038,6 +1039,7 @@ public sealed class WeatherTabTests
         await tab.Find(".weather-radar__frame:not([hidden])").TriggerEventAsync("onerror", EventArgs.Empty);
         Assert.Empty(tab.FindAll(".weather-radar__frame:not([hidden])"));
         Assert.NotNull(tab.Find("[data-state=weather-radar-frame-unavailable]"));
+        Assert.EndsWith(", frame unavailable", tab.Find("button.weather-radar__toggle").GetAttribute("aria-label"));
         await tab.Find("img.weather-radar__layer:not(.weather-radar__frame)").TriggerEventAsync("onerror", EventArgs.Empty);
         Assert.NotNull(tab.Find("[data-state=weather-radar-no-base-map]"));
 
