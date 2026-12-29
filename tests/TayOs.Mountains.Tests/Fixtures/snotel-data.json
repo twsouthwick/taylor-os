@@ -1,0 +1,145 @@
+[
+  {
+    "stationTriplet": "642:WA:SNTL",
+    "data": [
+      {
+        "stationElement": {
+          "elementCode": "SNWD",
+          "ordinal": 1,
+          "durationName": "DAILY",
+          "dataPrecision": 0,
+          "storedUnitCode": "in",
+          "originalUnitCode": "in",
+          "beginDate": "2005-10-11 16:00",
+          "endDate": "2100-01-01 00:00",
+          "derivedData": false
+        },
+        "values": [
+          {
+            "date": "2026-12-20",
+            "value": 74,
+            "qcFlag": "V",
+            "qaFlag": "R"
+          },
+          {
+            "date": "2026-12-21",
+            "value": 76,
+            "qcFlag": "V",
+            "qaFlag": "R"
+          },
+          {
+            "date": "2026-12-22",
+            "value": 79,
+            "qcFlag": "V",
+            "qaFlag": "R"
+          },
+          {
+            "date": "2026-12-23",
+            "value": 85,
+            "qcFlag": "V",
+            "qaFlag": "R"
+          },
+          {
+            "date": "2026-12-24",
+            "value": 90,
+            "qcFlag": "V",
+            "qaFlag": "R"
+          },
+          {
+            "date": "2026-12-25",
+            "value": 94,
+            "qcFlag": "V",
+            "qaFlag": "R"
+          },
+          {
+            "date": "2026-12-26",
+            "value": 96,
+            "qcFlag": "V",
+            "qaFlag": "R"
+          },
+          {
+            "date": "2026-12-27",
+            "value": 92,
+            "qcFlag": "V",
+            "qaFlag": "R"
+          },
+          {
+            "date": "2026-12-28",
+            "value": 88,
+            "qcFlag": "V",
+            "qaFlag": "R"
+          }
+        ]
+      },
+      {
+        "stationElement": {
+          "elementCode": "WTEQ",
+          "ordinal": 1,
+          "durationName": "DAILY",
+          "dataPrecision": 1,
+          "storedUnitCode": "in",
+          "originalUnitCode": "in",
+          "beginDate": "2005-10-11 16:00",
+          "endDate": "2100-01-01 00:00",
+          "derivedData": false
+        },
+        "values": [
+          {
+            "date": "2026-12-20",
+            "value": 20.1,
+            "qcFlag": "V",
+            "qaFlag": "R"
+          },
+          {
+            "date": "2026-12-21",
+            "value": 20.4,
+            "qcFlag": "V",
+            "qaFlag": "R"
+          },
+          {
+            "date": "2026-12-22",
+            "value": 21.0,
+            "qcFlag": "V",
+            "qaFlag": "R"
+          },
+          {
+            "date": "2026-12-23",
+            "value": 21.9,
+            "qcFlag": "V",
+            "qaFlag": "R"
+          },
+          {
+            "date": "2026-12-24",
+            "value": 22.8,
+            "qcFlag": "V",
+            "qaFlag": "R"
+          },
+          {
+            "date": "2026-12-25",
+            "value": 23.4,
+            "qcFlag": "V",
+            "qaFlag": "R"
+          },
+          {
+            "date": "2026-12-26",
+            "value": 23.6,
+            "qcFlag": "V",
+            "qaFlag": "R"
+          },
+          {
+            "date": "2026-12-27",
+            "value": 23.8,
+            "qcFlag": "V",
+            "qaFlag": "R"
+          },
+          {
+            "date": "2026-12-28",
+            "value": 23.8,
+            "qcFlag": "V",
+            "qaFlag": "R"
+          }
+        ]
+      }
+    ]
+  }
+]

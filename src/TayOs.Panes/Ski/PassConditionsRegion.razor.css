@@ -1,0 +1,59 @@
+.pass-title, h5 {
+    margin: 0;
+}
+
+h5 {
+    font-size: 1rem;
+}
+
+.pass-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+    gap: 0.75rem;
+    padding: 0;
+    margin: 0.5rem 0 0;
+    list-style: none;
+}
+
+.pass-list > li {
+    border: 1px solid var(--line);
+    border-radius: var(--radius-small);
+    min-width: 0;
+    overflow-wrap: anywhere;
+    padding: 0.75rem;
+}
+
+p, .pass-restrictions {
+    margin: 0.45rem 0 0;
+}
+
+.pass-meta {
+    color: var(--text-muted);
+}
+
+.pass-restrictions {
+    display: grid;
+    gap: 0.35rem;
+}
+
+.pass-restrictions dt {
+    font-weight: 600;
+}
+
+.pass-restrictions dd {
+    margin: 0;
+}
+
+.pass-closed, .pass-restricted {
+    border-inline-start: 3px solid currentColor;
+    font-weight: 600;
+    padding-inline-start: 0.5rem;
+}
+
+.pass-closed {
+    color: var(--danger);
+}
+
+.pass-stale, .pass-restricted {
+    color: var(--warning);
+}
