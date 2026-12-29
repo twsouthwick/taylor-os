@@ -27,8 +27,9 @@ internal sealed class PrivateAgents(PrivateAgentStore store, AgentRunToolBinding
         }
 
         var byId = toolChoices.ToDictionary(tool => tool.Id, StringComparer.Ordinal);
+        var registrations = catalog.ToDictionary(tool => tool.Id, StringComparer.Ordinal);
         var cards = new List<PrivateAgentCard>();
-        foreach (var (agent, subagents) in await store.ListWithSubagentsAsync(ct))
+        foreach (var (agent, subagents, sourceNodes) in await store.ListWithSubagentsAsync(ct))
         {
             var unavailable = new List<string>();
             if (!agent.Archived)
@@ -48,7 +49,11 @@ internal sealed class PrivateAgents(PrivateAgentStore store, AgentRunToolBinding
             {
                 CardOutput = agent.Configuration.CardOutput,
                 Subagents = [.. subagents.Select(node => node.Reference)]
-            }, agent.Archived, unavailable) { Subagents = subagents });
+            }, agent.Archived, unavailable)
+            {
+                Subagents = subagents,
+                ApprovalNodes = await choices.DescribeNodesAsync(sourceNodes, registrations, options, ct)
+            });
         }
         return new(cards, toolChoices, await choices.BlockerAsync(ct));
     }

@@ -81,10 +81,7 @@ public sealed class AccountsTab : ControlPane
         var target = candidates.FirstOrDefault(account => account.Alias == Context.ChangeAccessAlias);
         if (setup is not null && !succeeded)
         {
-            var choices = setup.Unavailable ? [] : setup.Intent is { } intent
-                ? providers.Where(provider => Supports(provider, intent)).ToArray() : providers;
-            yield return PaneControl.For<ConnectAccountActions, ConnectAccountActions.Data>("connect-providers", PaneRegion.Main,
-                new(AddAccountId, choices, setup, candidates));
+            yield return ConnectControls(providers, setup, candidates);
         }
 
         yield return (_loading, _unavailable, accounts.Length) switch
@@ -93,9 +90,7 @@ public sealed class AccountsTab : ControlPane
             (_, true, _) => new PaneStateControl("unavailable", PaneRegion.Main, PaneStateKind.Notice, "Connected accounts are temporarily unavailable."),
             (_, _, 0) => new PaneStateControl("no-accounts", PaneRegion.Main, PaneStateKind.Empty,
                 providers.Count == 0 ? "No accounts connected. No providers are configured for new connections." : "No accounts connected."),
-            _ => PaneControl.For<AccountList, AccountListData>("connected-accounts", PaneRegion.Main,
-                new([.. accounts.Select(account => WithAttention(account, target, setup))], _calendars, _calendarBusy, _calendarError, Handle<AccountCalendarChange>(SetIncludedAsync))
-                { FolderContext = _hasFolderSelection ? Context : null })
+            _ => AccountControls(accounts, target, setup)
         };
         if (_calendarsUnavailable)
         {
@@ -105,6 +100,41 @@ public sealed class AccountsTab : ControlPane
 
         yield return PaneControl.For<AccountsAbout>("about-connections", PaneRegion.Main);
     }
+
+    protected override IEnumerable<PaneControl> DescribeConnectionControls(ConnectionSelection selection)
+    {
+        if (selection.Kind == ConnectionDetailKind.Add)
+        {
+            var providers = Connections.EnabledProviders;
+            if (Context.AccountSetupProvider is { } providerId)
+                providers = providers.Where(provider => provider.ProviderId == providerId).ToArray();
+            yield return ConnectControls(providers, Context.AccountSetup ?? new(null, null, null, null), []);
+            yield break;
+        }
+
+        var controls = DescribeControls();
+        if (_loading || _unavailable)
+            yield return controls.Single(control => control.Id is "loading-accounts" or "unavailable");
+        else if (_accounts.FirstOrDefault(account => account.Alias == selection.ItemId) is { } account)
+            yield return AccountControls([account], null, null);
+        else
+            yield return new PaneStateControl("account-missing", PaneRegion.Detail, PaneStateKind.Notice, "This account is no longer available.");
+        foreach (var control in controls.Where(control => control.Id == "calendars-unavailable"))
+            yield return control;
+    }
+
+    private static PaneControl ConnectControls(IReadOnlyList<AccountProvider> providers, AccountSetupContext setup, PaneAccount[] candidates)
+    {
+        var choices = setup.Unavailable ? [] : setup.Intent is { } intent
+            ? providers.Where(provider => Supports(provider, intent)).ToArray() : providers;
+        return PaneControl.For<ConnectAccountActions, ConnectAccountActions.Data>("connect-providers", PaneRegion.Main,
+            new(AddAccountId, choices, setup, candidates));
+    }
+
+    private PaneControl AccountControls(PaneAccount[] accounts, PaneAccount? target, AccountSetupContext? setup) =>
+        PaneControl.For<AccountList, AccountListData>("connected-accounts", PaneRegion.Main,
+            new([.. accounts.Select(account => WithAttention(account, target, setup))], _calendars, _calendarBusy, _calendarError,
+                Handle<AccountCalendarChange>(SetIncludedAsync)) { FolderContext = _hasFolderSelection ? Context : null });
 
     private static bool Supports(AccountProvider provider, AccountSetupIntent intent) =>
         provider.Areas.Any(area => area.Access == intent.ReadAccess);

@@ -1,15 +1,41 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Extensions.AI;
 using TayOs.Data;
 
 namespace TayOs.Agents;
 
 internal sealed record AgentSourceApproval(AgentRunToolSelection Selection, AgentSourceRevision Revision);
-internal sealed record AgentRunAuthorization(Guid OwnerId, AgentSourceApproval[] Sources)
+internal sealed record AgentNodeApproval(string Path, AgentSourceApproval[] Sources);
+
+internal sealed record AgentRunAuthorization(Guid OwnerId, AgentNodeApproval[] Nodes)
 {
-    internal bool Matches(AgentRunToolSelection[] selections) => OwnerId != Guid.Empty
-        && Sources is not null && Sources.Select(source => source?.Selection).SequenceEqual(selections);
+    // Before tree approvals, protected runs and schedules stored a flat, root-only approval.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AgentSourceApproval[]? Sources { get; init; }
+
+    internal bool Matches(AgentDefinitionSnapshot definition) => MatchingNodes(definition) is not null;
+
+    internal AgentNodeApproval[]? MatchingNodes(AgentDefinitionSnapshot definition)
+    {
+        if (OwnerId == Guid.Empty || (Nodes is not null && Sources is not null))
+        {
+            return null;
+        }
+        var approvals = Nodes ?? (definition.Subagents.Length == 0 && Sources is { } legacy
+            ? [new(AgentSubagents.RootPath, legacy)] : []);
+        var i = 0;
+        foreach (var (path, node) in definition.Nodes())
+        {
+            if (i == approvals.Length || approvals[i++] is not { Sources: { } sources } approval || approval.Path != path
+                || !sources.Select(source => source?.Selection).SequenceEqual(node.Tools))
+            {
+                return null;
+            }
+        }
+        return i == approvals.Length ? approvals : null;
+    }
 }
 
 internal sealed class AgentRunToolBindings(ITayOsUser user, IServiceProvider services, IAgentSourceAccess access,
@@ -17,6 +43,8 @@ internal sealed class AgentRunToolBindings(ITayOsUser user, IServiceProvider ser
 {
     internal sealed record Binding(AgentToolRegistration Tool, AgentSourceApproval Approval, AgentToolResource Resource,
         AgentToolScopeProvider Scope);
+
+    internal sealed record BoundNode(string Path, Guid OwnerId, Binding[] Tools);
 
     internal ITayOsUser User => user;
 
@@ -31,38 +59,77 @@ internal sealed class AgentRunToolBindings(ITayOsUser user, IServiceProvider ser
         return scope?.ToolLabel ?? requirement.UnavailableLabel ?? requirement.Id;
     }
 
-    public AgentRunToolSession OpenSession(AgentRunAuthorization authorization, Action requireInference, CancellationToken ct,
-        TimeZoneInfo? timeZone = null) => new(services, this, authorization, requireInference, ct, failures, timeZone);
+    public AgentRunToolSession OpenSession(BoundNode node, Action requireInference, CancellationToken ct,
+        TimeZoneInfo? timeZone = null) => new(services, this, node, requireInference, ct, failures, timeZone);
 
     public async Task ValidateSelectionAsync(AgentRunToolSelection selection, CancellationToken ct) =>
         _ = await BindAsync(user.Id, selection, ct);
 
-    public async Task<AgentRunAuthorization> AuthorizeAsync(AgentRunToolSelection[] selections, CancellationToken ct)
+    public async Task<AgentRunAuthorization> AuthorizeAsync(AgentDefinitionSnapshot definition, CancellationToken ct)
     {
         var owner = user.Id;
         if (owner == Guid.Empty)
         {
             throw AccessChanged();
         }
-        var bindings = new List<AgentSourceApproval>(selections.Length);
-        foreach (var selection in selections)
+        var approvals = new List<AgentNodeApproval>();
+        foreach (var (path, node) in definition.Nodes())
         {
-            bindings.Add((await BindAsync(owner, selection, ct)).Approval);
+            ct.ThrowIfCancellationRequested();
+            var sources = new List<AgentSourceApproval>(node.Tools.Length);
+            foreach (var selection in node.Tools)
+            {
+                sources.Add((await BindAsync(owner, selection, ct)).Approval);
+            }
+            approvals.Add(new(path, [.. sources]));
         }
-        return new(owner, [.. bindings]);
+        return new(owner, [.. approvals]);
     }
 
-    public async Task<Binding[]> BindApprovedAsync(AgentRunAuthorization authorization, CancellationToken ct)
+    public async Task<BoundNode[]> BindApprovedAsync(AgentDefinitionSnapshot definition, AgentRunAuthorization authorization,
+        CancellationToken ct)
     {
-        var bindings = new List<Binding>(authorization.Sources.Length);
-        foreach (var approval in authorization.Sources)
+        if (authorization.OwnerId != user.Id)
         {
-            bindings.Add(await BindApprovedAsync(authorization.OwnerId, approval, ct));
+            throw AccessChanged();
         }
-        return [.. bindings];
+        var approvals = authorization.MatchingNodes(definition) ?? throw NotAuthorized();
+        var nodes = new List<BoundNode>(approvals.Length);
+        foreach (var node in approvals)
+        {
+            ct.ThrowIfCancellationRequested();
+            var tools = new List<Binding>(node.Sources.Length);
+            foreach (var approval in node.Sources)
+            {
+                tools.Add(await BindApprovedAsync(authorization.OwnerId, approval, ct));
+            }
+            nodes.Add(new(node.Path, authorization.OwnerId, [.. tools]));
+        }
+        return [.. nodes];
     }
 
-    public async Task<Binding> BindApprovedAsync(Guid owner, AgentSourceApproval approval, CancellationToken ct)
+    internal async Task RecheckAsync(BoundNode node, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (node.OwnerId != user.Id || node.OwnerId == Guid.Empty)
+        {
+            throw AccessChanged();
+        }
+        foreach (var tool in node.Tools)
+        {
+            await RecheckAsync(node.OwnerId, tool, ct);
+        }
+    }
+
+    internal async Task RecheckAsync(Guid owner, Binding expected, CancellationToken ct)
+    {
+        if (await BindApprovedAsync(owner, expected.Approval, ct) != expected)
+        {
+            throw AccessChanged();
+        }
+    }
+
+    private async Task<Binding> BindApprovedAsync(Guid owner, AgentSourceApproval approval, CancellationToken ct)
     {
         var binding = await BindAsync(owner, approval.Selection, ct);
         return binding.Approval == approval ? binding : throw AccessChanged();
@@ -110,7 +177,7 @@ internal sealed class AgentRunToolBindings(ITayOsUser user, IServiceProvider ser
 }
 
 internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToolBindings bindings,
-    AgentRunAuthorization authorization, Action requireInference, CancellationToken runToken, ITransientFailureDetector failures,
+    AgentRunToolBindings.BoundNode node, Action requireInference, CancellationToken runToken, ITransientFailureDetector failures,
     TimeZoneInfo? timeZone = null)
 {
     internal const int MaxResultBytes = 16 * 1024;
@@ -229,6 +296,10 @@ internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToo
         {
             token.ThrowIfCancellationRequested();
             if (Failure is { } previous) throw previous;
+            if (!node.Tools.Contains(selected))
+            {
+                throw AgentRunToolBindings.NotAuthorized();
+            }
             if (_closed || ++_calls > MaxCalls)
             {
                 throw new JobFailedException("agent_tool_limit", "The agent exceeded its read-tool budget.");
@@ -276,11 +347,7 @@ internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToo
         async Task RecheckAsync()
         {
             requireInference();
-            var current = await bindings.BindApprovedAsync(authorization.OwnerId, selected.Approval, token);
-            if (current.Resource != selected.Resource)
-            {
-                throw AgentRunToolBindings.AccessChanged();
-            }
+            await bindings.RecheckAsync(node.OwnerId, selected, token);
             requireInference();
         }
     }

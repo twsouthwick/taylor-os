@@ -17,12 +17,12 @@ public sealed record TaskListSelectorData(IReadOnlyList<TaskAccountGroup> Accoun
     EventCallback<TaskListKey> Select);
 
 /// <param name="Status">The row's one status or due line, such as "Overdue · Dec 20"; null when there is nothing to say.</param>
-public sealed record TaskItemRow(TaskKey Key, string Title, PaneStatus? Status);
+public sealed record TaskItemRow(TaskKey Key, string Title, PaneStatus? Status, bool Completed = false);
 
 public sealed record TaskItemListData(string Title, IReadOnlyList<TaskItemRow> Rows, TaskKey? Selected,
     IReadOnlyList<PaneButton> HeaderActions, EventCallback<TaskKey> Open);
 
-public sealed record TaskNotesData(string Title, string Source, string? Notes, string Status,
+public sealed record TaskNotesData(string Title, string Source, string? Notes, PaneStatus Status,
     PaneButton? Action = null, PaneButton? Edit = null);
 
 public sealed record TaskEditorData(string Title, string Source, TaskDraft Draft, TimeZoneInfo Zone, bool Busy,

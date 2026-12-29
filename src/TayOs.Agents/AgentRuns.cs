@@ -69,8 +69,7 @@ internal sealed record AgentRunInput(Guid SnapshotId, AgentDefinitionSnapshot De
 
     internal bool IsValid => SnapshotId != Guid.Empty && Enum.IsDefined(Trigger)
         && (Schedule is null || (Trigger == AgentRunTrigger.Cron && Schedule.ScheduleId != Guid.Empty && Schedule.Revision > 0))
-        && IsValidTree(Definition)
-        && (Authorization is null || Authorization.Matches(Definition.Tools));
+        && IsValidTree(Definition);
 
     private static bool IsValidTree(AgentDefinitionSnapshot root)
     {
@@ -177,7 +176,7 @@ internal sealed class AgentRunService(IAgentOrchestratorService jobs, IAgentRunS
     // A scheduler must save this approval with the owner's schedule, not mint a new approval when a slot fires.
     public Task<AgentRunAuthorization> AuthorizeAsync(AgentDefinitionSnapshot definition, CancellationToken ct) =>
         new AgentRunInput(Guid.NewGuid(), definition, AgentRunTrigger.Cron, true).IsValid
-            ? tools.AuthorizeAsync(definition.Tools, ct)
+            ? tools.AuthorizeAsync(definition, ct)
             : throw new ArgumentException("The agent definition revision or run configuration is invalid.", nameof(definition));
 
     public async Task<AgentRunState?> GetAsync(Guid id, CancellationToken ct) =>
@@ -191,15 +190,16 @@ internal sealed class AgentRunAdmission(BuiltInAgentCatalog definitions, IJobSta
     : IJobAdmissionPolicy, IJobRetryPolicy
 {
     private const int MaxSingleRequestLength = 256_000;
-    // The default JSON encoder can use six characters per UTF-16 code unit in instructions, descriptions and sources.
-    private const int MaxTreeRequestLength = MaxSingleRequestLength + AgentSubagents.MaxTotal * 171_000;
+    // The default JSON encoder can use six characters per UTF-16 code unit; approved selections are stored twice.
+    private const int MaxTreeRequestLength = MaxSingleRequestLength + AgentSubagents.MaxTotal * 242_000;
 
     public JobKind Kind => AgentJobKinds.Run;
 
     public async Task<bool> CanRetryAsync(Guid originalJobId, TayOsDbContextBase db, CancellationToken ct)
     {
         var original = await jobs.Query(db).SingleAsync(job => job.Id == originalJobId, ct);
-        if (AgentRunStore.ReadInput(original, jobs) is not { } input)
+        if (AgentRunStore.ReadInput(original, jobs) is not { Authorization: { } approval } input
+            || approval.OwnerId != db.RequiredOwnerId || !approval.Matches(input.Definition))
         {
             return false;
         }
@@ -249,7 +249,7 @@ internal sealed class AgentRunAdmission(BuiltInAgentCatalog definitions, IJobSta
         }
         if (input.Authorization is { } approval)
         {
-            await agents.Tools.BindApprovedAsync(approval, ct);
+            await agents.Tools.BindApprovedAsync(input.Definition, approval, ct);
         }
         else if (input.Trigger == AgentRunTrigger.Cron)
         {
@@ -257,7 +257,7 @@ internal sealed class AgentRunAdmission(BuiltInAgentCatalog definitions, IJobSta
         }
         else
         {
-            input = input with { Authorization = await agents.Tools.AuthorizeAsync(input.Definition.Tools, ct) };
+            input = input with { Authorization = await agents.Tools.AuthorizeAsync(input.Definition, ct) };
         }
         if (input.Trigger == AgentRunTrigger.Cron)
         {

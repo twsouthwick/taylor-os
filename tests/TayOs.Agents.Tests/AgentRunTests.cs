@@ -231,7 +231,7 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         var approved = await queue.AuthorizeAsync(current, default);
         access.Revision = null;
         Assert.Equal([TestAgentTools.Feed], Assert.Single((await agents.LoadAsync(default)).Agents).UnavailableTools);
-        access.Revision = approved.Sources[0].Revision.Grant;
+        access.Revision = approved.Nodes[0].Sources[0].Revision.Grant;
         await agents.ArchiveAsync(id, 2, default);
         Assert.True(Assert.Single((await agents.LoadAsync(default)).Agents).Archived);
         await Assert.ThrowsAsync<PrivateAgentException>(() => agents.StartAsync(id, 2, true, default));
@@ -256,7 +256,7 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         Assert.True(await worker.ClaimAndRunAsync(default));
         Assert.Equal("agent_target_access", (await queue.GetAsync(revoked, default))!.Error);
         Assert.Equal(2, agent.Requests.Count);
-        access.Revision = approved.Sources[0].Revision.Grant;
+        access.Revision = approved.Nodes[0].Sources[0].Revision.Grant;
         Assert.Null(await aliceUser.Jobs.RetryAsync(revoked.ToString(), default));
         Assert.False(await worker.ClaimAndRunAsync(default));
 

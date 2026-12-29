@@ -116,12 +116,17 @@
         display: none;
     }
 
+    /* A sheet-presented detail shows only as its sheet, never inline below the list. */
+    .pane-layout__detail[data-sheet]:not(:popover-open) {
+        display: none;
+    }
+
     /* Nothing to read until an item is chosen; the list says how to choose one. */
     .pane-layout__detail:has([data-state="no-selection"]) {
         display: none;
     }
 
-    .pane-layout__grid[data-list-detail="true"][data-view="list"] > .pane-layout__detail,
+    .pane-layout__grid[data-list-detail="true"][data-view="list"] > .pane-layout__detail:not(:popover-open),
     .pane-layout__grid[data-view="detail"] > .pane-layout__rail,
     .pane-layout__grid[data-view="detail"] > .pane-layout__main {
         display: none;
@@ -186,8 +191,10 @@
     display: none;
 }
 
-/* On a stacked pane the script opens the rail in the top layer as a sheet over the list, which stays in place beneath it. */
-.pane-layout__rail-content:popover-open {
+/* On a stacked pane the script opens the rail, or a sheet-presented detail, in the top layer as a sheet over the list,
+   which stays in place beneath it. */
+.pane-layout__rail-content:popover-open,
+.pane-layout__detail:popover-open {
     position: fixed;
     inset: auto 0 0 0;
     display: flex;
@@ -210,15 +217,36 @@
     box-shadow: var(--elevation-sheet);
 }
 
-.pane-layout__rail-content:popover-open::backdrop {
+/* A tall sheet fills the pane's height for long tasks such as forms, and scrolls inside itself. */
+.pane-layout__detail[data-sheet="tall"]:popover-open {
+    height: 100dvh;
+    max-height: 100dvh;
+}
+
+.pane-layout__rail-content:popover-open::backdrop,
+.pane-layout__detail:popover-open::backdrop {
     background: rgb(0 0 0 / 0.4);
 }
 
-.pane-layout__rail-content:popover-open:focus {
+.pane-layout__rail-content:popover-open:focus,
+.pane-layout__detail:popover-open:focus {
     outline: none;
 }
 
-.pane-layout__rail-content:popover-open > .pane-layout__sheet-head {
+@media (prefers-reduced-motion: no-preference) {
+    .pane-layout__detail:popover-open {
+        animation: pane-layout-sheet-rise 0.2s ease-out;
+    }
+}
+
+@keyframes pane-layout-sheet-rise {
+    from {
+        transform: translateY(100%);
+    }
+}
+
+.pane-layout__rail-content:popover-open > .pane-layout__sheet-head,
+.pane-layout__detail:popover-open > .pane-layout__sheet-head {
     position: sticky;
     top: 0;
     z-index: 1;
@@ -233,6 +261,37 @@
 
 .pane-layout__sheet-title {
     font-weight: 600;
+}
+
+.pane-layout__sheet-title:focus {
+    outline: none;
+}
+
+.pane-layout__sheet-title:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: 2px;
+}
+
+.pane-layout__sheet-close {
+    min-height: var(--control-height-large);
+    min-width: var(--touch-target);
+    padding: 0.5rem 1rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-button);
+    background: var(--surface-muted);
+    color: var(--text);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.pane-layout__sheet-close:hover {
+    background: var(--state-hover);
+}
+
+.pane-layout__sheet-close:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: 2px;
 }
 
 .pane-layout__sheet-done {

@@ -46,18 +46,17 @@ internal sealed record SavedPrivateAgent(Guid Id, int Revision, bool Archived, P
 internal sealed class PrivateAgentStore(ITayOsUser user, IDataProtectionProvider protection,
     IOwnerChangePublisher changes, ILogger<PrivateAgentStore> logger, BuiltInAgentCatalog builtIns, AgentScheduleStore schedules)
 {
-    public async Task<IReadOnlyList<SavedPrivateAgent>> ListAsync(CancellationToken ct)
-    {
-        await using var db = await user.Data.CreateDbContextAsync(ct);
-        return await ReadCurrentAsync(db, ct);
-    }
-
-    public async Task<IReadOnlyList<(SavedPrivateAgent Agent, AgentSubagentState[] Subagents)>> ListWithSubagentsAsync(CancellationToken ct)
+    public async Task<IReadOnlyList<(SavedPrivateAgent Agent, AgentSubagentState[] Subagents, AgentSourceSelectionNode[] SourceNodes)>>
+        ListWithSubagentsAsync(CancellationToken ct)
     {
         await using var db = await user.Data.CreateDbContextAsync(ct);
         var agents = await ReadCurrentAsync(db, ct);
         var tree = await LoadTreeAsync(db, agents, ct);
-        return [.. agents.Select(agent => (agent, tree.Describe(agent)))];
+        return [.. agents.Select(agent =>
+        {
+            var (subagents, sources) = tree.Describe(agent);
+            return (agent, subagents, sources);
+        })];
     }
 
     public async Task<SavedPrivateAgent> SaveAsync(Guid? id, int? expectedRevision, PrivateAgentConfiguration configuration,

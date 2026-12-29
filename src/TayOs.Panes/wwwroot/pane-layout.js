@@ -64,18 +64,22 @@ export function restoreList(layout) {
         }
         place.view.scrollTop = place.top;
     }
-    // A virtualized list may have replaced the row that had focus, so fall back to the current selection.
-    const target = place?.focus?.isConnected && main.contains(place.focus)
-        ? place.focus
+    focusList(main, place?.focus, !!place);
+}
+
+// A virtualized list may have replaced the row that had focus, so fall back to the current selection.
+function focusList(main, remembered, keepScroll) {
+    const target = remembered?.isConnected && main.contains(remembered)
+        ? remembered
         : main.querySelector('[aria-current="true"], [aria-current="page"], [aria-selected="true"]');
     if (target instanceof HTMLElement) {
         target.focus({ preventScroll: true });
-        if (!place) {
+        if (!keepScroll) {
             target.scrollIntoView({ block: "nearest" });
         }
     } else {
         main.setAttribute("tabindex", "-1");
-        main.focus({ preventScroll: !!place });
+        main.focus({ preventScroll: keepScroll });
     }
 }
 
@@ -84,7 +88,8 @@ export function hasSelection(layout) {
     return !!detail && !detail.querySelector('[data-state="no-selection"]');
 }
 
-const sheets = new WeakMap();
+const railSheets = new WeakMap();
+const detailSheets = new WeakMap();
 
 function railParts(layout) {
     const rail = grid(layout)?.querySelector(":scope > .pane-layout__rail");
@@ -99,39 +104,38 @@ function focusable(container) {
         .filter(element => !element.disabled && element.getClientRects().length > 0);
 }
 
-function dismiss(layout) {
-    const sheet = sheets.get(layout);
-    if (!sheet) {
-        return;
-    }
-    closeRailSheet(layout);
-    sheet.owner.invokeMethodAsync("RailSheetClosed").catch(() => { });
-}
+const sheetAttributes = ["popover", "role", "aria-modal", "tabindex"];
 
-// On a stacked pane the rail opens in the top layer as a sheet over the list, so the list keeps its place underneath.
-export function openRailSheet(layout, owner) {
-    const { toggle, content } = railParts(layout);
-    if (!content || !isStacked(layout) || typeof content.showPopover !== "function") {
-        return false;
-    }
-    closeRailSheet(layout);
+// Shows content in the top layer as a modal bottom sheet over a stacked pane's list, which keeps its place underneath.
+// Escape and a tap outside dismiss it; a pane that widens past the stacked layout closes it without dismissing.
+function showSheet(store, layout, content, labels, focusTarget, onClose, restoreFocus) {
+    // Only attributes the sheet sets are restored, so labels Blazor updates while it's open stay current.
+    const saved = Object.fromEntries([...sheetAttributes, ...Object.keys(labels)].map(name => [name, content.getAttribute(name)]));
     content.setAttribute("popover", "manual");
     content.setAttribute("role", "dialog");
     content.setAttribute("aria-modal", "true");
-    if (toggle) {
-        content.setAttribute("aria-label", toggle.querySelector(".pane-layout__rail-label")?.textContent ?? "");
+    for (const [name, value] of Object.entries(labels)) {
+        content.setAttribute(name, value);
     }
+    content.setAttribute("tabindex", "-1");
     content.showPopover();
 
+    const end = dismissed => {
+        if (store.get(layout)?.content !== content) {
+            return;
+        }
+        closeSheet(store, layout, dismissed);
+        onClose(dismissed);
+    };
     const keydown = event => {
         if (!content.isConnected) {
-            dismiss(layout);
+            end(true);
             return;
         }
         if (event.key === "Escape") {
             event.preventDefault();
             event.stopPropagation();
-            dismiss(layout);
+            end(true);
             return;
         }
         if (event.key !== "Tab") {
@@ -152,10 +156,10 @@ export function openRailSheet(layout, owner) {
             first.focus();
         }
     };
-    // A tap on the backdrop, which targets the sheet itself, closes the sheet like Done.
+    // A tap on the backdrop, which targets the sheet itself, closes the sheet.
     const click = event => {
         if (!content.isConnected) {
-            dismiss(layout);
+            end(true);
             return;
         }
         const box = content.getBoundingClientRect();
@@ -163,7 +167,7 @@ export function openRailSheet(layout, owner) {
         if (!content.contains(event.target) || event.target === content && outside) {
             event.preventDefault();
             event.stopPropagation();
-            dismiss(layout);
+            end(true);
         }
     };
     const focusin = event => {
@@ -174,27 +178,27 @@ export function openRailSheet(layout, owner) {
     document.addEventListener("keydown", keydown, true);
     document.addEventListener("click", click, true);
     document.addEventListener("focusin", focusin, true);
-    // A pane that widens past the stacked layout shows the rail inline again, so the sheet closes.
     const resize = new ResizeObserver(() => {
-        if (!layout.isConnected || !isStacked(layout)) {
-            dismiss(layout);
+        if (!layout.isConnected || !content.isConnected) {
+            end(true);
+        } else if (!isStacked(layout)) {
+            end(false);
         }
     });
     resize.observe(layout);
-    sheets.set(layout, { owner, toggle, content, keydown, click, focusin, resize });
+    store.set(layout, { content, saved, keydown, click, focusin, resize, restoreFocus });
 
-    content.setAttribute("tabindex", "-1");
-    (content.querySelector(".pane-layout__sheet-done") ?? content).focus({ preventScroll: true });
-    return true;
+    (focusTarget ?? content).focus({ preventScroll: true });
 }
 
-export function closeRailSheet(layout) {
-    const sheet = sheets.get(layout);
+// A sheet that closes because the pane widened passes false, so content still shown inline can keep focus.
+function closeSheet(store, layout, returnFocus) {
+    const sheet = store.get(layout);
     if (!sheet) {
         return;
     }
-    sheets.delete(layout);
-    const { toggle, content, keydown, click, focusin, resize } = sheet;
+    store.delete(layout);
+    const { content, saved, keydown, click, focusin, resize, restoreFocus } = sheet;
     resize.disconnect();
     document.removeEventListener("keydown", keydown, true);
     document.removeEventListener("click", click, true);
@@ -202,10 +206,59 @@ export function closeRailSheet(layout) {
     if (content.matches(":popover-open")) {
         content.hidePopover();
     }
-    for (const name of ["popover", "role", "aria-modal", "aria-label", "tabindex"]) {
-        content.removeAttribute(name);
+    for (const [name, value] of Object.entries(saved)) {
+        if (value === null) {
+            content.removeAttribute(name);
+        } else {
+            content.setAttribute(name, value);
+        }
     }
-    if (toggle?.isConnected) {
-        toggle.focus({ preventScroll: true });
+    restoreFocus(returnFocus);
+}
+
+// On a stacked pane the rail opens as a sheet over the list; wider panes keep it inline.
+export function openRailSheet(layout, owner) {
+    const { toggle, content } = railParts(layout);
+    if (!content || !isStacked(layout) || typeof content.showPopover !== "function") {
+        return false;
     }
+    closeRailSheet(layout);
+    const label = toggle?.querySelector(".pane-layout__rail-label")?.textContent ?? "";
+    showSheet(railSheets, layout, content, { "aria-label": label }, content.querySelector(".pane-layout__sheet-done"),
+        () => owner.invokeMethodAsync("RailSheetClosed").catch(() => { }),
+        () => {
+            if (toggle?.isConnected) {
+                toggle.focus({ preventScroll: true });
+            }
+        });
+    return true;
+}
+
+export function closeRailSheet(layout) {
+    closeSheet(railSheets, layout, true);
+}
+
+// On a stacked pane a pane can show the selected item's detail as a sheet over the list instead of replacing the list.
+// Focus moves to the sheet's title and returns to the row that opened it.
+export function openDetailSheet(layout, owner, titleId) {
+    const content = grid(layout)?.querySelector(":scope > .pane-layout__detail");
+    if (!content || !isStacked(layout) || typeof content.showPopover !== "function") {
+        return false;
+    }
+    closeDetailSheet(layout);
+    const main = grid(layout).querySelector(":scope > .pane-layout__main");
+    const active = document.activeElement;
+    const opener = main && active instanceof HTMLElement && main.contains(active) ? active : null;
+    showSheet(detailSheets, layout, content, { "aria-labelledby": titleId }, document.getElementById(titleId),
+        dismissed => owner.invokeMethodAsync("DetailSheetClosed", dismissed).catch(() => { }),
+        returnFocus => {
+            if (returnFocus && main?.isConnected) {
+                focusList(main, opener, true);
+            }
+        });
+    return true;
+}
+
+export function closeDetailSheet(layout) {
+    closeSheet(detailSheets, layout, true);
 }

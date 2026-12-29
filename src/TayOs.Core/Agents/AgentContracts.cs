@@ -113,7 +113,13 @@ public sealed record PrivateAgentsPage(IReadOnlyList<PrivateAgentCard> Agents, I
 public sealed record PrivateAgentCard(PrivateAgentDraft Draft, bool Archived, IReadOnlyList<string> UnavailableTools)
 {
     public IReadOnlyList<AgentSubagentState> Subagents { get; init; } = [];
+    public IReadOnlyList<AgentApprovalNode> ApprovalNodes { get; init; } = [];
 }
+
+/// <summary>One occurrence of an agent in approval order, identified by the path of pinned function names from the root.</summary>
+public sealed record AgentApprovalNode(string Path, string Title, string Revision, IReadOnlyList<AgentSelectedSource> Sources);
+
+public sealed record AgentSelectedSource(string ToolId, string ToolLabel, string Label);
 
 public sealed record PrivateAgentDraft(Guid? Id, int? Revision, string Title, string Instructions, IReadOnlyList<PrivateAgentToolDraft> Tools)
 {
@@ -187,7 +193,11 @@ public sealed record AgentScheduleDraft(Guid? Id, int? Revision, string AgentKey
 
 /// <param name="Upcoming">The next local times, with offsets, the schedule runs or would run once enabled.</param>
 public sealed record AgentScheduleCard(AgentScheduleDraft Draft, string AgentTitle, bool Enabled, IReadOnlyList<string> Upcoming,
-    string? LastDispatch, Guid? LastRunId, string? Error);
+    string? LastDispatch, Guid? LastRunId, string? Error)
+{
+    /// <summary>The current definition and sources to review before enabling the schedule.</summary>
+    public IReadOnlyList<AgentApprovalNode> ApprovalNodes { get; init; } = [];
+}
 
 public sealed record AgentSchedulePreview(IReadOnlyList<string> Upcoming, string? Error);
 
