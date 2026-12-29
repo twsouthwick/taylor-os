@@ -55,7 +55,7 @@ button.traffic-map-pin {
     border-radius: 50%;
     background: var(--accent);
     color: var(--surface);
-    box-shadow: 0 0 0 1px var(--text-muted);
+    box-shadow: 0 0 0 var(--control-border-width) var(--text-muted);
     font-size: 0.7rem;
     font-weight: 800;
 }
@@ -79,7 +79,7 @@ button.traffic-map-pin {
     border-radius: 50%;
     background: var(--surface);
     color: var(--text);
-    box-shadow: 0 0 0 1px var(--text-muted);
+    box-shadow: 0 0 0 var(--control-border-width) var(--text-muted);
 }
 
 .traffic-map-selection {
