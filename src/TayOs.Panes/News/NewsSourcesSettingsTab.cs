@@ -101,7 +101,7 @@ public sealed class NewsSourcesSettingsTab : ControlPane
         yield return PaneControl.For<OpmlLists, OpmlListsData>($"opml-lists-{_state.OpmlFormKey}", PaneRegion.Main,
             new(_state.OpmlLists, busy, _state.Unfollowing, Handle<string>(_state.FollowOpmlAsync),
                 Handle<NewsOpmlListView>(list => Run(() => _state.StartUnfollow(list))), Handle<NewsOpmlListView>(_state.UnfollowOpmlAsync),
-                Handle(() => Run(_state.CancelUnfollow))) { OnResume = Handle<NewsOpmlListView>(_state.ResumeOpmlAsync) });
+                Handle(() => Run(_state.CancelUnfollow))));
         if (_state.CredentialSubscription is null && CredentialForm() is { } privateFeed)
         {
             yield return PaneControl.For<PrivateFeedCredential, NewsCredentialFormData>("private-feed-credential", PaneRegion.Main,

@@ -24,10 +24,7 @@ public sealed record SubscriptionToolsData(bool Busy, bool PreviewOpen, int AddF
     EventCallback OnAddPrivate, EventCallback<InputFileChangeEventArgs> OnPreview);
 
 public sealed record OpmlListsData(IReadOnlyList<NewsOpmlListView> Lists, bool Busy, Guid? Unfollowing, EventCallback<string> OnFollow,
-    EventCallback<NewsOpmlListView> OnStartUnfollow, EventCallback<NewsOpmlListView> OnConfirmUnfollow, EventCallback OnCancelUnfollow)
-{
-    public EventCallback<NewsOpmlListView> OnResume { get; init; }
-}
+    EventCallback<NewsOpmlListView> OnStartUnfollow, EventCallback<NewsOpmlListView> OnConfirmUnfollow, EventCallback OnCancelUnfollow);
 
 /// <summary>The registered source helpers, the chosen one, and its candidates and unsaved preview.</summary>
 public sealed record SourceHelpersData(IReadOnlyList<NewsSourceHelperView> Helpers, string Selected, bool Busy,

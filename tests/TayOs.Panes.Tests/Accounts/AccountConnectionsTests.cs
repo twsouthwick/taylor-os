@@ -35,8 +35,8 @@ public sealed class AccountConnectionsTests
         AddAccount("mail", oauth);
         AddAccount("server", credential, needsCredentials: true);
         AddAccount("healthy", oauth);
-        user.Features.SetKeyed("paused", new AccountProviderUnavailable("paused", oauth.Id, "Paused title",
-            ConnectedAccountAccess.MailRead) { ResumeRequired = true });
+        user.Features.SetKeyed("unavailable", new AccountProviderUnavailable("unavailable", oauth.Id, "Unavailable title",
+            ConnectedAccountAccess.MailRead));
         var group = new AccountConnectionGroup(new(new Dictionary<string, AccountProvider>
         {
             [oauth.Id] = new(oauth.Label, "", [], []),
@@ -52,7 +52,7 @@ public sealed class AccountConnectionsTests
         Assert.Equal(oauth.Label, rows["mail"].Subtitle);
         Assert.Equal("Reconnect needed", rows["mail"].Attention?.Label);
         Assert.Equal("Update credentials", rows["server"].Attention?.Label);
-        Assert.Equal("Paused", rows["paused"].Attention?.Label);
+        Assert.Equal("Provider unavailable", rows["unavailable"].Attention?.Label);
         Assert.Null(rows["healthy"].Attention);
     }
 }

@@ -332,10 +332,8 @@ public sealed class ConnectedAccountResolverTests
         await refresher.DidNotReceiveWithAnyArgs().RefreshAsync(default!, default!, default!, default, default);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task APreviouslyBoundMailFeatureCannotSendForAPausedOrRemovedAccount(bool paused)
+    [Fact]
+    public async Task APreviouslyBoundMailFeatureCannotSendForARemovedAccount()
     {
         var provider = ConnectedAccountProviders.Google;
         const string alias = "alias-1";
@@ -345,10 +343,8 @@ public sealed class ConnectedAccountResolverTests
         var move = account.Features.GetRequiredFeature<IMailMoveFeature>();
 
         var store = _accounts[Owner];
-        var grant = (await store.GetGrantAsync(alias, default))!;
-        store.GetGrantAsync(alias, Arg.Any<CancellationToken>()).Returns(paused ? grant with { ResumeRequired = true } : null);
-        store.GetReconnectTargetAsync(alias, Arg.Any<CancellationToken>())
-            .Returns(paused ? new ReconnectTarget(alias, grant.Revision) { ResumeRequired = true } : null);
+        store.GetGrantAsync(alias, Arg.Any<CancellationToken>()).Returns((AccountGrant?)null);
+        store.GetReconnectTargetAsync(alias, Arg.Any<CancellationToken>()).Returns((ReconnectTarget?)null);
         Assert.Null(await resolver.GetAsync(alias, default));
         var failure = await Assert.ThrowsAsync<AccountProviderException>(() => move.MoveAsync("message-1", GmailCleanupDestination.Archive,
             (_, _) => Task.FromResult(true), default));

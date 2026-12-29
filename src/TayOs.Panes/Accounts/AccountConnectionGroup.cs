@@ -32,7 +32,7 @@ public sealed class AccountConnectionGroup(AccountPaneProviders providers) : ICo
                 Recovery(account, providers)?.Attention(context.WorkItems)))
             .Concat(Unavailable(user).Select(account => new ConnectionRow(account.Alias, account.DisplayName,
                 account.DisabledProviderName ?? providers.ById.GetValueOrDefault(account.ProviderId)?.Label ?? "Saved account",
-                Attention(account))))
+                UnavailableAttention)))
             .ToArray();
         return ConnectionGroupRows.Saved(rows);
     }
@@ -40,9 +40,8 @@ public sealed class AccountConnectionGroup(AccountPaneProviders providers) : ICo
     internal static IEnumerable<AccountProviderUnavailable> Unavailable(ITayOsUser user) =>
         user.Features.GetAll<AccountProviderUnavailable>().Where(account => user.Account(account.Alias) is null);
 
-    internal static ConnectionAttention Attention(AccountProviderUnavailable account) => account.ResumeRequired
-        ? new("Paused", "This saved account is paused. Manage it to resume access.")
-        : new("Provider unavailable", "This saved account's provider is unavailable.");
+    internal static ConnectionAttention UnavailableAttention { get; } =
+        new("Provider unavailable", "This saved account's provider is unavailable.");
 
     internal static AccountRecovery? Recovery(IConnectedAccount account, AccountPaneProviders providers) =>
         providers.ById.TryGetValue(account.Provider.Id, out var provider)

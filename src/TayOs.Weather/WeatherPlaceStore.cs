@@ -19,14 +19,14 @@ internal sealed class WeatherPlaceStore(ITayOsUser user, IOwnerChangePublisher c
             .ThenBy(place => place.Label ?? place.City).ThenBy(place => place.Id)
             .Select(place => new SavedWeatherPlace(new WeatherLocation(place.Id, place.City, place.Region,
                 place.Country, place.Latitude, place.Longitude), place.Label, place.IsDefault)
-                { ResumeRequired = place.ResumeRequired, Revision = place.Revision })
+                { Revision = place.Revision })
             .ToListAsync(ct);
     }
 
-    public async Task<bool> CanReadAsync(long id, bool requireForecast, CancellationToken ct)
+    public async Task<bool> CanReadAsync(long id, CancellationToken ct)
     {
         await using var db = await user.Data.CreateDbContextAsync(ct);
-        return await db.WeatherPlaces.AnyAsync(place => place.Id == id && (!requireForecast || !place.ResumeRequired), ct);
+        return await db.WeatherPlaces.AnyAsync(place => place.Id == id, ct);
     }
 
     public Task<SaveWeatherPlaceResult> SaveAsync(WeatherLocation location, CancellationToken ct)
@@ -70,15 +70,6 @@ internal sealed class WeatherPlaceStore(ITayOsUser user, IOwnerChangePublisher c
         db.WeatherPlaces.Remove(place);
         return Task.CompletedTask;
     }, ct);
-
-    public Task<bool> ResumeAsync(long id, CancellationToken ct) => ChangePlacesAsync(async db =>
-    {
-        var place = await db.WeatherPlaces.SingleOrDefaultAsync(place => place.Id == id && place.ResumeRequired, ct);
-        if (place is null) return false;
-        place.ResumeRequired = false;
-        place.Revision = Guid.NewGuid();
-        return true;
-    }, changed => changed, ct);
 
     public Task<bool> SetDefaultAsync(long id, CancellationToken ct) => ChangePlaceAsync(id, async (db, place) =>
     {

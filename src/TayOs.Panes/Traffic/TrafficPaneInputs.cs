@@ -28,7 +28,6 @@ public interface ITrafficSettingsInputs
     /// <summary>Saves <paramref name="camera"/> from the catalog its <see cref="TrafficCameraListing.Source"/> names.</summary>
     Task<(AddTrafficCameraResult Outcome, long? Id)> AddAsync(TrafficCameraListing camera, CancellationToken ct);
     Task<bool> RemoveAsync(long id, CancellationToken ct);
-    Task<bool> ResumeAsync(long id, CancellationToken ct);
 
     /// <summary>Turns cameras near the owner's saved ski resorts on or off.</summary>
     Task SetNearbyResortCamerasAsync(bool show, CancellationToken ct);
@@ -72,7 +71,6 @@ public sealed record TrafficSettingsData(IReadOnlyList<TrafficSource> Sources, I
 /// </summary>
 public sealed record TrafficCameraRow(long Id, string Source, string CameraId, string Name, bool NoLongerListed)
 {
-    public bool ResumeRequired { get; init; }
     public string? SourceName { get; init; }
 }
 
