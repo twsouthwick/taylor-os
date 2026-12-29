@@ -74,6 +74,7 @@ public sealed record BuiltInAgentCard(string Id, string Version, string Title, s
 {
     public bool StartsOutsideCatalog { get; init; }
     public string? Fingerprint { get; init; }
+    public string? UpdateVersion { get; init; }
 }
 
 public sealed record BuiltInSourceChoice(string Id, string Label, string Description, bool Required,

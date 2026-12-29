@@ -12,11 +12,18 @@ internal static class DraftSubagents
         card.Fingerprint is { } fingerprint
             ? new("", "", card.Id, card.Version) { BuiltInFingerprint = fingerprint } : null;
 
-    internal static AgentSubagentDraft? FindUpdate(PrivateAgentsPage page, AgentSubagentDraft pin, AgentTreeNode node) =>
-        !node.BuiltIn && FindPrivate(page, pin) is { } current && PrivateTarget(current) is { } target
+    internal static AgentSubagentDraft? FindUpdate(PrivateAgentsPage page, AgentSubagentDraft pin, BuiltInAgentCard? builtIn)
+    {
+        if (pin.BuiltInFingerprint is not null)
+        {
+            return builtIn?.UpdateVersion is { } version
+                && page.BuiltInAgents.FirstOrDefault(card => card.Id == pin.AgentId && card.Version == version) is { } newer
+                ? BuiltInTarget(newer) : null;
+        }
+        return FindPrivate(page, pin) is { } current && PrivateTarget(current) is { } target
             && int.TryParse(pin.Revision, NumberStyles.None, CultureInfo.InvariantCulture, out var pinnedRevision)
-            && current.Draft.Revision > pinnedRevision
-            ? target : null;
+            && current.Draft.Revision > pinnedRevision ? target : null;
+    }
 
     internal static AgentTreeData ForDraft(PrivateAgentsPage page, PrivateAgentDraft draft)
     {
@@ -54,7 +61,12 @@ internal static class DraftSubagents
             if (builtIn && page.BuiltInAgents.FirstOrDefault(card => card.Id == pin.AgentId && card.Version == pin.Revision
                 && card.Fingerprint == pin.BuiltInFingerprint) is { } builtInCard)
             {
-                return AgentTrees.ForBuiltIn(builtInCard, pin.Sources).Root with { Key = key };
+                return AgentTrees.ForBuiltIn(builtInCard, pin.Sources).Root with
+                {
+                    Key = key,
+                    Status = builtInCard.UpdateVersion is null ? AgentSubagentStatus.Current : AgentSubagentStatus.UpdateAvailable,
+                    Reason = builtInCard.UpdateVersion is { } version ? $"Version {version} is available. The draft still pins version {pin.Revision}." : null
+                };
             }
             if (!builtIn && FindPrivate(page, pin) is { } privateCard && PrivateTarget(privateCard) is { } current
                 && current.Revision == pin.Revision)

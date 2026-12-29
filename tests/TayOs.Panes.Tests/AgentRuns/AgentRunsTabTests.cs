@@ -771,6 +771,25 @@ public sealed class AgentRunsTabTests
     }
 
     [Fact]
+    public async Task UpdatingAnInstalledBuiltInPinRetainsItsCompatibleSources()
+    {
+        var fixture = new SubagentFixture(builtInUpdate: true);
+        await using var ui = CreateContext(fixture.History, fixture.Owner, out _, agents: fixture.Agents);
+        var tab = Render(ui, fixture.Owner);
+        Show(tab, "My agents");
+        tab.Find("ul[aria-label='Private definitions'] button").Click();
+        var section = () => tab.Find("section[aria-label='My agents']");
+        Button(section(), "Edit").Click();
+        var row = () => tab.FindAll(".private-subagent")[1];
+        Assert.Contains("Version v1", row().TextContent);
+        Assert.Contains("Update available", row().TextContent);
+        Button(row(), "Update").Click();
+        Assert.Contains("Version v2", row().TextContent);
+        Assert.DoesNotContain("Update available", row().TextContent);
+        Assert.Equal("feed-1", row().QuerySelectorAll("select")[1].GetAttribute("value"));
+    }
+
+    [Fact]
     public async Task ApprovalsShowSourcesByAgentAndArchiveShowsTransitiveDependents()
     {
         var fixture = new SubagentFixture();
@@ -810,7 +829,7 @@ public sealed class AgentRunsTabTests
         public IPrivateAgents Agents { get; } = Substitute.For<IPrivateAgents>();
         public IAgentSchedules Schedules { get; } = Substitute.For<IAgentSchedules>();
 
-        public SubagentFixture(bool missingBuiltIn = false)
+        public SubagentFixture(bool missingBuiltIn = false, bool builtInUpdate = false)
         {
             History.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
             var helper = new PrivateAgentDraft(Guid.NewGuid(), 2, "New helper", "Help.", []);
@@ -821,21 +840,25 @@ public sealed class AgentRunsTabTests
                 Sources = new Dictionary<string, string> { ["plugin.feed"] = "feed-1", ["removed.reader"] = "removed-1" }
             };
             var root = new PrivateAgentDraft(Guid.NewGuid(), 1, "Weekly review", "Review the week.", [])
-                { Subagents = missingBuiltIn ? [oldHelper, builtInPin] : [oldHelper] };
-            AgentSubagentState[] pins = missingBuiltIn
+                { Subagents = missingBuiltIn || builtInUpdate ? [oldHelper, builtInPin] : [oldHelper] };
+            AgentSubagentState[] pins = missingBuiltIn || builtInUpdate
                 ? [new(oldHelper, "Helper", AgentSubagentStatus.UpdateAvailable, []),
-                    new(builtInPin, null, AgentSubagentStatus.NeedsReview, []) { Unavailable = true }]
+                    new(builtInPin, builtInUpdate ? "Brief" : null,
+                        builtInUpdate ? AgentSubagentStatus.UpdateAvailable : AgentSubagentStatus.NeedsReview, []) { Unavailable = missingBuiltIn }]
                 : [new(oldHelper, "Helper", AgentSubagentStatus.UpdateAvailable, [])];
             AgentApprovalNode[] approval =
                 [new("root", root.Title, "1", []), new("root/helper", "Helper", "1", [new("plugin.feed", "Feed reader", "Selected feed")])];
+            BuiltInAgentCard current = new("plugin.brief", "v2", "Brief", "Summarize sources.",
+                [new("plugin.feed", "Feed reader", "Read feed.", true, [new("feed-1", "Selected feed")]),
+                    new("plugin.another", "Another reader", "Read another feed.", true, [])], 2)
+                { Fingerprint = "fingerprint-v2" };
             Agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(new PrivateAgentsPage(
                 [new(root, false, []) { Subagents = pins, ApprovalNodes = approval },
                     new(helper, false, []) { ArchiveDependents = ["Weekly review", "Monthly review"] }], [], null)
             {
-                BuiltInAgents = [new("plugin.brief", "v2", "Brief", "Summarize sources.",
-                    [new("plugin.feed", "Feed reader", "Read feed.", true, [new("feed-1", "Selected feed")]),
-                        new("plugin.another", "Another reader", "Read another feed.", true, [])], 2)
-                    { Fingerprint = "fingerprint-v2" }]
+                BuiltInAgents = builtInUpdate
+                    ? [current, current with { Version = "v1", Fingerprint = "fingerprint-v1", UpdateVersion = "v2" }]
+                    : [current]
             });
             var key = $"private:{root.Id:N}";
             Schedules.LoadAsync(Arg.Any<CancellationToken>()).Returns(new AgentSchedulesPage(

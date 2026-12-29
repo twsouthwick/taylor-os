@@ -10,7 +10,7 @@
             var builtIn = Page.BuiltInAgents.FirstOrDefault(agent => agent.Id == pin.AgentId && agent.Version == pin.Revision
                 && agent.Fingerprint == pin.BuiltInFingerprint);
             var targetIndex = _targets.FindIndex(target => SamePin(target.Pin, pin));
-            var update = DraftSubagents.FindUpdate(Page, pin, node);
+            var update = DraftSubagents.FindUpdate(Page, pin, builtIn);
             var error = Error?.SubagentIndex == index ? Error : null;
             <li class="private-subagent">
                 <fieldset>

@@ -80,7 +80,32 @@ internal sealed class BuiltInAgentCatalog
         try
         {
             var definition = GetPin(pin.FunctionName, pin.AgentId, pin.Revision, pin.BuiltInFingerprint);
-            return new(pin.Draft(), definition.Title, AgentSubagentStatus.Current, []);
+            var status = UpdateVersion(definition) is not null ? AgentSubagentStatus.UpdateAvailable : AgentSubagentStatus.Current;
+            return new(pin.Draft(), definition.Title, status, []);
+        }
+
+        internal string? UpdateVersion(BuiltInAgentDefinition definition)
+        {
+            if (NumericVersion(definition.Version) is not { } current)
+            {
+                return null;
+            }
+            return _definitions.Values.Where(candidate => candidate.Id == definition.Id)
+                .Select(candidate => (candidate.Version, Rank: NumericVersion(candidate.Version)))
+                .Where(candidate => candidate.Rank > current)
+                .OrderByDescending(candidate => candidate.Rank)
+                .ThenBy(candidate => candidate.Version, StringComparer.Ordinal)
+                .Select(candidate => candidate.Version)
+                .FirstOrDefault();
+        }
+
+        // Arbitrary version identifiers remain pinnable but have no implied ordering.
+        private static Version? NumericVersion(string value)
+        {
+            var number = value.StartsWith('v') ? value[1..] : value;
+            return number.Length > 0 && number.All(c => char.IsAsciiDigit(c) || c == '.')
+                && Version.TryParse(number.Contains('.') ? number : number + ".0", out var version)
+                ? new Version(version.Major, version.Minor, Math.Max(version.Build, 0), Math.Max(version.Revision, 0)) : null;
         }
         catch (JobFailedException error) when (error.ErrorCode == AgentSubagents.UnavailableCode)
         {

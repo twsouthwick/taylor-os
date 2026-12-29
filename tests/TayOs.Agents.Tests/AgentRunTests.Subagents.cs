@@ -27,13 +27,17 @@ public sealed partial class AgentRunTests
         var fake = new FakeAgent();
         var builtIn = new BuiltInAgentDefinition("test.subagent", "v1", "Built-in", "Read a feed.", "Pinned built-in instructions.",
             [new(TestAgentTools.Feed, true)]);
-        await using var services = BuildServices(factory, fake, new(alice, target), configure: builder => builder.TayOs.AddBuiltInAgent(builtIn));
+        await using var services = BuildServices(factory, fake, new(alice, target), configure: builder => builder.TayOs
+            .AddBuiltInAgent(builtIn).AddBuiltInAgent(builtIn with { Version = "v2" })
+            .AddBuiltInAgent(builtIn with { Version = "canary" }));
         await using var scope = await services.OpenUserAsync(alice);
         await using var otherScope = await services.OpenUserAsync(bob);
         var agents = scope.Agents.PrivateAgents;
         var stores = UserAgents.Of(scope);
         var child = await SavePrivateAsync(agents, "Child", "Pinned child instructions.");
-        var card = Assert.Single((await scope.Agents.BuiltIn.LoadAsync(default)).Agents, candidate => candidate.Id == builtIn.Id);
+        var card = Assert.Single((await scope.Agents.BuiltIn.LoadAsync(default)).Agents,
+            candidate => candidate.Id == builtIn.Id && candidate.Version == builtIn.Version);
+        Assert.Equal("v2", card.UpdateVersion);
         var sharedPin = new AgentSubagentDraft("shared", "Summarize the selected feed.", builtIn.Id, builtIn.Version)
         {
             BuiltInFingerprint = card.Fingerprint,
@@ -54,7 +58,7 @@ public sealed partial class AgentRunTests
         await agents.SaveAsync(child with { Title = "New Child", Instructions = "New child instructions." }, default);
         var loaded = (await agents.LoadAsync(default)).Agents.Single(agent => agent.Draft.Id == root.Id);
         Assert.Equal(["read_child", "shared"], loaded.Draft.Subagents.Select(reference => reference.FunctionName));
-        Assert.Equal([AgentSubagentStatus.UpdateAvailable, AgentSubagentStatus.Current], loaded.Subagents.Select(node => node.Status));
+        Assert.Equal([AgentSubagentStatus.UpdateAvailable, AgentSubagentStatus.UpdateAvailable], loaded.Subagents.Select(node => node.Status));
         Assert.Equal("Child", loaded.Subagents[0].Title);
         Assert.Equal([("root", "Root", "1"), ("root/read_child", "Child", "1"), ("root/shared", "Built-in", "v1")],
             loaded.ApprovalNodes.Select(node => (node.Path, node.Title, node.Revision)));
