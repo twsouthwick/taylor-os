@@ -1,0 +1,21 @@
+@inherits PaneControlComponent<TodayRecovery.Content>
+
+<PaneState Kind="PaneStateKind.Notice" State="today-recovery">
+    <ChildContent>
+    @foreach (var warning in Model.Warnings)
+    {
+        <span>@warning</span><br />
+    }
+    @foreach (var gap in Model.Access)
+    {
+        <span @key="(gap.Alias, gap.Source)">Taylor OS can't read @gap.Source for @gap.DisplayName.
+            <MissingAccountAccess Alias="@gap.Alias" Access="gap.Access" />
+        </span><br />
+    }
+    </ChildContent>
+</PaneState>
+
+@code {
+    public sealed record Content(IReadOnlyList<string> Warnings, IReadOnlyList<AccessGap> Access);
+    public sealed record AccessGap(string Alias, string DisplayName, string Source, TayOs.Accounts.ConnectedAccountAccess Access);
+}
