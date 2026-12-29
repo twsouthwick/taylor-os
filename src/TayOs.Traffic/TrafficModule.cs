@@ -13,17 +13,18 @@ public static class TrafficModule
         /// Cameras are chosen from an <see cref="ITrafficCameraCatalog"/> that a provider such as <c>AddWsdot()</c> registers.
         /// </summary>
         public ITayOsBuilder AddTraffic() =>
-            builder.AddTrafficModel().AddFeatureProvider<IUserFeatureContext, TrafficCameraUserLink>();
+            builder.AddTrafficModel().AddTrafficAgentTools().AddFeatureProvider<IUserFeatureContext, TrafficCameraUserLink>();
     }
 }
 
-/// <summary>Traffic's owner link, which adds the opened user's saved camera store.</summary>
+/// <summary>Traffic's owner link, which adds the opened user's saved camera store and its agent tool scope.</summary>
 internal sealed class TrafficCameraUserLink : IFeatureProvider<IUserFeatureContext>
 {
     public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {
         context.Host.Features.Set<ITrafficCameras>(
             ActivatorUtilities.CreateInstance<TrafficCameraStore>(context.Services, context.Host));
+        TrafficAgentScopes.Set(context.Host, context.Services);
         return next();
     }
 }

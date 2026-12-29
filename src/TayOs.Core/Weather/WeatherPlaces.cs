@@ -13,6 +13,11 @@ public sealed record SavedWeatherPlace(WeatherLocation Location, string? Label, 
 {
     public const int MaxLabelLength = 80;
     public bool ResumeRequired { get; init; }
+
+    /// <summary>
+    /// Changes whenever the place is saved again or resumed, so approvals captured for an earlier save don't carry over.
+    /// </summary>
+    public Guid Revision { get; init; }
 }
 
 public enum SaveWeatherPlaceResult
