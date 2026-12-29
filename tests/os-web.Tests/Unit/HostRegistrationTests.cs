@@ -216,7 +216,9 @@ public sealed class HostRegistrationTests
                 !TestJobRegistrations.Platform.Any(e => e.Kind == r.Kind)),
             r => Assert.Equal((null, JobCoalescing.None, null, JobConnection.Required, null, true),
                 (r.Lane, r.Coalescing, r.IdempotencyKey, r.Connection, r.Labels, r.RecordCopilotSessions)));
-        Assert.All(registrations.Where(r => !r.Kind.IsAnyOf(CalendarJobKinds.PreviewCalendarChanges, CalendarJobKinds.ApplyCalendarChanges)),
+        Assert.NotNull(agentRun.Progress);
+        Assert.All(registrations.Where(r => r != agentRun
+                && !r.Kind.IsAnyOf(CalendarJobKinds.PreviewCalendarChanges, CalendarJobKinds.ApplyCalendarChanges)),
             r => Assert.Null(r.Progress));
 
         Assert.Equal([(TaskJobKinds.Refresh, typeof(ITaskReadFeature)), (CalendarJobKinds.SyncCalendar, typeof(ICalendarReadFeature)),

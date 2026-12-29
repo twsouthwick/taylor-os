@@ -16,7 +16,7 @@ internal sealed class SkiResortStore(ITayOsUser user, IOwnerChangePublisher chan
             row.Link is { } link ? new Uri(link, UriKind.Absolute) : null))];
     }
 
-    public async Task<AddSkiResortResult> AddAsync(NewSkiResort resort, CancellationToken ct)
+    public async Task<(AddSkiResortResult Outcome, long? Id)> AddAsync(NewSkiResort resort, CancellationToken ct)
     {
         if (!resort.IsValid)
             throw new ArgumentException("The ski resort is invalid.", nameof(resort));
@@ -35,7 +35,7 @@ internal sealed class SkiResortStore(ITayOsUser user, IOwnerChangePublisher chan
         }, ct);
         if (result == AddSkiResortResult.Added)
             changes.Publish(user.Id, ISkiResorts.Resort(row.Id));
-        return result;
+        return (result, result == AddSkiResortResult.Added ? row.Id : null);
     }
 
     public Task<bool> RenameAsync(long id, string name, CancellationToken ct)

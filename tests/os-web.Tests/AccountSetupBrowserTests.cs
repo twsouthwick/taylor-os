@@ -38,6 +38,53 @@ public sealed class AccountSetupBrowserTests
         [new(ConnectedAccountAccess.MailRead, ["mail.read"])], ["openid"]);
 
     [BrowserTheory]
+    [InlineData(390, "material")]
+    [InlineData(1280, "material")]
+    [InlineData(390, "fluent")]
+    [InlineData(1280, "fluent")]
+    [InlineData(390, "cupertino")]
+    [InlineData(1280, "cupertino")]
+    public async Task AddConnectionOpensOwnerChoicesAndShowsUnavailableProviders(int width, string style)
+    {
+        var designs = new FakeDesignStyles();
+        designs.Save(Guid.Parse(FixtureAuthentication.Owner), style);
+        var accounts = new FixtureAccounts
+        {
+            Providers = [Source],
+            UnavailableProviders = [Other with
+            {
+                ProviderId = "fixture-mail",
+                AccountTypeHint = "Fixture personal mail",
+                UnavailableReason = "New connections are not configured on this server.",
+            }],
+        };
+        await using var app = await StartAsync(accounts, designs);
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
+        var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 850 } });
+        var origin = new Uri(app.Urls.Single());
+        await page.Context.ServeSubresourcesAsync(origin);
+
+        await page.GotoAsync(new Uri(origin, "/settings/connections").AbsoluteUri);
+        await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
+        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
+        await page.GetByRole(AriaRole.Link, new() { Name = "Add connection", Exact = true }).PressAsync("Enter");
+        var chooser = page.GetByRole(AriaRole.Region, new() { Name = "What do you want to bring in?" });
+        await Expect(chooser).ToBeVisibleAsync();
+        await Expect(page.GetByRole(AriaRole.Navigation, new() { Name = "Settings sections" })).ToBeHiddenAsync();
+        if (width < 1280)
+            await Expect(page.Locator(".pane-layout__detail:popover-open .pane-layout__sheet-title")).ToBeFocusedAsync();
+        await chooser.GetByRole(AriaRole.Link, new() { Name = "Connect an account Bring in mail, calendars or tasks." }).PressAsync("Enter");
+
+        await Expect(page).ToHaveURLAsync(new Uri(origin, "/settings/connections/accounts/add?fromChooser=true").AbsoluteUri);
+        var unavailable = page.Locator(".connect-account__tile").Filter(new() { HasText = "Fixture personal mail" });
+        await Expect(unavailable).ToContainTextAsync("New connections are not configured on this server.");
+        await Expect(unavailable.GetByRole(AriaRole.Radio)).ToBeDisabledAsync();
+        await Expect(page.GetByRole(AriaRole.Button, new() { Name = "Continue to Fixture Calendar sign-in" })).ToBeEnabledAsync();
+        Assert.True(await page.EvaluateAsync<bool>("document.documentElement.scrollWidth <= window.innerWidth"));
+    }
+
+    [BrowserTheory]
     [InlineData(375)]
     [InlineData(1280)]
     public async Task SetupFitsAndSupportsKeyboardEntryAndCancel(int width)
@@ -121,7 +168,7 @@ public sealed class AccountSetupBrowserTests
         new(alias, $"Fixture {alias}", provider.Label, $"/unused/{alias}/change", $"/unused/{alias}/remove",
             ConnectedAccountAccess.MailRead, provider);
 
-    private static async Task<WebApplication> StartAsync(FixtureAccounts accounts)
+    private static async Task<WebApplication> StartAsync(FixtureAccounts accounts, FakeDesignStyles? designs = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -163,6 +210,8 @@ public sealed class AccountSetupBrowserTests
             user.Features.Set(ownerProviders);
             user.Features.Set(jobs);
             user.Features.Set(logs);
+            if (designs is not null)
+                user.Features.Set(designs.For(user.Id));
             return user;
         });
         builder.Services.AddSingleton(changes)
@@ -195,6 +244,7 @@ public sealed class AccountSetupBrowserTests
         public AccountProvider[] Providers { get; set; } = [];
         public PaneAccount[] Accounts { get; set; } = [];
         public IReadOnlyList<AccountProvider> EnabledProviders => Providers;
+        public IReadOnlyList<AccountProvider> UnavailableProviders { get; init; } = [];
         public Task<PaneAccount[]> ListAsync(CancellationToken ct) => Task.FromResult(Accounts);
     }
 

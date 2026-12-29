@@ -10,8 +10,11 @@ public sealed class AccountConnectionGroup(AccountPaneProviders providers) : ICo
     public string Title => "Accounts";
     public string Icon => "◉";
     public IReadOnlyList<ChangeTopic> ChangeTopics => [ChangeTopic.Account(), ChangeTopic.Jobs, IUserProviders.Changed];
+    public bool ClaimsService(IntegrationProvider provider) =>
+        providers.Registered?.Contains(provider.Id) ?? providers.ById.ContainsKey(provider.Id);
     public ConnectionDetail AddAction => new("Connect an account",
         [new OwnedConnectionControl<AccountsTab>("connect-account", new(ConnectionDetailKind.Add))]);
+    public string AddDescription => "Bring in mail, calendars or tasks.";
     public ConnectionDetail GroupDetail => new("About connected accounts",
         [new OwnedConnectionControl<AccountsTab>("accounts-about", new(ConnectionDetailKind.Group))]);
     public IReadOnlyList<PaneControl> RowDetail(string itemId) =>

@@ -2,7 +2,6 @@ using Bunit;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using TayOs.Components.Panes;
-using TayOs.Components.Panes.Providers;
 using TayOs.Components.Panes.Traffic;
 using TayOs.Services;
 using TayOs.Traffic;
@@ -29,9 +28,9 @@ public sealed class TrafficCamerasSettingsTabTests
 
         var off = tab.Find("[data-state=traffic-provider-off]");
         Assert.Contains("The WSDOT camera catalog isn't available on this server.", off.TextContent);
-        var link = Assert.Single(off.QuerySelectorAll("a"));
-        Assert.Equal("Open Traffic providers", link.TextContent.Trim());
-        Assert.Equal("./settings/providers#provider-goal-traffic", link.GetAttribute("href"));
+        var link = tab.Find("[data-state=traffic-source-off-wsdot] a");
+        Assert.Equal("Manage WSDOT", link.TextContent.Trim());
+        Assert.Equal("./settings/connections/traffic-cameras/~s~wsdot", link.GetAttribute("href"));
         Assert.Empty(tab.FindAll("#traffic-query"));
         Assert.DoesNotContain("Browse by route", tab.Markup);
         Assert.DoesNotContain(">Map<", tab.Markup);
@@ -362,7 +361,7 @@ public sealed class TrafficCamerasSettingsTabTests
         await using var context = CreateContext(inputs);
         var tab = context.Render<TrafficCamerasSettingsTab>();
 
-        Assert.Contains("The Paused cams camera catalog isn't available on this server.",
+        Assert.Contains("The Paused cams camera catalog isn't available.",
             tab.Find("[data-state=traffic-source-off-off]").TextContent);
         Assert.Empty(tab.FindAll("[data-state=traffic-provider-off]"));
         var saved = tab.FindAll("[aria-labelledby=traffic-saved-title] li");
@@ -443,7 +442,7 @@ public sealed class TrafficCamerasSettingsTabTests
         var tab = context.Render<TrafficCamerasSettingsTab>(parameters => parameters
             .Add(pane => pane.ConnectionDetailSelection, new ConnectionSelection(ConnectionDetailKind.Row, "2")));
 
-        Assert.Contains("The Paused cams camera catalog isn't available on this server.",
+        Assert.Contains("The Paused cams camera catalog isn't available.",
             tab.Find("[data-state=traffic-source-off-off]").TextContent);
         Assert.NotNull(tab.Find("[data-state=traffic-source-off-off] a"));
         Assert.Empty(tab.FindAll("button[aria-label='Resume Paused camera']"));
@@ -478,7 +477,7 @@ public sealed class TrafficCamerasSettingsTabTests
         context.JSInterop.Mode = JSRuntimeMode.Loose;
         context.Services.AddLogging().AddSingleton<ITrafficSettingsInputs>(inputs)
             .AddSingleton(Failures())
-            .AddSingleton(new PaneRoutes([new SettingsPaneView([new TayOs.Components.Panes.Settings.ConnectionsSection(), new TrafficCamerasSection(), new ProvidersSection()])]))
+            .AddSingleton(new PaneRoutes([new SettingsPaneView([new TayOs.Components.Panes.Settings.ConnectionsSection(), new TrafficCamerasSection()])]))
             .AddSingleton<IOwnerChanges>(new FakeOwnerChanges(OwnerId));
         context.AddCurrentUser(OwnerId);
         return context;
@@ -572,18 +571,19 @@ public sealed class TrafficCamerasSettingsTabTests
         private static IReadOnlyList<TrafficCameraListing> Tagged(IEnumerable<TrafficCameraListing> cameras) =>
             [.. cameras.Select(camera => camera with { Source = Source })];
 
-        public Task<AddTrafficCameraResult> AddAsync(TrafficCameraListing camera, CancellationToken ct)
+        public Task<(AddTrafficCameraResult Outcome, long? Id)> AddAsync(TrafficCameraListing camera, CancellationToken ct)
         {
             if (Saved.Any(saved => saved.Source == camera.Source && saved.CameraId == camera.CameraId))
-                return Task.FromResult(AddTrafficCameraResult.AlreadySaved);
+                return Task.FromResult<(AddTrafficCameraResult, long?)>((AddTrafficCameraResult.AlreadySaved, null));
             if (ForceLimit || Saved.Count >= ITrafficCameras.MaxCameras)
-                return Task.FromResult(AddTrafficCameraResult.LimitReached);
-            Saved.Add(Row(_nextId++, camera.CameraId, camera.Name, false) with
+                return Task.FromResult<(AddTrafficCameraResult, long?)>((AddTrafficCameraResult.LimitReached, null));
+            var id = _nextId++;
+            Saved.Add(Row(id, camera.CameraId, camera.Name, false) with
             {
                 Source = camera.Source,
                 SourceName = OtherSources.FirstOrDefault(source => source.Id == camera.Source)?.Name ?? "WSDOT",
             });
-            return Task.FromResult(AddTrafficCameraResult.Added);
+            return Task.FromResult<(AddTrafficCameraResult, long?)>((AddTrafficCameraResult.Added, id));
         }
 
         public Task<bool> RemoveAsync(long id, CancellationToken ct)

@@ -1,0 +1,82 @@
+@using System.Globalization
+@inherits PaneControlComponent<RunTreeData>
+
+@{
+    var nodes = Descendants(Model.Root).ToArray();
+    var selected = nodes.FirstOrDefault(node => node.Id == Model.Selected) ?? Model.Root;
+    var live = Model.Run.Status is WorkItemStatus.Queued or WorkItemStatus.Running;
+}
+
+<AgentTree Context="Context" Model="@(new(Model.Run.Id.ToString(), "Run agent tree", RenderNode(Model.Root))
+{
+    Selected = Key(selected),
+    WorkingTitle = nodes.FirstOrDefault(node => node.Working)?.Title,
+    OnSelect = EventCallback.Factory.Create<string>(this, key =>
+        Model.OnSelect.InvokeAsync(nodes.First(node => Key(node) == key).Id))
+})" />
+
+<AgentRunsRegion Label="Selected agent calls">
+    <h4>@selected.Title</h4>
+    @if (selected.Status == AgentRunCallStatus.Failed)
+    {
+        <p>@Model.Run.Message</p>
+    }
+    @if (selected.Calls.Count == 0)
+    {
+        <p>@selected.Status.StatusLabel()</p>
+    }
+    else
+    {
+        <ol class="run-tree-calls">
+            @foreach (var call in selected.Calls)
+            {
+                <li>
+                    <StatusChip Tone="@call.Status.Tone()">@call.Status.StatusLabel()</StatusChip>
+                    <dl>
+                        <dt>Started</dt><dd><RunTime Value="call.StartedAt" /></dd>
+                        <dt>Finished</dt><dd><RunTime Value="call.CompletedAt" /></dd>
+                        <dt>Sources read</dt><dd>@(call.SourceCount?.ToString(CultureInfo.InvariantCulture) ?? "Not recorded")</dd>
+                        @if (!live && call.ToolCalls is { } count)
+                        {
+                            <dt>Tool calls</dt><dd>@count</dd>
+                        }
+                    </dl>
+                    @if (Model.Run.Status == WorkItemStatus.Completed)
+                    {
+                        @if (call.Sources.Count > 0)
+                        {
+                            <h5>Sources read</h5>
+                            <ul>
+                                @foreach (var source in call.Sources)
+                                {
+                                    <li>@source.Label</li>
+                                }
+                            </ul>
+                        }
+                        @if (call.OutputExcerpt is { Length: > 0 } output)
+                        {
+                            <h5>Output excerpt</h5>
+                            <p class="run-tree-excerpt">@output</p>
+                        }
+                    }
+                </li>
+            }
+        </ol>
+    }
+</AgentRunsRegion>
+
+@code {
+    private static string Key(AgentRunNode node) => node.Id.ToString(CultureInfo.InvariantCulture);
+
+    private static IEnumerable<AgentRunNode> Descendants(AgentRunNode node) =>
+        new[] { node }.Concat(node.Children.SelectMany(Descendants));
+
+    private static AgentTreeNode RenderNode(AgentRunNode node) => new(Key(node), node.Title, node.BuiltIn,
+        node.Revision is { } revision ? $"{(node.BuiltIn ? "Version" : "Revision")} {revision}" : "Revision unavailable",
+        AgentSubagentStatus.Current)
+    {
+        Run = node,
+        Children = [.. node.Children.Select(RenderNode)]
+    };
+
+}

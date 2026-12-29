@@ -46,7 +46,28 @@ public sealed record AgentRunSummary(Guid Id, string? Definition, string? Revisi
     public bool CanCancel => !CancelRequested && Status is WorkItemStatus.Queued or WorkItemStatus.Running;
 }
 
-public sealed record AgentRunDetail(AgentRunSummary Run, AgentRunResult? Result, AgentRunResult? LastSuccessful);
+public sealed record AgentRunDetail(AgentRunSummary Run, AgentRunResult? Result, AgentRunResult? LastSuccessful)
+{
+    public AgentRunNode? Tree { get; init; }
+}
+
+public enum AgentRunCallStatus { Queued, Running, Completed, Failed, NotCalled, Cancelled }
+
+/// <summary>A node in the run's pinned definition, independent of the current catalog.</summary>
+public sealed record AgentRunNode(int Id, string Title, bool BuiltIn, string? Revision, AgentRunCallStatus Status)
+{
+    public bool Working { get; init; }
+    public IReadOnlyList<AgentRunCall> Calls { get; init; } = [];
+    public IReadOnlyList<AgentRunNode> Children { get; init; } = [];
+}
+
+public sealed record AgentRunCall(AgentRunCallStatus Status, DateTimeOffset? StartedAt, DateTimeOffset? CompletedAt,
+    int? SourceCount)
+{
+    public int? ToolCalls { get; init; }
+    public IReadOnlyList<AgentRunSource> Sources { get; init; } = [];
+    public string? OutputExcerpt { get; init; }
+}
 
 public sealed record AgentRunResult(string Revision, DateTimeOffset? CompletedAt, string? Text, IReadOnlyList<AgentRunSource> Sources)
 {
@@ -74,6 +95,7 @@ public sealed record BuiltInAgentCard(string Id, string Version, string Title, s
 {
     public bool StartsOutsideCatalog { get; init; }
     public string? Fingerprint { get; init; }
+    public string? UpdateVersion { get; init; }
 }
 
 public sealed record BuiltInSourceChoice(string Id, string Label, string Description, bool Required,
@@ -145,12 +167,17 @@ public sealed record PrivateAgentProposal(PrivateAgentReviewField Field, string?
 public sealed record BuiltInAgentCopy(string Id, string Version, IReadOnlyDictionary<string, string> Sources);
 
 public sealed record PrivateAgentsPage(IReadOnlyList<PrivateAgentCard> Agents, IReadOnlyList<PrivateAgentToolChoice> Tools,
-    string? RunBlocked);
+    string? RunBlocked)
+{
+    public IReadOnlyList<BuiltInAgentCard> BuiltInAgents { get; init; } = [];
+}
 
 public sealed record PrivateAgentCard(PrivateAgentDraft Draft, bool Archived, IReadOnlyList<string> UnavailableTools)
 {
     public IReadOnlyList<AgentSubagentState> Subagents { get; init; } = [];
     public IReadOnlyList<AgentApprovalNode> ApprovalNodes { get; init; } = [];
+    public IReadOnlyList<string> ArchiveDependents { get; init; } = [];
+    public bool NeedsReview => Subagents.Any(pin => pin.Status == AgentSubagentStatus.NeedsReview);
     /// <summary>Whether this agent or any of its pinned subagents can view images during a run.</summary>
     public bool ViewsImages { get; init; }
 }
@@ -162,6 +189,8 @@ public sealed record AgentSelectedSource(string ToolId, string ToolLabel, string
 
 public sealed record PrivateAgentDraft(Guid? Id, int? Revision, string Title, string Instructions, IReadOnlyList<PrivateAgentToolDraft> Tools)
 {
+    public const int MaxDirectSubagents = 5;
+
     /// <summary>Whether runs ask for an Adaptive Card result instead of plain text.</summary>
     public bool CardOutput { get; init; }
     public IReadOnlyList<AgentSubagentDraft> Subagents { get; init; } = [];
@@ -201,7 +230,10 @@ public sealed record PrivateAgentToolChoice(string Id, string Label, string Desc
     public string? ImageOptIn { get; init; }
 }
 
-public sealed class PrivateAgentException(string message) : Exception(message);
+public sealed class PrivateAgentException(string message) : Exception(message)
+{
+    public int? SubagentIndex { get; init; }
+}
 
 /// <summary>The current owner's agent schedules.</summary>
 public interface IAgentSchedules
@@ -224,6 +256,8 @@ public sealed record AgentSchedulesPage(IReadOnlyList<AgentScheduleCard> Schedul
 /// <summary>An agent that can be scheduled. Built-in agents list their sources; private agents use their saved sources.</summary>
 public sealed record ScheduleAgentChoice(string Key, string Title, IReadOnlyList<BuiltInSourceChoice> Sources)
 {
+    public bool NeedsReview { get; init; }
+
     /// <summary>Whether the agent is allowed to view images, which its runs send to hosted inference.</summary>
     public bool ViewsImages { get; init; }
 

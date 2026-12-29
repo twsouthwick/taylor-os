@@ -1,0 +1,18 @@
+.run-tree-calls {
+    padding-inline-start: var(--space-5);
+    overflow-wrap: anywhere;
+}
+
+.run-tree-calls dl {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: var(--space-1) var(--space-2);
+}
+
+.run-tree-calls dd {
+    margin: 0;
+}
+
+.run-tree-excerpt {
+    white-space: pre-wrap;
+}

@@ -17,14 +17,14 @@ internal sealed class TrafficCameraStore(ITayOsUser user, IOwnerChangePublisher 
             .ToListAsync(ct);
     }
 
-    public async Task<AddTrafficCameraResult> AddAsync(string source, TrafficCameraListing camera, CancellationToken ct)
+    public async Task<(AddTrafficCameraResult Outcome, long? Id)> AddAsync(string source, TrafficCameraListing camera, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(source) || source.Length > SavedTrafficCamera.MaxSourceLength)
             throw new ArgumentException("The camera source is invalid.", nameof(source));
         if (!camera.IsValid)
             throw new ArgumentException("The selected camera is invalid.", nameof(camera));
 
-        var name = camera.Name.Trim();
+        var row = new TrafficCameraRow { Source = source, CameraId = camera.CameraId, Name = camera.Name.Trim() };
         var result = await ChangeAsync(async db =>
         {
             if (await db.TrafficCameras.AnyAsync(saved => saved.Source == source && saved.CameraId == camera.CameraId, ct))
@@ -32,12 +32,12 @@ internal sealed class TrafficCameraStore(ITayOsUser user, IOwnerChangePublisher 
             if (await db.TrafficCameras.CountAsync(ct) >= ITrafficCameras.MaxCameras)
                 return AddTrafficCameraResult.LimitReached;
 
-            db.TrafficCameras.Add(new() { Source = source, CameraId = camera.CameraId, Name = name });
+            db.TrafficCameras.Add(row);
             return AddTrafficCameraResult.Added;
         }, ct);
         if (result == AddTrafficCameraResult.Added)
             changes.Publish(user.Id, ITrafficCameras.Changed);
-        return result;
+        return (result, result == AddTrafficCameraResult.Added ? row.Id : null);
     }
 
     public async Task<bool> RemoveAsync(long id, CancellationToken ct)

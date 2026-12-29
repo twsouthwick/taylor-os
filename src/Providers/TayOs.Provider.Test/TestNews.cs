@@ -100,7 +100,7 @@ internal sealed class TestNewsLink : IFeatureProvider<IFeedFeatureContext>
         {
             await user.Providers.RequireEnabledAsync(Provider, ct);
             if (!await TestFeature.News.HasChoiceAsync(user, ct))
-                throw new FeedInputException("Sample News is disabled in Settings under Providers.");
+                throw new FeedInputException("Sample News is disabled in Development samples under Settings → Connections.");
 
             return new(source.Url,
             [

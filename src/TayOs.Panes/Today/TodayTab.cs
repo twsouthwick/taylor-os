@@ -60,7 +60,7 @@ public sealed class TodayTab : TodayPagePane
         }
 
         // The Paper keeps its URL, but Today only promotes it once a source confirms the owner has something to print.
-        if (_setup.Confirmed)
+        if (_setup.Confirmed && Context.HiddenPanes?.Contains(NewspaperPaneView.PaneId) != true)
             yield return new PaneButtonControl("open-today-paper", PaneRegion.CommandActions,
                 new("Open The Today Paper", default) { Href = "today/paper", SameTab = true, Kind = PaneActionKind.Primary });
 

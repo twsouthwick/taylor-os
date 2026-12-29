@@ -4,6 +4,9 @@ namespace TayOs.Components.Panes;
 
 public sealed record PaneDestination(string PaneId, string? Section = null, string? Account = null, string? ItemId = null)
 {
+    internal string? ServiceId { get; init; }
+    public string? SubItemId { get; init; }
+
     /// <summary>The Mail section that holds Taylor OS's triage folders, briefing and cleanup.</summary>
     public const string MailAnalysis = "analysis";
 

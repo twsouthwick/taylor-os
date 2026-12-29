@@ -31,6 +31,7 @@ internal sealed class SnotelLink(SnotelStations stations, SnotelData data) : IFe
     private sealed class Setup : ISnowDepthSetup
     {
         public static Setup Instance { get; } = new();
+        public string ProviderId => NrcsExtensions.Registration.Id;
         public string ProviderName => NrcsExtensions.Registration.DisplayName;
     }
 

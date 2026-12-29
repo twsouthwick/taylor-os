@@ -1,8 +1,8 @@
 using Bunit;
+using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using TayOs.Components.Panes;
-using TayOs.Components.Panes.Providers;
 using TayOs.Components.Panes.Ski;
 using TayOs.Mountains;
 using TayOs.Services;
@@ -46,6 +46,29 @@ public sealed class SkiResortsSettingsTabTests
         Assert.Contains("Saved resorts (1 of 12)", tab.Markup);
         Assert.Contains("www.stevenspass.com", tab.Find("[aria-labelledby=ski-saved-title]").TextContent);
         Assert.Equal("", tab.Find("#ski-query").GetAttribute("value") ?? "");
+    }
+
+    [Fact]
+    public async Task ChooserSaveReturnsTheNewlySavedResortEvenWhenTwoResortsHaveTheSameName()
+    {
+        var inputs = new SkiInputsFake();
+        inputs.Places.Add(Skykomish);
+        inputs.Saved.Add(new(1, "Skykomish", 47.71, -121.36, 315, null));
+        await using var context = CreateContext(inputs);
+        ConnectionAddResult? result = null;
+        var tab = context.Render<SkiResortsSettingsTab>(parameters => parameters
+            .Add(pane => pane.ConnectionDetailSelection, new(ConnectionDetailKind.Add))
+            .Add(pane => pane.Context, new PaneViewContext([], null, default, default)
+            {
+                ConnectionAdded = EventCallback.Factory.Create<ConnectionAddResult>(this, saved => result = saved),
+            }));
+
+        await tab.Find("#ski-query").InputAsync("Skykomish");
+        await tab.Find("form").SubmitAsync();
+        await tab.Find("button[aria-label='Choose Skykomish, Washington, United States']").ClickAsync(new());
+        await tab.Find("form").SubmitAsync();
+
+        Assert.Equal(new ConnectionAddResult(ConnectionRoutes.Item(new SkiConnections().Id, "100"), "Saved Skykomish."), result);
     }
 
     [Theory]
@@ -125,7 +148,7 @@ public sealed class SkiResortsSettingsTabTests
     }
 
     [Fact]
-    public async Task ATurnedOffSearchProviderLinksToProviders()
+    public async Task ATurnedOffSearchProviderLinksToConnections()
     {
         var inputs = new SkiInputsFake { Search = new("Open-Meteo", false) };
         await using var context = CreateContext(inputs);
@@ -133,8 +156,8 @@ public sealed class SkiResortsSettingsTabTests
         var tab = context.Render<SkiResortsSettingsTab>();
 
         var off = tab.Find("[data-state=ski-search-off]");
-        Assert.Contains("Turn on Open-Meteo", off.TextContent);
-        Assert.Equal("./settings/providers", off.QuerySelector("a")!.GetAttribute("href"));
+        Assert.Contains("Check Open-Meteo", off.TextContent);
+        Assert.Equal("./settings/connections", off.QuerySelector("a")!.GetAttribute("href"));
         Assert.Empty(tab.FindAll("#ski-query"));
     }
 
@@ -160,7 +183,7 @@ public sealed class SkiResortsSettingsTabTests
         failures.IsTransient(Arg.Any<Exception>()).Returns(call => call.Arg<Exception>() is TimeoutException);
         context.Services.AddLogging().AddSingleton<ISkiSettingsInputs>(inputs)
             .AddSingleton(failures)
-            .AddSingleton(new PaneRoutes([new SettingsPaneView([new TayOs.Components.Panes.Settings.ConnectionsSection(), new SkiResortsSection(), new ProvidersSection()])]))
+            .AddSingleton(new PaneRoutes([new SettingsPaneView([new TayOs.Components.Panes.Settings.ConnectionsSection(), new SkiResortsSection()])]))
             .AddSingleton<IOwnerChanges>(new FakeOwnerChanges(OwnerId));
         context.AddCurrentUser(OwnerId);
         return context;
@@ -191,12 +214,13 @@ public sealed class SkiResortsSettingsTabTests
                 [.. Places.Where(place => place.Name.Contains(query, StringComparison.OrdinalIgnoreCase))]);
         }
 
-        public Task<AddSkiResortResult> AddAsync(NewSkiResort resort, CancellationToken ct)
+        public Task<(AddSkiResortResult Outcome, long? Id)> AddAsync(NewSkiResort resort, CancellationToken ct)
         {
             if (Saved.Count >= ISkiResorts.MaxResorts)
-                return Task.FromResult(AddSkiResortResult.LimitReached);
-            Saved.Add(new(_nextId++, resort.Name, resort.Latitude, resort.Longitude, resort.Elevation, resort.Link));
-            return Task.FromResult(AddSkiResortResult.Added);
+                return Task.FromResult<(AddSkiResortResult, long?)>((AddSkiResortResult.LimitReached, null));
+            var id = _nextId++;
+            Saved.Add(new(id, resort.Name, resort.Latitude, resort.Longitude, resort.Elevation, resort.Link));
+            return Task.FromResult<(AddSkiResortResult, long?)>((AddSkiResortResult.Added, id));
         }
 
         public Task<bool> RenameAsync(long id, string name, CancellationToken ct)

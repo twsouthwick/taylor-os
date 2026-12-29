@@ -8,6 +8,7 @@ public sealed record AccountSetupIntent(ConnectedAccountAccess ReadAccess, strin
 
 public sealed record AccountSetupContext(string? IntentKey, AccountSetupIntent? Intent, string? ReturnTo, string? FeatureHref)
 {
+    public bool FromChooser { get; init; }
     public bool Unavailable => IntentKey is not null && Intent is null;
     public string BackLink => (ReturnTo is { } returnTo ? "./" + returnTo : ConnectionRoutes.Href(ConnectionRoutes.List)) + "#dashboard-heading";
 

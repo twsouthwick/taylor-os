@@ -18,9 +18,9 @@ public interface INewsSubscriptionStore
     /// <summary>Whether the owner follows any feed or OPML list, including paused feeds and feeds that need sign-in.</summary>
     Task<bool> HasSourcesAsync(CancellationToken ct = default);
     Task<IReadOnlyList<NewsDigestEntry>> ReadDigestAsync(CancellationToken ct);
-    Task<bool> AddAsync(string url, CancellationToken ct = default);
+    Task<Guid?> AddAsync(string url, CancellationToken ct = default);
     Task<NewsImportPreview> PreviewAsync(Stream opml, CancellationToken ct = default);
-    Task<int> ConfirmAsync(NewsImportPreview preview, CancellationToken ct = default);
+    Task<Guid[]> ConfirmAsync(NewsImportPreview preview, CancellationToken ct = default);
     Task<NewsEditResult> EditAsync(Guid id, uint version, string title, string? group,
         bool paused, CancellationToken ct = default);
     Task<bool> RemoveAsync(Guid id, CancellationToken ct = default);
@@ -66,7 +66,7 @@ public sealed record NewsFeedPreview(string Url, string Title, string? SiteUrl, 
 public interface INewsCredentialSettings
 {
     Task<IReadOnlyList<NewsCredentialView>> ListAsync(CancellationToken ct);
-    Task<bool> SaveAsync(Guid? subscription, NewsCredentialUse use, string target,
+    Task<Guid?> SaveAsync(Guid? subscription, NewsCredentialUse use, string target,
         NewsCredentialInput input, CancellationToken ct);
     Task<bool> RevokeAsync(Guid subscription, NewsCredentialUse use, CancellationToken ct);
     Task<bool> SetConsentAsync(Guid subscription, string origin, bool allow, CancellationToken ct);

@@ -56,8 +56,12 @@
     [SupplyParameterFromQuery(Name = "provider")]
     private string? SetupProvider { get; set; }
 
+    [SupplyParameterFromQuery(Name = ConnectionRoutes.FromChooserQuery)]
+    private string? FromConnectionChooser { get; set; }
+
     private DashboardJobWatcher _jobs = default!;
     private PaneDestination? _destination;
+    private ConnectionAddResult? _connectionAdded;
     private Func<string, CancellationToken, Task<IReadOnlyList<JobLogEntry>?>>? _readJobLog;
     private IDisposable? _featureWatch;
     private PaneVisibilitySnapshot? _paneVisibility;
@@ -68,6 +72,7 @@
         get
         {
             var owner = _jobs.Owner;
+            var fromChooser = FromConnectionChooser == "true";
             return PaneViews.Compose(new PaneViewContext(
                 _jobs.WorkItems,
                 AccountsOutcome,
@@ -79,8 +84,11 @@
             {
                 ReadJob = owner is null ? null : (id, ct) => ReadJobAsync(owner, id, ct),
                 DefaultPaneConfirmed = _paneVisibility?.DefaultPaneConfirmed == true,
-                AccountSetup = AccountSetupContext.Read(PaneRoutes, SetupIntent, SetupReturn),
+                AccountSetup = AccountSetupContext.Read(PaneRoutes, SetupIntent, SetupReturn) with { FromChooser = fromChooser },
                 AccountSetupProvider = SetupProvider,
+                ConnectionAdded = fromChooser && ConnectionRoutes.Read(_destination)?.Selection.Kind == ConnectionDetailKind.Add
+                    ? EventCallback.Factory.Create<ConnectionAddResult>(this, FinishConnectionAdd) : default,
+                ConnectionAddConfirmation = _connectionAdded is { } added && added.Destination == _destination ? added.Confirmation : null,
                 ChangeAccessAlias = ChangeAccessAlias,
                 AddAccess = int.TryParse(AddAccess, out var access) && (ConnectedAccountAccess)access is
                     ConnectedAccountAccess.MailRead or ConnectedAccountAccess.MailWrite
@@ -93,9 +101,19 @@
 
     protected override void OnInitialized() => _jobs = new(Logger, TransientFailures);
 
+    private void FinishConnectionAdd(ConnectionAddResult result)
+    {
+        if (PaneRoutes.Href(result.Destination) is not { } href)
+            throw new InvalidOperationException("The saved connection has no valid destination.");
+        _connectionAdded = result;
+        Navigation.NavigateTo(href, replace: true);
+    }
+
     protected override async Task OnParametersSetAsync()
     {
         _destination = PaneRoutes.Match(Navigation.ToBaseRelativePath(Navigation.Uri));
+        if (_connectionAdded?.Destination != _destination)
+            _connectionAdded = null;
         if (_destination is null)
         {
             Navigation.NotFound();

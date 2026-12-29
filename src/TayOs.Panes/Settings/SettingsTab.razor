@@ -5,11 +5,9 @@
 @{
     var routed = SettingsSections.Routed(Sections).ToArray();
     var selected = routed.FirstOrDefault(section => section.Id == Navigation?.Current.Section);
-    // Until Providers retires, unlisted sections are reached from Connections, so it stays current and is the way back.
-    var parent = selected is { Listed: false } ? routed.FirstOrDefault(section => section.Id == ConnectionRoutes.SectionId) : null;
-    var current = parent ?? selected;
     // A selected connection takes the whole Settings width, so its detail can sit beside the list; the breadcrumb leads back.
-    var focused = selected?.Id == ConnectionRoutes.SectionId && ConnectionRoutes.Read(Navigation?.Current) is not null;
+    var focused = selected?.Id == ConnectionRoutes.SectionId
+        && (Navigation?.Current == ConnectionRoutes.Chooser || ConnectionRoutes.Read(Navigation?.Current) is not null);
 }
 
 <div class="settings-layout @(selected is null ? null : "settings-layout--section") @(focused ? "settings-layout--focused" : null)">
@@ -19,7 +17,7 @@
             <h2>Settings</h2>
         }
         <ul role="list">
-            @foreach (var section in routed.Where(section => section.Listed))
+            @foreach (var section in routed)
             {
                 var titleId = $"settings-section-title-{section.Id}";
                 var summary = section.Summary;
@@ -27,7 +25,7 @@
                 <li @key="section.Id">
                     <a href="@Routes.Href(SettingsPaneView.Destination(section.Id))"
                        aria-labelledby="@titleId" aria-describedby="@summaryId"
-                       aria-current="@(section.Id != current?.Id ? null : parent is null ? "page" : "true")">
+                       aria-current="@(section.Id == selected?.Id ? "page" : null)">
                         <span class="settings-section-icon" aria-hidden="true">@section.Icon</span>
                         <span class="settings-section-copy">
                             <span id="@titleId" class="settings-section-title">@section.Title</span>
@@ -44,30 +42,15 @@
     @if (selected is not null)
     {
         <div class="settings-page" @key="selected.Id">
-            @if (parent is not null)
+            <a class="settings-back" href="@Routes.LandingHref(SettingsPaneView.PaneId)"><span aria-hidden="true">‹</span> Settings</a>
+            @if (focused)
             {
-                var parentHref = Routes.Href(SettingsPaneView.Destination(parent.Id));
-                <a class="settings-back" href="@parentHref"><span aria-hidden="true">‹</span> @parent.Title</a>
                 <nav class="settings-breadcrumb" aria-label="Breadcrumb">
                     <ol role="list">
                         <li><a href="@Routes.LandingHref(SettingsPaneView.PaneId)">Settings</a></li>
-                        <li><span aria-hidden="true">›</span> <a href="@parentHref">@parent.Title</a></li>
-                        <li><span aria-hidden="true">›</span> <span aria-current="page">@selected.Title</span></li>
+                        <li><span aria-hidden="true">›</span> <a href="@Routes.Href(ConnectionRoutes.List)">@selected.Title</a></li>
                     </ol>
                 </nav>
-            }
-            else
-            {
-                <a class="settings-back" href="@Routes.LandingHref(SettingsPaneView.PaneId)"><span aria-hidden="true">‹</span> Settings</a>
-                if (focused)
-                {
-                    <nav class="settings-breadcrumb" aria-label="Breadcrumb">
-                        <ol role="list">
-                            <li><a href="@Routes.LandingHref(SettingsPaneView.PaneId)">Settings</a></li>
-                            <li><span aria-hidden="true">›</span> <a href="@Routes.Href(ConnectionRoutes.List)">@selected.Title</a></li>
-                        </ol>
-                    </nav>
-                }
             }
             @selected.Content(Context)
         </div>

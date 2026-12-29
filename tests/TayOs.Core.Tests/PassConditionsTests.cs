@@ -21,6 +21,18 @@ public sealed class PassConditionsTests
     }
 
     [Fact]
+    public async Task MergesSetupServicesWithoutDuplicateLinks()
+    {
+        var features = new FeatureCollection();
+        features.AddPassConditions(new Feed(new([]) { SetupServiceIds = ["first"] }));
+        features.AddPassConditions(new Feed(new([]) { SetupServiceIds = ["first", "second"] }));
+
+        var report = await features.Get<IPassConditionsFeature>()!.ReadAsync(default);
+
+        Assert.Equal(["first", "second"], report!.SetupServiceIds);
+    }
+
+    [Fact]
     public async Task OneUnavailableSourceDoesNotDiscardTheOtherSourcesReports()
     {
         var features = new FeatureCollection();

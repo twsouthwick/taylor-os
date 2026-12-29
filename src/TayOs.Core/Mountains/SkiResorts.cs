@@ -68,7 +68,7 @@ public interface ISkiResorts
     Task<IReadOnlyList<SavedSkiResort>> ListAsync(CancellationToken ct);
 
     /// <exception cref="ArgumentException"><paramref name="resort"/> isn't valid.</exception>
-    Task<AddSkiResortResult> AddAsync(NewSkiResort resort, CancellationToken ct);
+    Task<(AddSkiResortResult Outcome, long? Id)> AddAsync(NewSkiResort resort, CancellationToken ct);
 
     /// <summary>Renames the saved resort, returning whether the owner had saved it.</summary>
     /// <exception cref="ArgumentException"><paramref name="name"/> isn't 1 to 80 characters.</exception>

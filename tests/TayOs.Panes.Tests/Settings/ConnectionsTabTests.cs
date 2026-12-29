@@ -1,11 +1,19 @@
 using Bunit;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using NSubstitute;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Settings;
+using TayOs.Components.Panes.Ski;
+using TayOs.Components.Panes.Traffic;
+using TayOs.Components.Panes.Weather;
 using TayOs.Models;
+using TayOs.Mountains;
 using TayOs.Services;
+using TayOs.Traffic;
+using TayOs.Weather;
 using Xunit;
 
 namespace TayOs.Panes.Tests.Settings;
@@ -51,6 +59,39 @@ public sealed class ConnectionsTabTests
 
         Assert.Empty(tab.FindAll(".connections-attention"));
         Assert.Single(tab.FindAll(".connections-group__rows li"));
+    }
+
+    [Fact]
+    public async Task AddConnectionOffersOwnerChoicesInRegistrationOrder()
+    {
+        var accounts = new FakeGroup("accounts", "Accounts", "Connect an account", []) { AddDescription = "Bring in mail." };
+        var places = new FakeGroup("places", "Places", "Save a place", []) { AddDescription = "See local forecasts." };
+        var services = new FakeGroup("services", "Services", null, []) { HasSettings = true };
+        await using var ui = CreateContext(accounts, services, places);
+        var routes = ui.Services.GetRequiredService<PaneRoutes>();
+        var list = Render(ui, ConnectionRoutes.List);
+        var start = list.Find("a[href='./settings/connections/add']");
+        Assert.Contains("Add connection", start.TextContent);
+        Assert.Empty(list.FindAll("a[href='./settings/connections/services/add']"));
+        var tab = Render(ui, routes.Match(start.GetAttribute("href")![2..])!);
+
+        var chooser = tab.Find("[aria-labelledby=connection-chooser-title]");
+        Assert.Equal(["Connect an account", "Save a place"], chooser.QuerySelectorAll("strong").Select(node => node.TextContent));
+        Assert.Equal(["Bring in mail.", "See local forecasts."], chooser.QuerySelectorAll("small").Select(node => node.TextContent));
+        Assert.Equal(ConnectionRoutes.Add("places"), routes.Match(chooser.QuerySelectorAll("a")[1].GetAttribute("href")![2..]));
+        Assert.Contains("fromChooser=true", chooser.QuerySelectorAll("a")[1].GetAttribute("href"));
+    }
+
+    [Fact]
+    public async Task CompletionShowsConfirmationWithTheSelectedItem()
+    {
+        await using var ui = CreateContext(new FakeGroup("places", "Places", "Save a place", [new("7", "Cabin", "Leavenworth")]));
+        var tab = Render(ui, ConnectionRoutes.Item("places", "7"), confirmation: "Saved Cabin.");
+        var detail = tab.Find(".pane-layout__detail");
+
+        Assert.Contains("Saved Cabin.", detail.QuerySelector("[role=status]")?.TextContent);
+        Assert.Equal("Row 7", detail.QuerySelector("[data-owner]")?.TextContent);
+        Assert.Equal("./settings/connections/places/7", tab.Find("a[aria-current=true]").GetAttribute("href"));
     }
 
     [Fact]
@@ -150,18 +191,205 @@ public sealed class ConnectionsTabTests
         var tab = Render(ui, ConnectionRoutes.Group("retired"), destination => navigated = destination);
 
         Assert.Contains("This kind of connection isn't available.", tab.Find(".pane-layout__detail").TextContent);
-        await tab.Find(".pane-layout__detail button").ClickAsync(new());
+        await tab.Find(".pane-layout__detail button.pane-action").ClickAsync(new());
         Assert.Equal(ConnectionRoutes.List, navigated);
     }
 
     [Fact]
-    public async Task OnlyLinksToProvidersWhileTheProvidersSectionIsRegistered()
+    public async Task ServiceDetailSwitchesOnlyItsOwnProviderAndOffersItsFeatureChoices()
     {
-        await using var ui = CreateContext(new FakeGroup("accounts", "Accounts", "Connect an account", []));
-        Assert.Empty(Render(ui, ConnectionRoutes.List).FindAll(".connections-services"));
+        var copilot = new IntegrationProvider("copilot", "GitHub Copilot") { Description = "Help with agent runs.", RequiresSetup = true };
+        var embeddings = new IntegrationProvider("embeddings", "Embeddings") { RequiresSetup = true };
+        var choices = Substitute.For<IUserProviders>();
+        var settings = Substitute.For<IIntegrationProviderFeatures>();
+        var enabled = false;
+        choices.ListAsync(Arg.Any<CancellationToken>()).Returns(_ =>
+            Task.FromResult<IReadOnlyList<IntegrationProviderChoice>>([new(copilot, enabled), new(embeddings, false)]));
+        choices.SetEnabledAsync(copilot.Id, true, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            enabled = true;
+            return Task.CompletedTask;
+        });
+        var alerts = false;
+        settings.ListAsync(Arg.Any<CancellationToken>()).Returns(_ =>
+            Task.FromResult<IReadOnlyList<IntegrationFeatureChoice>>([
+                new("summaries", "Summaries", alerts), new("triage", "Triage", false) { ResumeRequired = true }]));
+        settings.SetEnabledAsync("summaries", true, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            alerts = true;
+            return Task.CompletedTask;
+        });
+        await using var ui = CreateContext([new Assistance()], user =>
+        {
+            user.Features.Set(choices);
+            user.Features.AddKeyed(copilot.Id, settings);
+        });
 
-        await using var withProviders = CreateContext([new FakeGroup("accounts", "Accounts", "Connect an account", [])], providers: true);
-        Assert.Equal("./settings/providers", Render(withProviders, ConnectionRoutes.List).Find(".connections-services a").GetAttribute("href"));
+        var tab = Render(ui, ConnectionRoutes.Service("assistance", copilot.Id));
+        Assert.Equal(["GitHub Copilot", "Embeddings"], tab.FindAll("[data-group=assistance] .connection-row__title").Select(row => row.TextContent));
+        Assert.Contains(copilot.Description, tab.Find(".pane-layout__detail").TextContent);
+        Assert.Single(tab.FindAll("[role=switch]"));
+        await tab.Find("[role=switch][aria-label='GitHub Copilot']").ChangeAsync(true);
+        tab.WaitForAssertion(() => Assert.Contains("GitHub Copilot is set up.", tab.Find(".pane-layout__detail").TextContent));
+        await tab.Find("[role=switch][aria-label=Summaries]").ChangeAsync(true);
+        Assert.Equal("true", tab.Find("[role=switch][aria-label=Summaries]").GetAttribute("aria-checked"));
+        var resume = tab.Find(".pane-layout__detail button.pane-action");
+        Assert.Equal("Resume Triage", resume.TextContent.Trim());
+        await resume.ClickAsync(new());
+        await settings.Received(1).SetEnabledAsync("summaries", true, Arg.Any<CancellationToken>());
+        await settings.Received(1).SetEnabledAsync("triage", true, Arg.Any<CancellationToken>());
+        await choices.DidNotReceive().SetEnabledAsync(embeddings.Id, Arg.Any<bool>(), Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData("Production", false)]
+    [InlineData("Development", true)]
+    public async Task ShowsUnclaimedServicesAndOnlyShowsSamplesInDevelopment(string environment, bool development)
+    {
+        var choices = Substitute.For<IUserProviders>();
+        var configured = new IntegrationProvider("fixture", "A keyed service") { RequiresSetup = true };
+        choices.ListAsync(Arg.Any<CancellationToken>()).Returns([
+            new(configured, false) { Configured = false },
+            new(new("sample", "Sample provider") { DevelopmentOnly = true }, true)]);
+        await using var ui = CreateContext([new Assistance()], user => user.Features.Set(choices), environment);
+
+        var tab = Render(ui, ConnectionRoutes.Service("other-services", configured.Id));
+        Assert.Contains("Not configured on this server", tab.Find("[data-group=other-services]").TextContent);
+        Assert.Contains("An administrator needs to add its key.", tab.Find(".pane-layout__detail").TextContent);
+        Assert.Empty(tab.FindAll("[role=switch]"));
+        Assert.Equal(development, tab.FindAll("[data-group=development-samples]").Count > 0);
+    }
+
+    [Fact]
+    public async Task TrafficOptInAndMissingServerKeyHaveDifferentStatesInTheSameGroup()
+    {
+        var choices = Substitute.For<IUserProviders>();
+        var catalog = Substitute.For<ITrafficSettingsInputs>();
+        catalog.ReadAsync(Arg.Any<CancellationToken>()).Returns(new TrafficSettingsData([], []));
+        var drive = new IntegrationProvider("drive", "Optional cameras")
+        {
+            Capabilities = [typeof(ITrafficCameraCatalog)], RequiresSetup = true
+        };
+        var keyed = drive with { Id = "keyed", DisplayName = "Keyed cameras" };
+        choices.ListAsync(Arg.Any<CancellationToken>()).Returns([new(drive, false), new(keyed, false) { Configured = false }]);
+        await using var ui = CreateContext([new TrafficConnections()], user =>
+        {
+            user.Features.Set(choices);
+            user.Features.Set(catalog);
+        });
+
+        var optIn = Render(ui, ConnectionRoutes.Service("traffic-cameras", drive.Id));
+        Assert.Contains("Not configured on this server", optIn.Find("[data-group=traffic-cameras]").TextContent);
+        await optIn.Find("[role=switch][aria-label='Optional cameras']").ChangeAsync(true);
+        await choices.Received(1).SetEnabledAsync(drive.Id, true, Arg.Any<CancellationToken>());
+
+        var unconfigured = Render(ui, ConnectionRoutes.Service("traffic-cameras", keyed.Id));
+        Assert.Contains("Not configured on this server", unconfigured.Find(".pane-layout__detail").TextContent);
+        Assert.Empty(unconfigured.FindAll("[role=switch]"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ADisabledRadarServiceNeedsAttentionOnlyWhenACoveredPlaceIsSaved(bool covered)
+    {
+        var choices = Substitute.For<IUserProviders>();
+        choices.ListAsync(Arg.Any<CancellationToken>()).Returns([
+            new(new("radar", "Fixture radar") { RequiresSetup = true, Capabilities = [typeof(IRadarFeature)] }, false)]);
+        var place = Substitute.For<IWeatherPlace>();
+        place.Id.Returns(1);
+        place.Name.Returns("Cabin");
+        place.Features.Returns(new FeatureCollection());
+        if (covered)
+            place.Features.Set(Substitute.For<IRadarFeature>());
+        var places = Substitute.For<IUserWeatherPlaces>();
+        places.ListAsync(Arg.Any<CancellationToken>()).Returns([place]);
+        var saved = Substitute.For<IWeatherPlaces>();
+        saved.ListAsync(Arg.Any<CancellationToken>()).Returns([]);
+        await using var ui = CreateContext([new WeatherConnections()], user =>
+        {
+            user.Features.Set(choices);
+            user.Features.Set(places);
+            user.Features.Set(saved);
+            user.Features.AddKeyed("1", place);
+        });
+
+        var tab = Render(ui, ConnectionRoutes.List);
+        Assert.Contains("Fixture radar", tab.Find("[data-group=weather]").TextContent);
+        if (covered)
+        {
+            var item = tab.Find(".connections-attention a");
+            Assert.Contains("Radar is unavailable for saved weather places.", item.TextContent);
+            Assert.Equal("./settings/connections/weather/~s~radar", item.GetAttribute("href"));
+        }
+        else
+            Assert.Empty(tab.FindAll(".connections-attention"));
+    }
+
+    [Theory]
+    [InlineData(typeof(ISnowDepthFeature))]
+    [InlineData(typeof(IPassConditionsFeature))]
+    public async Task SkiServicesOpenInTheirOwnGroup(Type capability)
+    {
+        var service = new IntegrationProvider("fixture-ski-service", "Fixture ski service")
+        {
+            Capabilities = [capability], RequiresSetup = true
+        };
+        var choices = Substitute.For<IUserProviders>();
+        choices.ListAsync(Arg.Any<CancellationToken>()).Returns([new(service, false)]);
+        var ski = Substitute.For<ISkiSettingsInputs>();
+        ski.ListAsync(Arg.Any<CancellationToken>()).Returns([]);
+        await using var ui = CreateContext([new SkiConnections()], user =>
+        {
+            user.Features.Set(choices);
+            user.Features.Set(ski);
+        });
+
+        var tab = Render(ui, ConnectionRoutes.Service("ski-resorts", service.Id));
+
+        Assert.Equal("Ski resorts", tab.Find(".connection-detail-head__group").TextContent);
+        Assert.Equal("Fixture ski service", tab.Find(".pane-layout__detail").GetAttribute("aria-label"));
+        Assert.Single(tab.FindAll(".pane-layout__detail [role=switch]"));
+    }
+
+    [Fact]
+    public async Task WeatherRowsRefreshWhenSampleWeatherIsEnabledOrItsProviderIsDisabled()
+    {
+        var cabin = Substitute.For<IWeatherPlace>();
+        cabin.Id.Returns(1);
+        cabin.Name.Returns("Cabin");
+        var sample = Substitute.For<IWeatherPlace>();
+        sample.Name.Returns("Sample Weather Place");
+        var places = Substitute.For<IUserWeatherPlaces>();
+        var showSample = false;
+        places.ListAsync(Arg.Any<CancellationToken>()).Returns(_ =>
+            Task.FromResult<IReadOnlyList<IWeatherPlace>>(showSample ? [cabin, sample] : [cabin]));
+        var saved = Substitute.For<IWeatherPlaces>();
+        saved.ListAsync(Arg.Any<CancellationToken>()).Returns([]);
+        await using var ui = CreateContext([new WeatherConnections()], user =>
+        {
+            user.Features.Set(places);
+            user.Features.Set(saved);
+        });
+        var tab = Render(ui, ConnectionRoutes.List);
+        const string weather = "[data-group=weather]";
+        Assert.Equal("1 saved", tab.Find($"{weather} .connections-group__count").TextContent);
+
+        showSample = true;
+        await tab.InvokeAsync(() => Changes(ui).Publish(OwnerId, IIntegrationProviderFeatures.Changed));
+        tab.WaitForAssertion(() =>
+        {
+            Assert.Contains("Sample Weather Place", tab.Find(weather).TextContent);
+            Assert.Equal("2 saved", tab.Find($"{weather} .connections-group__count").TextContent);
+        });
+
+        showSample = false;
+        await tab.InvokeAsync(() => Changes(ui).Publish(OwnerId, IUserProviders.Changed));
+        tab.WaitForAssertion(() =>
+        {
+            Assert.DoesNotContain("Sample Weather Place", tab.Find(weather).TextContent);
+            Assert.Equal("1 saved", tab.Find($"{weather} .connections-group__count").TextContent);
+        });
     }
 
     [Fact]
@@ -181,6 +409,7 @@ public sealed class ConnectionsTabTests
 
     [Theory]
     [InlineData("settings/connections", null, null, false)]
+    [InlineData("settings/connections/add", null, null, true)]
     [InlineData("settings/connections/accounts", "accounts", null, false)]
     [InlineData("settings/connections/accounts/work", "accounts", "work", false)]
     [InlineData("settings/connections/accounts/add", "accounts", null, true)]
@@ -189,7 +418,7 @@ public sealed class ConnectionsTabTests
     public void ConnectionRoutesRoundTripThroughPaneRoutes(string path, string? group, string? item, bool add)
     {
         var routes = new PaneRoutes([new SettingsPaneView([new ConnectionsSection()])]);
-        var destination = group is null ? ConnectionRoutes.List
+        var destination = group is null ? add ? ConnectionRoutes.Chooser : ConnectionRoutes.List
             : add ? ConnectionRoutes.Add(group)
             : item is null ? ConnectionRoutes.Group(group)
             : ConnectionRoutes.Item(group, item);
@@ -211,39 +440,61 @@ public sealed class ConnectionsTabTests
         Assert.Equal(alias, routes.Match(href[2..]));
         Assert.Equal(ConnectionRoutes.Read(alias), ("accounts", new ConnectionSelection(ConnectionDetailKind.Row, "a b/ü")));
         foreach (var old in new[] { "settings/accounts", "settings/accounts/add", "settings/news", "settings/weather", "settings/weather/7",
-            "settings/traffic-cameras" })
+            "settings/traffic-cameras", "settings/providers" })
             Assert.Null(routes.Match(old));
+        var service = ConnectionRoutes.Service("accounts", "fixture");
+        Assert.Equal(service, routes.Match("settings/connections/accounts/~s~fixture"));
+        Assert.Equal("fixture", routes.Match("settings/connections/accounts/fixture")?.ItemId);
     }
 
-    private static BunitContext CreateContext(params FakeGroup[] groups) => CreateContext(groups, providers: false);
+    private static BunitContext CreateContext(params FakeGroup[] groups) => CreateContext(groups, null);
 
-    private static BunitContext CreateContext(FakeGroup[] groups, bool providers)
+    private static BunitContext CreateContext(IConnectionGroup[] groups, Action<TestCurrentUser>? configureUser,
+        string environment = "Production")
     {
         var ui = new BunitContext();
         ui.JSInterop.Mode = JSRuntimeMode.Loose;
-        ISettingsSection[] sections = providers
-            ? [new ConnectionsSection(), new TayOs.Components.Panes.Providers.ProvidersSection()]
-            : [new ConnectionsSection()];
+        ISettingsSection[] sections = [new ConnectionsSection()];
+        var host = Substitute.For<IHostEnvironment>();
+        host.EnvironmentName.Returns(environment);
         var failures = Substitute.For<IPaneFailures>();
         failures.IsTransient(Arg.Any<Exception>()).Returns(call => call.Arg<Exception>() is TimeoutException);
         ui.Services.AddLogging()
             .AddSingleton(new PaneRoutes([new SettingsPaneView(sections)]))
             .AddSingleton<IEnumerable<ISettingsSection>>(sections)
             .AddSingleton(failures)
+            .AddSingleton(host)
             .AddSingleton(new ConnectionGroups(groups))
             .AddSingleton<IOwnerChanges>(new FakeOwnerChanges(OwnerId));
-        ui.AddCurrentUser(OwnerId);
+        if (configureUser is null)
+            ui.AddCurrentUser(OwnerId);
+        else
+            ui.Services.AddCascadingValue<ITayOsUser>(services =>
+            {
+                var user = new TestCurrentUser(OwnerId, services);
+                configureUser(user);
+                return user;
+            });
         return ui;
     }
 
+    private sealed class Assistance : ServiceConnectionGroup
+    {
+        public override string Id => "assistance";
+        public override string Title => "AI and assistance";
+        public override string Icon => "A";
+        public override bool ClaimsService(IntegrationProvider provider) => provider.Id is "copilot" or "embeddings";
+    }
+
     private static IRenderedComponent<CascadingValue<PaneNavigation>> Render(BunitContext ui, PaneDestination destination,
-        Action<PaneDestination>? navigate = null) =>
+        Action<PaneDestination>? navigate = null, string? confirmation = null) =>
         ui.Render<CascadingValue<PaneNavigation>>(parameters => parameters
             .Add(cascade => cascade.Value, new(destination,
                 EventCallback.Factory.Create<PaneDestination>(new object(), target => navigate?.Invoke(target))))
-            .AddChildContent<ConnectionsTab>(tab => tab.Add(component => component.Context, new([], null, default, default))));
+            .AddChildContent<ConnectionsTab>(tab => tab.Add(component => component.Context,
+                new PaneViewContext([], null, default, default) { ConnectionAddConfirmation = confirmation })));
 
-    private sealed class FakeGroup(string id, string title, string addLabel, IReadOnlyList<ConnectionRow> rows) : IConnectionGroup
+    private sealed class FakeGroup(string id, string title, string? addLabel, IReadOnlyList<ConnectionRow> rows) : IConnectionGroup
     {
         public static readonly ChangeTopic Topic = ChangeTopic.Account();
         public bool HasSettings { get; init; }
@@ -253,7 +504,8 @@ public sealed class ConnectionsTabTests
         public string Title => title;
         public string Icon => title[..1];
         public IReadOnlyList<ChangeTopic> ChangeTopics => [Topic];
-        public ConnectionDetail AddAction => new(addLabel, [Owner("add", "Adding")]);
+        public ConnectionDetail? AddAction => addLabel is null ? null : new(addLabel, [Owner("add", "Adding")]);
+        public string? AddDescription { get; init; }
         public ConnectionDetail? GroupDetail => HasSettings ? new("Account settings", [Owner("settings", "Settings")]) : null;
         public IReadOnlyList<PaneControl> RowDetail(string itemId) => [Owner($"row-{itemId}", $"Row {itemId}")];
 

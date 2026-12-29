@@ -13,8 +13,11 @@ public sealed class SkiConnections : IConnectionGroup
     public string Title => "Ski resorts";
     public string Icon => SkiPaneView.PaneIcon;
     public IReadOnlyList<ChangeTopic> ChangeTopics => [ISkiResorts.Changed, IUserProviders.Changed];
+    public bool ClaimsService(IntegrationProvider provider) => provider.Capabilities.Any(capability =>
+        capability == typeof(ISnowDepthFeature) || capability == typeof(IPassConditionsFeature));
     public ConnectionDetail AddAction => new("Add a ski resort",
         [new OwnedConnectionControl<SkiResortsSettingsTab>("add-ski-resort", new(ConnectionDetailKind.Add))]);
+    public string AddDescription => "See snow and conditions for a resort you visit.";
     public IReadOnlyList<PaneControl> RowDetail(string itemId) =>
         [new OwnedConnectionControl<SkiResortsSettingsTab>($"resort-{itemId}", new(ConnectionDetailKind.Row, itemId))];
 

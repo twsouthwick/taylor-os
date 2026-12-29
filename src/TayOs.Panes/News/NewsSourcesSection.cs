@@ -12,18 +12,6 @@ public sealed class NewsSourcesSection : SettingsSectionView<NewsSourcesSettings
     internal static PaneDestination AddDestination { get; } = ConnectionRoutes.Add(SectionId);
     internal static string Href => ConnectionRoutes.Href(Destination);
 
-    public sealed class Group : IProviderGroup
-    {
-        public string Id => SectionId;
-        public string Title => "News";
-        public string Description => "Keep up with updates from sites you choose to follow.";
-        public bool Claims(IntegrationProvider provider) => provider.Capabilities.Any(capability =>
-            capability == typeof(IFeedEntriesFeature) || capability == typeof(IFeedListFeature));
-        public PaneButton NextStep => FollowFeed;
-        public PaneButton Configure(IntegrationProvider provider) =>
-            new("Manage feeds and lists", default) { Href = Href, SameTab = true };
-    }
-
     private static PaneButton FollowFeed { get; } = new("Follow a feed", default)
         { Href = ConnectionRoutes.Href(AddDestination), SameTab = true };
 

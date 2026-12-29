@@ -114,9 +114,9 @@ public sealed class SkiResortsSettingsTab : ControlPane
         if (!search.Enabled)
         {
             yield return new PaneStateControl("ski-search-off", PaneRegion.Main, PaneStateKind.Notice,
-                $"Turn on {search.ProviderName} in Settings to search for places and add ski resorts.",
-                new("Open providers", default)
-                    { Href = Routes.Href(SettingsPaneView.Destination(SettingsPaneView.ProvidersSection)), SameTab = true });
+                $"Check {search.ProviderName} in Settings to search for places and add ski resorts.",
+                new("Open Connections", default)
+                    { Href = Routes.Href(ConnectionRoutes.List), SameTab = true });
             yield break;
         }
         if (AtLimit)
@@ -270,13 +270,16 @@ public sealed class SkiResortsSettingsTab : ControlPane
         var name = _name.Trim();
         return WriteAsync(async () =>
         {
-            switch (await Inputs.AddAsync(new(name, place.Latitude, place.Longitude, place.Elevation, link), Lifetime))
+            var (outcome, id) = await Inputs.AddAsync(new(name, place.Latitude, place.Longitude, place.Elevation, link), Lifetime);
+            switch (outcome)
             {
                 case AddSkiResortResult.Added:
                     _notice = $"Saved {name}.";
                     _chosen = null;
                     _results = null;
                     _query = "";
+                    await FinishConnectionAddAsync(SkiResortsSection.SectionId,
+                        (id ?? throw new InvalidOperationException("The saved resort has no ID.")).ToString(CultureInfo.InvariantCulture), _notice);
                     break;
                 case AddSkiResortResult.LimitReached:
                     _writeError = "Your saved ski resorts are full. Remove one before adding another.";

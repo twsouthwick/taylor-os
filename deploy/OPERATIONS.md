@@ -29,7 +29,14 @@ unset.
 | Copilot | `COPILOT_GITHUB_TOKEN` | Classify, summarize, the Messages digest and agentic cleanup, all under one server token | Those jobs fail with "Copilot isn't configured"; nothing falls back to sample output. |
 | Embeddings | `EMBEDDINGS_ENDPOINT`, `EMBEDDINGS_MODEL`, `EMBEDDINGS_KEY`, optional `EMBEDDINGS_DIMENSIONS` and `EMBEDDINGS_SIMILARITY_THRESHOLD` | The semantic Inbox index, **More like this** and grouping cleanup by meaning | Cleanup groups by exact sender and subject only. See [optional integrations](../docs/developer/development.md#configure-optional-integrations). |
 | Private News feeds | `News__InternalFeeds__<n>__OwnerId`, `__Url`, `__Address` | One exact LAN feed URL for one owner | News fetches only public addresses. See [News subscriptions](../src/os-web/Data/README.md#news-subscriptions). |
-| Keyed providers | `Providers__<provider-id>__ApiKey` (AppHost parameter `<provider-id>-api-key`) | One shared API key for a provider that needs one, used for every owner | Settings › Providers lists the provider as not configured, and it makes no requests. |
+| Keyed providers | `Providers__<provider-id>__ApiKey` (AppHost parameter `<provider-id>-api-key`) | One shared API key for a provider that needs one, used for every owner | Settings › Connections lists the provider as not configured, and it makes no requests. |
+
+For Traffic cameras, configure `idaho-511-api-key` and `udot-traffic-api-key` independently with keys
+from the [Idaho 511](https://511.idaho.gov/developers/doc) and [UDOT Traffic](https://www.udottraffic.utah.gov/developers/doc)
+developer portals. Set the corresponding `Providers__idaho-511__ApiKey` or `Providers__udot-traffic__ApiKey`
+secret when deploying without the AppHost. Owners can then opt in to each configured source in Settings.
+See the [Idaho 511 site policy](https://511.idaho.gov/about/privacy), which prohibits resale or
+distribution of its information for profit, and the [UDOT Traffic disclaimer](https://www.udottraffic.utah.gov/about/disclaimer).
 
 The Compose file passes the optional Outlook, Gmail, Copilot and embedding settings through from
 `.env`, so enabling one is a matter of adding its values to `.env` and running
@@ -168,13 +175,11 @@ enable a schedule.
 
 ### Provider setup
 
-Server configuration makes a provider available; it doesn't make it run for anyone. Each provider
-has a section under **Settings → Connections → Services you can turn on**, and a signed-in owner sets it up there by adding what
-it uses: connecting an account, following a feed, saving a weather place or choosing a traffic
-camera. A provider does nothing for an owner until then, and removing the last account, feed, place
-or camera stops it again. There is no separate opt-in step. GitHub Copilot and embeddings have
-nothing to add, so each owner sets them up separately with **Set up** in their section; they stay
-off until then.
+Server configuration makes a provider available; it doesn't make it run for anyone. In
+**Settings → Connections**, a signed-in owner can add what a provider uses: an account, feed,
+weather place or traffic camera. Services that require a separate opt-in have an **On/Off** switch
+where they're used. GitHub Copilot and embeddings are under **AI and assistance**; NOAA radar and
+alerts are under **Weather places**; DriveBC is under **Traffic cameras**.
 
 Previously working sources keep working after an upgrade. Sources saved while their provider was
 off stay listed, but do not run until the owner resumes the account, feed, list, place or camera.
@@ -458,8 +463,10 @@ Outbound, allow only what the enabled providers need:
 | Embeddings | The host in `EMBEDDINGS_ENDPOINT` |
 | News | Any public HTTP(S) site the owners subscribe to, plus configured private feed addresses |
 | WSDOT traffic cameras | `apps.wsdot.wa.gov`, for the public camera list, at most once a day; `images.wsdot.wa.gov`, for snapshots of saved cameras while the Traffic pane is open, each reused for up to a minute |
+| Idaho 511 and UDOT Traffic cameras | `511.idaho.gov` and `www.udottraffic.utah.gov`, respectively, for keyed catalogs (at most one attempt per source per day) and public snapshots of saved cameras, each reused for up to a minute |
 | WSDOT mountain passes | `wsdot.wa.gov`, for the keyless RSS report and KML locations, at most once per ten minutes across owners; fetched only after an owner enables Mountain pass conditions and opens the Ski pane |
 | Avalanche.org | `api.avalanche.org`, for the public zone catalog shared across opted-in owners and refreshed at most once every 30 minutes. Forecast links are opened by the browser, not fetched by the server. |
+| ODOT TripCheck traffic cameras | `api.odot.state.or.us`, for the camera inventory, at most once every 24 hours; `tripcheck.com` and `www.tripcheck.com`, for snapshots of saved cameras. Both go through shared server-side caches. The host reads the subscription key from the secret setting `Providers__tripcheck__ApiKey` and sends it only with the inventory request. |
 | Mail cleanup unsubscribe | DNS TXT lookups through the host's resolver for senders' DKIM keys when a cleanup review is prepared, and one HTTPS POST (port 443) to a public sender address for each unsubscribe an owner approves |
 
 News deliberately reaches arbitrary public sites; it refuses private and loopback addresses unless

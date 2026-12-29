@@ -170,6 +170,17 @@ public sealed class PaneRoutesTests
     public void RejectsUnsupportedAgentRunShapes(string path) =>
         Assert.Null(new PaneRoutes([new AgentRunsPaneView()]).Match(path));
 
+    [Fact]
+    public void AgentRunNodeLinksContainOnlyTheRunIdAndNodeOrdinal()
+    {
+        var routes = new PaneRoutes([new AgentRunsPaneView()]);
+        var destination = AgentRunsPaneView.RunNode(Guid.Parse(Id), 2);
+        var path = $"agent-runs/runs/{Id}/nodes/2";
+        Assert.Equal($"./{path}", routes.Href(destination));
+        Assert.Equal(destination, routes.Match(path));
+        Assert.Null(routes.Match($"agent-runs/runs/{Id}/nodes/02"));
+    }
+
     [Theory]
     [InlineData("workstreams")]
     [InlineData("overview")]

@@ -36,6 +36,10 @@ Today refreshes calendars in the background every 15 minutes and keeps the last 
 it is cached for up to an hour.
 When jobs are active, the **Running** pill opens **Queue**.
 
+Manage optional services in **Settings → Connections**: Copilot and embeddings are under
+**AI and assistance**, radar and alerts are under **Weather places**, and camera sources are under
+**Traffic cameras**. Turning on a service doesn't connect an account or grant account access.
+
 In Today's **Inbox digest**, choose a mailbox and open **Set up automatic triage** to review what
 Copilot sees before enabling it. Taylor OS backfills the current Inbox, then checks conversations
 after Inbox syncs. Today updates without a refresh; **Read briefing** opens the saved categories,

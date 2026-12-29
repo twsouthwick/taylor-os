@@ -14,7 +14,10 @@ public sealed record ReconnectTarget(string Id, Guid Revision)
 }
 
 /// <summary>The outcome of saving a grant, and the saved grant's revision when one was saved.</summary>
-public sealed record ConnectedAccountSave(string Outcome, Guid? Revision = null);
+public sealed record ConnectedAccountSave(string Outcome, Guid? Revision = null)
+{
+    public string? Alias { get; init; }
+}
 
 public interface IProviderAccountStore
 {
@@ -150,7 +153,7 @@ public sealed class ProviderAccountStore<TRow>(string provider,
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         changes.Publish(ownerId, ChangeTopic.Account(connectionId));
-        return new(target is null ? "connected" : "reconnected", revision);
+        return new(target is null ? "connected" : "reconnected", revision) { Alias = connectionId };
     }
 
     public async Task<bool> RemoveAsync(string id, CancellationToken ct)

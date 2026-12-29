@@ -3,7 +3,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using TayOs.Components.Panes;
-using TayOs.Components.Panes.Providers;
 using TayOs.Components.Panes.Traffic;
 using TayOs.Services;
 using TayOs.Traffic;
@@ -220,7 +219,7 @@ public sealed class TrafficTabTests
         context.Services.AddLogging().AddSingleton<ITrafficPaneInputs>(inputs)
             .AddSingleton(Failures())
             .AddSingleton(clock ?? new FakeTimeProvider(Now))
-            .AddSingleton(new PaneRoutes([new SettingsPaneView([new TayOs.Components.Panes.Settings.ConnectionsSection(), new TrafficCamerasSection(), new ProvidersSection()])]))
+            .AddSingleton(new PaneRoutes([new SettingsPaneView([new TayOs.Components.Panes.Settings.ConnectionsSection(), new TrafficCamerasSection()])]))
             .AddSingleton(changes)
             .AddSingleton<IOwnerChanges>(changes);
         context.AddCurrentUser(OwnerId);

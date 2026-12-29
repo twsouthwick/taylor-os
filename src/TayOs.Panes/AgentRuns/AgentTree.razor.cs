@@ -20,6 +20,7 @@ public partial class AgentTree
     private ElementReference _tree;
     private IJSObjectReference? _module;
     private string? _treeId;
+    private string? _selected;
     private string? _active;
     private bool _focusPending;
     private bool _disposed;
@@ -30,12 +31,23 @@ public partial class AgentTree
         {
             _treeId = Model.Id;
             _collapsed.Clear();
-            _active = null;
+            _selected = null;
+            _active = Model.Selected;
         }
 
         _ids.Clear();
         Index(Model.Root);
         _collapsed.RemoveWhere(key => !_ids.ContainsKey(key));
+        if (_selected != Model.Selected)
+        {
+            // A restored selection, such as browser Back, must be visible even if the user collapsed its ancestors.
+            _selected = Model.Selected;
+            if (_selected is not null && Ancestors(Model.Root, _selected) is { } ancestors)
+            {
+                _collapsed.ExceptWith(ancestors);
+                _active = _selected;
+            }
+        }
         if (_active is null || !Visible().Any(row => row.Node.Key == _active))
         {
             _active = Model.Root.Key;
@@ -78,6 +90,23 @@ public partial class AgentTree
         }
     }
 
+    private static List<string>? Ancestors(AgentTreeNode node, string key)
+    {
+        if (node.Key == key)
+        {
+            return [];
+        }
+        foreach (var child in node.Children)
+        {
+            if (Ancestors(child, key) is { } path)
+            {
+                path.Add(node.Key);
+                return path;
+            }
+        }
+        return null;
+    }
+
     private string Id(AgentTreeNode node) => $"{_prefix}-{_ids.GetValueOrDefault(node.Key)}";
 
     /// <summary>The visible nodes in reading order, which is the order the arrow keys move through.</summary>
@@ -108,11 +137,26 @@ public partial class AgentTree
         _focusPending = true;
     }
 
-    /// <summary>A click or a screen reader's activation focuses the node and opens or closes its branch.</summary>
-    private void Activate(Row row)
+    private Task Activate(Row row)
     {
         Focus(row);
+        if (Model.OnSelect.HasDelegate)
+        {
+            return Model.OnSelect.InvokeAsync(row.Node.Key);
+        }
         SetOpen(row, _collapsed.Contains(row.Node.Key));
+        return Task.CompletedTask;
+    }
+
+    private Task ActivateChevron(Row row)
+    {
+        if (row.Node.Children.Count == 0)
+        {
+            return Activate(row);
+        }
+        Focus(row);
+        SetOpen(row, _collapsed.Contains(row.Node.Key));
+        return Task.CompletedTask;
     }
 
     private void SetOpen(Row row, bool open)
@@ -131,18 +175,18 @@ public partial class AgentTree
         }
     }
 
-    private void KeyDown(Row row, KeyboardEventArgs args)
+    private Task KeyDown(Row row, KeyboardEventArgs args)
     {
         if (args.AltKey || args.CtrlKey || args.MetaKey || args.ShiftKey)
         {
-            return;
+            return Task.CompletedTask;
         }
 
         var rows = Visible();
         var index = rows.FindIndex(candidate => candidate.Node.Key == row.Node.Key);
         if (index < 0)
         {
-            return;
+            return Task.CompletedTask;
         }
 
         var branch = row.Node.Children.Count > 0;
@@ -157,8 +201,10 @@ public partial class AgentTree
             case "ArrowRight" when open: Focus(rows[index + 1]); break;
             case "ArrowLeft" when open: SetOpen(row, false); break;
             case "ArrowLeft" when row.Parent is { } parent: Focus(rows.First(candidate => candidate.Node == parent)); break;
+            case "Enter" or " " when Model.OnSelect.HasDelegate: return Activate(row);
             case "Enter" or " " when branch: SetOpen(row, !open); break;
         }
+        return Task.CompletedTask;
     }
 
     private static string Outline(Row row) => row.Parent is { } parent

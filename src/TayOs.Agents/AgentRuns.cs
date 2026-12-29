@@ -378,7 +378,8 @@ internal static class AgentRunRegistration
             return builder.AddUserAgents().AddAgentSourceAccess().AddBuiltInAgentCatalog()
                 .AddAgentSchedules().AddAgentDefinitionReviews()
                 .AddJob<AgentRunPayload, AgentRunJobHandler>(AgentJobKinds.Run, replaySafe: true, lane: "agent-runs",
-                connection: JobConnection.None, createPayload: request => AgentRunAdmission.Read(request).ToPayload());
+                connection: JobConnection.None, createPayload: request => AgentRunAdmission.Read(request).ToPayload(),
+                progress: (progress, _, result) => AgentRunTree.ProjectProgress(progress, result));
         }
     }
 }

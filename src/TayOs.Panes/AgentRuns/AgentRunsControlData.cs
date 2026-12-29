@@ -43,6 +43,8 @@ public sealed record RunDetailData(Guid? Selected, AgentRunDetail? Detail, bool 
     public EventCallback OnBack { get; init; }
 }
 
+public sealed record RunTreeData(AgentRunSummary Run, AgentRunNode Root, int Selected, EventCallback<int> OnSelect);
+
 /// <param name="Page">The loaded catalog, or null while it loads or after it fails.</param>
 /// <param name="CanStart">Whether the selected agent can run with the current sources and approval.</param>
 /// <param name="HasSources">Whether the required sources for the selected agent are chosen.</param>
@@ -64,6 +66,11 @@ public sealed record PrivateAgentsData(PrivateAgentsPage? Page, PrivateAgentDraf
 {
     /// <summary>Focuses the editor's agent name when the editor opens from elsewhere, such as the agent tree.</summary>
     public FocusRequest? EditorFocus { get; init; }
+    public PrivateAgentException? SubagentError { get; init; }
+    public AgentTreeData? DraftTree { get; init; }
+    /// <summary>The title of another agent whose editor would discard this draft's unsaved changes, awaiting confirmation.</summary>
+    public string? PendingEditor { get; init; }
+    public EventCallback<bool> OnConfirmEditor { get; init; }
     public EventCallback OnCreate { get; init; }
     public EventCallback OnRefresh { get; init; }
     public EventCallback<Guid> OnSelect { get; init; }

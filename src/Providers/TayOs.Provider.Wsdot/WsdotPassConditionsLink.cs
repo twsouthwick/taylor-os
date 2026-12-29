@@ -28,7 +28,7 @@ internal sealed class WsdotPassConditionsLink(WsdotPassFeed feed) : IFeatureProv
         {
             if (!await owner.Providers.IsEnabledAsync(WsdotCameraCatalog.Registration.Id, ct)
                 || !await owner.Providers.IsEnabledAsync(Registration.Id, ct))
-                return new([], NeedsSetup: true);
+                return new([]) { SetupServiceIds = [Registration.Id] };
 
             return await feed.ReadAsync(location, ct) is { } passes ? new(passes) : null;
         }

@@ -9,7 +9,6 @@ using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Layout;
-using TayOs.Components.Panes.Providers;
 using TayOs.Components.Panes.Ski;
 using TayOs.Mountains;
 using TayOs.Services;
@@ -102,7 +101,7 @@ public sealed class SkiTabTests
         depth.ReadSnowDepthAsync(Arg.Any<CancellationToken>()).Returns(Task.FromException<SnowDepthReport>(new ProviderDisabledException("Station")));
         resort.Features.Set(depth);
         var roads = Substitute.For<IPassConditionsFeature>();
-        roads.ReadAsync(Arg.Any<CancellationToken>()).Returns(new PassConditionsReport([], NeedsSetup: true));
+        roads.ReadAsync(Arg.Any<CancellationToken>()).Returns(new PassConditionsReport([]) { SetupServiceIds = ["fixture-pass-conditions"] });
         resort.Features.Set(roads);
         AddTodayTrigger(resort, "avalanche");
         resort.Features.AddKeyed<IAvalancheDangerFeature>("high", TodayDanger(AvalancheDangerLevel.High));
@@ -423,7 +422,7 @@ public sealed class SkiTabTests
     {
         var tab = await RenderSnowDepthAsync(new SnowDepthFake(new ProviderDisabledException("USDA NRCS SNOTEL")), SkiElevationUnit.Feet);
 
-        Assert.Equal("USDA NRCS SNOTEL isn't set up. Set it up in Settings under Providers before trying again.",
+        Assert.Equal("USDA NRCS SNOTEL isn't available. Check its setup in Settings under Connections before trying again.",
             tab.Find("[data-state=snow-depth-unavailable]").TextContent);
     }
 
@@ -444,13 +443,14 @@ public sealed class SkiTabTests
         Assert.Equal("Turn on USDA NRCS SNOTEL to see measured snow depth near this resort.",
             region.QuerySelector(".ski-snow-setup__text")!.TextContent);
         var link = region.QuerySelector("a")!;
-        Assert.Equal("./settings/providers", link.GetAttribute("href"));
-        Assert.Equal("Turn on in Settings › Providers", Normalize(link.TextContent));
+        Assert.Equal("./settings/connections/ski-resorts/~s~fixture-snow-depth", link.GetAttribute("href"));
+        Assert.Equal("Turn on in Settings › Connections › Ski resorts", Normalize(link.TextContent));
         Assert.Empty(cards[1].QuerySelectorAll(".ski-resort__region"));
     }
 
     private sealed class SnowDepthSetupFake : ISnowDepthSetup
     {
+        public string ProviderId => "fixture-snow-depth";
         public string ProviderName => "USDA NRCS SNOTEL";
     }
 
@@ -533,7 +533,7 @@ public sealed class SkiTabTests
         context.Services.AddLogging().AddSingleton<ISkiPaneInputs>(inputs)
             .AddSingleton(failures)
             .AddSingleton<TimeProvider>(new FakeTimeProvider(Today))
-            .AddSingleton(new PaneRoutes([new SkiPaneView(), new SettingsPaneView([new TayOs.Components.Panes.Settings.ConnectionsSection(), new SkiResortsSection(), new ProvidersSection()])]))
+            .AddSingleton(new PaneRoutes([new SkiPaneView(), new SettingsPaneView([new TayOs.Components.Panes.Settings.ConnectionsSection(), new SkiResortsSection()])]))
             .AddSingleton(changes)
             .AddSingleton<IOwnerChanges>(changes);
         foreach (var region in regions)

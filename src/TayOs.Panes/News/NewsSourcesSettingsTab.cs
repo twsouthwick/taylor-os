@@ -24,7 +24,8 @@ public sealed class NewsSourcesSettingsTab : ControlPane
             return;
         var news = user.News;
         _state = new(news.Subscriptions, news.CredentialSettings, news.Publishers, user.Features.Get<IAgentOrchestratorService>(),
-            Failures, Logger, news.SourceHelpers);
+            Failures, Logger, news.SourceHelpers,
+            (id, confirmation) => FinishConnectionAddAsync(NewsSourcesSection.SectionId, id?.ToString("D"), confirmation));
         Watch([ChangeTopic.News, ChangeTopic.FeedSources, IUserProviders.Changed, IIntegrationProviderFeatures.Changed], _state.ReloadChangedAsync);
         await _state.InitializeAsync(user.Id, Context.WorkItems);
     }

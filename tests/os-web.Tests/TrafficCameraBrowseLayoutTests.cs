@@ -64,15 +64,16 @@ public sealed class TrafficCameraBrowseLayoutTests
     {
         await using var ui = new BunitContext();
         ui.JSInterop.Mode = JSRuntimeMode.Loose;
-        var group = new TrafficCameraGroup("fixture", "Washington State Ferries", 2);
+        var group = new TrafficCameraGroup("idaho-511:i-84", "I-84 · Idaho 511", 2);
+        var otherGroup = new TrafficCameraGroup("udot-traffic:i-84", "I-84 · UDOT Traffic", 1);
         var picker = ui.Render<TrafficCameraBrowse>(parameters => parameters
-            .Add(component => component.Model, new TrafficBrowseControl(true, false, [group], group.Id, default, default)));
+            .Add(component => component.Model, new TrafficBrowseControl(true, false, [group, otherGroup], group.Id, default, default)));
         var list = ui.Render<TrafficCameraGroupList>(parameters => parameters
             .Add(component => component.Model, new TrafficGroupControl(group,
-                [new("1", "Washington State Ferries: South Terminal Upper Approach holding lane before the waterfront pedestrian crossing"),
-                    new("2", "North terminal")],
+                [new("1", "I-84 at the Boise interchange - Looking west from the approach to the westbound collector-distributor lane"),
+                    new("2", "I-84 at Milepost 52")],
                 camera => new PaneButton(camera.CameraId == "1" ? "Add" : "Saved", default)
-                    { Disabled = camera.CameraId == "2" }) { SourceName = _ => "Fixture cams" }));
+                    { Disabled = camera.CameraId == "2" }) { SourceName = _ => "Idaho 511" }));
         var html = PaneLayoutPage.Html($"""<main style="padding: 0 30px">{picker.Markup}{list.Markup}</main>""", design: design);
 
         using var playwright = await Playwright.CreateAsync();
@@ -83,9 +84,10 @@ public sealed class TrafficCameraBrowseLayoutTests
 
         await Expect(page.GetByRole(AriaRole.Button, new() { Name = "Browse by route" })).ToBeVisibleAsync();
         await Expect(page.GetByRole(AriaRole.Combobox, new() { Name = "Camera group" })).ToBeVisibleAsync();
+        await Expect(page.GetByRole(AriaRole.Option, new() { Name = "I-84 · UDOT Traffic" })).ToBeAttachedAsync();
         await Expect(page.GetByRole(AriaRole.Button, new() { Name = "Add", Exact = true })).ToBeEnabledAsync();
         await Expect(page.GetByRole(AriaRole.Button, new() { Name = "Saved", Exact = true })).ToBeDisabledAsync();
-        await Expect(page.GetByText("Fixture cams").First).ToBeVisibleAsync();
+        await Expect(page.Locator(".traffic-group-row").GetByText("Idaho 511", new() { Exact = true }).First).ToBeVisibleAsync();
         if (Environment.GetEnvironmentVariable("TAYOS_LAYOUT_SCREENSHOTS") is { Length: > 0 } screenshots)
             await page.ScreenshotAsync(new() { Path = Path.Combine(screenshots, $"traffic-browse-{design}-{width}.png"), FullPage = true });
         Assert.True(await page.EvaluateAsync<bool>("""

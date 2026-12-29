@@ -20,6 +20,7 @@ public sealed record AccountProvider(string Label, string ConnectAction, IReadOn
     public string SignInService { get; init; } = Label;
     public string? AccountTypeHint { get; init; }
     public IReadOnlyList<AccountCredentialField>? CredentialFields { get; init; }
+    public string? UnavailableReason { get; init; }
 }
 public sealed record PaneAccount(string Alias, string DisplayName, string ProviderLabel, string? ChangeAccessAction, string RemoveAction,
     ConnectedAccountAccess Access, AccountProvider? Provider = null)
@@ -68,6 +69,7 @@ public static class AccountAccessText
 public interface IAccountsPaneSource
 {
     IReadOnlyList<AccountProvider> EnabledProviders { get; }
+    IReadOnlyList<AccountProvider> UnavailableProviders => [];
     Task<PaneAccount[]> ListAsync(CancellationToken ct);
 }
 

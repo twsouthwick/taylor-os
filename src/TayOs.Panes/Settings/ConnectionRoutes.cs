@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.WebUtilities;
 using TayOs.Components.Panes.Settings;
 
 namespace TayOs.Components.Panes;
@@ -16,6 +17,8 @@ public static class ConnectionRoutes
     private static readonly Lazy<PaneRoutes> Routes = new(() => new([new SettingsPaneView([new ConnectionsSection()])]));
 
     public static PaneDestination List { get; } = SettingsPaneView.Destination(SectionId);
+    public static PaneDestination Chooser { get; } = List with { ItemId = AddSegment };
+    public const string FromChooserQuery = "fromChooser";
 
     /// <summary>A group in Connections, opening its group-wide settings when the owner has them.</summary>
     public static PaneDestination Group(string groupId) => List with { Account = groupId };
@@ -23,13 +26,19 @@ public static class ConnectionRoutes
     /// <summary>One of a group's saved connections, by the owner's row ID.</summary>
     public static PaneDestination Item(string groupId, string itemId) => List with { Account = groupId, ItemId = itemId };
 
+    /// <summary>A registered service in the group that owns it.</summary>
+    public static PaneDestination Service(string groupId, string providerId) => List with { Account = groupId, ServiceId = providerId };
+
     /// <summary>A group's add flow.</summary>
     public static PaneDestination Add(string groupId) => List with { Account = groupId, ItemId = AddItem };
+
+    internal static string StartFromChooser(string groupId) =>
+        QueryHelpers.AddQueryString(Href(Add(groupId)), FromChooserQuery, "true");
 
     /// <summary>The group and detail a Connections destination selects, or null for another destination or the list.</summary>
     public static (string GroupId, ConnectionSelection Selection)? Read(PaneDestination? destination) =>
         destination is { PaneId: SettingsPaneView.PaneId, Section: SectionId, Account: { } group }
-            ? (group, destination.ItemId switch
+            ? (group, destination.ServiceId is { } service ? new(ConnectionDetailKind.Service, service) : destination.ItemId switch
             {
                 null => new(ConnectionDetailKind.Group),
                 AddItem => new(ConnectionDetailKind.Add),
@@ -46,22 +55,27 @@ public static class ConnectionRoutes
 
     internal static IReadOnlyList<PaneDetailRoute> DetailRoutes { get; } =
     [
-        new("{group}", GroupParameter("group", itemId => itemId is null)),
-        new("{group}/{item}", GroupParameter("group", itemId => itemId is { Length: > 0 }),
-            PaneRouteParameter.Text("item", (destination, item) => destination with { ItemId = item },
-                destination => destination.ItemId, AddSegment)),
+        PaneDetailRoute.ForSection(AddSegment),
+        new("{group}", PaneRouteParameter.Text("group", (destination, group) => destination with { Account = group },
+            destination => destination is { ItemId: null, ServiceId: null } ? destination.Account : null, AddSegment)),
+        new("{group}/{item}", GroupParameter(destination => destination.ItemId is { Length: > 0 } || destination.ServiceId is not null),
+            PaneRouteParameter.WithPrefixedText(
+                PaneRouteParameter.Text("item", (destination, item) => destination with { ItemId = item },
+                    destination => destination.ItemId, AddSegment), "~s~",
+                PaneRouteParameter.Text("item", (destination, service) => destination with { ServiceId = service },
+                    destination => destination.ServiceId))),
         new($"{{group}}/{AddSegment}", PaneRouteParameter.Create<string>("group", TryParseGroup,
             (destination, group) => destination with { Account = group, ItemId = AddItem },
             destination => destination.ItemId == AddItem ? destination.Account : null)),
     ];
 
-    private static PaneRouteParameter GroupParameter(string name, Func<string?, bool> matches) =>
-        PaneRouteParameter.Create<string>(name, TryParseGroup, (destination, group) => destination with { Account = group },
-            destination => matches(destination.ItemId) ? destination.Account : null);
+    private static PaneRouteParameter GroupParameter(Func<PaneDestination, bool> matches) =>
+        PaneRouteParameter.Create<string>("group", TryParseGroup, (destination, group) => destination with { Account = group },
+            destination => matches(destination) ? destination.Account : null);
 
     private static bool TryParseGroup(string segment, out string group)
     {
         group = segment;
-        return PaneRoutes.IsSafeSegment(segment);
+        return PaneRoutes.IsSafeSegment(segment) && !string.Equals(segment, AddSegment, StringComparison.OrdinalIgnoreCase);
     }
 }

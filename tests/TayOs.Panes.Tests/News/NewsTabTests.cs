@@ -544,8 +544,45 @@ public sealed class NewsTabTests
         await tab.InvokeAsync(() => Button(tab, "Confirm import").Click());
 
         Assert.Equal((OwnerId, store.Preview), Assert.Single(store.Confirmed));
-        Assert.Contains("Imported 1 feeds.", tab.Find("[role=status]").TextContent);
+        Assert.Contains("Imported 1 feed.", tab.Find("[role=status]").TextContent);
         Assert.Contains("Daily feed", tab.Markup);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task ChooserImportUsesTheActuallySavedFeedsToChooseItsDestination(int savedCount)
+    {
+        var rows = Enumerable.Range(1, 2).Select(index =>
+        {
+            var url = $"https://feeds.example/{index}.xml";
+            return new ImportRow(index, url, null, ImportDisposition.New, "Ready",
+                new ValidatedFeed(url, new FeedMetadata($"Feed {index}", null)));
+        }).ToArray();
+        var store = new FakeSubscriptions([], []) { Preview = new(OwnerId, rows) };
+        foreach (var row in rows.Take(rows.Length - savedCount))
+            store.Feeds.Add(Daily with { Id = Guid.NewGuid(), FeedUrl = row.Feed!.Url });
+
+        await using var context = CreateContext(store);
+        ConnectionAddResult? result = null;
+        var tab = context.Render<NewsSourcesSettingsTab>(parameters => parameters.Add(p => p.Title, "News sources")
+            .Add(p => p.ConnectionDetailSelection, new(ConnectionDetailKind.Add))
+            .Add(p => p.Context, PaneContext() with
+            {
+                ConnectionAdded = EventCallback.Factory.Create<ConnectionAddResult>(this, saved => result = saved),
+            }));
+        tab.FindComponent<InputFile>().UploadFiles(InputFileContent.CreateFromText("<opml/>", "reading.opml"));
+        tab.WaitForAssertion(() => Assert.Contains("OPML preview", tab.Markup));
+        await tab.InvokeAsync(() => Button(tab, "Confirm import").Click());
+
+        if (savedCount == 0)
+            Assert.Null(result);
+        else if (savedCount == 1)
+            Assert.Equal(new ConnectionAddResult(ConnectionRoutes.Item("news", store.Feeds[^1].Id.ToString("D")),
+                "Imported 1 feed; skipped 1 already followed. Stories are added when feeds refresh."), result);
+        else
+            Assert.Equal(new ConnectionAddResult(ConnectionRoutes.List, "Imported 2 feeds. Stories are added when feeds refresh."), result);
     }
 
     [Fact]
@@ -1078,14 +1115,14 @@ public sealed class NewsTabTests
         public Task<IReadOnlyList<NewsCredentialView>> ListAsync(CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<NewsCredentialView>>(Access.ToList());
 
-        public Task<bool> SaveAsync(Guid? subscription, NewsCredentialUse use, string target,
+        public Task<Guid?> SaveAsync(Guid? subscription, NewsCredentialUse use, string target,
             NewsCredentialInput input, CancellationToken ct)
         {
             Assert.Equal(OwnerId, owner);
             Assert.Equal(NewsCredentialScheme.Bearer, input.Scheme);
             Assert.Equal("synthetic-fixture-token", input.Secret);
             Access.Add(new(subscription!.Value, use, target, NewsCredentialStatus.Connected, false));
-            return Task.FromResult(true);
+            return Task.FromResult(subscription);
         }
 
         public Task<bool> RevokeAsync(Guid subscription, NewsCredentialUse use, CancellationToken ct) =>
@@ -1136,21 +1173,22 @@ public sealed class NewsTabTests
             return Task.FromResult<IReadOnlyList<NewsDigestEntry>>(digest.ToList());
         }
 
-        public Task<bool> AddAsync(string url, CancellationToken ct = default)
+        public Task<Guid?> AddAsync(string url, CancellationToken ct = default)
         {
             if (AddFailure is not null)
             {
-                return Task.FromException<bool>(AddFailure);
+                return Task.FromException<Guid?>(AddFailure);
             }
 
             Added.Add((owner, url));
             if (feeds.Any(feed => feed.FeedUrl == url))
             {
-                return Task.FromResult(false);
+                return Task.FromResult<Guid?>(null);
             }
 
-            feeds.Add(new(Guid.NewGuid(), url, "New feed", null, null, false, null, null, 1));
-            return Task.FromResult(true);
+            var id = Guid.NewGuid();
+            feeds.Add(new(id, url, "New feed", null, null, false, null, null, 1));
+            return Task.FromResult<Guid?>(id);
         }
 
         public Task<NewsImportPreview> PreviewAsync(Stream opml, CancellationToken ct = default)
@@ -1159,13 +1197,15 @@ public sealed class NewsTabTests
             return Task.FromResult(Preview!);
         }
 
-        public Task<int> ConfirmAsync(NewsImportPreview preview, CancellationToken ct = default)
+        public Task<Guid[]> ConfirmAsync(NewsImportPreview preview, CancellationToken ct = default)
         {
             Confirmed.Add((owner, preview));
-            var rows = preview.Rows.Where(row => row.Feed is not null).ToArray();
-            feeds.AddRange(rows.Select(row => new NewsSubscriptionView(Guid.NewGuid(), row.Feed!.Url, row.Feed.Metadata.Title,
-                null, row.Group, false, null, null, 1)));
-            return Task.FromResult(rows.Length);
+            var existing = feeds.Select(feed => feed.FeedUrl).ToHashSet(StringComparer.Ordinal);
+            var added = preview.Rows.Where(row => row.Feed is { } feed && existing.Add(feed.Url))
+                .Select(row => new NewsSubscriptionView(Guid.NewGuid(), row.Feed!.Url, row.Feed.Metadata.Title,
+                    null, row.Group, false, null, null, 1)).ToArray();
+            feeds.AddRange(added);
+            return Task.FromResult(added.Select(feed => feed.Id).ToArray());
         }
 
         public Task<NewsEditResult> EditAsync(Guid id, uint version, string title, string? group, bool paused,

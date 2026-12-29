@@ -9,8 +9,6 @@ public sealed class SettingsPaneView(IEnumerable<ISettingsSection> sections) : I
 
     public const string PaneId = "settings";
 
-    /// <summary>The section where the owner turns integration providers on and off.</summary>
-    public const string ProvidersSection = "providers";
     public string Id => PaneId;
     public string Title => "Settings";
     public string Icon => "⚙";
@@ -18,12 +16,6 @@ public sealed class SettingsPaneView(IEnumerable<ISettingsSection> sections) : I
     public PaneDestination LandingDestination => new(PaneId);
 
     public static PaneDestination Destination(string section, string? detail = null) => new(PaneId, section, ItemId: detail);
-
-    /// <summary>The link to a provider group's card on Providers.</summary>
-    public static string ProviderGroupHref(string groupId) => $"./{PaneId}/{ProvidersSection}#{ProviderGroupAnchor(groupId)}";
-
-    /// <summary>The element ID of a provider group's card on Providers.</summary>
-    public static string ProviderGroupAnchor(string groupId) => $"provider-goal-{groupId}";
 
     public IReadOnlyList<PaneDetailRoute> DetailRoutes =>
         [.. SettingsSections.Routed(_sections).SelectMany(section => new[] { PaneDetailRoute.ForSection(section.Id) }

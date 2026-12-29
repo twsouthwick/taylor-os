@@ -12,11 +12,25 @@ internal static class AccountsPaneInputs
     {
         services.AddOptions<ConnectedAccountScopeOptions>();
         services.TryAddSingleton<ConnectedAccountScopes>();
-        services.TryAddSingleton(provider => new AccountPaneProviders(
-            provider.GetService<ConnectedAccountSettings>() is { } settings
-                ? BuildProviders(settings, provider.GetRequiredService<ConnectedAccountScopes>()) : new Dictionary<string, AccountProvider>())
-            { Registered = provider.GetServices<AccountProviderDefinition>().Select(definition => definition.Kind.Id).ToHashSet(StringComparer.Ordinal) });
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IProviderGroup, AccountsSection.Group>());
+        services.TryAddSingleton(provider =>
+        {
+            var scopes = provider.GetRequiredService<ConnectedAccountScopes>();
+            var definitions = provider.GetServices<AccountProviderDefinition>().ToArray();
+            var configured = provider.GetService<ConnectedAccountSettings>() is { } settings
+                ? BuildProviders(settings, scopes) : new Dictionary<string, AccountProvider>();
+            return new AccountPaneProviders(configured)
+            {
+                Registered = definitions.Select(definition => definition.Kind.Id).ToHashSet(StringComparer.Ordinal),
+                Unavailable = [.. definitions.Where(definition => !configured.ContainsKey(definition.Kind.Id)).Select(definition =>
+                    new AccountProvider(definition.Kind.Label, "", scopes.Areas(definition.Kind.Id)
+                        .Select(area => new AccountAccessArea(area.Access, [])).ToArray(), [])
+                    {
+                        ProviderId = definition.Kind.Id,
+                        AccountTypeHint = definition.Kind.AccountTypeHint,
+                        UnavailableReason = "New connections are not configured on this server.",
+                    })],
+            };
+        });
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IConnectionGroup, AccountConnectionGroup>());
         return services.AddSettingsSection<AccountsSection>();
 
@@ -70,6 +84,7 @@ internal static class AccountsPaneInputs
     private sealed class AccountsPaneSource(ConnectedAccountSettings settings, AccountPaneProviders providers, ITayOsUser user) : IAccountsPaneSource
     {
         public IReadOnlyList<AccountProvider> EnabledProviders => [.. providers.ById.Values];
+        public IReadOnlyList<AccountProvider> UnavailableProviders => providers.Unavailable;
 
         public async Task<PaneAccount[]> ListAsync(CancellationToken ct)
         {
@@ -86,7 +101,7 @@ internal static class AccountsPaneInputs
             var unavailable = user.Features.GetAll<AccountProviderUnavailable>()
                 .Where(account => user.Account(account.Alias) is null)
                 .Select(account => new PaneAccount(account.Alias, account.DisplayName,
-                    account.DisabledProviderName is { } disabled ? $"{disabled} (disabled in Providers)"
+                    account.DisabledProviderName is { } disabled ? $"{disabled} (unavailable)"
                         : settings.Kind(account.ProviderId)?.Label ?? account.ProviderId, null,
                     $"{ConnectedAccountOAuth.RoutePrefix}/remove/{account.Alias}", account.Access, null)
                 {
