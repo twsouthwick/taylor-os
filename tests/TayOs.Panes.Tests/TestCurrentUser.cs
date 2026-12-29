@@ -83,6 +83,7 @@ internal static class TestCurrentUserExtensions
         Add<ISkiPaneInputs>();
         Add<ICopilotSessionsPaneSource>();
         Add<ICardImageStore>();
+        Add<IUserPages>();
         user.Features.Set(services.GetService<IUserPageLayouts>() ?? new DefaultPageLayouts());
         if (services.GetService<INewsSubscriptionStore>() is { } subscriptions)
         {

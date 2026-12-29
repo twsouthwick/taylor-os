@@ -19,6 +19,7 @@ internal static class SkiPaneInputs
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISkiResortCardRegion, SnowRegion>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISkiResortCardRegion, SkiSnowDepthCardRegion>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISkiResortCardRegion, SkiSnowDepthSetupCardRegion>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<ISkiResortCardRegion, AvalancheDangerRegion>());
         return services.AddSettingsSection<SkiResortsSection>().AddPaneView<SkiPaneView>();
     }
 

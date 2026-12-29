@@ -158,7 +158,11 @@ preferring one within 600 m of the resort's elevation. It's off until the owner 
 area get an `ISnowDepthSetup` marker whose card region links to turn it on. Once it's on, the link chooses the station
 from a station list that is shared across owners and requested at most daily, even after a failure; if the list has
 never been read, the resort is built without the feature. The Ski pane renders a capability on a resort's card through an
-`ISkiResortCardRegion` registered from the host's Ski pane inputs; regions apply only to resorts with their feature.
+`ISkiResortCardRegion` that the capability's owner registers; regions apply only to resorts with their feature.
+Avalanche providers key `IAvalancheDangerFeature` by provider ID, so neither overwrites evidence
+from another center at a shared boundary. The owner must enable a source in Settings before it fetches anything.
+Public zone catalogs use bounded, shared 30-minute refreshes with last-good fallback. The Ski pane labels expired
+ratings as stale and always links a displayed zone to the authoritative forecast.
 
 `ISnowForecastFeature` provides rolling 24-hour and 72-hour snowfall, a five-day local outlook, and snow
 level when the source provides it. Today's amount covers only the rest of the day. Accumulations that cross
