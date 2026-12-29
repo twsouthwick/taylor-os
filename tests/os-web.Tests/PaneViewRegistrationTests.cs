@@ -281,6 +281,7 @@ public sealed class PaneViewRegistrationTests
         Assert.Equal(expectedWeather ? ["today", "get-started", "weather", "copilot-sessions", "workstreams", "settings"]
             : new[] { "today", "get-started", "copilot-sessions", "workstreams", "settings" }, panes);
         Assert.Equal(addWeather, scope.ServiceProvider.GetServices<ISettingsSection>().Any(section => section is WeatherPlacesSection));
+        Assert.Equal(addWeather, scope.ServiceProvider.GetRequiredService<ConnectionGroups>().InOrder.Any(group => group is WeatherConnections));
     }
 
     [Fact]
