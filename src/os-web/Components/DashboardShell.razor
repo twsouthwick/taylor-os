@@ -19,7 +19,7 @@
 else
 {
     var queue = Tabs.FirstOrDefault(tab => tab.ShowsWorkQueue);
-    var hiddenPane = CurrentTab is null ? PaneRoutes.Unavailable(SelectedTabId) : null;
+    var hiddenPane = CurrentTab is null ? Unavailable() : null;
     <div class="dashboard-shell @(_compact ? "compact" : null) @(_navigationReady ? "navigation-ready" : null)">
         <header class="dashboard-header">
             <h1 id="dashboard-heading" tabindex="-1" @ref="_heading"
@@ -162,6 +162,11 @@ else
     [Parameter]
     public bool? DefaultPaneConfirmed { get; set; } = true;
 
+    /// <summary>Whether the owner's setup landing is hidden, so its links and the root path lead elsewhere.</summary>
+    [Parameter]
+    public bool SetupLandingHidden { get; set; }
+
+    private bool _setupLandingHidden;
     private object? _activePaneKey;
     private string? _location;
     private bool _landingPending;
@@ -209,7 +214,9 @@ else
 
     private DashboardTab? CurrentTab => Tabs.FirstOrDefault(tab => tab.Id == SelectedTabId);
 
-    private string HeadingLabel => (CurrentTab?.Title ?? PaneRoutes.Unavailable(SelectedTabId)?.Title) is { } title
+    private PaneUnavailable? Unavailable() => PaneRoutes.Unavailable(SelectedTabId, SetupLandingHidden, DefaultPaneConfirmed == true);
+
+    private string HeadingLabel => (CurrentTab?.Title ?? Unavailable()?.Title) is { } title
         ? $"Dashboard: {title}"
         : "Dashboard";
 
@@ -236,11 +243,14 @@ else
         var previousTab = SelectedTabId;
         var location = Navigation.Uri;
         var locationChanged = _location != location;
-        if (_activePaneKey != ActivePaneKey || locationChanged || _landingPending)
+        // Leave an open setup landing once it's hidden; any other pane stays put.
+        var leaveSetup = SetupLandingHidden && !_setupLandingHidden && SelectedTabId == PaneRoutes.SetupLandingId;
+        _setupLandingHidden = SetupLandingHidden;
+        if (_activePaneKey != ActivePaneKey || locationChanged || _landingPending || leaveSetup)
         {
             var destination = _pendingDestination is { } pending && pending.Location == location
                 && _activePaneKey == ActivePaneKey ? pending.Destination
-                : PaneRoutes.Match(Navigation.ToBaseRelativePath(location), DefaultPaneConfirmed);
+                : PaneRoutes.Match(Navigation.ToBaseRelativePath(location), DefaultPaneConfirmed, SetupLandingHidden);
             _landingPending = destination is null && DefaultPaneConfirmed is null;
             _destination = destination ?? new(string.Empty);
             _pendingDestination = null;

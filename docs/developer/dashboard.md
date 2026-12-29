@@ -53,10 +53,18 @@ owner-scoped refresh accessor when the entries can be invalidated or load lazily
 checks feature presence, not results from a provider or counts from a pane's read model. The dashboard
 rechecks on `ITayOsUser.ChangeToken` and leaves unreadable panes visible. A user link can call
 `IUserFeatureContext.Watch(topic)` for the owner topic that invalidates its entries.
+`PaneVisibility.UntilUserHas(requirement)` does the reverse: it hides the pane once the requirement holds,
+and an unreadable requirement keeps the owner's last known state.
 
 Today is selected at `/` only when a registered `ITodaySourceRequirement` confirms a useful source.
 If none does, including when a read fails, `/` opens the pane that declares `IPaneView.IsSetupLanding`
-(Get started). It stays there when the first source appears and offers an explicit Go to Today link.
+(Get started). Get started is available only while no Settings section's `ConfiguredWhen` reports a saved
+source, so a module whose section declares its saved sources hides it without shared code naming the module.
+Enabling a provider or changing a preference doesn't count, and a source that needs repair or is paused still
+does. Once Get started is hidden, `/` and its own path (including setup return links) open Today when it's
+confirmed, or Get started's `SetupDestination` (Settings) otherwise. If Get started is open when the first source
+is saved, the dashboard leaves it the same way; any other open pane stays put. Removing the last source brings
+it back.
 Global links back to the dashboard use the root path rather than a specific pane URL. The dashboard
 doesn't render the active pane until the owner's first visibility read finishes.
 
@@ -70,11 +78,14 @@ any configured Settings section, so an owner with sources can start a first agen
 
 At a hidden pane's route, the shell shows a labeled unavailable state. It links to the pane's
 `IPaneView.SetupDestination`, or to Get started when the pane has none, and back to the default pane
-only while that pane is visible.
+only while that pane is visible. While Get started is hidden, a pane without its own setup destination links
+to Settings instead, or only back to the default pane when that's confirmed.
 
 A section's `ConfiguredWhen` uses the same `UserFeatureRequirement` type and `SetupActions`
 contributes the commands shown on Today. An unreadable requirement is not evidence that an
 owner has no sources. Use `UserFeatureRequirement.Never` for sections that don't configure a source.
+The module's user link should watch the owner topic its saved sources publish, so Get started and Today
+recheck when the first one is saved or the last one removed.
 
 To contribute to Get started, implement `IOnboardingSource` on the owning Settings section. Return
 the existing setup and recovery destinations, any providers that still need **Set up** to use them,

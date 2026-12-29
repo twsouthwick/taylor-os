@@ -24,6 +24,7 @@ internal sealed class TrafficCameraUserLink : IFeatureProvider<IUserFeatureConte
     {
         context.Host.Features.Set<ITrafficCameras>(
             ActivatorUtilities.CreateInstance<TrafficCameraStore>(context.Services, context.Host));
+        context.Watch(ITrafficCameras.Changed);
         TrafficAgentScopes.Set(context.Host, context.Services);
         return next();
     }

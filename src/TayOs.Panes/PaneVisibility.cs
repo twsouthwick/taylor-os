@@ -74,6 +74,11 @@ public sealed record PaneVisibility(UserFeatureRequirement? Requirement)
 {
     public static PaneVisibility Always { get; } = new((UserFeatureRequirement?)null);
 
+    /// <summary>Hides the pane once the requirement holds. A read that fails keeps the last known state.</summary>
+    public bool HiddenWhenMet { get; private init; }
+
+    public static PaneVisibility UntilUserHas(UserFeatureRequirement requirement) => new(requirement) { HiddenWhenMet = true };
+
     public static PaneVisibility WhenUserHas<T>(Func<ITayOsUser, CancellationToken, Task>? refresh = null)
         where T : class => new(UserFeatureRequirement.Any<T>(refresh));
 

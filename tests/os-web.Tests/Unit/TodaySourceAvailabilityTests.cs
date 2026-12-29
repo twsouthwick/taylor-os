@@ -70,7 +70,7 @@ public sealed class TodaySourceAvailabilityTests
         }
 
         var views = scope.ServiceProvider.GetRequiredService<PaneViewManager>();
-        var visibility = await views.ReadVisibilityAsync(user, Substitute.For<IPaneFailures>(), NullLogger.Instance, default);
+        var visibility = await views.ReadVisibilityAsync(user, Substitute.For<IPaneFailures>(), NullLogger.Instance, null, default);
         Assert.Equal(expected, visibility.DefaultPaneConfirmed);
         Assert.Equal(expected, !visibility.HiddenPanes.Contains(TodayPaneView.PaneId));
     }

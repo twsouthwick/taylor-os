@@ -138,6 +138,76 @@ public sealed class HomeTests
         Assert.EndsWith("/today", navigation.Uri);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FirstSavedSourceHidesGetStartedAndLeavesItForTodayOrSettings(bool todayAvailable)
+    {
+        await using var ui = new BunitContext();
+        var owner = Guid.NewGuid();
+        var user = TestUsers.Features(owner);
+        var clock = new FakeTimeProvider();
+        var changes = new OwnerChanges(clock, NullLogger<OwnerChanges>.Instance);
+        user.ChangeToken.Returns(_ => user.Changes.Watch(ChangeTopic.Account()));
+        ui.AddAuthorization().SetAuthorized("owner").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
+        var orchestrator = Substitute.For<IAgentOrchestratorService>();
+        orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<WorkItemProgress>());
+        bool? configured = false;
+        var today = false;
+        var section = new SourceSection(() => configured is { } value
+            ? Task.FromResult(value) : Task.FromException<bool>(new InvalidOperationException("Unreadable fixture")));
+        RegisterServices(ui, orchestrator, clock,
+            [new OwnerPaneView("today", "Today", visibility: TodayVisibility(() => Task.FromResult(today))),
+                new OnboardingPaneView([section]),
+                new OwnerPaneView("reader", "Reader", visibility: new(UserFeatureRequirement.Never)),
+                new OwnerPaneView("settings", "Settings", PaneGroup.Manage)], user);
+        var providers = Substitute.For<IUserProviders>();
+        providers.ListAsync(Arg.Any<CancellationToken>()).Returns([]);
+        user.Features.Set(providers);
+        user.Features.Set<IUserChanges>(new OwnerUserChanges(owner, changes));
+        var navigation = ui.Services.GetRequiredService<NavigationManager>();
+        const string getStarted = "#pane-list a[href='./get-started']";
+        var expected = todayAvailable ? "today" : "settings";
+
+        var home = ui.Render<Home>();
+        home.WaitForAssertion(() => Assert.Single(home.FindComponents<OnboardingTab>()));
+        Assert.Equal("Get started", home.Find("#pane-list [aria-current=true]").TextContent.Trim());
+
+        configured = true;
+        today = todayAvailable;
+        changes.Publish(owner, ChangeTopic.Account("fixture"));
+        home.WaitForAssertion(() => Assert.Equal(expected, home.FindComponent<OwnerPane>().Instance.Id));
+        Assert.Empty(home.FindAll(getStarted));
+        Assert.Empty(home.FindComponents<OnboardingTab>());
+        Assert.Equal(navigation.BaseUri, navigation.Uri);
+
+        await home.InvokeAsync(() => navigation.NavigateTo("./get-started?accounts=connected"));
+        Assert.Equal(expected, home.FindComponent<OwnerPane>().Instance.Id);
+        await home.InvokeAsync(() => navigation.NavigateTo("./reader"));
+        home.WaitForAssertion(() => Assert.Equal(todayAvailable
+                ? [("Back to Today", "./today")] : new (string, string?)[] { ("Settings", "./settings") },
+            home.FindAll("section.pane-unavailable a").Select(link => (link.TextContent, link.GetAttribute("href")))));
+
+        configured = null;
+        changes.Publish(owner, ChangeTopic.Account("fixture"));
+        await home.InvokeAsync(() => navigation.NavigateTo("./"));
+        home.WaitForAssertion(() => Assert.Equal(expected, home.FindComponent<OwnerPane>().Instance.Id));
+        Assert.Empty(home.FindAll(getStarted));
+
+        await FollowAsync(ui, home, "#pane-list a[href='./settings']");
+        configured = false;
+        today = false;
+        changes.Publish(owner, ChangeTopic.Account("fixture"));
+        home.WaitForAssertion(() => Assert.Single(home.FindAll(getStarted)));
+        Assert.Equal("settings", home.FindComponent<OwnerPane>().Instance.Id);
+
+        configured = true;
+        changes.Publish(owner, ChangeTopic.Account("fixture"));
+        home.WaitForAssertion(() => Assert.Empty(home.FindAll(getStarted)));
+        Assert.Equal("settings", home.FindComponent<OwnerPane>().Instance.Id);
+        Assert.EndsWith("/settings", navigation.Uri);
+    }
+
     [Fact]
     public async Task FailedTodayRequirementKeepsTheLinkButDoesNotMakeTodayTheDefault()
     {
@@ -432,6 +502,14 @@ public sealed class HomeTests
     private sealed class TestTodaySource(Func<Task<bool>> read) : ITodaySourceRequirement
     {
         public Task<bool> HasSourceAsync(ITayOsUser user, CancellationToken ct) => read();
+    }
+
+    private sealed class SourceSection(Func<Task<bool>> read) : SettingsSectionView<OwnerPane>
+    {
+        public override string Id => "sources";
+        public override string Title => "Sources";
+        public override string Icon => "";
+        public override UserFeatureRequirement ConfiguredWhen { get; } = UserFeatureRequirement.Any([(_, _) => read()]);
     }
 
     private sealed class OwnerPaneView(string id, string? title = null, PaneGroup group = PaneGroup.Main, string? tabGroup = null,
