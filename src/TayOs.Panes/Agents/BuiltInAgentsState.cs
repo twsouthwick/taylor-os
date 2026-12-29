@@ -8,6 +8,7 @@ internal sealed class BuiltInAgentsState(IBuiltInAgents catalog, IPaneFailures f
     private readonly Dictionary<string, string> _selections = new(StringComparer.Ordinal);
 
     private (string Id, string Version)? _selected;
+    private string? _runBlocked;
     public BuiltInAgentCard? Selected { get; private set; }
     public IReadOnlyDictionary<string, string> Selections => _selections;
     public bool Approved { get; private set; }
@@ -17,12 +18,35 @@ internal sealed class BuiltInAgentsState(IBuiltInAgents catalog, IPaneFailures f
     public bool Busy => Starting || UpdatingVisibility;
     public string? Notice { get; private set; }
 
-    public void Reconcile(IReadOnlyList<BuiltInAgentCard> cards)
+    public void Reconcile(IReadOnlyList<BuiltInAgentCard> cards, string? runBlocked)
     {
-        Selected = cards.FirstOrDefault(card => !card.Hidden && (card.Id, card.Version) == _selected);
-        if (Selected is null) _selected = null;
-        Reset();
+        var selected = cards.FirstOrDefault(card => !card.Hidden && (card.Id, card.Version) == _selected);
+        if (selected is null)
+        {
+            if (_selected is not null) Select(null);
+        }
+        else
+        {
+            if (Selected is { } previous && !SameRunInputs(previous, selected))
+            {
+                _selections.Clear();
+                Approved = false;
+            }
+            Selected = selected;
+        }
+
+        if (_runBlocked != runBlocked) Approved = false;
+        _runBlocked = runBlocked;
     }
+
+    private static bool SameRunInputs(BuiltInAgentCard previous, BuiltInAgentCard current) =>
+        previous.Fingerprint == current.Fingerprint
+        && previous.MinimumSources == current.MinimumSources
+        && previous.StartsOutsideCatalog == current.StartsOutsideCatalog
+        && previous.Sources.Count == current.Sources.Count
+        && previous.Sources.Zip(current.Sources).All(pair =>
+            (pair.First with { Options = pair.Second.Options }) == pair.Second
+            && pair.First.Options.SequenceEqual(pair.Second.Options));
 
     public void Select(BuiltInAgentCard? card)
     {

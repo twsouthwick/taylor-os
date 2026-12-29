@@ -353,6 +353,45 @@ public sealed partial class AgentsTabTests
     }
 
     [Fact]
+    public async Task CatalogReloadPreservesUnchangedRunInputsAndRemovalConfirmationButInvalidatesRevokedSources()
+    {
+        var owner = Guid.NewGuid();
+        var history = Substitute.For<IAgentRunHistory>();
+        history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
+        var catalog = Substitute.For<IBuiltInAgents>();
+        var disabled = false;
+        catalog.LoadAsync(Arg.Any<CancellationToken>()).Returns(_ => new BuiltInAgentsPage(
+            [new("fixture.brief", "1", "Fixture briefing", "Summarize fixture sources.",
+                [new("fixture.feed", "News", "Read news.", true, [new("feed-1", "Fixture feed") { Disabled = disabled }])], 1)], null));
+        await using var ui = CreateContext(history, owner, out var changes, catalog);
+        var tab = Render(ui, owner);
+
+        Show(tab, "My agents");
+        SelectBuiltIn(tab);
+        Source().Change("feed-1");
+        Approval().Change(true);
+        Button(Details(), "Remove").Click();
+        Button(tab.Find("section[aria-label='My agents']"), "Refresh my agents and sources").Click();
+
+        Assert.Equal("feed-1", Source().GetAttribute("value"));
+        Assert.True(Approval().HasAttribute("checked"));
+        Assert.False(Button(Details(), "Run agent").HasAttribute("disabled"));
+        Assert.NotNull(Button(Details(), "Confirm removal"));
+
+        disabled = true;
+        changes.Publish(owner, ChangeTopic.AgentDefinitions);
+        tab.WaitForAssertion(() => Assert.True(Source().HasAttribute("disabled")));
+        Assert.Equal("", Source().GetAttribute("value"));
+        Assert.False(Approval().HasAttribute("checked"));
+        Assert.True(Button(Details(), "Run agent").HasAttribute("disabled"));
+        Assert.NotNull(Button(Details(), "Confirm removal"));
+
+        AngleSharp.Dom.IElement Details() => tab.Find("section[aria-label='Built-in agent details']");
+        AngleSharp.Dom.IElement Source() => Details().QuerySelector(".built-in-source select")!;
+        AngleSharp.Dom.IElement Approval() => Details().QuerySelector("input[type=checkbox]")!;
+    }
+
+    [Fact]
     public async Task DraftEditsSentBeforeTheNextRenderAllApply()
     {
         await using var ui = new BunitContext();

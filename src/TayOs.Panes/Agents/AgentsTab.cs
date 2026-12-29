@@ -385,7 +385,8 @@ public sealed partial class AgentsTab : ControlPane
     private async Task LoadMyAgentsAsync()
     {
         await _private!.LoadAsync();
-        _builtIn!.Reconcile(_private.LoadError is null ? _private.Page?.BuiltInAgents ?? [] : []);
+        var page = _private.LoadError is null ? _private.Page : null;
+        _builtIn!.Reconcile(page?.BuiltInAgents ?? [], page?.RunBlocked);
     }
 
     private async Task CopyAsync(BuiltInAgentCopy copy, bool fromTemplate = false)
@@ -404,7 +405,8 @@ public sealed partial class AgentsTab : ControlPane
     private async Task SetBuiltInHiddenAsync(BuiltInAgentCard card, bool hidden)
     {
         if (!hidden && (!_choosingTemplate || !_private!.CanChooseTemplate || !card.Hidden)) return;
-        if (hidden && (!_builtIn!.ConfirmRemove || _builtIn.Selected != card)) return;
+        if (hidden && (!_builtIn!.ConfirmRemove || _builtIn.Selected is not { } selected
+            || (selected.Id, selected.Version) != (card.Id, card.Version))) return;
         if (!await _builtIn!.SetHiddenAsync(card, hidden)) return;
 
         if (!hidden)
