@@ -200,10 +200,9 @@ internal sealed class AgentRunAdmission(BuiltInAgentCatalog definitions, IJobSta
             try
             {
                 await PrivateAgentStore.RequireAvailableAsync(input.Definition, db, definitions, ct);
-                AgentSubagents.RequireExecutionAvailable(input.Definition);
             }
             catch (JobFailedException error) when (error.ErrorCode is "agent_definition_unavailable" or "agent_definition_stale"
-                or AgentSubagents.UnavailableCode or AgentSubagents.ExecutionUnavailableCode)
+                or AgentSubagents.UnavailableCode)
             {
                 return false;
             }
@@ -233,7 +232,6 @@ internal sealed class AgentRunAdmission(BuiltInAgentCatalog definitions, IJobSta
         if (input.Definition.Id.StartsWith(SavedPrivateAgent.IdPrefix, StringComparison.Ordinal))
         {
             await agents.PrivateStore.RequireCurrentAsync(input.Definition, db, ct);
-            AgentSubagents.RequireExecutionAvailable(input.Definition);
         }
         if (request.ConnectionAlias is not null)
         {
@@ -359,6 +357,7 @@ internal static class AgentRunRegistration
                 .Configure<IConfiguration>((options, configuration) =>
                     options.RunTimeout = configuration.GetValue("Copilot:RunTimeout", options.RunTimeout))
                 .Validate(options => options.RunTimeout > TimeSpan.Zero, "Copilot:RunTimeout must be positive.")
+                .Validate(options => options.TreeRunTimeout > TimeSpan.Zero, "AgentRuns:TreeRunTimeout must be positive.")
                 .Validate<BuiltInAgentCatalog>((_, _) => true).ValidateOnStart();
             services.TryAddScoped<AgentRunAdmission>();
             services.TryAddEnumerable(ServiceDescriptor.Scoped<IJobAdmissionPolicy, AgentRunAdmission>(

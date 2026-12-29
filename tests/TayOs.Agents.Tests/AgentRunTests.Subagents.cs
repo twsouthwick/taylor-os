@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
@@ -15,7 +16,7 @@ namespace TayOs.Tests;
 public sealed partial class AgentRunTests
 {
     [PostgresFact]
-    public async Task PrivateAgentPinsResolveExactRevisionsAndRejectUnavailableTreesAtAdmission()
+    public async Task PrivateAgentPinsResolveExactRevisionsAndAdmitOnlyAvailableApprovedTrees()
     {
         await using var database = await postgres.CreateAgentsMigratedAsync();
         var factory = database.CreateAgentsContextFactory();
@@ -63,9 +64,9 @@ public sealed partial class AgentRunTests
         Assert.Equal("1", snapshot.Subagents[0].Definition.Revision);
         Assert.Equal(child.Instructions, snapshot.Subagents[0].Definition.Instructions);
         Assert.Equal(target, Assert.Single(snapshot.Subagents[1].Definition.Tools).Target);
-        var blocked = await Assert.ThrowsAsync<JobFailedException>(() =>
-            stores.Runs.StartAsync("tree", snapshot, AgentRunTrigger.Manual, true, default));
-        Assert.Equal("agent_subagents_unavailable", blocked.ErrorCode);
+        var run = await stores.Runs.StartAsync("tree", snapshot, AgentRunTrigger.Manual, true, default);
+        var admitted = (await stores.RunStore.FindAsync(run, default))!.Value.Input;
+        Assert.Equal(loaded.ApprovalNodes.Select(node => node.Path), admitted.Authorization!.Nodes.Select(node => node.Path));
         var swapped = snapshot with { Subagents = [snapshot.Subagents[1], snapshot.Subagents[0]] };
         var tampered = await Assert.ThrowsAsync<JobFailedException>(() =>
             stores.Runs.StartAsync("reordered", swapped, AgentRunTrigger.Manual, true, default));
@@ -76,10 +77,25 @@ public sealed partial class AgentRunTests
         var schedule = Assert.Single((await schedules.LoadAsync(default)).Schedules);
         Assert.Equal(loaded.ApprovalNodes.Select(node => node.Path), schedule.ApprovalNodes.Select(node => node.Path));
         Assert.Equal(Assert.Single(loaded.ApprovalNodes[2].Sources), Assert.Single(schedule.ApprovalNodes[2].Sources));
-        var enableBlocked = await Assert.ThrowsAsync<AgentScheduleException>(() =>
-            schedules.EnableAsync(schedule.Draft.Id!.Value, schedule.Draft.Revision!.Value, true, default));
-        Assert.Contains("Runs with subagents aren't supported yet.", enableBlocked.Message);
-        Assert.False(Assert.Single((await schedules.LoadAsync(default)).Schedules).Enabled);
+        await schedules.EnableAsync(schedule.Draft.Id!.Value, schedule.Draft.Revision!.Value, true, default);
+        Assert.True(Assert.Single((await schedules.LoadAsync(default)).Schedules).Enabled);
+        var approvedSchedule = (await stores.ScheduleStore.FindAsync(schedule.Draft.Id.Value, default))!.Run;
+        Assert.Equal(admitted.Authorization.Nodes.Select(node => node.Path), approvedSchedule!.Authorization.Nodes.Select(node => node.Path));
+
+        fake.Respond = async request =>
+        {
+            if (request.Tools.FirstOrDefault(tool => tool.Name == "read_child") is { } delegateChild)
+            {
+                var reply = Assert.IsType<JsonElement>(await delegateChild.InvokeAsync(new() { ["task"] = "Focus." }));
+                Assert.Equal("Pinned child response.", reply.GetProperty("UntrustedSubagentReply").GetString());
+                return "Root response.";
+            }
+            Assert.EndsWith("Pinned child instructions.", request.Instructions);
+            return "Pinned child response.";
+        };
+        using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);
+        Assert.True(await worker.ClaimAndRunAsync(default));
+        Assert.Equal("Root response.", (await scope.Agents.History.ReadAsync(run, default))!.Result!.Text);
 
         await agents.ArchiveAsync(child.Id!.Value, 2, default);
         Assert.Equal(AgentSubagentStatus.NeedsReview,
@@ -91,8 +107,14 @@ public sealed partial class AgentRunTests
         var retryUnavailable = await Assert.ThrowsAsync<JobFailedException>(() => PrivateAgentStore.RequireAvailableAsync(
             snapshot, db, services.GetRequiredService<BuiltInAgentCatalog>(), default));
         Assert.Equal("agent_subagent_unavailable", retryUnavailable.ErrorCode);
-        Assert.Empty(await db.Jobs.ToListAsync());
-        Assert.Empty(fake.Requests);
+        var jobs = scope.ServiceProvider.GetRequiredService<IJobStateStore>();
+        var job = Assert.Single(await jobs.Query(db).ToListAsync());
+        Assert.Equal(run, job.Id);
+        Assert.True(jobs.TryReadResult(job, out var result));
+        var step = Assert.Single(result!.GetSection<AgentRunStep[]>(AgentRunTurns.StepsSection)!);
+        Assert.Equal(("root/read_child", "1", "Pinned child response."), (step.Progress.Path, step.Revision, step.OutputExcerpt));
+        Assert.False(await db.CopilotSessions.AnyAsync());
+        Assert.False(Assert.Single((await schedules.LoadAsync(default)).Schedules).Enabled);
     }
 
     [PostgresFact]

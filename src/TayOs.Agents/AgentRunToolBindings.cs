@@ -99,9 +99,16 @@ internal sealed class AgentRunToolBindings(ITayOsUser user, IServiceProvider ser
         {
             ct.ThrowIfCancellationRequested();
             var tools = new List<Binding>(node.Sources.Length);
-            foreach (var approval in node.Sources)
+            try
             {
-                tools.Add(await BindApprovedAsync(authorization.OwnerId, approval, ct));
+                foreach (var approval in node.Sources)
+                {
+                    tools.Add(await BindApprovedAsync(authorization.OwnerId, approval, ct));
+                }
+            }
+            catch (JobFailedException exception) when (node.Path != AgentSubagents.RootPath)
+            {
+                throw AgentRunTurns.NodeFailure(node.Path, exception);
             }
             nodes.Add(new(node.Path, authorization.OwnerId, [.. tools]));
         }
@@ -184,9 +191,10 @@ internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToo
     private const int MaxArgumentsBytes = 4 * 1024;
     private const int MaxCalls = 24;
     private readonly SemaphoreSlim _serial = new(1);
-    private readonly HashSet<AgentRunTarget> _readTargets = [];
+    private readonly HashSet<AgentRunToolBindings.Binding> _readBindings = [];
     private volatile bool _closed;
     private int _calls;
+    private int _sourcesRead;
     private JobFailureException? _failure;
 
     private JobFailureException? Failure => Volatile.Read(ref _failure);
@@ -194,7 +202,9 @@ internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToo
     public AIFunction Create(AgentRunToolBindings.Binding binding) => new ReadFunction(this, binding);
 
     // Read only after CloseAsync has drained tool calls.
-    public bool WasRead(AgentRunTarget target) => _readTargets.Contains(target);
+    public bool WasRead(AgentRunToolBindings.Binding binding) => _readBindings.Contains(binding);
+    public int Calls => Volatile.Read(ref _calls);
+    public int SourcesRead => Volatile.Read(ref _sourcesRead);
 
     public async Task CloseAsync(CancellationToken ct)
     {
@@ -270,7 +280,10 @@ internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToo
             var result = await read(token);
             await RecheckAsync();
             token.ThrowIfCancellationRequested();
-            _readTargets.Add(selected.Approval.Selection.Target);
+            if (_readBindings.Add(selected))
+            {
+                Volatile.Write(ref _sourcesRead, _readBindings.Count);
+            }
             return result;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)

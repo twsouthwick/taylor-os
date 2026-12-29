@@ -32,7 +32,11 @@ internal sealed class CopilotChatClient(IAgentFactory agents, IOptions<CopilotOp
         {
             Tools = chatOptions?.Tools?.OfType<AIFunction>().ToArray() ?? [],
             DiscardSessionFiles = chatOptions?.AdditionalProperties?.TryGetValue(AiChatOptions.DiscardSessionFiles, out var discard) == true
-                && discard is true
+                && discard is true,
+            SuppressSessionJournal = chatOptions?.AdditionalProperties?.TryGetValue(AiChatOptions.SuppressSessionJournal, out var suppress) == true
+                && suppress is true,
+            TurnTimeout = chatOptions?.AdditionalProperties?.TryGetValue(AiChatOptions.TurnTimeout, out var timeout) == true
+                && timeout is TimeSpan duration ? duration : null
         };
         var prompt = string.Join("\n\n", messages.Select(message => message.Text));
         var check = chatOptions?.AdditionalProperties?.TryGetValue(AiChatOptions.BeforeDispatch, out var configured) == true
