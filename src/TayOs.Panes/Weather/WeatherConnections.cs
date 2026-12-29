@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Http.Features;
 using TayOs.Models;
 using TayOs.Services;
 using TayOs.Weather;
@@ -14,10 +15,26 @@ public sealed class WeatherConnections : IConnectionGroup
         capability == typeof(IForecastFeature) || capability == typeof(IWeatherPlaceSearch) ||
         capability == typeof(IAlertFeature) || capability == typeof(IRadarFeature));
 
-    public ConnectionAttention? ServiceAttention(IntegrationProviderChoice choice, ConnectionGroupRows? connections) =>
-        connections is { Rows.Count: > 0 } && WeatherPlacesSection.IsWeatherCompanion(choice.Provider)
-            ? new(choice.Configured ? "Off" : "Not configured", "Radar and alerts are unavailable for saved weather places.")
-            : null;
+    public ConnectionAttention? ServiceAttention(ITayOsUser user, IntegrationProviderChoice choice)
+    {
+        if (!WeatherPlacesSection.IsWeatherCompanion(choice.Provider))
+            return null;
+
+        var places = user.Features.GetAll<IWeatherPlace>();
+        var capabilities = choice.Provider.Capabilities;
+        var radar = capabilities.Contains(typeof(IRadarFeature))
+            && places.Any(place => place.Features.Get<IRadarFeature>() is not null);
+        var alerts = capabilities.Contains(typeof(IAlertFeature))
+            && places.Any(place => place.Features.Get<IAlertFeature>() is not null);
+        var label = choice.Configured ? "Off" : "Not configured";
+        return (radar, alerts) switch
+        {
+            (true, true) => new(label, "Radar and alerts are unavailable for saved weather places."),
+            (true, false) => new(label, "Radar is unavailable for saved weather places."),
+            (false, true) => new(label, "Alerts are unavailable for saved weather places."),
+            _ => null,
+        };
+    }
     public ConnectionDetail AddAction => new("Save a weather place",
         [new OwnedConnectionControl<WeatherPlacesSettingsTab>("add-weather-place", new(ConnectionDetailKind.Add))]);
     public ConnectionDetail GroupDetail => new("Weather settings",

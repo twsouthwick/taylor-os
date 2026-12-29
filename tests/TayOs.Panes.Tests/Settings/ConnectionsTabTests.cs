@@ -1,14 +1,17 @@
 using Bunit;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using NSubstitute;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Settings;
 using TayOs.Components.Panes.Traffic;
+using TayOs.Components.Panes.Weather;
 using TayOs.Models;
 using TayOs.Services;
 using TayOs.Traffic;
+using TayOs.Weather;
 using Xunit;
 
 namespace TayOs.Panes.Tests.Settings;
@@ -250,19 +253,42 @@ public sealed class ConnectionsTabTests
         Assert.Empty(unconfigured.FindAll("[role=switch]"));
     }
 
-    [Fact]
-    public async Task ADisabledServiceTheOwnerReportsAppearsWithItsReason()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ADisabledRadarServiceNeedsAttentionOnlyWhenACoveredPlaceIsSaved(bool covered)
     {
         var choices = Substitute.For<IUserProviders>();
         choices.ListAsync(Arg.Any<CancellationToken>()).Returns([
-            new(new("copilot", "GitHub Copilot") { RequiresSetup = true }, false)]);
-        await using var ui = CreateContext([new Assistance { Attention = new("Off", "This saved workflow needs assistance.") }],
-            user => user.Features.Set(choices));
+            new(new("radar", "Fixture radar") { RequiresSetup = true, Capabilities = [typeof(IRadarFeature)] }, false)]);
+        var place = Substitute.For<IWeatherPlace>();
+        place.Id.Returns(1);
+        place.Name.Returns("Cabin");
+        place.Features.Returns(new FeatureCollection());
+        if (covered)
+            place.Features.Set(Substitute.For<IRadarFeature>());
+        var places = Substitute.For<IUserWeatherPlaces>();
+        places.ListAsync(Arg.Any<CancellationToken>()).Returns([place]);
+        var saved = Substitute.For<IWeatherPlaces>();
+        saved.ListAsync(Arg.Any<CancellationToken>()).Returns([]);
+        await using var ui = CreateContext([new WeatherConnections()], user =>
+        {
+            user.Features.Set(choices);
+            user.Features.Set(places);
+            user.Features.Set(saved);
+            user.Features.AddKeyed("1", place);
+        });
 
         var tab = Render(ui, ConnectionRoutes.List);
-        var item = tab.Find(".connections-attention a");
-        Assert.Contains("This saved workflow needs assistance.", item.TextContent);
-        Assert.Equal("./settings/connections/assistance/~s~copilot", item.GetAttribute("href"));
+        Assert.Contains("Fixture radar", tab.Find("[data-group=weather]").TextContent);
+        if (covered)
+        {
+            var item = tab.Find(".connections-attention a");
+            Assert.Contains("Radar is unavailable for saved weather places.", item.TextContent);
+            Assert.Equal("./settings/connections/weather/~s~radar", item.GetAttribute("href"));
+        }
+        else
+            Assert.Empty(tab.FindAll(".connections-attention"));
     }
 
     [Fact]
@@ -352,12 +378,10 @@ public sealed class ConnectionsTabTests
 
     private sealed class Assistance : ServiceConnectionGroup
     {
-        public ConnectionAttention? Attention { get; init; }
         public override string Id => "assistance";
         public override string Title => "AI and assistance";
         public override string Icon => "A";
         public override bool ClaimsService(IntegrationProvider provider) => provider.Id is "copilot" or "embeddings";
-        public override ConnectionAttention? ServiceAttention(IntegrationProviderChoice choice, ConnectionGroupRows? connections) => Attention;
     }
 
     private static IRenderedComponent<CascadingValue<PaneNavigation>> Render(BunitContext ui, PaneDestination destination,

@@ -17,7 +17,7 @@ public interface IConnectionGroup
     /// <summary>Whether this group owns the display and setup of a registered integration.</summary>
     bool ClaimsService(IntegrationProvider provider) => false;
     /// <summary>Why a disabled service is needed, or null if it does not need the owner's attention.</summary>
-    ConnectionAttention? ServiceAttention(IntegrationProviderChoice choice, ConnectionGroupRows? connections) => null;
+    ConnectionAttention? ServiceAttention(ITayOsUser user, IntegrationProviderChoice choice) => null;
 
     /// <summary>How a narrow pane shows the selected detail. Use <see cref="PaneDetailPresentation.TallSheet"/> for longer tasks.</summary>
     PaneDetailPresentation Presentation(ConnectionSelection selection) => PaneDetailPresentation.Sheet;

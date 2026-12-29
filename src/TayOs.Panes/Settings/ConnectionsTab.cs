@@ -123,7 +123,7 @@ public sealed class ConnectionsTab : ControlPane
         var row = service is not null ? ServiceRow(group, service) : selection.Kind == ConnectionDetailKind.Row
             ? _rows.GetValueOrDefault(group.Id)?.Rows.FirstOrDefault(row => row.Id == selection.ItemId) : null;
         yield return PaneControl.For<ConnectionDetailHeader, ConnectionDetailHeaderData>("connection-detail-header", PaneRegion.Detail,
-            new(group.Title, DetailTitle(group, selection), row?.Subtitle, row?.Attention));
+            new(group.Title, DetailTitle(group, selection), service is null ? row?.Subtitle : null, row?.Attention));
         var controls = selection.Kind switch
         {
             ConnectionDetailKind.Add => group.AddAction?.Controls ?? [],
@@ -158,7 +158,7 @@ public sealed class ConnectionsTab : ControlPane
         new(choice.Provider.Id, choice.Provider.DisplayName,
             !choice.Configured ? "Not configured on this server" : choice.Provider.RequiresSetup
                 ? choice.Enabled ? "On" : "Off" : choice.Provider.Description,
-            choice.Enabled ? null : group.ServiceAttention(choice, _rows.GetValueOrDefault(group.Id)));
+            !choice.Enabled && User is { } user ? group.ServiceAttention(user, choice) : null);
 
     private async Task LoadServicesAsync()
     {

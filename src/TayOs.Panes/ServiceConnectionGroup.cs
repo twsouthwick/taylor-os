@@ -10,7 +10,7 @@ public abstract class ServiceConnectionGroup : IConnectionGroup
     public abstract string Title { get; }
     public abstract string Icon { get; }
     public abstract bool ClaimsService(IntegrationProvider provider);
-    public virtual ConnectionAttention? ServiceAttention(IntegrationProviderChoice choice, ConnectionGroupRows? connections) => null;
+    public virtual ConnectionAttention? ServiceAttention(ITayOsUser user, IntegrationProviderChoice choice) => null;
 
     IReadOnlyList<ChangeTopic> IConnectionGroup.ChangeTopics => [];
     ConnectionDetail? IConnectionGroup.AddAction => null;
