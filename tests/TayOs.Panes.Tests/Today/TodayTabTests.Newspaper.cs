@@ -111,6 +111,86 @@ public sealed partial class TodayTabTests
     }
 
     [Fact]
+    public async Task ACurationRereadDoesNotDiscardARebuildInFlight()
+    {
+        var (context, _, changes, _) = EditorContext();
+        await using var _ = context;
+        var paper = AddPaper(context);
+        paper.Edition = Edition(Now, lead: null);
+        var running = Job("refresh", NewsJobKinds.RefreshNews, "", WorkItemStatus.Running);
+        var tab = context.Render<NewspaperTab>(parameters => parameters.Add(p => p.Title, "Newspaper")
+            .Add(p => p.Context, OwnerContext() with { WorkItems = [running] }));
+        tab.WaitForAssertion(() => Assert.Single(tab.FindAll(".today-edition__section")));
+
+        paper.Edition = Edition(Now, Mail("Fresh from the refresh"));
+        paper.PendingEdition = new();
+        tab.Render(parameters => parameters.Add(p => p.Context, OwnerContext() with { WorkItems = [running with { Status = WorkItemStatus.Completed }] }));
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Jobs));
+        tab.WaitForAssertion(() => Assert.Equal(3, paper.CurationReads.Count));
+        paper.PendingEdition.SetResult();
+
+        tab.WaitForAssertion(() => Assert.Equal("Fresh from the refresh", tab.Find(".today-edition__lead h4").TextContent));
+    }
+
+    [Fact]
+    public async Task AJobThatFinishesWhileTheEditionIsntPlacedRebuildsItWhenPlacedAgain()
+    {
+        var (context, layouts, changes, _) = EditorContext();
+        await using var _ = context;
+        var paper = AddPaper(context);
+        paper.Edition = Edition(Now, lead: null);
+        var placed = new PageLayout([new PageRow([new PageColumn(["today-paper-edition"])])]);
+        layouts.Today = placed;
+        var running = Job("refresh", NewsJobKinds.RefreshNews, "", WorkItemStatus.Running);
+        var today = Render(context, OwnerContext() with { WorkItems = [running] });
+        today.WaitForAssertion(() => Assert.Single(today.FindAll(".page-layout .today-edition__section")));
+
+        layouts.Today = new([new PageRow([new PageColumn(["today-sources"])])]);
+        await today.InvokeAsync(() => changes.Publish(OwnerId, IUserPageLayouts.Changed("today")));
+        paper.Edition = Edition(Now, Mail("Fresh from the refresh"));
+        today.Render(parameters => parameters.Add(p => p.Context, OwnerContext() with { WorkItems = [running with { Status = WorkItemStatus.Completed }] }));
+        Assert.Single(paper.EditionReads);
+
+        layouts.Today = placed;
+        await today.InvokeAsync(() => changes.Publish(OwnerId, IUserPageLayouts.Changed("today")));
+
+        today.WaitForAssertion(() => Assert.Equal("Fresh from the refresh", today.Find(".today-edition__lead h4").TextContent));
+        Assert.Equal(2, paper.EditionReads.Count);
+    }
+
+    [Fact]
+    public async Task ALegacyEditionWithoutRegisteredSectionsShowsItsTypedSections()
+    {
+        var (context, _, _, _) = EditorContext();
+        await using var _ = context;
+        AddPaper(context).Edition = new(Now, TimeZoneInfo.Utc, null, new([], []), new([Mail("Saved before sections")], []), new([], []), null);
+
+        var tab = RenderNewspaper(context);
+
+        tab.WaitForAssertion(() => Assert.Equal(["Saved before sections"], tab.FindAll(".today-edition__section li").Select(item => item.TextContent)));
+        Assert.DoesNotContain("no stories", tab.Find(".today-edition").TextContent);
+    }
+
+    [Fact]
+    public async Task NewspaperShowsSourceRefreshNotices()
+    {
+        var changes = new FakeOwnerChanges(OwnerId);
+        var orchestrator = new FakeOrchestrator { Failure = new InvalidOperationException("Disconnected.") };
+        await using var context = CreateContext(new FakeCalendars(Account(("work", "Work", []))), WithMailbox(), orchestrator);
+        context.Services.AddSingleton<IOwnerChanges>(changes).AddSingleton<IUserPageLayouts>(new FakeLayouts
+        {
+            Saved = { ["newspaper"] = new([new PageRow([new PageColumn(["today-sources"])])]) },
+        });
+        var tab = RenderNewspaper(context);
+        tab.WaitForAssertion(() => Assert.Single(tab.FindAll(".today-sources-toggle")));
+
+        await tab.InvokeAsync(() => tab.Find(".today-sources-toggle").Click());
+        await tab.InvokeAsync(() => tab.Find(".today-refresh").Click());
+
+        Assert.Equal("Refreshing 1 source. 1 source couldn't be refreshed. Check Accounts, then try again.", tab.Find(".today-notice").TextContent);
+    }
+
+    [Fact]
     public async Task AnEmptyEditionSaysWhyAsThePaperDoes()
     {
         var (context, _, _, _) = EditorContext();
@@ -171,11 +251,14 @@ public sealed partial class TodayTabTests
         public Exception? Failure { get; set; }
         public List<Guid> EditionReads { get; } = [];
         public List<Guid> CurationReads { get; } = [];
+        public TaskCompletionSource? PendingEdition { get; set; }
 
-        public Task<TodayPaperEdition> ReadAsync(ITayOsUser user, TimeZoneInfo zone, string? zoneNotice, CancellationToken ct)
+        public async Task<TodayPaperEdition> ReadAsync(ITayOsUser user, TimeZoneInfo zone, string? zoneNotice, CancellationToken ct)
         {
             EditionReads.Add(user.Id);
-            return Failure is { } failure ? Task.FromException<TodayPaperEdition>(failure) : Task.FromResult(Edition!);
+            if (PendingEdition is { } pending)
+                await pending.Task;
+            return Failure is { } failure ? throw failure : Edition!;
         }
 
         public Task<TodayPaperCurationState> ReadAsync(ITayOsUser user, CancellationToken ct)

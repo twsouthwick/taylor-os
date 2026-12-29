@@ -261,16 +261,27 @@ public abstract class TodayPagePane : PageLayoutPane
 
     // The edition is read only once a page places it and the device time zone is known, as on /today/paper. Job updates
     // reread the curation; a finished job rebuilds the edition from saved sources.
+    // Changes while the block isn't placed only mark the edition stale, so placing it again rereads it.
     private Task LoadEditionAsync(bool rebuild = false)
     {
-        if (_paper is not { } paper || User is not { } user || Context.OwnerId != user.Id || State.Time.Zone is not { } zone
-            || !IsPageBlockSelected(TodayBlockInfo.Edition) || !rebuild && paper.IsCurrent(user, Clock.GetUtcNow()))
+        if (_paper is not { } paper)
+            return Task.CompletedTask;
+        if (rebuild)
+            paper.MarkStale();
+        if (User is not { } user || Context.OwnerId != user.Id || State.Time.Zone is not { } zone
+            || !IsPageBlockSelected(TodayBlockInfo.Edition) || paper.IsCurrent(user, Clock.GetUtcNow()))
             return Task.CompletedTask;
         if (paper.Watch(user))
-            Watch(ChangeTopic.Jobs, () => ReferenceEquals(User, user) && IsPageBlockSelected(TodayBlockInfo.Edition)
-                ? paper.RefreshAsync(user, zone, State.ZoneNotice, rebuild: false, Lifetime)
-                : Task.CompletedTask);
-        return paper.RefreshAsync(user, zone, State.ZoneNotice, rebuild, Lifetime);
+            Watch(ChangeTopic.Jobs, () =>
+            {
+                if (!ReferenceEquals(User, user))
+                    return Task.CompletedTask;
+                if (IsPageBlockSelected(TodayBlockInfo.Edition))
+                    return paper.RefreshAsync(user, zone, State.ZoneNotice, Lifetime);
+                paper.MarkStale();
+                return Task.CompletedTask;
+            });
+        return paper.RefreshAsync(user, zone, State.ZoneNotice, Lifetime);
     }
 
     private protected IEnumerable<PaneControl> DescribeBlocks(IReadOnlyList<WorkItemProgress> work, TodayJobSummary jobs)
