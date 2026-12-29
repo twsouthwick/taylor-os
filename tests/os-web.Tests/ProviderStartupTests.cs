@@ -442,7 +442,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         // Today is a starter page now: the owner's pages lead navigation, starting with the Today page.
         Assert.Equal("today", (await user.Pages.ListAsync(ct))[0].TemplateId);
         Assert.Contains("workstreams", panes);
-        Assert.Contains("agent-runs", panes);
+        Assert.Contains("agents", panes);
 
         // The module migrations have foreign keys to platform tables. Applying them on this empty database
         // verifies the startup migrator brings the platform up first, without any other migration runner.

@@ -47,6 +47,14 @@ public sealed class UserFeatureRequirement
             return result is true ? true : result | await other.ReadAsync(user, failures, logger, ct);
         });
 
+    /// <summary>True if both confirm a match, unknown if neither rules it out and either could not be read.</summary>
+    public UserFeatureRequirement And(UserFeatureRequirement other) =>
+        new(async (user, failures, logger, ct) =>
+        {
+            var result = await ReadAsync(user, failures, logger, ct);
+            return result is false ? false : result & await other.ReadAsync(user, failures, logger, ct);
+        });
+
     public async Task<bool?> ReadAsync(ITayOsUser user, IPaneFailures failures, ILogger logger, CancellationToken ct)
     {
         try

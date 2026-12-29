@@ -14,7 +14,7 @@ using NSubstitute;
 using TayOs.Components;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Accounts;
-using TayOs.Components.Panes.AgentRuns;
+using TayOs.Components.Panes.Agents;
 using TayOs.Components.Panes.Appearance;
 using TayOs.Components.Panes.News;
 using TayOs.Components.Panes.Onboarding;
@@ -541,7 +541,7 @@ public sealed class TodaySetupBrowserTests
             var schedule = Substitute.For<ITodayPaperSchedule>();
             schedule.ReadAsync(Arg.Any<ITayOsUser>(), Arg.Any<CancellationToken>()).Returns(
                 new TodayPaperScheduleSettings(fixture.DailyEditionEnabled, new TimeOnly(8, 0), "UTC", null, null));
-            builder.Services.AddSingleton(schedule).AddTodayPaneInputs().AddAgentRunsPaneInputs();
+            builder.Services.AddSingleton(schedule).AddTodayPaneInputs().AddAgentsPaneInputs();
         }
         var calendars = Substitute.For<ICalendarPaneSource>();
         calendars.ReadAsync(Arg.Any<CancellationToken>()).Returns(_ => fixture.Calendars);

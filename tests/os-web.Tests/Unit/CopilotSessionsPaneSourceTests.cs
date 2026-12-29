@@ -2,12 +2,13 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
-using TayOs.Components.Panes.CopilotSessions;
+using TayOs.Components.Panes.Agents;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
 using TayOs.Tests.Infrastructure;
 using Xunit;
+using CopilotSessionsPaneSource = TayOs.Components.Panes.Agents.AgentsPaneInputs.CopilotSessionsPaneSource;
 
 namespace TayOs.Tests;
 
@@ -21,7 +22,7 @@ public sealed class CopilotSessionsPaneSourceTests
     public async Task LinkBindsOnePaneSourcePerOpenedUser()
     {
         using var services = new ServiceCollection().BuildServiceProvider();
-        var link = new CopilotSessionsPaneInputs.Link();
+        var link = new AgentsPaneInputs.Link();
         var alice = User(Substitute.For<ICopilotSessionReader>(), Substitute.For<IAgentOrchestratorService>());
         var bob = TestUsers.Features(Guid.NewGuid());
         await link.BindAsync(alice, services);

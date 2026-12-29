@@ -341,7 +341,7 @@ definition version and selected sources in the encrypted job snapshot. The worke
 another version, and removing a version doesn't alter earlier results. Shared definitions aren't editable in
 the dashboard.
 
-In **Agent runs → My agents**, owners can create a private definition or copy a built-in's instructions,
+In **Agents → My agents**, owners can create a private definition or copy a built-in's instructions,
 tool requirements and selected sources into an editable draft. The picker uses the host's registered tools;
 custom plugin scopes use an owner-authorized source key. An optional tool without a source isn't exposed
 to the model. Instructions are plain text, and a saved source is a typed reference, not a credential or endpoint.
@@ -404,7 +404,7 @@ starts over. Tree turns skip the Copilot session journal so it can't publish pro
 Only the job's lease-fenced final save publishes `AgentRunSteps` (one entry per call, in start order, with
 pinned revision, sources read and a 500-character text excerpt) and the combined `AgentRunSources` attribution.
 
-The **Agent runs** tab shows the status, timing, definition revision and trigger for each retained
+**Agents → Activity → Runs** shows the status, timing, definition revision and trigger for each retained
 run. Selecting a failed or cancelled run shows the latest retained success for the same definition
 separately. Only successfully used, host-bound sources are attributed; labels and stable,
 credential-free links come from the tool binding, never the model. Cancellation uses the job queue's
@@ -425,7 +425,7 @@ summarize." without calling the model. The host rejects a pre-read definition at
 tools has no briefing reader, and pre-read runs ignore `CardOutput`.
 
 `MinimumSources` sets how many sources a run must select, and `FeaturedOrder` lists the definition first in
-**Agent runs → Built-in agents**, by ascending order. `Mode`, `MinimumSources` and `FeaturedOrder` aren't part of the
+**Agents → My agents → Built-in agents**, by ascending order. `Mode`, `MinimumSources` and `FeaturedOrder` aren't part of the
 definition fingerprint, so adding them kept existing fingerprints; still publish a new version to change them.
 
 Daily Briefing is a pre-read definition with a minimum of one source, featured first. It reads up to five saved
@@ -454,7 +454,7 @@ because they build their own prompt.
 
 ### Scheduled runs
 
-In **Agent runs → Schedules**, owners schedule a built-in agent (with its sources) or a private agent using
+In **Agents → Schedules**, owners schedule a built-in agent (with its sources) or a private agent using
 standard five-field cron (minute, hour, day of month, month, day of week) and an explicit time zone.
 `CronSchedule` validates the expression and previews upcoming local times with their offsets. Lists, ranges,
 steps and month and day names are supported; when both day fields are restricted a day matches either, as in
