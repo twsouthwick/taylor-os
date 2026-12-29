@@ -113,6 +113,5 @@ internal sealed class FakePlaces(IReadOnlyList<SavedWeatherPlace> places, Temper
     public Task<bool> RenameAsync(long id, string label, CancellationToken ct) => throw new NotSupportedException();
     public Task<bool> RemoveAsync(long id, CancellationToken ct) => throw new NotSupportedException();
     public Task<bool> SetDefaultAsync(long id, CancellationToken ct) => throw new NotSupportedException();
-    public Task<bool> ResumeAsync(long id, CancellationToken ct) => throw new NotSupportedException();
     public Task<bool> SetUnitAsync(TemperatureUnit unit, CancellationToken ct) => throw new NotSupportedException();
 }

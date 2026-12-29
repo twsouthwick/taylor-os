@@ -82,7 +82,7 @@ public sealed class TrafficTab : ControlPane
         if (data.Cameras.Count == 0)
         {
             yield return new PaneStateControl("traffic-empty", PaneRegion.Main, PaneStateKind.Empty,
-                "No active cameras yet. Save or resume a camera in Settings to see its snapshot here.", SettingsLink());
+                "No active cameras yet. Save a camera in Settings to see its snapshot here.", SettingsLink());
             yield break;
         }
 

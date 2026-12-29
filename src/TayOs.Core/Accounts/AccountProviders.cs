@@ -77,7 +77,6 @@ public sealed record AccountGrant
     public Guid Revision { get; init; }
     public ConnectedAccountAccess Access { get; init; }
     public string? DisplayName { get; init; }
-    public bool ResumeRequired { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public ServerAccountCredential? Credential { get; }
     public bool CredentialRejected { get; }

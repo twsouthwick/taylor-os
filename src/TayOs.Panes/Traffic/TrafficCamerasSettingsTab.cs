@@ -155,22 +155,12 @@ public sealed class TrafficCamerasSettingsTab : ControlPane
     private PaneListRow CameraRow(TrafficCameraRow camera, TrafficSettingsData data) =>
         new(camera.Id, camera.Name, Source: camera.SourceName,
             Status: TrafficConnections.Attention(camera, data.Source(camera.Source)) is { } attention ? new(attention.Label, StatusTone.Warning) : null,
-            Actions: CameraActions(camera, data.Source(camera.Source)?.Enabled == true));
-
-    private IReadOnlyList<PaneButton> CameraActions(TrafficCameraRow camera, bool sourceEnabled)
-    {
-        List<PaneButton> buttons = [];
-        if (camera.ResumeRequired && sourceEnabled)
-            buttons.Add(new("Resume", Bind(camera, ResumeAsync))
-                { AccessibleLabel = $"Resume {camera.Name}", Disabled = _writing });
-        buttons.Add(new("Remove", Bind(camera, RemoveAsync))
-        {
-            Kind = PaneActionKind.Destructive,
-            AccessibleLabel = $"Remove {camera.Name}",
-            Disabled = _writing,
-        });
-        return buttons;
-    }
+            Actions: [new("Remove", Bind(camera, RemoveAsync))
+            {
+                Kind = PaneActionKind.Destructive,
+                AccessibleLabel = $"Remove {camera.Name}",
+                Disabled = _writing,
+            }]);
 
     private PaneButton CameraAddAction(TrafficCameraListing camera, HashSet<string> saved)
     {
@@ -592,14 +582,6 @@ public sealed class TrafficCamerasSettingsTab : ControlPane
             _notice = $"Removed {camera.Name}.";
         else
             _writeError = "That camera is no longer saved.";
-    });
-
-    private Task ResumeAsync(TrafficCameraRow camera) => WriteAsync(async () =>
-    {
-        if (await Inputs.ResumeAsync(camera.Id, Lifetime))
-            _notice = $"Resumed {camera.Name}.";
-        else
-            _writeError = "That camera is no longer paused or saved.";
     });
 
     private Task SetNearbyResortsAsync(bool show) => WriteAsync(async () =>

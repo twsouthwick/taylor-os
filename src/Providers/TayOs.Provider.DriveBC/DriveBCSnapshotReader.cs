@@ -43,7 +43,7 @@ internal sealed class DriveBCSnapshotReader(DriveBCCameraCatalog catalog, DriveB
         return await ReadCatalogImageAsync(cameraId, () => IsActiveAsync(cameras), ct);
 
         async Task<bool> IsActiveAsync(ITrafficCameras owned) => (await owned.ListAsync(ct)).Any(camera =>
-            camera.Source == Provider.Id && camera.CameraId == cameraId && !camera.ResumeRequired);
+            camera.Source == Provider.Id && camera.CameraId == cameraId);
     }
 
     /// <summary>Reads any camera the catalog lists, for the Traffic module's nearby cameras; the image host is still fixed.</summary>

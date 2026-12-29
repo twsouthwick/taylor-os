@@ -241,7 +241,6 @@ public sealed class TrafficPaneSourceTests
             new SavedTrafficCamera(3, Other.Id, "8205", "Across the border"),
             new SavedTrafficCamera(4, "retired", "8205", "Elsewhere"),
             new SavedTrafficCamera(5, "off", "8205", "Hidden"),
-            new SavedTrafficCamera(6, Other.Id, "7000", "Paused") { ResumeRequired = true },
         ]);
         var snapshots = Snapshots();
         var other = Snapshots(Other);
