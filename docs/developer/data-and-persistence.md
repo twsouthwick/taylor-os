@@ -210,6 +210,14 @@ at most four run at once, and the shared cache holds about 32 MB. Capture time i
 RSS `updated` stamp; the pane marks a snapshot stale after 10 minutes or when the capture time is unknown. Each card shows
 the provider's `TrafficImageCredit`, linking to WSDOT's camera page, and only snapshots, never video.
 
+`TayOs.Mountains` owns `mountains.resorts`, with its own `mountains.__ef_migrations_mountains` history. Each owner can
+save up to 12 resorts with a name, coordinates, optional elevation in metres and an optional `https` conditions link.
+The host adapts `user.SkiResorts` to `/settings/ski-resorts` and the **Ski** pane in `SkiPaneSource`. Settings adds
+resorts through Core `IWeatherPlaceSearch`, so `TayOs.Mountains` doesn't reference `TayOs.Weather`; renaming changes
+only the display name. The Ski pane, registered after Traffic, is shown once the owner has saved a resort and lists a
+card per resort in saved order with its elevation, in feet when the owner's Weather unit is Fahrenheit and in metres
+when it's Celsius (otherwise from the browser's region), and its conditions link.
+
 `TayOs.Weather` owns `weather.places` and `weather.preferences`, with its own
 `weather.__ef_migrations_weather` history.
 The host adapts the module's contracts to Weather pane inputs in `WeatherPaneSource`. The forecast

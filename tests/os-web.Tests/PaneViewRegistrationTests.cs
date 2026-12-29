@@ -18,6 +18,7 @@ using TayOs.Components.Panes.Messages;
 using TayOs.Components.Panes.News;
 using TayOs.Components.Panes.Onboarding;
 using TayOs.Components.Panes.Providers;
+using TayOs.Components.Panes.Ski;
 using TayOs.Components.Panes.Tasks;
 using TayOs.Components.Panes.Today;
 using TayOs.Components.Panes.Traffic;
@@ -25,6 +26,7 @@ using TayOs.Components.Panes.Weather;
 using TayOs.Services.News;
 using TayOs.Data;
 using TayOs.Models;
+using TayOs.Mountains;
 using TayOs.Plugins;
 using TayOs.Services;
 using TayOs.Services.Agents;
@@ -159,6 +161,84 @@ public sealed class PaneViewRegistrationTests
         Assert.Null(without.Features.Get<ITrafficPaneInputs>());
         Assert.NotNull(with.Features.Get<ITrafficSettingsInputs>());
         Assert.Same(with.Features.Get<ITrafficSettingsInputs>(), with.Features.Get<ITrafficPaneInputs>());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SkiSettingsAndPaneFollowTrafficOnlyWithTheMountainsModule(bool mountains)
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+        builder.Configuration["Weather:AllowNonCommercialOpenMeteo"] = "true";
+        builder.AddDashboard();
+        builder.TayOs.AddWeather().AddTraffic();
+        if (mountains) builder.TayOs.AddMountains();
+
+        await using var app = builder.Build();
+        await using var scope = app.Services.CreateAsyncScope();
+        var sections = scope.ServiceProvider.GetServices<ISettingsSection>().Select(section => section.Id).ToArray();
+
+        Assert.Equal(mountains ? ["accounts", "providers", "weather", "traffic-cameras", "ski-resorts", "appearance"]
+            : ["accounts", "providers", "weather", "traffic-cameras", "appearance"], sections);
+        var panes = scope.ServiceProvider.GetServices<IPaneView>().Where(pane => pane.Group == PaneGroup.Main).Select(pane => pane.Id);
+        Assert.Equal(mountains ? ["today", "get-started", "weather", "traffic", "ski"]
+            : new[] { "today", "get-started", "weather", "traffic" }, panes);
+        var skiPane = scope.ServiceProvider.GetServices<IPaneView>().SingleOrDefault(pane => pane.Id == SkiPaneView.PaneId);
+        Assert.Equal(mountains, skiPane is not null);
+        if (skiPane is not null)
+            Assert.Equal(SettingsPaneView.Destination(SkiResortsSection.SectionId), skiPane.SetupDestination);
+    }
+
+    [Fact]
+    public async Task SkiInputsAttachOnlyToUsersWithSkiResorts()
+    {
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var without = TestUsers.Features(Guid.NewGuid());
+        var with = TestUsers.Features(Guid.NewGuid());
+        with.Features.Set(Substitute.For<ISkiResorts>());
+
+        await new SkiPaneInputs.Link().BindAsync(without, services);
+        await new SkiPaneInputs.Link().BindAsync(with, services);
+
+        Assert.Null(without.Features.Get<ISkiSettingsInputs>());
+        Assert.Null(without.Features.Get<ISkiPaneInputs>());
+        Assert.NotNull(with.Features.Get<ISkiSettingsInputs>());
+        Assert.Same(with.Features.Get<ISkiSettingsInputs>(), with.Features.Get<ISkiPaneInputs>());
+    }
+
+    [Theory]
+    [InlineData(TayOs.Weather.TemperatureUnit.Fahrenheit, SkiElevationUnit.Feet)]
+    [InlineData(TayOs.Weather.TemperatureUnit.Celsius, SkiElevationUnit.Metres)]
+    [InlineData(null, null)]
+    public async Task SkiElevationFollowsTheOwnersWeatherUnit(TayOs.Weather.TemperatureUnit? weather, SkiElevationUnit? expected)
+    {
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var user = TestUsers.Features(Guid.NewGuid());
+        user.Features.Set(Substitute.For<ISkiResorts>());
+        var places = Substitute.For<IWeatherPlaces>();
+        places.ReadUnitAsync(Arg.Any<CancellationToken>()).Returns(weather);
+        user.Features.Set(places);
+
+        await new SkiPaneInputs.Link().BindAsync(user, services);
+        var inputs = user.Features.Get<ISkiPaneInputs>()!;
+
+        Assert.Equal(expected, await inputs.ReadUnitAsync(default));
+        Assert.Equal([WeatherPaneView.PreferencesChanged], inputs.ReloadTopics);
+    }
+
+    [Fact]
+    public async Task SkiSearchWithoutAPlaceSearchProviderIsUnregistered()
+    {
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var user = TestUsers.Features(Guid.NewGuid());
+        user.Features.Set(Substitute.For<ISkiResorts>());
+
+        await new SkiPaneInputs.Link().BindAsync(user, services);
+        var inputs = user.Features.Get<ISkiSettingsInputs>()!;
+
+        Assert.Equal(SkiPlaceSearchStatus.Unregistered, await inputs.ReadSearchAsync(default));
+        await Assert.ThrowsAsync<SkiPlaceSearchUnavailableException>(() => inputs.SearchAsync("Stevens", default));
+        Assert.Empty(user.Features.Get<ISkiPaneInputs>()!.ReloadTopics);
     }
 
     [Fact]

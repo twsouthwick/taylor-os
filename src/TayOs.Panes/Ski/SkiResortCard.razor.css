@@ -1,0 +1,19 @@
+.ski-resort__facts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.35rem 1rem;
+    margin: 0.4rem 0 0;
+}
+
+.ski-resort__link {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--touch-target);
+}
+
+.ski-resort__region {
+    margin-top: 0.75rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--line);
+}

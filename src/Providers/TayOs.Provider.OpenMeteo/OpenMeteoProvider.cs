@@ -39,7 +39,7 @@ internal sealed class OpenMeteoProvider(IHttpClientFactory clients, WeatherReque
                 var locations = results
                     .Where(result => result is { Name: not null, Latitude: not null, Longitude: not null })
                     .Select(result => new WeatherLocation(result.Id, result.Name!, result.Region, result.Country,
-                        result.Latitude!.Value, result.Longitude!.Value))
+                        result.Latitude!.Value, result.Longitude!.Value) { Elevation = result.Elevation })
                     .Where(location => location.IsValid).DistinctBy(location => location.Id).ToArray();
                 return locations.Length > 0 ? locations : throw new InvalidDataException("Missing valid geocoding results.");
             }, ct);
@@ -206,7 +206,7 @@ internal sealed class OpenMeteoProvider(IHttpClientFactory clients, WeatherReque
     private sealed record GeocodingReply(bool Error, GeocodingLocation[]? Results);
 
     private sealed record GeocodingLocation(long Id, string? Name, double? Latitude, double? Longitude,
-        [property: JsonPropertyName("admin1")] string? Region, string? Country);
+        [property: JsonPropertyName("admin1")] string? Region, string? Country, double? Elevation);
 
     private sealed record ForecastReply(bool Error, string? Timezone,
         [property: JsonPropertyName("utc_offset_seconds")] int? UtcOffsetSeconds,
