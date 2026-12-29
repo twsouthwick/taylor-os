@@ -1,0 +1,33 @@
+@using TayOs.Pages
+@inherits PaneControlComponent<PageLayoutControl.Content>
+
+@if (Model.Blocks.Count > 0)
+{
+    <div class="page-layout">
+        @foreach (var row in Model.Layout.Rows)
+        {
+            var columns = row.Columns.Select(column => column.Blocks
+                .Select(id => Model.Blocks.GetValueOrDefault(id))
+                .OfType<PaneControl>()
+                .ToArray()).Where(column => column.Length > 0).ToArray();
+            @if (columns.Length > 0)
+            {
+                <div class="page-layout__row">
+                    @foreach (var column in columns)
+                    {
+                        <div class="page-layout__column">
+                            @foreach (var block in column)
+                            {
+                                <PaneControlSlot @key="block.Id" Control="block" Context="Context" />
+                            }
+                        </div>
+                    }
+                </div>
+            }
+        }
+    </div>
+}
+
+@code {
+    public sealed record Content(PageLayout Layout, IReadOnlyDictionary<string, PaneControl> Blocks);
+}

@@ -1,9 +1,9 @@
 <PaneCard Title="Needs you" HeadingId="today-needs-you-heading" Class="today-needs-you" Count="@Inbox?.NeedsYou.Total" Collapsible>
-    @if (Error is not null)
+    @if (ShowRecovery && Error is not null)
     {
         <p class="today-card__warning" role="status">@Error</p>
     }
-    @if (DismissalError is not null)
+    @if (ShowRecovery && DismissalError is not null)
     {
         <p class="today-card__warning" role="status">@DismissalError</p>
     }
@@ -22,11 +22,11 @@
     }
     else
     {
-        @if (Inbox.Mailboxes.Any(mailbox => mailbox.SyncFailed || mailbox.LastError is not null))
+        @if (ShowRecovery && Inbox.Mailboxes.Any(mailbox => mailbox.SyncFailed || mailbox.LastError is not null))
         {
             <p class="today-card__warning">An Inbox couldn't be refreshed. See Sources for details.</p>
         }
-        @foreach (var mailbox in Inbox.Mailboxes.Where(mailbox => !mailbox.CanReadMail))
+        @foreach (var mailbox in Inbox.Mailboxes.Where(mailbox => ShowRecovery && !mailbox.CanReadMail))
         {
             <p @key="mailbox.Alias">Taylor OS can't read mail for @mailbox.DisplayName.
                 <MissingAccountAccess Alias="@mailbox.Alias" Access="TayOs.Accounts.ConnectedAccountAccess.MailRead" />
@@ -80,6 +80,7 @@
 @code {
     [Parameter] public PaneInboxToday? Inbox { get; set; }
     [Parameter] public bool Busy { get; set; }
+    [Parameter] public bool ShowRecovery { get; set; } = true;
     [Parameter] public DateTimeOffset Now { get; set; }
     [Parameter] public string? Error { get; set; }
     [Parameter] public string? DismissalError { get; set; }
