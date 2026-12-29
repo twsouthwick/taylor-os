@@ -27,6 +27,7 @@
         <p role="status">@error</p>
     }
     <DashboardShell Tabs="@Tabs" WorkItems="@_jobs.WorkItems" DefaultPaneConfirmed="@_paneVisibility?.DefaultPaneConfirmed"
+                    SetupLandingHidden="@(PaneRoutes.SetupLandingId is { } setup && _paneVisibility?.HiddenPanes.Contains(setup) == true)"
                     ActivePaneKey="@_jobs.Owner" ShowActivePane="@(_paneVisibility is not null)" />
 }
 
@@ -153,7 +154,7 @@
         var version = ++_visibilityVersion;
         try
         {
-            var visibility = await PaneViews.ReadVisibilityAsync(user, PaneFailures, Logger, owner.Token);
+            var visibility = await PaneViews.ReadVisibilityAsync(user, PaneFailures, Logger, _paneVisibility, owner.Token);
             if (!owner.Token.IsCancellationRequested && _visibilityVersion == version)
                 _paneVisibility = visibility;
         }

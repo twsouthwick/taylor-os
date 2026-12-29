@@ -5,7 +5,7 @@
         <label for="traffic-query">Camera name or route</label>
         <div class="traffic-form__row">
             <input id="traffic-query" value="@Model.Query" @oninput="e => Model.QueryChanged.InvokeAsync(e.Value?.ToString() ?? string.Empty)"
-                   placeholder="e.g. I-90, Snoqualmie or SR 520" autocomplete="off" maxlength="@TayOs.Traffic.ITrafficCameraCatalog.MaxQueryLength"
+                   placeholder="e.g. a highway number or nearby city" autocomplete="off" maxlength="@TayOs.Traffic.ITrafficCameraCatalog.MaxQueryLength"
                    aria-describedby="traffic-search-help" disabled="@Model.Busy" />
             <button type="submit" class="button-primary" disabled="@Model.Busy">Search</button>
         </div>
