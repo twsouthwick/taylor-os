@@ -40,11 +40,11 @@ public sealed partial class AgentsTab
         var load = new List<Task>();
         if (Agents is { } agents && _history is null)
         {
-            load.Add(EnsureHistory(agents).LoadListAsync());
+            load.Add(RenderAfter(EnsureHistory(agents).LoadListAsync()));
         }
         if (SessionsSource is not null)
         {
-            load.Add(UpdateSessionsAsync());
+            load.Add(RenderAfter(UpdateSessionsAsync()));
         }
 
         if (destination is not null)
@@ -82,6 +82,13 @@ public sealed partial class AgentsTab
             }
         }
         return Task.WhenAll(load);
+    }
+
+    // Each source shows as soon as it loads rather than waiting for the other.
+    private async Task RenderAfter(Task load)
+    {
+        await load;
+        StateHasChanged();
     }
 
     private void Deselect()
@@ -166,6 +173,11 @@ public sealed partial class AgentsTab
             yield return new PaneStateControl("runs-load-failed", PaneRegion.Top, PaneStateKind.Error, history.Runs is null
                 ? "Agent runs are temporarily unavailable."
                 : "Couldn't refresh agent runs. Showing the last loaded runs.", new("Try again", Handle(history.LoadListAsync)));
+        }
+        if (history is { OlderFailed: true })
+        {
+            yield return new PaneStateControl("older-runs-load-failed", PaneRegion.Top, PaneStateKind.Error,
+                "Couldn't load older runs.", new("Try again", Handle(history.LoadOlderAsync)));
         }
         if (sessionsAvailable && _sessionsUnavailable)
         {

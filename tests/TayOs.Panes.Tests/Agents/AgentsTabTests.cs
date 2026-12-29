@@ -620,6 +620,98 @@ public sealed class AgentsTabTests
         Assert.Empty(tab.FindAll("[data-state='runs-load-failed'], [data-state='activity-loading']"));
     }
 
+    [Fact]
+    public async Task ReloadsRefreshOlderRunsAlreadyShown()
+    {
+        var owner = Guid.NewGuid();
+        var newest = Run(WorkItemStatus.Completed) with { Definition = "newest" };
+        var older = Run(WorkItemStatus.Running) with { Definition = "older", CreatedAt = Now.AddHours(-2), CompletedAt = null };
+        var history = Substitute.For<IAgentRunHistory>();
+        history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([newest], 50));
+        history.ListAsync(50, Arg.Any<CancellationToken>()).Returns(_ => new AgentRunPage([older], null));
+        await using var ui = CreateContext(history, owner, out var changes);
+        var tab = Render(ui, owner);
+
+        Button(tab.Find(".pane-layout__main"), "Show older runs").Click();
+        Assert.Equal("1", tab.Find("[data-tile=RunsInProgress] .activity-tile__count").TextContent);
+
+        older = older with { Status = WorkItemStatus.Completed, CompletedAt = Now };
+        changes.Publish(owner, ChangeTopic.Jobs);
+        tab.WaitForAssertion(() => Assert.Equal("0", tab.Find("[data-tile=RunsInProgress] .activity-tile__count").TextContent));
+        Assert.Equal(["Run newest", "Run older"], Rows(tab));
+        Assert.Equal("Completed", tab.FindAll(".activity-row .status-chip")[1].TextContent);
+        Assert.DoesNotContain("Show older runs", tab.Find(".pane-layout__main").TextContent);
+    }
+
+    [Fact]
+    public async Task AnOlderPageThatNoLongerFollowsTheRefreshedRunsIsDiscarded()
+    {
+        var owner = Guid.NewGuid();
+        var first = Run(WorkItemStatus.Completed) with { Definition = "first" };
+        var second = Run(WorkItemStatus.Completed) with { Definition = "second", CreatedAt = Now.AddHours(-1) };
+        var stale = Run(WorkItemStatus.Completed) with { Definition = "stale", CreatedAt = Now.AddHours(-2) };
+        var pending = new TaskCompletionSource<AgentRunPage>();
+        var history = Substitute.For<IAgentRunHistory>();
+        history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(
+            new AgentRunPage([first], 50), new AgentRunPage([first, second], 40));
+        history.ListAsync(50, Arg.Any<CancellationToken>()).Returns(pending.Task);
+        await using var ui = CreateContext(history, owner, out var changes);
+        var tab = Render(ui, owner);
+
+        Button(tab.Find(".pane-layout__main"), "Show older runs").Click();
+        Assert.Contains("Loading older runs…", tab.Find(".pane-layout__main").TextContent);
+        changes.Publish(owner, ChangeTopic.Jobs);
+        tab.WaitForAssertion(() => Assert.Equal(["Run first", "Run second"], Rows(tab)));
+
+        await tab.InvokeAsync(() => pending.SetResult(new AgentRunPage([stale], null)));
+        Assert.Equal(["Run first", "Run second"], Rows(tab));
+        Assert.Contains("Show older runs", tab.Find(".pane-layout__main").TextContent);
+    }
+
+    [Fact]
+    public async Task AFailedOlderPageRetriesThatPage()
+    {
+        var owner = Guid.NewGuid();
+        var newest = Run(WorkItemStatus.Completed) with { Definition = "newest" };
+        var older = Run(WorkItemStatus.Completed) with { Definition = "older", CreatedAt = Now.AddHours(-2) };
+        var history = Substitute.For<IAgentRunHistory>();
+        history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([newest], 50));
+        history.ListAsync(50, Arg.Any<CancellationToken>()).Returns(
+            Task.FromException<AgentRunPage>(new TimeoutException()), Task.FromResult(new AgentRunPage([older], null)));
+        await using var ui = CreateContext(history, owner, out _);
+        ui.Services.GetRequiredService<IPaneFailures>().IsTransient(Arg.Any<TimeoutException>()).Returns(true);
+        var tab = Render(ui, owner);
+
+        Button(tab.Find(".pane-layout__main"), "Show older runs").Click();
+        Assert.Empty(tab.FindAll("[data-state='runs-load-failed']"));
+        tab.Find("[data-state='older-runs-load-failed'] button").Click();
+
+        Assert.Equal(["Run newest", "Run older"], Rows(tab));
+        Assert.Empty(tab.FindAll("[data-state='older-runs-load-failed']"));
+        await history.Received(1).ListAsync(null, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task EachSourceShowsAsSoonAsItLoads()
+    {
+        var owner = Guid.NewGuid();
+        var run = Run(WorkItemStatus.Completed);
+        var pending = new TaskCompletionSource<IReadOnlyList<CopilotSessionSummary>>();
+        var history = Substitute.For<IAgentRunHistory>();
+        var runs = new TaskCompletionSource<AgentRunPage>();
+        history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(runs.Task);
+        var sessions = Substitute.For<ICopilotSessionsPaneSource>();
+        sessions.ListAsync(Arg.Any<CancellationToken>()).Returns(pending.Task);
+        await using var ui = CreateContext(history, owner, out _);
+        ui.Services.AddSingleton(sessions);
+        var tab = Render(ui, owner);
+        Assert.Equal("Loading agent activity…", tab.Find("[data-state='activity-loading']").TextContent.Trim());
+
+        await tab.InvokeAsync(() => runs.SetResult(new AgentRunPage([run], null)));
+        tab.WaitForAssertion(() => Assert.Single(tab.FindAll("[data-run-id]")));
+        Assert.Equal("Loading agent sessions…", tab.Find("[data-state='activity-loading']").TextContent.Trim());
+    }
+
     private static string[] Rows(IRenderedComponent<AgentsTab> tab) => [.. tab.FindAll(".activity-row").Select(row =>
         $"{row.QuerySelector(".activity-row__kind")!.TextContent} {row.QuerySelector(".activity-row__title")!.TextContent}")];
 
