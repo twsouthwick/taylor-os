@@ -382,9 +382,9 @@ public sealed class CalendarTabTests
         var module = ui.JSInterop.SetupModule("./_content/TayOs.Panes/calendar.js");
         module.Setup<CalendarDevice>("getDevice").SetResult(new("UTC", narrow));
         module.SetupVoid("watchDetails", _ => true).SetVoidResult();
-        module.SetupVoid("layout", _ => true);
+        module.SetupVoid("layout", _ => true).SetVoidResult();
         module.SetupVoid("release", _ => true).SetVoidResult();
-        module.SetupVoid("revealToday", _ => true);
+        module.SetupVoid("revealToday", _ => true).SetVoidResult();
         module.SetupVoid("releaseDetails", _ => true).SetVoidResult();
         _module = module;
         return ui;

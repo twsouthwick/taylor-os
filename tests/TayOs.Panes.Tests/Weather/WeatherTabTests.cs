@@ -98,7 +98,7 @@ public sealed class WeatherTabTests
         Assert.True(Assert.Single(inputs.Places).IsDefault);
         Assert.Equal(["weather-saved-title", "weather-search-title"], tab.FindAll(".pane-controls__main [id$='-title']").Take(2).Select(heading => heading.Id));
 
-        var focus = context.JSInterop.SetupVoid("Blazor._internal.domWrapper.focus", _ => true);
+        var focus = context.JSInterop.SetupVoid("Blazor._internal.domWrapper.focus", _ => true).SetVoidResult();
         await Button(tab, "Add another place");
         Assert.Single(focus.Invocations);
         Assert.Empty(tab.FindAll(".weather-result"));
@@ -513,7 +513,7 @@ public sealed class WeatherTabTests
         var inputs = new WeatherInputsFake(new(Oregon, null, true), new(Maine, null, false));
         await using var context = CreateContext(inputs);
         context.JSInterop.Setup<string?>("localStorage.getItem", LastViewedKey).SetResult(Maine.Id.ToString());
-        var saved = context.JSInterop.SetupVoid("localStorage.setItem", LastViewedKey, Oregon.Id.ToString());
+        var saved = context.JSInterop.SetupVoid("localStorage.setItem", LastViewedKey, Oregon.Id.ToString()).SetVoidResult();
         var tab = Render(context);
 
         // Places that share a city name add the region to tell them apart.
