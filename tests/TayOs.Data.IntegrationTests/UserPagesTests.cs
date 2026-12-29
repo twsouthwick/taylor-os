@@ -163,7 +163,7 @@ public sealed class UserPagesTests(PostgresFixture postgres)
         var today = new PageLayout([new PageRow([new PageColumn(["today-now-next"])])]);
         await using (var db = factory.CreateDbContext())
         {
-            await db.Database.ExecuteSqlInterpolatedAsync($"""
+            await db.Database.ExecuteSqlAsync($"""
                 INSERT INTO page_layouts ("OwnerId", "PageId", "Layout") VALUES ({owner}, 'today', {today.ToJson()}::jsonb);
                 INSERT INTO page_layouts ("OwnerId", "PageId", "Layout") VALUES ({owner}, 'newspaper', {PageLayout.Empty.ToJson()}::jsonb);
                 INSERT INTO custom_pages ("OwnerId", "Id", "Title", "IconId", "LayoutStyleId", "Order", "IsHidden")
