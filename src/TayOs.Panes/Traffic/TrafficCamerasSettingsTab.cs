@@ -38,7 +38,7 @@ public sealed class TrafficCamerasSettingsTab : ControlPane
 
     protected override Task OnInitializedAsync()
     {
-        Watch([ITrafficCameras.Changed, IUserProviders.Changed], LoadAsync);
+        Watch([ITrafficCameras.Changed, ITrafficPreferences.Changed, IUserProviders.Changed], LoadAsync);
         if (ShowsCatalog)
             Watch(IUserWeatherPlaces.Changed, LoadNearbyAsync);
         return LoadAsync();
@@ -124,6 +124,10 @@ public sealed class TrafficCamerasSettingsTab : ControlPane
             yield return new PaneListControl("traffic-saved-cameras", PaneRegion.Main,
                 $"Saved cameras ({data.Cameras.Count} of {ITrafficCameras.MaxCameras})", "traffic-saved-title",
                 [.. data.Cameras.Select(camera => CameraRow(camera, data))]);
+
+        if (data.NearbyResortCameras is { } nearbyResorts && ShowsCatalog)
+            yield return PaneControl.For<TrafficNearbyResorts, TrafficNearbyResortsControl>("traffic-nearby-resorts", PaneRegion.Main,
+                new(nearbyResorts, _writing, Handle<bool>(SetNearbyResortsAsync)));
 
         if (!data.Enabled)
             yield break;
@@ -593,6 +597,12 @@ public sealed class TrafficCamerasSettingsTab : ControlPane
             _notice = $"Resumed {camera.Name}.";
         else
             _writeError = "That camera is no longer paused or saved.";
+    });
+
+    private Task SetNearbyResortsAsync(bool show) => WriteAsync(async () =>
+    {
+        await Inputs.SetNearbyResortCamerasAsync(show, Lifetime);
+        _notice = show ? "Ski resorts now show nearby traffic cameras." : "Ski resorts no longer show traffic cameras.";
     });
 
     private async Task WriteAsync(Func<Task> write)

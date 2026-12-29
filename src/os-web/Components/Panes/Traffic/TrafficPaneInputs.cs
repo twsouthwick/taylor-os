@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using TayOs.Mountains;
 using TayOs.Services;
 using TayOs.Traffic;
 using TayOs.Weather;
@@ -85,13 +86,15 @@ internal sealed class TrafficPaneSource(ITayOsUser owner, IReadOnlyList<ITraffic
         var saved = await owner.TrafficCameras.ListAsync(ct);
         var sources = await SourcesAsync(catalogs.Select(catalog => catalog.Provider),
             id => Catalog(id)?.SupportsBrowsing == true, ct);
+        bool? nearbyResorts = owner.Features.Get<IUserSkiResorts>() is not null && owner.Features.Get<ITrafficPreferences>() is { } preferences
+            ? await preferences.ReadNearbyResortCamerasAsync(ct) : null;
         return new(sources, [.. saved.Select(camera =>
         {
             var source = sources.FirstOrDefault(source => source.Id == camera.Source);
             return new TrafficCameraRow(camera.Id, camera.Source, camera.CameraId, camera.Name,
                 source is { Enabled: true } && !camera.ResumeRequired && Catalog(camera.Source)!.IsListedInCache(camera.CameraId) == false)
                 { ResumeRequired = camera.ResumeRequired, SourceName = source?.Name };
-        })]);
+        })]) { NearbyResortCameras = nearbyResorts };
     }
 
     private async Task<IReadOnlyList<TrafficSource>> SourcesAsync(IEnumerable<IntegrationProvider> providers,
@@ -207,4 +210,7 @@ internal sealed class TrafficPaneSource(ITayOsUser owner, IReadOnlyList<ITraffic
     public Task<bool> RemoveAsync(long id, CancellationToken ct) => owner.TrafficCameras.RemoveAsync(id, ct);
 
     public Task<bool> ResumeAsync(long id, CancellationToken ct) => owner.TrafficCameras.ResumeAsync(id, ct);
+
+    public Task SetNearbyResortCamerasAsync(bool show, CancellationToken ct) =>
+        owner.TrafficPreferences.SetNearbyResortCamerasAsync(show, ct);
 }

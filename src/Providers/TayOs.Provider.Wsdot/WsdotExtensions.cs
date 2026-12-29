@@ -15,7 +15,7 @@ public static class WsdotExtensions
         /// <summary>
         /// Adds WSDOT's public highway camera catalog as an <see cref="ITrafficCameraCatalog"/>, an opt-in provider. The
         /// catalog is shared across owners, refreshed at most once a day, and lists only cameras whose snapshots WSDOT hosts.
-        /// Also adds the <see cref="ITrafficSnapshotReader"/> for saved cameras, whose validated snapshots the dashboard serves
+        /// Also adds the <see cref="ITrafficSnapshotReader"/> for saved and nearby cameras, whose validated snapshots the dashboard serves
         /// from a shared cache. Nearby mountain pass conditions are a separate owner opt-in.
         /// </summary>
         public ITayOsBuilder AddWsdot()

@@ -232,6 +232,19 @@ add, rename and remove controls. The Ski pane, registered after Traffic, is show
 card per resort in saved order with its elevation, in feet when the owner's Weather unit is Fahrenheit and in metres
 when it's Celsius (otherwise from the browser's region), and its conditions link.
 
+`TayOs.Traffic` also owns `traffic.preferences`, one row per owner, whose `NearbyResortCameras` choice is off until the
+owner turns on **Show nearby traffic cameras on ski resorts** in the Traffic cameras connection's add flow and
+camera catalog in Settings › Connections (shown when the Mountains module is registered). Traffic binds `INearbyTrafficCameras` on each saved resort while a camera catalog is registered,
+without reading anything. While the choice is off, reading it returns a turned-off result without checking providers or
+reading any catalog, locations feed or snapshot, and the resort card links to turn it on. Once it's on and the card is
+shown, it lists up to four located cameras within 25 km, nearest first, from every
+catalog the owner has enabled, and reads each one's snapshot through the provider's `ITrafficSnapshotReader.ReadListedAsync`
+and the same validated image route as the Traffic pane. That read serves cameras the catalog lists without requiring the
+owner to save them; the provider still fetches only its catalog's image host. The card re-reads on the Traffic pane's
+schedule (`TrafficSnapshot.RefreshInterval`), marks snapshots stale after `TrafficSnapshot.StaleAfter`, shows each source's
+credit, license link and per-camera credit, and links to the Traffic cameras connection's add flow; cameras can't be saved from the card. A catalog whose locations feed
+can't be read counts as unavailable rather than empty.
+
 `TayOs.Weather` owns `weather.places` and `weather.preferences`, with its own
 `weather.__ef_migrations_weather` history.
 The host adapts the module's contracts to Weather pane inputs in `WeatherPaneSource`. The forecast
