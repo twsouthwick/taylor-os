@@ -44,6 +44,12 @@ public static class StructuredAiReply
 
             if (space)
             {
+                // A separator needs room for the character after it.
+                if (builder.Length + 1 >= maxLength)
+                {
+                    break;
+                }
+
                 builder.Append(' ');
                 space = false;
             }

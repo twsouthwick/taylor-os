@@ -71,7 +71,7 @@ public sealed class TrafficAgentToolTests
         var reader = new FakeReader();
         var traffic = await TrafficAsync(reader);
         var scope = traffic.Scope();
-        var grant = await scope.ResolveResourceAsync(traffic.User.Id, "1", default);
+        var grant = Assert.IsType<AgentToolResourceGrant<AgentToolResource>>(await scope.ResolveResourceAsync(traffic.User.Id, "1", default));
 
         Assert.Null(await scope.ResolveResourceAsync(Guid.NewGuid(), "1", default));
         Assert.Null(await scope.ResolveResourceAsync(traffic.User.Id, "01", default));
@@ -80,7 +80,7 @@ public sealed class TrafficAgentToolTests
         traffic.Cameras.Saved = [traffic.Cameras.Saved[0] with { Id = 4 }, .. traffic.Cameras.Saved.Skip(1)];
         Assert.Null(await scope.ResolveResourceAsync(traffic.User.Id, "1", default));
         await Assert.ThrowsAsync<AgentToolAccessException>(() => traffic.Registration.ReadAsync(traffic.Services, traffic.User,
-            grant!.Resource, JsonSerializer.SerializeToElement(new { }), default));
+            grant.Resource, JsonSerializer.SerializeToElement(new { }), default));
         Assert.NotEqual(grant.Revision, (await scope.ResolveResourceAsync(traffic.User.Id, "4", default))?.Revision);
 
         traffic.Providers.Enabled = false;

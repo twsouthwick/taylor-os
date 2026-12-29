@@ -102,8 +102,8 @@ internal sealed record WeatherAlertArguments(int? Limit = null)
     public static bool Valid(WeatherAlertArguments args) => args.GetCount() is >= 1 and <= MaxAlerts;
 }
 
-/// <summary>Credit text and a public link to show with the source's data.</summary>
-internal sealed record WeatherAttribution(string Text, string? Link);
+/// <summary>Credit text and a public link to show with the source's data, and the licence the provider requires, if any.</summary>
+internal sealed record WeatherAttribution(string Text, string? Link, string? Licence = null, string? LicenceLink = null);
 
 /// <summary>The units every reading in a result uses, following the owner's Weather setting.</summary>
 internal sealed record WeatherUnits(string Temperature, string Wind, string Precipitation);
@@ -169,7 +169,9 @@ internal static class WeatherAgentText
             && string.IsNullOrEmpty(uri.UserInfo) && uri.AbsoluteUri.Length <= MaxLink ? uri.AbsoluteUri : null;
 
     public static bool Valid(WeatherAttribution? attribution) => attribution is null
-        || attribution.Text.Length is > 0 and <= MaxName && (attribution.Link is null || Link(attribution.Link) == attribution.Link);
+        || attribution.Text.Length is > 0 and <= MaxName && (attribution.Link is null || Link(attribution.Link) == attribution.Link)
+        && attribution.Licence?.Length is not > MaxName
+        && (attribution.LicenceLink is null || Link(attribution.LicenceLink) == attribution.LicenceLink);
 }
 
 /// <summary>Reads the bound place's forecast through its provider-neutral forecast feature, in the owner's units.</summary>
@@ -205,7 +207,8 @@ internal sealed class ReadWeatherForecast : IAgentToolHandler<WeatherForecastSou
             Temperature(day.High, fahrenheit), Temperature(day.Low, fahrenheit), Round(day.PrecipitationChance),
             Wind(day.WindSpeed, fahrenheit), Wind(day.WindGusts, fahrenheit))).ToArray() ?? [];
         return new(name, WeatherAgentText.Available, report.RetrievedAt, units, current, days,
-            new($"Weather data by {WeatherAgentText.Clean(credit.Source)}", WeatherAgentText.Link(credit.SourceUrl)));
+            new(WeatherAgentText.Clean($"Weather data by {credit.Source}"), WeatherAgentText.Link(credit.SourceUrl),
+                WeatherAgentText.CleanOptional(credit.Licence, WeatherAgentText.MaxName), WeatherAgentText.Link(credit.LicenceUrl)));
     }
 
     internal async Task<AgentReadItem[]> ReadBriefingAsync(AgentToolContext<WeatherForecastSource> context, CancellationToken ct)
@@ -221,9 +224,11 @@ internal sealed class ReadWeatherForecast : IAgentToolHandler<WeatherForecastSou
         parts.AddRange(result.Days.Select(day => $"{day.Date.ToString("ddd d MMM", CultureInfo.InvariantCulture)}: {Join(day.Condition,
             $"high {Value(day.High, result.Units.Temperature)}, low {Value(day.Low, result.Units.Temperature)}",
             day.PrecipitationChance is { } chance ? $"{chance.ToString(CultureInfo.InvariantCulture)}% precipitation" : null)}"));
-        parts.Add(result.Attribution!.Text);
+        var attribution = result.Attribution!;
+        parts.Add(attribution.Licence is null ? attribution.Text
+            : $"{attribution.Text}, licensed under {attribution.Licence}{(attribution.LicenceLink is null ? "" : $" ({attribution.LicenceLink})")}");
         return [new(AgentExcerpts.Item($"weather-forecast:{context.Resource.PlaceId}", $"Forecast for {result.Place}",
-            result.RetrievedAt, string.Join(". ", parts)), result.Attribution.Link)];
+            result.RetrievedAt, string.Join(". ", parts)), attribution.Link)];
     }
 
     private static string Join(params string?[] parts) => string.Join(", ", parts.Where(part => !string.IsNullOrEmpty(part)));
@@ -294,10 +299,12 @@ internal sealed class ReadWeatherAlerts(TimeProvider clock)
         {
             WeatherAlertsResult.Active => [.. result.Alerts.Select((alert, index) => new AgentReadItem(AgentExcerpts.Item(
                 $"{reference}:{index + 1}", $"{alert.Event} for {result.Place}", alert.Effective ?? result.RetrievedAt,
-                string.Join(". ", new[] { alert.Headline, $"Severity: {alert.Severity}", alert.Area is null ? null : $"Area: {alert.Area}",
+                // Fixed-length details come first, so truncating a long headline or area keeps them.
+                string.Join(". ", new[] { $"Severity: {alert.Severity}",
                     (alert.Ends ?? alert.Expires) is { } until
                         ? $"Until {until.UtcDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC" : null,
-                    $"Issued by {alert.Issuer.Text}" }.Where(part => part is not null))), alert.Issuer.Link))],
+                    $"Issued by {alert.Issuer.Text}", alert.Headline, alert.Area is null ? null : $"Area: {alert.Area}" }
+                    .Where(part => part is not null))), alert.Issuer.Link))],
             WeatherAlertsResult.NoneActive => [new(AgentExcerpts.Item(reference, $"Official alerts for {result.Place}",
                 result.RetrievedAt, "No active official alerts."))],
             WeatherAlertsResult.NotCovered => [new(AgentExcerpts.Item(reference, $"Official alerts for {result.Place}",

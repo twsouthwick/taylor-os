@@ -269,7 +269,7 @@ target format and list their choices in the agent editor:
 
 | Tool | Source the owner picks | Returns |
 |---|---|---|
-| `tayos.weather.forecast` | A saved place whose host has an `IForecastFeature` | Current conditions and 1-7 days in the owner's units, with the provider's credit |
+| `tayos.weather.forecast` | A saved place whose host has an `IForecastFeature` | Current conditions and 1-7 days in the owner's units, with the provider's credit and licence |
 | `tayos.weather.alerts` | A saved place whose host has an `IAlertFeature` | Up to ten active alert summaries with each issuer's link; the status separates `active`, `none-active`, `not-covered` and `unavailable` |
 | `tayos.traffic.snapshot` | A saved camera whose source has a registered `ITrafficSnapshotReader` | Whether a validated snapshot is cached, its reported capture time and the provider's credit |
 

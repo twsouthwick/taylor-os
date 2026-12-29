@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Time.Testing;
 using TayOs.Plugins;
+using TayOs.Provider.OpenMeteo;
 using TayOs.Services;
 using TayOs.Services.Weather;
 using Xunit;
@@ -63,6 +64,9 @@ public sealed class WeatherAgentToolTests
         Assert.Equal(10, days[0].GetProperty("windSpeed").GetDouble());
         Assert.Equal("Weather data by Example Weather", result.GetProperty("attribution").GetProperty("text").GetString());
         Assert.Equal("https://weather.example.com/", result.GetProperty("attribution").GetProperty("link").GetString());
+        Assert.Equal("CC BY 4.0", result.GetProperty("attribution").GetProperty("licence").GetString());
+        Assert.Equal("https://creativecommons.org/licenses/by/4.0/",
+            result.GetProperty("attribution").GetProperty("licenceLink").GetString());
         await Assert.ThrowsAsync<AgentToolContractException>(() => weather.Tool(ForecastTool).ReadAsync(weather.User.Services,
             weather.User, grant.Resource, JsonSerializer.SerializeToElement(new { days = 8 }), default));
         await Assert.ThrowsAsync<AgentToolContractException>(() => weather.Tool(ForecastTool).ReadAsync(weather.User.Services,
@@ -72,6 +76,42 @@ public sealed class WeatherAgentToolTests
             grant.Resource, default));
         Assert.Equal("Forecast for Paris", briefing.Excerpt.Title);
         Assert.Equal("https://weather.example.com/", briefing.Link);
+        Assert.Contains("licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)", briefing.Excerpt.Excerpt);
+    }
+
+    [Fact]
+    public async Task LongProviderTextIsBoundedWithoutDroppingAlertDetails()
+    {
+        var alert = Alert(new string('x', 159) + " y", Now.AddHours(6)) with { Headline = new string('h', 399) + " z" };
+        await using var weather = await WeatherAsync(new FakeReads { Alerts = new(Now, AlertCoverage.Covered, [alert]) });
+        var grant = await weather.ResolveAsync(AlertTool, "1");
+
+        var result = await weather.Tool(AlertTool).ReadAsync(weather.User.Services, weather.User, grant!.Resource,
+            JsonSerializer.SerializeToElement(new { }), default);
+
+        Assert.Equal(159, result.GetProperty("alerts")[0].GetProperty("event").GetString()!.Length);
+        Assert.Equal(399, result.GetProperty("alerts")[0].GetProperty("headline").GetString()!.Length);
+        var excerpt = Assert.Single(await weather.Tool(AlertTool).ReadBriefingAsync(weather.User.Services, weather.User,
+            grant.Resource, default)).Excerpt.Excerpt;
+        Assert.StartsWith("Severity: severe. Until 2026-12-21 20:00 UTC. Issued by NWS Seattle WA. hhh", excerpt);
+    }
+
+    [Fact]
+    public async Task APlaceWithoutAServableForecastIsNotSelectable()
+    {
+        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
+        builder.Configuration["Weather:AllowNonCommercialOpenMeteo"] = "false";
+        var places = new FakePlaces([new(Seattle, "Home", true) { Revision = Guid.NewGuid() }]);
+        WeatherTestUser.Register(builder.TayOs, places, new());
+        builder.TayOs.AddWeather().AddOpenMeteo();
+        await using var services = builder.Services.BuildServiceProvider();
+        await using var user = await WeatherTestUser.OpenAsync(services);
+        user.Features.Set<IUserProviders>(new Choices());
+        var tool = services.GetRequiredKeyedService<AgentToolRegistration>(ForecastTool);
+        var scope = user.GetAgentToolScope(tool.ResourceType)!;
+
+        Assert.True(Assert.Single(await scope.ListAsync(default)).Disabled);
+        Assert.Null(await scope.ResolveResourceAsync(user.Id, "1", default));
     }
 
     [Theory]
