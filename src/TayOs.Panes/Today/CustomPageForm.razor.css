@@ -1,0 +1,41 @@
+.custom-page-form {
+    display: grid;
+    gap: 0.4rem;
+}
+
+.custom-page-form input:not([type="radio"]),
+.custom-page-form select {
+    min-width: 0;
+}
+
+.custom-page-form__icons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.75rem;
+    margin: 0.25rem 0;
+    padding: 0;
+    border: 0;
+}
+
+.custom-page-form__icons legend {
+    padding: 0;
+    margin-bottom: 0.25rem;
+}
+
+.custom-page-form__icon {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.custom-page-form__row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.35rem;
+}
+
+.custom-page-form__error {
+    margin: 0;
+    color: var(--danger);
+}
