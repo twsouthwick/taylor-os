@@ -330,11 +330,3 @@ certificate.
   `authelia/users_database.yml` is the most common cause.
 - **Taylor OS exits at startup about `DataProtection:CertificatePath`.** The certificate isn't
   mounted or the password in `.env` doesn't match. Re-run `./init-secrets.sh`.
-
-## Retired Copilot extension
-
-Use the Blazor dashboard for Taylor OS mail and calendar. The legacy Copilot canvas, chat mailbox
-commands, and workflows were removed without a replacement chat API. This removal does not migrate
-or erase any existing local SQLite files, account records, or other mailbox data, and does not change
-the dashboard database. The separate [Copilot Delivery board](.github/extensions/delivery-board)
-remains available for repository development.

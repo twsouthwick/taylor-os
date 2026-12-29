@@ -35,8 +35,8 @@ a back link instead. Section controls still render in `PaneControlShell`. Each l
 `PaneNavigation.Navigate` to link to a section or detail.
 
 Accounts, followed feeds, saved weather places and traffic cameras live in **Settings › Connections**
-(`/settings/connections`), which replaces separate Accounts and Providers entries on the index. A section
-that hosts an owner's connection controls sets `ISettingsSection.ConnectionGroup` to its `IConnectionGroup.Id`:
+(`/settings/connections`). A section that hosts an owner's connection controls sets
+`ISettingsSection.ConnectionGroup` to its `IConnectionGroup.Id`:
 it gets no index entry or route of its own, but still contributes `ConfiguredWhen`, `SetupActions` and
 onboarding. Connections lists **Needs attention** first, then each registered `IConnectionGroup` in
 registration order with its count, rows and **+ Add** action. The primary **+ Add connection** opens a chooser

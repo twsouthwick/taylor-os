@@ -8,8 +8,8 @@ the [README](../README.md#set-up). Provider details link to the
 
 Taylor OS is configured only through environment variables (in this stack, `.env` and
 [`compose.yaml`](compose.yaml)). App settings files, user secrets and the dashboard never hold
-provider credentials. Never copy credentials, token caches or databases from the Taylor OS Copilot
-CLI extension: hosted connections are separate grants that each person makes in **Settings → Connections**.
+provider credentials. Hosted connections are separate grants that each person makes in
+**Settings → Connections**.
 
 ## Provider matrix
 
