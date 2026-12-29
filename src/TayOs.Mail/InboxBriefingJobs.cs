@@ -174,5 +174,5 @@ internal static class InboxBriefingRegistration
     }
 
     internal static JobPayload<BriefingCleanupRequest> ReadCleanupPayload(string json) =>
-        JobPayload<BriefingCleanupRequest>.Read(json, "BriefingCleanup");
+        JobPayload<BriefingCleanupRequest>.Read(json);
 }
