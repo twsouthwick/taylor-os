@@ -456,6 +456,7 @@ Outbound, allow only what the enabled providers need:
 | Embeddings | The host in `EMBEDDINGS_ENDPOINT` |
 | News | Any public HTTP(S) site the owners subscribe to, plus configured private feed addresses |
 | WSDOT traffic cameras | `apps.wsdot.wa.gov`, for the public camera list, at most once a day; `images.wsdot.wa.gov`, for snapshots of saved cameras while the Traffic pane is open, each reused for up to a minute |
+| Avalanche.org | `api.avalanche.org`, for the public zone catalog shared across opted-in owners and refreshed at most once every 30 minutes. Forecast links are opened by the browser, not fetched by the server. |
 | Mail cleanup unsubscribe | DNS TXT lookups through the host's resolver for senders' DKIM keys when a cleanup review is prepared, and one HTTPS POST (port 443) to a public sender address for each unsubscribe an owner approves |
 
 News deliberately reaches arbitrary public sites; it refuses private and loopback addresses unless
