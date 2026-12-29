@@ -1,0 +1,15 @@
+@namespace TayOs.Components.Panes.Settings
+@inherits PaneControlComponent<ConnectionDetailHeaderData>
+
+<header class="connection-detail-head">
+    <p class="connection-detail-head__group">@Model.GroupTitle</p>
+    <h3 class="connection-detail-head__title">@Model.Title</h3>
+    @if (Model.Subtitle is { Length: > 0 } subtitle)
+    {
+        <p class="connection-detail-head__text">@subtitle</p>
+    }
+    @if (Model.Attention is { } attention)
+    {
+        <p class="connection-detail-head__attention"><strong>@attention.Label.</strong> @attention.Reason</p>
+    }
+</header>

@@ -14,6 +14,9 @@ public interface IConnectionGroup
     ConnectionDetail AddAction { get; }
     ConnectionDetail? GroupDetail => null;
     IReadOnlyList<PaneControl> RowDetail(string itemId);
+
+    /// <summary>How a narrow pane shows the selected detail. Use <see cref="PaneDetailPresentation.TallSheet"/> for longer tasks.</summary>
+    PaneDetailPresentation Presentation(ConnectionSelection selection) => PaneDetailPresentation.Sheet;
 }
 
 public sealed record ConnectionRow(string Id, string Title, string Subtitle, ConnectionAttention? Attention = null);

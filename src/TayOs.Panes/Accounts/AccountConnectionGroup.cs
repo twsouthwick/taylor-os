@@ -12,8 +12,14 @@ public sealed class AccountConnectionGroup(AccountPaneProviders providers) : ICo
     public IReadOnlyList<ChangeTopic> ChangeTopics => [ChangeTopic.Account(), ChangeTopic.Jobs, IUserProviders.Changed];
     public ConnectionDetail AddAction => new("Connect an account",
         [new OwnedConnectionControl<AccountsTab>("connect-account", new(ConnectionDetailKind.Add))]);
+    public ConnectionDetail GroupDetail => new("About connected accounts",
+        [new OwnedConnectionControl<AccountsTab>("accounts-about", new(ConnectionDetailKind.Group))]);
     public IReadOnlyList<PaneControl> RowDetail(string itemId) =>
         [new OwnedConnectionControl<AccountsTab>($"account-{itemId}", new(ConnectionDetailKind.Row, itemId))];
+
+    // Accounts' details hold Change access, Update credentials and Mail folders, which need the room.
+    public PaneDetailPresentation Presentation(ConnectionSelection selection) =>
+        selection.Kind == ConnectionDetailKind.Group ? PaneDetailPresentation.Sheet : PaneDetailPresentation.TallSheet;
 
     public async Task<ConnectionGroupRows> ReadAsync(ITayOsUser user, PaneViewContext context, CancellationToken ct)
     {
