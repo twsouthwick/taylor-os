@@ -1,0 +1,100 @@
+.today-edition__dateline {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-3);
+    margin: 0;
+    padding-block: var(--space-1);
+    border-block: var(--control-border-width) solid var(--line);
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+}
+
+.today-edition__standfirst {
+    margin: 0;
+    font-family: var(--font-editorial);
+    font-size: 1.0625rem;
+    font-style: italic;
+}
+
+.today-edition__lead,
+.today-edition__section {
+    display: grid;
+    gap: var(--space-1);
+    min-inline-size: 0;
+}
+
+.today-edition__lead h4,
+.today-edition__section h4 {
+    margin: 0;
+    font-family: var(--font-editorial);
+    overflow-wrap: anywhere;
+}
+
+.today-edition__lead h4 {
+    font-size: 1.375rem;
+    line-height: 1.2;
+}
+
+.today-edition__kicker,
+.today-edition__section h4 {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: 0.75rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+.today-edition__summary {
+    margin: 0;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    overflow: hidden;
+}
+
+.today-edition__section ul {
+    display: grid;
+    gap: var(--space-1);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.today-edition__section li {
+    padding-block-end: var(--space-1);
+    border-block-end: var(--control-border-width) solid var(--line);
+    font-family: var(--font-editorial);
+    overflow-wrap: anywhere;
+}
+
+.today-edition__section li:last-child {
+    border-block-end: none;
+}
+
+.today-edition__notices {
+    display: grid;
+    gap: var(--space-1);
+    margin: 0;
+    padding-inline-start: var(--space-4);
+    color: var(--text-muted);
+}
+
+.today-edition__more {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+}
+
+.today-edition__open {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-1) var(--space-3);
+    margin: 0;
+}
+
+.today-edition__open span {
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+}
