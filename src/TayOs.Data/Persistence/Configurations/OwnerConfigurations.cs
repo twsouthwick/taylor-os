@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using TayOs.Pages;
 
 namespace TayOs.Data;
 
@@ -70,6 +71,23 @@ internal sealed class PageLayoutConfiguration : IEntityTypeConfiguration<PageLay
         entity.HasOne<OwnerRecord>()
             .WithMany()
             .HasForeignKey(layout => layout.OwnerId)
+            .OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
+internal sealed class CustomPageConfiguration : IEntityTypeConfiguration<CustomPageRecord>
+{
+    public void Configure(EntityTypeBuilder<CustomPageRecord> entity)
+    {
+        entity.ToTable("custom_pages");
+        entity.HasKey(page => new { page.OwnerId, page.Id });
+        entity.Property(page => page.Id).HasMaxLength(PageLayout.MaxPageIdLength).AsOrdinal();
+        entity.Property(page => page.Title).HasMaxLength(IUserPages.MaxTitleLength);
+        entity.Property(page => page.IconId).HasMaxLength(PageIcons.MaxIdLength).AsOrdinal();
+        entity.Property(page => page.LayoutStyleId).HasMaxLength(PageLayoutStyles.MaxIdLength).AsOrdinal();
+        entity.HasOne<OwnerRecord>()
+            .WithMany()
+            .HasForeignKey(page => page.OwnerId)
             .OnDelete(DeleteBehavior.Cascade);
     }
 }
