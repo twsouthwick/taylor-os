@@ -63,7 +63,7 @@ internal sealed class AgentRunJobHandler(IOptionsMonitor<AgentRunOptions> option
         {
             throw payload.HasSubagents
                 ? new JobFailedException("agent_tree_timeout", "The agent tree did not finish before its run deadline. Nothing was saved.")
-                : new TransientJobException("Copilot didn't respond in time.", "copilot_timeout");
+                : new TransientJobException("The hosted AI service didn't respond in time.", "copilot_timeout");
         }
         catch (JobFailedException) when (ct.IsCancellationRequested)
         {

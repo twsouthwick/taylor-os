@@ -757,7 +757,7 @@ delegated output is published only by the run's lease-fenced final save.
 - **Connections.** Removing a connection deletes its jobs and, through the cascading foreign key, their
   sessions. `TayOs.AI`'s `IAccountRemovalObserver` also deletes the owner's sessions of jobs that aren't
   tied to one connection (such as the Messages digest), because their prompts may contain that mailbox's mail.
-- **Copilot sessions pane.** The dashboard's Copilot sessions pane ([#264](https://github.com/twsouthwick/taylor-os/issues/264))
+- **Agent sessions.** The dashboard's **Agents → Activity → Agent sessions** view
   reads these through `ICopilotSessionsPaneSource` over `TayOs.AI`'s `ICopilotSessionReader`, always with the signed-in owner, so another owner's
   session reads as not found. It lists the 100 most recent sessions (active first), reads events in pages
   of 100 and polls an active session every 2 seconds until it ends. Event content is rendered only as

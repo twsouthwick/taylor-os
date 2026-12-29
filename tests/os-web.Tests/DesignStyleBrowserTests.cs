@@ -15,7 +15,7 @@ using Microsoft.Playwright;
 using NSubstitute;
 using TayOs.Components;
 using TayOs.Components.Panes;
-using TayOs.Components.Panes.AgentRuns;
+using TayOs.Components.Panes.Agents;
 using TayOs.Components.Panes.Appearance;
 using TayOs.Components.Panes.Ski;
 using TayOs.Data;
@@ -39,6 +39,65 @@ public sealed class DesignStyleBrowserTests
 {
     private static readonly Guid Alice = Guid.NewGuid();
     private static readonly Guid Bob = Guid.NewGuid();
+
+    [BrowserTheory]
+    [InlineData("material", 375)]
+    [InlineData("material", 768)]
+    [InlineData("material", 1280)]
+    [InlineData("material", 1920)]
+    [InlineData("fluent", 375)]
+    [InlineData("fluent", 768)]
+    [InlineData("fluent", 1280)]
+    [InlineData("fluent", 1920)]
+    [InlineData("cupertino", 375)]
+    [InlineData("cupertino", 768)]
+    [InlineData("cupertino", 1280)]
+    [InlineData("cupertino", 1920)]
+    public async Task AgentsSectionsFitAndCanBeOpenedWithTheKeyboard(string style, int width)
+    {
+        var designs = new FakeDesignStyles();
+        designs.Save(Alice, style);
+        var agents = Substitute.For<IUserAgents>();
+        agents.History.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
+        agents.PrivateAgents.LoadAsync(Arg.Any<CancellationToken>()).Returns(new PrivateAgentsPage([], [], null));
+        agents.Schedules.LoadAsync(Arg.Any<CancellationToken>()).Returns(new AgentSchedulesPage([], [], [], null));
+        await using var app = await StartAsync(designs, agents);
+        var origin = new Uri(app.Urls.Single());
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
+        var page = await OpenAsync(browser, origin, Alice, new() { Width = width, Height = 850 });
+        await page.RouteAsync("**/*", route => route.Request.Url.StartsWith(origin.AbsoluteUri, StringComparison.Ordinal)
+            ? route.ContinueAsync() : route.AbortAsync());
+        await page.GotoAsync(new Uri(origin, "/agents").AbsoluteUri);
+        await ReadyAsync(page);
+
+        var sections = page.GetByRole(AriaRole.Navigation, new() { Name = "Agents sections" });
+        var activity = sections.GetByRole(AriaRole.Button, new() { Name = "Activity", Exact = true });
+        var myAgents = sections.GetByRole(AriaRole.Button, new() { Name = "My agents", Exact = true });
+        var schedules = sections.GetByRole(AriaRole.Button, new() { Name = "Schedules", Exact = true });
+        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
+        await Expect(sections.GetByRole(AriaRole.Button)).ToHaveTextAsync(["Activity", "My agents", "Schedules"]);
+        await Expect(activity).ToHaveAttributeAsync("aria-current", "page");
+        foreach (var section in new[] { activity, myAgents, schedules })
+        {
+            var box = await section.BoundingBoxAsync();
+            Assert.NotNull(box);
+            Assert.True(box.X >= 0 && box.X + box.Width <= width + 1);
+            Assert.True(box.Width >= 44 && box.Height >= 44, $"{style} at {width}px: {box.Width}×{box.Height}px");
+        }
+
+        await activity.FocusAsync();
+        await page.Keyboard.PressAsync("Tab");
+        await Expect(myAgents).ToBeFocusedAsync();
+        await page.Keyboard.PressAsync("Enter");
+        await Expect(myAgents).ToHaveAttributeAsync("aria-current", "page");
+        await Expect(page.Locator("section[aria-label='My agents']")).ToBeVisibleAsync();
+        await page.Keyboard.PressAsync("Tab");
+        await Expect(schedules).ToBeFocusedAsync();
+        await page.Keyboard.PressAsync("Space");
+        await Expect(schedules).ToHaveAttributeAsync("aria-current", "page");
+        await Expect(page.Locator("section[aria-label='Schedules']")).ToBeVisibleAsync();
+    }
 
     [BrowserTheory]
     [InlineData("material", 390)]
@@ -420,7 +479,7 @@ public sealed class DesignStyleBrowserTests
             .AddSettingsSection<AppearanceSection>().AddSettingsSection<OtherSection>();
         if (agents is not null)
         {
-            builder.Services.AddPaneView<AgentRunsPaneView>();
+            builder.Services.AddPaneView<AgentsPaneView>();
         }
         if (showSki)
             builder.Services.AddPaneView<SkiPaneView>().AddSingleton<ISkiResortCardRegion, AvalancheDangerRegion>();

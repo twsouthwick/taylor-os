@@ -34,7 +34,7 @@ internal sealed class BuiltInAgents(BuiltInAgentCatalog definitions, AgentRunToo
     {
         if (!approved)
         {
-            return new(null, "Confirm what can be sent to hosted Copilot before starting.");
+            return new(null, "Confirm what can be sent to the hosted AI service before starting.");
         }
         if (await choices.BlockerAsync(ct) is { } blocked)
         {

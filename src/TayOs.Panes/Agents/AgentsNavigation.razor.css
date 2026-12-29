@@ -1,0 +1,22 @@
+.agents-navigation {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+}
+
+.agents-navigation button {
+    min-block-size: var(--touch-target);
+    min-inline-size: var(--touch-target);
+    padding: 0.3rem 0.75rem;
+    border: 1px solid transparent;
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--text-muted);
+    font-weight: 600;
+}
+
+.agents-navigation button[aria-current="page"] {
+    border-color: var(--line);
+    background: var(--accent-soft);
+    color: var(--accent);
+}

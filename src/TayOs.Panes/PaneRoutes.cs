@@ -143,33 +143,45 @@ public sealed record PaneUnavailable(string Title, string? SetupHref, string? Se
     public string? Icon { get; init; }
 }
 
+/// <summary>A legacy path prefix that only matches incoming links; generated links use the canonical route.</summary>
+public sealed record PaneRouteAlias(string Segment, string? Section = null, IReadOnlyList<PaneDetailRoute>? DetailRoutes = null);
+
 /// <summary>Matches and generates app-relative URLs from the registered panes.</summary>
 public sealed class PaneRoutes
 {
     private readonly Dictionary<string, IPaneView> _byId;
-    private readonly Dictionary<string, IPaneView> _bySegment;
+    private readonly Dictionary<string, RouteEntry> _bySegment = new(StringComparer.OrdinalIgnoreCase);
     private readonly IPaneView? _default;
     private readonly IPaneView? _setup;
+
+    private sealed record RouteEntry(string PaneId, bool HasRoot, string? Section, IReadOnlyList<PaneDetailRoute> Details);
 
     public PaneRoutes(IEnumerable<IPaneView> panes)
     {
         var views = panes.ToArray();
         _byId = views.ToDictionary(pane => pane.Id, StringComparer.Ordinal);
-        _bySegment = views.ToDictionary(pane => pane.RouteSegment, StringComparer.OrdinalIgnoreCase);
         _default = views.SingleOrDefault(pane => pane.IsDefaultRoute);
         _setup = views.SingleOrDefault(pane => pane.IsSetupLanding);
 
         foreach (var pane in views)
         {
-            if (!IsSafeSegment(pane.RouteSegment))
-                throw new InvalidOperationException($"Invalid route segment for pane '{pane.Id}'.");
-
-            var details = pane.DetailRoutes;
-            for (var i = 0; i < details.Count; i++)
-                for (var j = 0; j < i; j++)
-                    if (Overlaps(details[i], details[j]))
-                        throw new InvalidOperationException($"Overlapping detail routes for pane '{pane.Id}'.");
+            AddRoute(pane.RouteSegment, new(pane.Id, pane.HasRootRoute, null, pane.DetailRoutes));
+            foreach (var alias in pane.RouteAliases)
+                AddRoute(alias.Segment, new(pane.Id, true, alias.Section, alias.DetailRoutes ?? []));
         }
+    }
+
+    private void AddRoute(string segment, RouteEntry entry)
+    {
+        if (!IsSafeSegment(segment))
+            throw new InvalidOperationException($"Invalid route segment '{segment}' for pane '{entry.PaneId}'.");
+        _bySegment.Add(segment, entry);
+
+        var details = entry.Details;
+        for (var i = 0; i < details.Count; i++)
+            for (var j = 0; j < i; j++)
+                if (Overlaps(details[i], details[j]))
+                    throw new InvalidOperationException($"Overlapping detail routes for pane '{entry.PaneId}' at '{segment}'.");
     }
 
     public PaneDestination? Match(string relativeUri) => Match(relativeUri, defaultPaneConfirmed: true);
@@ -193,20 +205,20 @@ public sealed class PaneRoutes
             };
 
         var segments = path.Split('/');
-        if (segments.Any(segment => !IsSafeSegment(segment)) || !_bySegment.TryGetValue(segments[0], out var pane))
+        if (segments.Any(segment => !IsSafeSegment(segment)) || !_bySegment.TryGetValue(segments[0], out var entry))
             return null;
 
-        var destination = new PaneDestination(pane.Id);
-        if (segments.Length == 1 && setupLandingHidden && pane == _setup)
+        var destination = new PaneDestination(entry.PaneId, entry.Section);
+        if (segments.Length == 1 && setupLandingHidden && entry.PaneId == _setup?.Id)
             return defaultPaneConfirmed switch
             {
                 true when _default is not null => new(_default.Id),
-                false => pane.SetupDestination,
+                false => _setup.SetupDestination,
                 _ => null,
             };
         if (segments.Length == 1)
-            return pane.HasRootRoute ? destination : null;
-        foreach (var detail in pane.DetailRoutes)
+            return entry.HasRoot ? destination : null;
+        foreach (var detail in entry.Details)
             if (Bind(detail, segments.AsSpan(1), destination) is { } bound)
                 return bound;
 
@@ -265,15 +277,15 @@ public sealed class PaneRoutes
     // Treat parameters as wildcards when checking for overlapping route shapes.
     public void ValidateReservedRoute(IReadOnlyList<string?> parts, bool prefix = false)
     {
-        foreach (var pane in _bySegment.Values)
+        foreach (var (segment, entry) in _bySegment)
         {
-            if (parts.Count == 0 || parts[0] is { } segment && !SameSegment(segment, pane.RouteSegment))
+            if (parts.Count == 0 || parts[0] is { } first && !SameSegment(first, segment))
                 continue;
-            if ((parts.Count == 1 && (pane.HasRootRoute || prefix)) || pane.DetailRoutes.Any(route =>
+            if ((parts.Count == 1 && (entry.HasRoot || prefix)) || entry.Details.Any(route =>
                 (prefix ? route.Segments.Length >= parts.Count - 1 : route.Segments.Length == parts.Count - 1)
                 && parts.Skip(1).Select((part, i) => part is null || route.Segments[i].Parameter is not null
                     || SameSegment(part, route.Segments[i].Literal)).All(matches => matches)))
-                throw new InvalidOperationException($"Pane '{pane.Id}' overlaps reserved path '/{string.Join('/', parts.Select(part => part ?? "*"))}'.");
+                throw new InvalidOperationException($"Pane '{entry.PaneId}' overlaps reserved path '/{string.Join('/', parts.Select(part => part ?? "*"))}'.");
         }
     }
 
