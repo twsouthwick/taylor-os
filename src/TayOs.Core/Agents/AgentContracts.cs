@@ -70,6 +70,7 @@ public sealed record BuiltInAgentCard(string Id, string Version, string Title, s
     IReadOnlyList<BuiltInSourceChoice> Sources, int MinimumSources)
 {
     public bool StartsOutsideCatalog { get; init; }
+    public string? Fingerprint { get; init; }
 }
 
 public sealed record BuiltInSourceChoice(string Id, string Label, string Description, bool Required,
@@ -109,13 +110,34 @@ public sealed record BuiltInAgentCopy(string Id, string Version, IReadOnlyDictio
 public sealed record PrivateAgentsPage(IReadOnlyList<PrivateAgentCard> Agents, IReadOnlyList<PrivateAgentToolChoice> Tools,
     string? RunBlocked);
 
-public sealed record PrivateAgentCard(PrivateAgentDraft Draft, bool Archived, IReadOnlyList<string> UnavailableTools);
+public sealed record PrivateAgentCard(PrivateAgentDraft Draft, bool Archived, IReadOnlyList<string> UnavailableTools)
+{
+    public IReadOnlyList<AgentSubagentState> Subagents { get; init; } = [];
+}
 
 public sealed record PrivateAgentDraft(Guid? Id, int? Revision, string Title, string Instructions, IReadOnlyList<PrivateAgentToolDraft> Tools)
 {
     /// <summary>Whether runs ask for an Adaptive Card result instead of plain text.</summary>
     public bool CardOutput { get; init; }
+    public IReadOnlyList<AgentSubagentDraft> Subagents { get; init; } = [];
 }
+
+/// <summary>A private revision uses a <c>private:&lt;id&gt;</c> key; a built-in version also requires a fingerprint and its sources.</summary>
+public sealed record AgentSubagentDraft(string FunctionName, string Description, string AgentId, string Revision)
+{
+    public string? BuiltInFingerprint { get; init; }
+    public IReadOnlyDictionary<string, string> Sources { get; init; } = new Dictionary<string, string>();
+}
+
+public enum AgentSubagentStatus
+{
+    Current,
+    UpdateAvailable,
+    NeedsReview
+}
+
+public sealed record AgentSubagentState(AgentSubagentDraft Reference, string? Title, AgentSubagentStatus Status,
+    IReadOnlyList<AgentSubagentState> Subagents);
 
 public sealed record PrivateAgentToolDraft(string Id, bool Required, string? Source);
 

@@ -56,6 +56,52 @@ internal sealed class BuiltInAgentCatalog
         return snapshot;
     }
 
+    internal BuiltInAgentDefinition GetPin(string name, string id, string version, string? fingerprint)
+    {
+        if (!_definitions.TryGetValue((id, version), out var definition))
+        {
+            throw AgentSubagents.Unavailable(name, "pins a built-in version that is no longer installed.");
+        }
+        if (Fingerprint(definition) != fingerprint)
+        {
+            throw AgentSubagents.Unavailable(name, "pins a built-in definition that no longer matches its fingerprint.");
+        }
+        return definition;
+    }
+
+    internal AgentDefinitionSnapshot ResolvePin(PinnedSubagent pin)
+    {
+        GetPin(pin.FunctionName, pin.AgentId, pin.Revision, pin.BuiltInFingerprint);
+        return Snapshot(pin.AgentId, pin.Revision, pin.Tools);
+    }
+
+    internal AgentSubagentState DescribePin(PinnedSubagent pin)
+    {
+        try
+        {
+            var definition = GetPin(pin.FunctionName, pin.AgentId, pin.Revision, pin.BuiltInFingerprint);
+            return new(pin.Draft(), definition.Title, AgentSubagentStatus.Current, []);
+        }
+        catch (JobFailedException error) when (error.ErrorCode == AgentSubagents.UnavailableCode)
+        {
+            return new(pin.Draft(), null, AgentSubagentStatus.NeedsReview, []);
+        }
+    }
+
+    internal void RequireAvailablePin(AgentSubagentSnapshot pin)
+    {
+        var definition = pin.Definition;
+        GetPin(pin.FunctionName, definition.Id, definition.Revision, definition.BuiltInFingerprint);
+        try
+        {
+            Validate(definition);
+        }
+        catch (JobFailedException error) when (error.ErrorCode is "agent_definition_changed" or "agent_definition_sources")
+        {
+            throw AgentSubagents.Unavailable(pin.FunctionName, "no longer matches the saved built-in definition and sources.");
+        }
+    }
+
     /// <summary>Checks a saved snapshot against its built-in definition, which it returns; private agents return null.</summary>
     public BuiltInAgentDefinition? Validate(AgentDefinitionSnapshot snapshot)
     {
@@ -85,7 +131,7 @@ internal sealed class BuiltInAgentCatalog
         return definition;
     }
 
-    private static string Fingerprint(BuiltInAgentDefinition definition) =>
+    internal static string Fingerprint(BuiltInAgentDefinition definition) =>
         Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(definition)));
 }
 

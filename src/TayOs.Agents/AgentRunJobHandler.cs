@@ -71,6 +71,7 @@ internal sealed class AgentRunJobHandler(IOptionsMonitor<AgentRunOptions> option
             throw AgentRunToolBindings.AccessChanged();
         }
         var definition = saved.Input.Definition;
+        AgentSubagents.RequireExecutionAvailable(definition);
         var builtIn = definitions.Validate(definition);
         var found = workflows.Find(definition);
         if (workflow is { } expected
