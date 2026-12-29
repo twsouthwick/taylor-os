@@ -77,7 +77,7 @@ public sealed class TodayComponentTests
         var messages = Enumerable.Range(0, 9).Select(i => message with { MessageId = i.ToString() }).ToArray();
 
         var card = ui.Render<TodayNeedsYou>(parameters => parameters
-            .Add(c => c.Inbox, new PaneInboxToday([Gmail with { LastError = "Sync failed." }], new(PaneInboxGroup.NeedsYou, 9, messages)))
+            .Add(c => c.Inbox, new PaneInboxToday([Gmail], new(PaneInboxGroup.NeedsYou, 9, messages)))
             .Add(c => c.Now, Now).Add(c => c.OnMail, value => destination = value));
 
         Assert.Equal(5, card.FindAll(".today-message").Count);
@@ -85,7 +85,6 @@ public sealed class TodayComponentTests
         Assert.Equal("9", card.Find(".pane-card__count").TextContent);
         Assert.Equal("(No subject)", card.Find(".today-message strong").TextContent);
         Assert.Equal("View all 9 in Mail", card.Find(".today-mail-link").TextContent);
-        Assert.Contains("See Sources", card.Find(".today-card__warning").TextContent);
         await card.FindAll(".today-row-menu button").First(button => button.TextContent.Trim() == "Open in Mail").ClickAsync(new());
         Assert.Equal(PaneDestination.MailAnalysisMessage(Gmail.Alias, "0"), destination);
         await card.Find(".pane-card-list__toggle").ClickAsync(new());

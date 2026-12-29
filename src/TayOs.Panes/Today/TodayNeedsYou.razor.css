@@ -32,7 +32,6 @@
 .today-message__meta time { flex-shrink: 0; white-space: nowrap; }
 .today-message__meta, .today-message__summary { color: var(--text-muted); font-size: 0.875rem; }
 .today-message__why { font-size: 0.875rem; }
-.today-card__warning { margin: 0; color: var(--warning); font-size: 0.875rem; }
 
 .today-row-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .today-row-menu { display: none; }

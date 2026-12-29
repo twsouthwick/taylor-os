@@ -3,7 +3,7 @@
 
 @if (Model.Welcome)
 {
-    <PaneCard Title="Get started" HeadingId="today-setup-heading" Class="today-setup today-overview">
+    <PaneCard Title="Get started" HeadingId="today-setup-heading" Class="today-setup">
         @if (Model.Choices.Count > 0)
         {
             <p>Add a source to see your day here. Each one is optional, and you can add more at any time.</p>
@@ -28,7 +28,7 @@
 }
 else
 {
-    <details class="today-add-sources today-overview">
+    <details class="today-add-sources">
         <summary>Add sources</summary>
         <ul aria-label="Add sources">
             @foreach (var choice in Model.Choices)

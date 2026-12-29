@@ -175,9 +175,9 @@ public sealed partial class TodayTabTests
     }
 
     [Theory]
-    [InlineData("grid", false)]
-    [InlineData("focus", true)]
-    public async Task AnUncustomizedTodayPageUsesTheOverviewOnlyInTheTemplatesStyle(string style, bool styled)
+    [InlineData("grid")]
+    [InlineData("focus")]
+    public async Task AnUncustomizedTodayPageUsesTheDefaultLayoutInItsStyle(string style)
     {
         var (context, _, _, _) = EditorContext();
         await using var _ = context;
@@ -185,8 +185,7 @@ public sealed partial class TodayTabTests
 
         var tab = context.Render<TodayTab>(parameters => parameters.Add(p => p.Title, "Today").Add(p => p.Context, OwnerContext()));
 
-        tab.WaitForAssertion(() => Assert.Equal(styled, tab.FindAll(".page-layout.page-style-focus").Count == 1));
-        Assert.Equal(!styled, tab.FindAll(".page-layout").Count == 0);
+        tab.WaitForAssertion(() => Assert.Single(tab.FindAll($".page-layout.page-style-{style} #today-agenda-heading")));
     }
 
     [Theory]
