@@ -45,6 +45,15 @@ public abstract class ControlPane : PaneComponent
     protected virtual string DetailBackLabel => "Back to list";
     protected virtual EventCallback DetailBack => default;
 
+    /// <summary>
+    /// How a narrow pane shows the selected item's detail: in place of the list (the default) or as a sheet over it.
+    /// A sheet's close button, Escape and a tap outside it also invoke <see cref="DetailBack"/>.
+    /// </summary>
+    protected virtual PaneDetailPresentation DetailPresentation => PaneDetailPresentation.Replace;
+
+    /// <summary>Names the detail region, and titles the detail's sheet on narrow panes.</summary>
+    protected virtual string DetailLabel => "Details";
+
     private int _detailRequest;
 
     /// <summary>
@@ -117,6 +126,8 @@ public abstract class ControlPane : PaneComponent
         builder.AddComponentParameter(9, nameof(PaneControlShell.BackLabel), DetailBackLabel);
         builder.AddComponentParameter(10, nameof(PaneControlShell.DetailRequest), _detailRequest);
         builder.AddComponentParameter(11, nameof(PaneControlShell.DetailBack), DetailBack);
+        builder.AddComponentParameter(12, nameof(PaneControlShell.DetailPresentation), DetailPresentation);
+        builder.AddComponentParameter(13, nameof(PaneControlShell.DetailLabel), DetailLabel);
         builder.CloseComponent();
     }
 

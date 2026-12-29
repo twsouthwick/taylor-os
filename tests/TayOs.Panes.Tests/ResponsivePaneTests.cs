@@ -33,6 +33,9 @@ public sealed class ResponsivePaneTests
         Assert.Contains("A very long synthetic item title", pane.Find(".pane-layout__detail").TextContent);
         Assert.Single(module.Invocations, invocation => invocation.Identifier == "openDetail");
         Assert.Single(module.Invocations, invocation => invocation.Identifier == "focusDetail");
+        // The default presentation has no sheet, so every existing pane renders as before.
+        Assert.Null(pane.Find(".pane-layout__detail").GetAttribute("data-sheet"));
+        Assert.Empty(pane.FindAll(".pane-layout__detail .pane-layout__sheet-head"));
 
         await pane.Find(".pane-layout__back").ClickAsync(new());
 
@@ -208,11 +211,153 @@ public sealed class ResponsivePaneTests
         Assert.Single(module.Invocations, invocation => invocation.Identifier == "restoreList");
     }
 
-    private static IRenderedComponent<ResponsiveTestPane> Render(BunitContext ui, TestState state = TestState.Ready) =>
+    [Theory]
+    [InlineData(PaneDetailPresentation.Sheet, "default")]
+    [InlineData(PaneDetailPresentation.TallSheet, "tall")]
+    public async Task NarrowPaneOpensTheDetailAsASheetOverTheListThatCloseDismisses(PaneDetailPresentation presentation, string kind)
+    {
+        await using var ui = new BunitContext();
+        var module = ui.JSInterop.SetupModule(Module);
+        var open = module.Setup<bool>("openDetailSheet", _ => true);
+        open.SetResult(true);
+        module.SetupVoid("closeDetailSheet", _ => true).SetVoidResult();
+        module.Setup<bool>("hasSelection", _ => true).SetResult(true);
+        var pane = Render(ui, presentation: presentation);
+
+        await pane.Find("button[aria-label='Open Second item']").ClickAsync(new());
+
+        var opened = Assert.Single(module.Invocations, invocation => invocation.Identifier == "openDetailSheet");
+        var title = pane.Find(".pane-layout__detail > .pane-layout__sheet-head > .pane-layout__sheet-title");
+        Assert.Equal("Item details", title.TextContent);
+        Assert.Equal(title.Id, opened.Arguments[2]);
+        Assert.Equal("-1", title.GetAttribute("tabindex"));
+        Assert.Equal(kind, pane.Find(".pane-layout__detail").GetAttribute("data-sheet"));
+        // The list stays in place behind the sheet, with no back button to it.
+        var grid = pane.Find(".pane-layout__grid");
+        Assert.Equal("list", grid.GetAttribute("data-view"));
+        Assert.Contains("First item", pane.Find(".pane-layout__main").TextContent);
+        Assert.Empty(pane.FindAll(".pane-layout__back"));
+        Assert.DoesNotContain(module.Invocations, invocation => invocation.Identifier is "openDetail" or "focusDetail");
+
+        await pane.Find(".pane-layout__sheet-close").ClickAsync(new());
+
+        Assert.Single(module.Invocations, invocation => invocation.Identifier == "closeDetailSheet");
+        Assert.Equal(1, pane.Instance.Backs);
+        Assert.Equal("list", pane.Find(".pane-layout__grid").GetAttribute("data-view"));
+    }
+
+    [Fact]
+    public async Task WidePaneKeepsASheetPresentedDetailBesideTheList()
+    {
+        await using var ui = new BunitContext();
+        var module = ui.JSInterop.SetupModule(Module);
+        module.Setup<bool>("openDetailSheet", _ => true).SetResult(false);
+        var pane = Render(ui, presentation: PaneDetailPresentation.Sheet);
+
+        await pane.Find("button[aria-label='Open Second item']").ClickAsync(new());
+
+        Assert.Equal("list", pane.Find(".pane-layout__grid").GetAttribute("data-view"));
+        Assert.Contains("Second item", pane.Find(".pane-layout__detail").TextContent);
+        Assert.Single(module.Invocations, invocation => invocation.Identifier == "openDetailSheet");
+        Assert.DoesNotContain(module.Invocations, invocation => invocation.Identifier is "hasSelection" or "closeDetailSheet");
+    }
+
+    [Fact]
+    public async Task EscapeOrATapOutsideTheDetailSheetGoesBack()
+    {
+        await using var ui = new BunitContext();
+        var module = ui.JSInterop.SetupModule(Module);
+        module.Setup<bool>("openDetailSheet", _ => true).SetResult(true);
+        module.Setup<bool>("hasSelection", _ => true).SetResult(true);
+        var pane = Render(ui, presentation: PaneDetailPresentation.Sheet);
+        await pane.Find("button[aria-label='Open Second item']").ClickAsync(new());
+
+        await pane.InvokeAsync(() => pane.FindComponent<PaneLayout>().Instance.DetailSheetClosed(dismissed: true));
+
+        Assert.Equal(1, pane.Instance.Backs);
+        // The script already hid the sheet and returned focus to the row that opened it.
+        Assert.DoesNotContain(module.Invocations, invocation => invocation.Identifier == "closeDetailSheet");
+
+        // Selecting again raises the sheet again.
+        await pane.Find("button[aria-label='Open First item']").ClickAsync(new());
+        Assert.Equal(2, module.Invocations.Count(invocation => invocation.Identifier == "openDetailSheet"));
+    }
+
+    [Fact]
+    public async Task WideningThePaneClosesTheDetailSheetButKeepsTheSelection()
+    {
+        await using var ui = new BunitContext();
+        var module = ui.JSInterop.SetupModule(Module);
+        module.Setup<bool>("openDetailSheet", _ => true).SetResult(true);
+        module.Setup<bool>("hasSelection", _ => true).SetResult(true);
+        var pane = Render(ui, presentation: PaneDetailPresentation.Sheet);
+        await pane.Find("button[aria-label='Open Second item']").ClickAsync(new());
+
+        await pane.InvokeAsync(() => pane.FindComponent<PaneLayout>().Instance.DetailSheetClosed(dismissed: false));
+
+        Assert.Equal(0, pane.Instance.Backs);
+        Assert.Contains("Second item", pane.Find(".pane-layout__detail").TextContent);
+    }
+
+    [Fact]
+    public async Task ClosingTheDetailFromThePaneClosesItsSheet()
+    {
+        await using var ui = new BunitContext();
+        var module = ui.JSInterop.SetupModule(Module);
+        module.Setup<bool>("openDetailSheet", _ => true).SetResult(true);
+        module.SetupVoid("closeDetailSheet", _ => true).SetVoidResult();
+        module.Setup<bool>("hasSelection", _ => true).SetResult(true);
+        var pane = Render(ui, presentation: PaneDetailPresentation.Sheet);
+        await pane.Find("button[aria-label='Open Second item']").ClickAsync(new());
+
+        // For example, browser Back removes the selection from the URL.
+        pane.Render(parameters => parameters.Add(test => test.Unlink, true));
+
+        pane.WaitForAssertion(() => Assert.Single(module.Invocations, invocation => invocation.Identifier == "closeDetailSheet"));
+        Assert.Equal(0, pane.Instance.Backs);
+    }
+
+    [Fact]
+    public async Task DetailSheetClosesWhenTheSelectedItemGoesAway()
+    {
+        await using var ui = new BunitContext();
+        var module = ui.JSInterop.SetupModule(Module);
+        module.Setup<bool>("openDetailSheet", _ => true).SetResult(true);
+        module.SetupVoid("closeDetailSheet", _ => true).SetVoidResult();
+        var selection = module.Setup<bool>("hasSelection", _ => true);
+        selection.SetResult(true);
+        var pane = Render(ui, presentation: PaneDetailPresentation.Sheet);
+        await pane.Find("button[aria-label='Open Second item']").ClickAsync(new());
+
+        selection.SetResult(false);
+        pane.Render(parameters => parameters.Add(test => test.Forget, true));
+
+        pane.WaitForAssertion(() => Assert.Single(module.Invocations, invocation => invocation.Identifier == "closeDetailSheet"));
+        Assert.Equal("list", pane.Find(".pane-layout__grid").GetAttribute("data-view"));
+    }
+
+    [Fact]
+    public async Task DeepLinkToAnItemOpensItsSheet()
+    {
+        await using var ui = new BunitContext();
+        var module = ui.JSInterop.SetupModule(Module);
+        module.Setup<bool>("openDetailSheet", _ => true).SetResult(true);
+        module.Setup<bool>("hasSelection", _ => true).SetResult(true);
+
+        var pane = Render(ui, presentation: PaneDetailPresentation.Sheet, link: "Second item");
+
+        pane.WaitForAssertion(() => Assert.Single(module.Invocations, invocation => invocation.Identifier == "openDetailSheet"));
+        Assert.Contains("Second item", pane.Find(".pane-layout__detail").TextContent);
+    }
+
+    private static IRenderedComponent<ResponsiveTestPane> Render(BunitContext ui, TestState state = TestState.Ready,
+        PaneDetailPresentation presentation = PaneDetailPresentation.Replace, string? link = null) =>
         ui.Render<ResponsiveTestPane>(parameters => parameters
             .Add(pane => pane.Title, "Items")
             .Add(pane => pane.Context, new PaneViewContext([], null, default, default))
-            .Add(pane => pane.State, state));
+            .Add(pane => pane.State, state)
+            .Add(pane => pane.Presentation, presentation)
+            .Add(pane => pane.Link, link));
 
     public enum TestState
     {
@@ -237,6 +382,20 @@ public sealed class ResponsivePaneTests
         [Parameter] public TestState State { get; set; }
         [Parameter] public bool Forget { get; set; }
         [Parameter] public bool NoRail { get; set; }
+        [Parameter] public bool Unlink { get; set; }
+        [Parameter] public string? Link { get; set; }
+        [Parameter] public PaneDetailPresentation Presentation { get; set; }
+
+        public int Backs { get; private set; }
+
+        protected override void OnInitialized()
+        {
+            if (Link is not null)
+            {
+                _selected = Link;
+                ShowDetail();
+            }
+        }
 
         protected override void OnParametersSet()
         {
@@ -244,7 +403,20 @@ public sealed class ResponsivePaneTests
             {
                 _selected = null;
             }
+            if (Unlink)
+            {
+                _selected = null;
+                CloseDetail();
+            }
         }
+
+        protected override PaneDetailPresentation DetailPresentation => Presentation;
+        protected override string DetailLabel => Presentation == PaneDetailPresentation.Replace ? "Details" : "Item details";
+        protected override EventCallback DetailBack => Handle(() =>
+        {
+            Backs++;
+            return Task.CompletedTask;
+        });
 
         protected override string RailSummary => _starredOnly ? "Starred" : "All";
         protected override string DetailBackLabel => "Back to items";
