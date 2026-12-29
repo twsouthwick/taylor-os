@@ -19,6 +19,47 @@ public sealed class TrafficCameraBrowseLayoutTests
     [InlineData(1280, "fluent")]
     [InlineData(390, "cupertino")]
     [InlineData(1280, "cupertino")]
+    public async Task CameraCaptionAndCreditsStayReadableWhenTheSnapshotIsUnavailable(int width, string design)
+    {
+        await using var ui = new BunitContext();
+        var camera = new TrafficCameraSnapshot(1, "Summit East", TrafficSnapshot.Unavailable with
+        {
+            Caption = "Looking east <toward the summit>",
+            AdditionalCredit = "Image by <fixture partner>",
+        })
+        {
+            SourceName = "Fixture cams",
+            Credit = new("Images courtesy of Fixture cams", new("https://fixture.example/"))
+            {
+                LicenseLink = new("https://fixture.example/license"),
+            },
+        };
+        var card = ui.Render<TrafficSnapshotCard>(parameters => parameters
+            .Add(component => component.Model, new TrafficSnapshotControl(camera, DateTimeOffset.UnixEpoch)));
+        var html = PaneLayoutPage.Html($"""<main style="padding: 0 30px">{card.Markup}</main>""", design: design);
+
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
+        var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 850 } });
+        await page.RouteAsync("https://traffic.test/**", route => PaneLayoutPage.Serve(route, html));
+        await page.GotoAsync("https://traffic.test/");
+
+        await Expect(page.GetByText("Snapshot unavailable")).ToBeVisibleAsync();
+        await Expect(page.GetByText("Looking east <toward the summit>")).ToBeVisibleAsync();
+        await Expect(page.GetByText("Image by <fixture partner>")).ToBeVisibleAsync();
+        await Expect(page.GetByRole(AriaRole.Link, new() { Name = "Images courtesy of Fixture cams" })).ToBeVisibleAsync();
+        await Expect(page.GetByRole(AriaRole.Link, new() { Name = "License" })).ToHaveAttributeAsync("href", "https://fixture.example/license");
+        await Expect(page.Locator(".traffic-camera img")).ToHaveCountAsync(0);
+        Assert.True(await page.EvaluateAsync<bool>("() => document.documentElement.scrollWidth <= innerWidth"));
+    }
+
+    [BrowserTheory]
+    [InlineData(390, "material")]
+    [InlineData(1280, "material")]
+    [InlineData(390, "fluent")]
+    [InlineData(1280, "fluent")]
+    [InlineData(390, "cupertino")]
+    [InlineData(1280, "cupertino")]
     public async Task BrowseControlsAndCameraActionsFitWithoutHorizontalScrolling(int width, string design)
     {
         await using var ui = new BunitContext();
