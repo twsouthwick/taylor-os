@@ -22,7 +22,12 @@ public sealed class TodayTab : TodayPagePane
     protected override string? Badge => State.Today?.ToString("ddd, MMM d");
     protected override string HomePageId => TodayPaneView.PaneId;
     protected override PageLayout DefaultLayout => _defaultLayout ??= CreateDefaultLayout();
-    protected override bool EmbedAgenda => SavedLayout is null && !IsEditingLayout;
+    protected override bool EmbedAgenda => UsesLegacyOverview && !IsEditingLayout;
+
+    // An uncustomized page in the template's own style keeps Today's original overview; another style renders the default
+    // layout in that style.
+    private bool UsesLegacyOverview =>
+        SavedLayout is null && (PageStyle is null || PageStyle.Id == TodayPaneView.PageTemplate.LayoutStyleId);
 
     protected override void OnInitialized()
     {
@@ -81,7 +86,7 @@ public sealed class TodayTab : TodayPagePane
         foreach (var control in DescribeLayoutEditing(blocks))
             yield return control;
         var editing = IsEditingLayout;
-        var legacy = SavedLayout is null && !editing;
+        var legacy = UsesLegacyOverview && !editing;
         if (legacy)
         {
             if (blocks.ContainsKey(TodayBlockInfo.NowNext) || _setup.Welcome || _setup.Loaded && _setup.Choices().Count > 0)
@@ -116,11 +121,11 @@ public sealed class TodayTab : TodayPagePane
             yield return new PaneStateControl("today-empty", PaneRegion.Intro, PaneStateKind.Empty,
                 "No jobs need attention and there are no recommendations.");
 
-        if (SavedLayout is { } saved)
+        if (!UsesLegacyOverview)
         {
             if (DescribeRecovery(work) is { } recovery)
                 yield return recovery;
-            yield return RenderPageLayout(saved, blocks, PageStyle);
+            yield return RenderPageLayout(SavedLayout ?? DefaultLayout, blocks, PageStyle);
             yield break;
         }
 
@@ -312,6 +317,8 @@ public abstract class TodayPagePane : PageLayoutPane
         Page = page;
         PageUnavailable = unavailable;
         PageLoaded = true;
+        // A page's metadata can change its default layout, such as a template's, so load any blocks it now selects.
+        await RefreshSelectedBlocksAsync();
     }
 
     private protected Task RetryPageAsync() =>

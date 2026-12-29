@@ -117,7 +117,8 @@ internal sealed class UserPages(ITayOsUser user, IOwnerChangePublisher changes, 
     }
 
     // Copies the starter templates in once per owner, ahead of any pages the owner already has. A starter whose ID is
-    // already a page, such as one restored before the marker existed, is left alone.
+    // already a page is left alone. Starters don't count against the cap here: they replace the Today and Newspaper panes
+    // an upgrading owner already had, along with any layouts saved for them, so an owner at the cap still gets them.
     private async Task EnsureStartersAsync(CancellationToken ct)
     {
         if (_seeded)
@@ -147,7 +148,6 @@ internal sealed class UserPages(ITayOsUser user, IOwnerChangePublisher changes, 
 
         var pages = await Ordered(locked.Db.CustomPages).ToListAsync(ct);
         var added = starters.Where(template => !pages.Exists(page => page.Id == template.Id))
-            .Take(Math.Max(0, IUserPages.MaxPages - pages.Count))
             .Select(template => new CustomPageRecord
             {
                 OwnerId = user.Id,

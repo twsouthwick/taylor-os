@@ -148,7 +148,7 @@ public sealed class UserPagesTests(PostgresFixture postgres)
     private static readonly PageTemplate Later = new("later", "Later", "star", "focus");
 
     [PostgresFact]
-    public async Task UpgradeMovesSavedTodayAndNewspaperLayoutsIntoStarterPagesAheadOfExistingPages()
+    public async Task UpgradeMovesSavedTodayAndNewspaperLayoutsIntoStarterPagesEvenAtThePageCap()
     {
         await using var database = await postgres.CreateEmptyAsync();
         var factory = database.CreateContextFactory();
@@ -167,19 +167,22 @@ public sealed class UserPagesTests(PostgresFixture postgres)
                 INSERT INTO page_layouts ("OwnerId", "PageId", "Layout") VALUES ({owner}, 'today', {today.ToJson()}::jsonb);
                 INSERT INTO page_layouts ("OwnerId", "PageId", "Layout") VALUES ({owner}, 'newspaper', {PageLayout.Empty.ToJson()}::jsonb);
                 INSERT INTO custom_pages ("OwnerId", "Id", "Title", "IconId", "LayoutStyleId", "Order", "IsHidden")
-                VALUES ({owner}, 'mine', 'Mine', 'star', 'focus', 0, false);
+                SELECT {owner}, 'mine' || n, 'Mine ' || n, 'star', 'focus', n, false FROM generate_series(0, 19) AS n;
                 """);
         }
 
         await PostgresTestDatabase.ApplyMigrationsAsync(factory);
         await using var user = await services.GetRequiredService<IOwnerScopeFactory>().OpenUserAsync(owner, default);
 
-        Assert.Collection(await user.Pages.ListAsync(default),
-            page => Assert.Equal(new CustomPage("today", "Today", "clock", "grid", 0, false, today) { TemplateId = "today" }, page),
-            page => Assert.Equal(new CustomPage("newspaper", "Newspaper", "paper", "newspaper", 1, false, PageLayout.Empty)
-                { TemplateId = "newspaper" }, page),
-            page => Assert.Equal(new CustomPage("mine", "Mine", "star", "focus", 2, false, PageLayout.Empty), page));
+        // An owner already at the page cap still gets the starters, so their saved layouts stay reachable.
+        var pages = await user.Pages.ListAsync(default);
+        Assert.Equal(IUserPages.MaxPages + 2, pages.Count);
+        Assert.Equal(new CustomPage("today", "Today", "clock", "grid", 0, false, today) { TemplateId = "today" }, pages[0]);
+        Assert.Equal(new CustomPage("newspaper", "Newspaper", "paper", "newspaper", 1, false, PageLayout.Empty) { TemplateId = "newspaper" },
+            pages[1]);
+        Assert.Equal(new CustomPage("mine0", "Mine 0", "star", "focus", 2, false, PageLayout.Empty), pages[2]);
         Assert.Equal(today, await user.PageLayouts.GetAsync("today", default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => user.Pages.CreateAsync("One more", "page", "grid", Layout, default));
     }
 
     [PostgresFact]

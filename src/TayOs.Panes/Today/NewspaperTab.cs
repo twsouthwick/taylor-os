@@ -23,7 +23,9 @@ public sealed class NewspaperTab : TodayPagePane
             yield break;
         }
 
-        yield return PaneControl.For<NewspaperStyle>("newspaper-style", PaneRegion.Main) with { Order = -1 };
+        // The editorial stylesheet belongs to the Newspaper style; a page restyled to another style drops it.
+        if (PageStyle is null || PageStyle.Id == NewspaperPaneView.PageTemplate.LayoutStyleId)
+            yield return PaneControl.For<NewspaperStyle>("newspaper-style", PaneRegion.Main) with { Order = -1 };
 
         var work = Context.WorkItems;
         var blocks = DescribeBlocks(work, TodayJobSummary.From(work)).ToDictionary(control => control.Id, StringComparer.Ordinal);

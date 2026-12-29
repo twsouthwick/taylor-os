@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Today;
+using TayOs.Cards;
 using TayOs.Pages;
 using Xunit;
 
@@ -173,6 +174,58 @@ public sealed partial class TodayTabTests
         Assert.Contains("Open Settings › Pages", tab.Find("[data-state=page-deleted] button").TextContent);
     }
 
+    [Theory]
+    [InlineData("grid", false)]
+    [InlineData("focus", true)]
+    public async Task AnUncustomizedTodayPageUsesTheOverviewOnlyInTheTemplatesStyle(string style, bool styled)
+    {
+        var (context, _, _, _) = EditorContext();
+        await using var _ = context;
+        AddPages(context, new CustomPage("today", "Today", "clock", style, 0, false, PageLayout.Empty) { TemplateId = "today" });
+
+        var tab = context.Render<TodayTab>(parameters => parameters.Add(p => p.Title, "Today").Add(p => p.Context, OwnerContext()));
+
+        tab.WaitForAssertion(() => Assert.Equal(styled, tab.FindAll(".page-layout.page-style-focus").Count == 1));
+        Assert.Equal(!styled, tab.FindAll(".page-layout").Count == 0);
+    }
+
+    [Theory]
+    [InlineData("newspaper", true)]
+    [InlineData("grid", false)]
+    public async Task ANewspaperPageMountsTheEditorialStylesheetOnlyInTheNewspaperStyle(string style, bool editorial)
+    {
+        var (context, _, _, _) = EditorContext();
+        await using var _ = context;
+        AddPages(context, new CustomPage("newspaper", "Newspaper", "paper", style, 0, false, PageLayout.Empty) { TemplateId = "newspaper" });
+        AddPaper(context).Edition = Edition(Now, lead: null);
+
+        var tab = context.Render<NewspaperTab>(parameters => parameters.Add(p => p.Title, "Newspaper").Add(p => p.Context, OwnerContext()));
+
+        tab.WaitForAssertion(() => Assert.Single(tab.FindAll($".page-layout.page-style-{style}")));
+        Assert.Equal(editorial, tab.FindAll("style.newspaper-style").Count == 1);
+    }
+
+    [Fact]
+    public async Task ATemplatesCardsLoadWhenThePageArrivesAfterItsLayout()
+    {
+        var (context, _, _, _) = EditorContext();
+        await using var _ = context;
+        context.Services.AddSingleton<IPageBlock>(new TestPageBlock("generic-card", Card.Create().Text("Contributed content").Build()));
+        var template = new PageTemplate("cards", "Cards", "grid", "grid")
+        {
+            Layout = new([new PageRow([new PageColumn(["generic-card"])])])
+        };
+        var pages = AddPages(context, new CustomPage("c1", "Cards", "grid", "grid", 0, false, PageLayout.Empty) { TemplateId = "cards" });
+        pages.Templates = [template];
+        pages.Gate = new();
+
+        var tab = RenderPage(context, "c1");
+        tab.WaitForAssertion(() => Assert.Single(tab.FindAll("[data-state=custom-page-loading]")));
+        await tab.InvokeAsync(() => pages.Gate.SetResult());
+
+        tab.WaitForAssertion(() => Assert.Contains("Contributed content", tab.Find(".page-layout").TextContent));
+    }
+
     private static FakePages AddPages(BunitContext context, params CustomPage[] pages)
     {
         var fake = new FakePages([.. pages]);
@@ -191,13 +244,19 @@ public sealed partial class TodayTabTests
     {
         public List<CustomPage> Pages => pages;
         public Task<IReadOnlyList<CustomPage>> ListAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<CustomPage>>([.. pages]);
-        public Task<CustomPage?> GetAsync(string pageId, CancellationToken ct) => Task.FromResult(pages.FirstOrDefault(page => page.Id == pageId));
+        public TaskCompletionSource? Gate { get; set; }
+        public async Task<CustomPage?> GetAsync(string pageId, CancellationToken ct)
+        {
+            if (Gate is { } gate)
+                await gate.Task;
+            return pages.FirstOrDefault(page => page.Id == pageId);
+        }
         public Task<CustomPage> CreateAsync(string title, string iconId, string layoutStyleId, PageLayout layout, CancellationToken ct) =>
             throw new NotSupportedException();
         public Task UpdateAsync(string pageId, string title, string iconId, string layoutStyleId, int order, bool isHidden, CancellationToken ct) =>
             throw new NotSupportedException();
         public Task DeleteAsync(string pageId, CancellationToken ct) => throw new NotSupportedException();
-        public IReadOnlyList<PageTemplate> Templates { get; init; } = [];
+        public IReadOnlyList<PageTemplate> Templates { get; set; } = [];
         public Task<CustomPage> CreateFromTemplateAsync(string templateId, string title, string iconId, string layoutStyleId,
             CancellationToken ct) => throw new NotSupportedException();
         public Task ResetAsync(string pageId, CancellationToken ct) => throw new NotSupportedException();
