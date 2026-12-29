@@ -101,6 +101,87 @@ public sealed class SkiTabTests
         tab.WaitForAssertion(() => Assert.Equal("Stevens Pass", tab.Find(".ski-resort h3").TextContent.Trim()));
     }
 
+    [Theory]
+    [InlineData(SkiElevationUnit.Feet, new[] { "88 in", "23.8 in", "\u22124 in", "+12 in" }, "Morse Lake station · 5,400 ft · 2.1 mi away · Dec 28")]
+    [InlineData(SkiElevationUnit.Metres, new[] { "224 cm", "605 mm", "\u221210 cm", "+30 cm" }, "Morse Lake station · 1,646 m · 3.3 km away · Dec 28")]
+    public async Task SnowDepthShowsTheStationsMeasurementsInTheOwnersUnitsWithItsSourceCredit(SkiElevationUnit unit, string[] facts,
+        string station)
+    {
+        var report = new SnowDepthReport(new(2026, 12, 28), 88 * 2.54, 23.8 * 25.4, -4 * 2.54, 12 * 2.54);
+        var tab = await RenderSnowDepthAsync(new SnowDepthFake(report), unit);
+
+        var region = tab.Find(".ski-resort__region[data-region=snow-depth]");
+        Assert.Equal("Snow depth", region.QuerySelector("h4")!.TextContent);
+        Assert.Equal(["On the ground", "Snow water equivalent", "Past 24 hours", "Past 7 days"],
+            region.QuerySelectorAll("dt").Select(term => term.TextContent));
+        Assert.Equal(facts, region.QuerySelectorAll("dd").Select(value => value.TextContent));
+        Assert.Equal(station, Normalize(region.QuerySelector(".ski-snow__station")!.TextContent));
+        var credit = region.QuerySelector(".ski-snow__credit a")!;
+        Assert.Equal("Data: USDA NRCS SNOTEL (opens the Morse Lake station's page)", Normalize(region.QuerySelector(".ski-snow__credit")!.TextContent));
+        Assert.Equal("https://wcc.sc.egov.usda.gov/nwcc/site?sitenum=642", credit.GetAttribute("href"));
+        Assert.Equal("noopener noreferrer", credit.GetAttribute("rel"));
+    }
+
+    [Fact]
+    public async Task MissingSnowMeasurementsShowAsUnavailableNotZero()
+    {
+        var tab = await RenderSnowDepthAsync(new SnowDepthFake(new SnowDepthReport(new(2026, 12, 28), null, 0, null, null)), SkiElevationUnit.Metres);
+
+        Assert.Equal(["Unavailable", "0 mm", "Unavailable", "Unavailable"],
+            tab.FindAll("[data-region=snow-depth] dd").Select(value => value.TextContent));
+    }
+
+    [Fact]
+    public async Task ASnowDepthReadThatFailsKeepsTheStationAndCreditAndSaysItsUnavailable()
+    {
+        var tab = await RenderSnowDepthAsync(new SnowDepthFake(new SnowDepthUnavailableException()), SkiElevationUnit.Metres);
+
+        var region = tab.Find("[data-region=snow-depth]");
+        Assert.Equal("Snow depth is unavailable right now.", region.QuerySelector("[data-state=snow-depth-unavailable]")!.TextContent);
+        Assert.Empty(region.QuerySelectorAll("dd"));
+        Assert.StartsWith("Morse Lake station · 1,646 m · 3.3 km away", Normalize(region.QuerySelector(".ski-snow__station")!.TextContent));
+        Assert.NotNull(region.QuerySelector(".ski-snow__credit a"));
+    }
+
+    [Fact]
+    public async Task ASnowDepthProviderTurnedOffAfterLoadingSaysSo()
+    {
+        var tab = await RenderSnowDepthAsync(new SnowDepthFake(new ProviderDisabledException("USDA NRCS SNOTEL")), SkiElevationUnit.Feet);
+
+        Assert.Equal("USDA NRCS SNOTEL isn't set up. Set it up in Settings under Providers before trying again.",
+            tab.Find("[data-state=snow-depth-unavailable]").TextContent);
+    }
+
+    private static async Task<IRenderedComponent<SkiTab>> RenderSnowDepthAsync(SnowDepthFake feature, SkiElevationUnit unit)
+    {
+        var inputs = new SkiInputsFake { Unit = unit };
+        var crystal = Resort(1, "Crystal Mountain", 1341, null);
+        crystal.Features.Set<ISnowDepthFeature>(feature);
+        inputs.Resorts.Add(crystal);
+        var context = CreateContext(inputs, new SkiSnowDepthCardRegion());
+        var tab = context.Render<SkiTab>();
+        await Task.Yield();
+        tab.WaitForAssertion(() => Assert.Empty(tab.FindAll("[data-state=snow-depth-loading]")));
+        return tab;
+    }
+
+    private static string Normalize(string text) => string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
+    private sealed class SnowDepthFake : ISnowDepthFeature
+    {
+        private readonly SnowDepthReport? _report;
+        private readonly Exception? _failure;
+
+        public SnowDepthFake(SnowDepthReport report) => _report = report;
+        public SnowDepthFake(Exception failure) => _failure = failure;
+
+        public SnowStation Station { get; } = new("Morse Lake", 5400 * 0.3048, 3308, new("https://wcc.sc.egov.usda.gov/nwcc/site?sitenum=642"));
+        public string Attribution => "USDA NRCS SNOTEL";
+
+        public Task<SnowDepthReport> ReadSnowDepthAsync(CancellationToken ct) =>
+            _failure is null ? Task.FromResult(_report!) : Task.FromException<SnowDepthReport>(_failure);
+    }
+
     private static TestResort Resort(long id, string name, double? elevation, Uri? link) =>
         new(id, name, 47, -121, elevation, link, new FeatureCollection(), NullChangeToken.Singleton);
 

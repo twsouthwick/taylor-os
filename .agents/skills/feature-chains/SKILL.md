@@ -133,7 +133,8 @@ using the resort's coordinates and the provider's own coverage check. Read resor
 (`ListAsync`, `GetAsync(id)`); they load lazily, are keyed by ID on `user.Features`, and only a changed resort is
 rebuilt. To show a capability on the Ski pane's resort cards, register an `ISkiResortCardRegion` (for example
 `SkiResortCardRegion<TFeature, TRenderer>`) from the owner's pane inputs. Test links with
-`tests/TayOs.Mountains.Tests/SkiResortHostTests.cs`.
+`tests/TayOs.Mountains.Tests/SkiResortHostTests.cs`; `TayOs.Provider.Nrcs`'s `SnotelLink` (tested in
+`SnotelSnowDepthTests.cs`) is a provider example that binds from a shared, cached station list.
 A decorator after order 100 receives the recording wrappers; the store records the inner result,
 not any changes the outer decorator makes to it.
 
