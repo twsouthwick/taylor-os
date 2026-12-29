@@ -72,6 +72,7 @@
     <ProjectReference Include="..\Providers\TayOs.Provider.Wsdot\TayOs.Provider.Wsdot.csproj" />
     <ProjectReference Include="..\Providers\TayOs.Provider.DriveBC\TayOs.Provider.DriveBC.csproj" />
     <ProjectReference Include="..\Providers\TayOs.Provider.AvalancheOrg\TayOs.Provider.AvalancheOrg.csproj" />
+    <ProjectReference Include="..\Providers\TayOs.Provider.TripCheck\TayOs.Provider.TripCheck.csproj" />
     <ProjectReference Include="..\Providers\TayOs.Provider.Test\TayOs.Provider.Test.csproj" />
     <Using Include="TayOs.Accounts" />
     <Using Include="TayOs.Ai" />

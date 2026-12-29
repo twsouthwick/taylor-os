@@ -22,7 +22,8 @@ internal sealed class BuiltInAgents(BuiltInAgentCatalog definitions, AgentRunToo
                 definition.MinimumSources)
             {
                 StartsOutsideCatalog = workflows.Find(definition.Id) is not null,
-                Fingerprint = BuiltInAgentCatalog.Fingerprint(definition)
+                Fingerprint = BuiltInAgentCatalog.Fingerprint(definition),
+                UpdateVersion = definitions.UpdateVersion(definition)
             });
         }
         return new(cards, await choices.BlockerAsync(ct));

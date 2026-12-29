@@ -27,13 +27,17 @@ public sealed partial class AgentRunTests
         var fake = new FakeAgent();
         var builtIn = new BuiltInAgentDefinition("test.subagent", "v1", "Built-in", "Read a feed.", "Pinned built-in instructions.",
             [new(TestAgentTools.Feed, true)]);
-        await using var services = BuildServices(factory, fake, new(alice, target), configure: builder => builder.TayOs.AddBuiltInAgent(builtIn));
+        await using var services = BuildServices(factory, fake, new(alice, target), configure: builder => builder.TayOs
+            .AddBuiltInAgent(builtIn).AddBuiltInAgent(builtIn with { Version = "v2" })
+            .AddBuiltInAgent(builtIn with { Version = "canary" }));
         await using var scope = await services.OpenUserAsync(alice);
         await using var otherScope = await services.OpenUserAsync(bob);
         var agents = scope.Agents.PrivateAgents;
         var stores = UserAgents.Of(scope);
         var child = await SavePrivateAsync(agents, "Child", "Pinned child instructions.");
-        var card = Assert.Single((await scope.Agents.BuiltIn.LoadAsync(default)).Agents, candidate => candidate.Id == builtIn.Id);
+        var card = Assert.Single((await scope.Agents.BuiltIn.LoadAsync(default)).Agents,
+            candidate => candidate.Id == builtIn.Id && candidate.Version == builtIn.Version);
+        Assert.Equal("v2", card.UpdateVersion);
         var sharedPin = new AgentSubagentDraft("shared", "Summarize the selected feed.", builtIn.Id, builtIn.Version)
         {
             BuiltInFingerprint = card.Fingerprint,
@@ -48,12 +52,13 @@ public sealed partial class AgentRunTests
 
         var root = await SavePrivateAsync(agents, "Root", "Delegate.", pin, sharedPin);
         var cycle = await Assert.ThrowsAsync<PrivateAgentException>(() =>
-            agents.SaveAsync(child with { Subagents = [Pin("root", root)] }, default));
+            agents.SaveAsync(child with { Subagents = [sharedPin, Pin("root", root)] }, default));
         Assert.Contains("cycle", cycle.Message);
+        Assert.Equal(1, cycle.SubagentIndex);
         await agents.SaveAsync(child with { Title = "New Child", Instructions = "New child instructions." }, default);
         var loaded = (await agents.LoadAsync(default)).Agents.Single(agent => agent.Draft.Id == root.Id);
         Assert.Equal(["read_child", "shared"], loaded.Draft.Subagents.Select(reference => reference.FunctionName));
-        Assert.Equal([AgentSubagentStatus.UpdateAvailable, AgentSubagentStatus.Current], loaded.Subagents.Select(node => node.Status));
+        Assert.Equal([AgentSubagentStatus.UpdateAvailable, AgentSubagentStatus.UpdateAvailable], loaded.Subagents.Select(node => node.Status));
         Assert.Equal("Child", loaded.Subagents[0].Title);
         Assert.Equal([("root", "Root", "1"), ("root/read_child", "Child", "1"), ("root/shared", "Built-in", "v1")],
             loaded.ApprovalNodes.Select(node => (node.Path, node.Title, node.Revision)));
@@ -171,7 +176,8 @@ public sealed partial class AgentRunTests
         var parent = await SavePrivateAsync(agents, "Parent", "Do a task.");
         var root = await SavePrivateAsync(agents, "Root", "Do a task.");
         var unrelated = await SavePrivateAsync(agents, "Unrelated", "Do a task.");
-        foreach (var agent in new[] { child, parent, root, unrelated })
+        var scheduledOnly = await SavePrivateAsync(agents, "Scheduled only", "Do a task.", Pin("leaf", child));
+        foreach (var agent in new[] { child, parent, root, unrelated, scheduledOnly })
         {
             var key = $"private:{agent.Id!.Value:N}";
             await schedules.SaveAsync(new(null, null, key, "* * * * *", "UTC", new Dictionary<string, string>()), default);
@@ -180,13 +186,16 @@ public sealed partial class AgentRunTests
         }
         await agents.SaveAsync(parent with { Subagents = [Pin("leaf", child)] }, default);
         await agents.SaveAsync(root with { Subagents = [Pin("parent", parent with { Revision = 2 })] }, default);
+        await agents.SaveAsync(scheduledOnly with { Subagents = [] }, default);
+        var leaf = (await agents.LoadAsync(default)).Agents.Single(agent => agent.Draft.Id == child.Id);
+        Assert.Equal(["Parent", "Root", "Scheduled only"], leaf.ArchiveDependents);
         changes.ClearReceivedCalls();
 
         await agents.ArchiveAsync(child.Id!.Value, child.Revision!.Value, default);
 
         var page = await schedules.LoadAsync(default);
         Assert.Equal("Unrelated", Assert.Single(page.Schedules, schedule => schedule.Enabled).AgentTitle);
-        Assert.All(page.Schedules.Where(schedule => schedule.AgentTitle is "Parent" or "Root"), schedule =>
+        Assert.All(page.Schedules.Where(schedule => schedule.AgentTitle is "Parent" or "Root" or "Scheduled only"), schedule =>
         {
             Assert.False(schedule.Enabled);
             Assert.Equal(3, schedule.Draft.Revision);

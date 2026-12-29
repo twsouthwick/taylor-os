@@ -23,6 +23,14 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
     public bool Approved { get; private set; }
     public bool ConfirmArchive { get; private set; }
     public bool Busy { get; private set; }
+    public PrivateAgentException? SubagentError { get; private set; }
+    public IReadOnlyList<PrivateAgentCard> PriorDraftCards { get; private set; } = [];
+
+    /// <summary>Another agent whose editor was asked for while this draft has unsaved changes, until the owner confirms or keeps editing.</summary>
+    public PrivateAgentCard? PendingEditor { get; private set; }
+    private PrivateAgentDraft? _baseline;
+
+    public bool HasUnsavedChanges => Draft is { } draft && (_baseline is null || !SameText(draft, _baseline));
 
     /// <summary>The latest requested review. It's kept while the draft changes and while other views are open.</summary>
     public PrivateAgentReview? Review { get; private set; }
@@ -41,13 +49,21 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
             {
                 var previous = Selected;
                 var priorBlocker = Page?.RunBlocked;
+                if (Draft is { } draft && Page is { } prior)
+                {
+                    PriorDraftCards = [.. PriorDraftCards.Concat(prior.Agents)
+                        .Where(card => (card.Draft.Id == draft.Id && card.Draft.Revision == draft.Revision)
+                            || (DraftSubagents.PrivateTarget(card) is { } target
+                                && draft.Subagents.Any(pin => pin.AgentId == target.AgentId && pin.Revision == target.Revision)))
+                        .DistinctBy(card => (card.Draft.Id, card.Draft.Revision))];
+                }
                 Page = page;
                 LoadError = null;
                 if (previous?.Draft.Revision != Selected?.Draft.Revision || Selected is { Archived: true })
                 {
                     Approved = ConfirmArchive = false;
                 }
-                if (priorBlocker != page.RunBlocked || Selected is { UnavailableTools.Count: > 0 })
+                if (priorBlocker != page.RunBlocked || Selected is { UnavailableTools.Count: > 0 } or { NeedsReview: true })
                 {
                     Approved = false;
                 }
@@ -98,7 +114,10 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
 
     public void Edit(PrivateAgentDraft draft)
     {
-        Draft = draft;
+        Draft = _baseline = draft;
+        PendingEditor = null;
+        PriorDraftCards = [];
+        SubagentError = null;
         Approved = ConfirmArchive = ReviewApproved = false;
         Notice = null;
         // Reopening the same agent keeps its review; any other draft starts without one.
@@ -115,12 +134,19 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
 
     public void Update(Func<PrivateAgentDraft, PrivateAgentDraft> change)
     {
-        if (Draft is { } draft) Draft = change(draft);
+        if (Draft is { } draft)
+        {
+            Draft = change(draft);
+            SubagentError = null;
+        }
     }
 
     public void CancelEdit()
     {
-        Draft = null;
+        Draft = _baseline = null;
+        PendingEditor = null;
+        PriorDraftCards = [];
+        SubagentError = null;
         Notice = null;
     }
 
@@ -230,7 +256,7 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
         PrivateAgentReviewField.Title => draft.Title,
         PrivateAgentReviewField.Instructions => draft.Instructions,
         PrivateAgentReviewField.SubagentDescription =>
-            draft.Subagents.SingleOrDefault(subagent => subagent.FunctionName == proposal.Subagent)?.Description,
+            UniqueSubagent(draft, proposal.Subagent)?.Description,
         _ => null
     };
 
@@ -239,7 +265,7 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
     {
         PrivateAgentReviewField.Title => draft with { Title = proposal.After },
         PrivateAgentReviewField.Instructions => draft with { Instructions = proposal.After },
-        PrivateAgentReviewField.SubagentDescription when draft.Subagents.Any(subagent => subagent.FunctionName == proposal.Subagent) =>
+        PrivateAgentReviewField.SubagentDescription when UniqueSubagent(draft, proposal.Subagent) is not null =>
             draft with
             {
                 Subagents = [.. draft.Subagents.Select(subagent => subagent.FunctionName == proposal.Subagent
@@ -247,6 +273,12 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
             },
         _ => null
     };
+
+    private static AgentSubagentDraft? UniqueSubagent(PrivateAgentDraft draft, string? name)
+    {
+        var matches = draft.Subagents.Where(subagent => subagent.FunctionName == name).Take(2).ToArray();
+        return matches.Length == 1 ? matches[0] : null;
+    }
 
     private static bool SameText(PrivateAgentDraft draft, PrivateAgentDraft reviewed) =>
         draft.Title == reviewed.Title && draft.Instructions == reviewed.Instructions && draft.CardOutput == reviewed.CardOutput
@@ -261,11 +293,50 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
 
     public void StartArchive(bool confirm) => ConfirmArchive = confirm;
 
+    /// <summary>
+    /// Opens the editor of the agent that holds a pin. An unchanged draft is replaced straight away; unsaved changes
+    /// are kept until the owner confirms discarding them. Returns whether an editor was opened.
+    /// </summary>
+    public bool OpenEditor(Guid id, bool discard = false)
+    {
+        // An archive or other change can finish after the button was rendered.
+        if (Busy || Page?.Agents.FirstOrDefault(agent => agent.Draft.Id == id) is not { Archived: false } holder)
+        {
+            return false;
+        }
+        if (Draft is { } draft)
+        {
+            if (draft.Id == id)
+            {
+                return true;
+            }
+            if (!discard && HasUnsavedChanges)
+            {
+                PendingEditor = holder;
+                return false;
+            }
+        }
+        Select(id);
+        Edit(holder.Draft);
+        return true;
+    }
+
+    /// <summary>Discards the unsaved draft and opens the pending editor, or keeps the draft. Returns whether an editor was opened.</summary>
+    public bool ConfirmOpenEditor(bool discard)
+    {
+        var pending = PendingEditor;
+        PendingEditor = null;
+        return discard && pending?.Draft.Id is { } id && OpenEditor(id, discard: true);
+    }
+
     public Task SaveAsync() => PerformAsync(async ct =>
     {
         if (Draft is not { } draft) return;
+        SubagentError = null;
         await agents.SaveAsync(draft, ct);
-        Draft = null;
+        Draft = _baseline = null;
+        PendingEditor = null;
+        PriorDraftCards = [];
         Notice = "Private agent revision saved.";
         await LoadAsync();
     });
@@ -303,8 +374,15 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
         }
         catch (PrivateAgentException error)
         {
-            NoticeKind = PaneStateKind.Error;
-            Notice = error.Message;
+            if (Draft is { } draft && error.SubagentIndex is >= 0 && error.SubagentIndex < draft.Subagents.Count)
+            {
+                SubagentError = error;
+            }
+            else
+            {
+                NoticeKind = PaneStateKind.Error;
+                Notice = error.Message;
+            }
         }
         catch (Exception error) when (failures.IsTransient(error))
         {

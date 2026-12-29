@@ -617,8 +617,8 @@ public sealed class AgentRunsTabTests
         var owner = Guid.NewGuid();
         var history = Substitute.For<IAgentRunHistory>();
         history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
-        var definition = new PrivateAgentDraft(Guid.NewGuid(), 2, "Weekly review", "Review the week.", []);
         var pin = new AgentSubagentDraft("news_digest", "Summarizes news.", "news.digest", "1") { BuiltInFingerprint = "old" };
+        var definition = new PrivateAgentDraft(Guid.NewGuid(), 2, "Weekly review", "Review the week.", []) { Subagents = [pin] };
         var agents = Substitute.For<IPrivateAgents>();
         agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(new PrivateAgentsPage(
             [new(definition, false, []) { Subagents = [new(pin, null, AgentSubagentStatus.NeedsReview, []) { Unavailable = true }] }], [], null));
@@ -635,7 +635,7 @@ public sealed class AgentRunsTabTests
         tree.QuerySelector(".agent-tree__edit")!.Click();
 
         Assert.Equal("Edit revision 2", tab.Find("section[aria-label='My agents'] legend").TextContent);
-        Assert.Empty(tab.FindAll("[role=tree]"));
+        Assert.Contains("Needs review", tab.Find("section[aria-label='Draft agent tree for Weekly review']").TextContent);
         ui.JSInterop.VerifyFocusAsyncInvoke();
     }
 
@@ -667,6 +667,66 @@ public sealed class AgentRunsTabTests
     }
 
     [Fact]
+    public async Task DraftTreeOpensAnotherEditorDirectlyWhenNothingChanged()
+    {
+        var (ui, tab) = RenderNestedReview();
+        await using var _ = ui;
+        Button(tab.Find("section[aria-label='My agents']"), "Edit").Click();
+
+        HelperEditor(tab).Click();
+
+        Assert.Equal("Edit revision 3", tab.Find("section[aria-label='My agents'] legend").TextContent);
+        Assert.DoesNotContain("Discard your unsaved changes", tab.Markup);
+    }
+
+    [Fact]
+    public async Task DraftTreeConfirmsBeforeDiscardingUnsavedChangesAndKeepingEditingKeepsThem()
+    {
+        var (ui, tab) = RenderNestedReview();
+        await using var _ = ui;
+        var section = () => tab.Find("section[aria-label='My agents']");
+        Button(section(), "Edit").Click();
+        section().QuerySelector("input[maxlength='160']")!.Change("Changed review");
+
+        HelperEditor(tab).Click();
+        Assert.Contains("Discard your unsaved changes and open the editor for Helper?", section().TextContent);
+        Assert.Equal("Edit revision 2", section().QuerySelector("legend")!.TextContent);
+
+        Button(section(), "Keep editing").Click();
+        Assert.DoesNotContain("Discard your unsaved changes", section().TextContent);
+        Assert.Equal("Changed review", section().QuerySelector("input[maxlength='160']")!.GetAttribute("value"));
+
+        HelperEditor(tab).Click();
+        Button(section(), "Discard changes and open").Click();
+        Assert.Equal("Edit revision 3", section().QuerySelector("legend")!.TextContent);
+        Assert.Equal("Helper", section().QuerySelector("input[maxlength='160']")!.GetAttribute("value"));
+    }
+
+    private static AngleSharp.Dom.IElement HelperEditor(IRenderedComponent<AgentRunsTab> tab) =>
+        Assert.Single(tab.FindAll("[role=tree] .agent-tree__edit"), button => button.GetAttribute("aria-label") == "Open editor for Helper");
+
+    private static (BunitContext Ui, IRenderedComponent<AgentRunsTab> Tab) RenderNestedReview()
+    {
+        var owner = Guid.NewGuid();
+        var history = Substitute.For<IAgentRunHistory>();
+        history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
+        var helper = new PrivateAgentDraft(Guid.NewGuid(), 3, "Helper", "Help.", []);
+        var missing = new AgentSubagentState(new("news_digest", "Summarizes news.", "news.digest", "1") { BuiltInFingerprint = "old" },
+            null, AgentSubagentStatus.NeedsReview, []) { Unavailable = true };
+        var helperPin = new AgentSubagentDraft("helper", "Helps.", $"private:{helper.Id:N}", "3");
+        var root = new PrivateAgentDraft(Guid.NewGuid(), 2, "Weekly review", "Review the week.", []) { Subagents = [helperPin] };
+        var agents = Substitute.For<IPrivateAgents>();
+        agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(new PrivateAgentsPage(
+            [new(root, false, []) { Subagents = [new(helperPin, "Helper", AgentSubagentStatus.NeedsReview, [missing])] },
+             new(helper, false, []) { Subagents = [missing] }], [], null));
+        var ui = CreateContext(history, owner, out _, agents: agents);
+        var tab = Render(ui, owner);
+        Show(tab, "My agents");
+        tab.Find("ul[aria-label='Private definitions'] button").Click();
+        return (ui, tab);
+    }
+
+    [Fact]
     public async Task SelectingABuiltInAgentShowsItAsOneNodeWithItsSources()
     {
         var owner = Guid.NewGuid();
@@ -686,6 +746,218 @@ public sealed class AgentRunsTabTests
         var node = Assert.Single(tab.FindAll("section[aria-label='Agent tree for Brief'] [role=treeitem]"));
         Assert.Contains("Feed reader: Selected feed", node.TextContent);
         Assert.Contains("Current", node.TextContent);
+    }
+
+    [Fact]
+    public async Task EditorPinsUpdatesReordersAndRemovesSubagentsWithoutSavingUntilAsked()
+    {
+        var fixture = new SubagentFixture();
+        await using var ui = CreateContext(fixture.History, fixture.Owner, out _, agents: fixture.Agents);
+        var tab = Render(ui, fixture.Owner);
+        OpenAgent();
+        Button(tab.Find("section[aria-label='My agents']"), "Edit").Click();
+        Assert.Contains("Update available", Row(0).TextContent);
+        Assert.Contains("Helper", Tree().TextContent);
+        Assert.Contains("Private agent, Revision 1", Tree().TextContent);
+        Button(Row(0), "Update").Click();
+        Assert.Contains("New helper", Tree().TextContent);
+        Assert.DoesNotContain("Update available", Row(0).TextContent);
+
+        Button(tab.Find("section[aria-label='My agents']"), "Add subagent").Click();
+        Row(1).QuerySelector("select")!.Change(Option(Row(1), "Brief (built-in, version v2)"));
+        Row(1).QuerySelector("input[maxlength='64']")!.Change("brief");
+        Row(1).QuerySelector("input[maxlength='512']")!.Change("Summarize the selected feed.");
+        Row(1).QuerySelectorAll("select")[1].Change("feed-1");
+        Assert.Contains("Feed reader: Selected feed", Tree().TextContent);
+        await fixture.Agents.DidNotReceive().SaveAsync(Arg.Any<PrivateAgentDraft>(), Arg.Any<CancellationToken>());
+
+        tab.Find("button[aria-label='Move subagent 2 up']").Click();
+        Assert.Contains("Brief", Row(0).TextContent);
+        Assert.Contains("New helper", Row(1).TextContent);
+        Button(tab.Find("section[aria-label='My agents']"), "Add subagent").Click();
+        Assert.Contains("Choose an agent", Tree().TextContent);
+        tab.Find("button[aria-label='Remove subagent 3']").Click();
+        Assert.DoesNotContain("Choose an agent", Tree().TextContent);
+        Button(tab.Find("section[aria-label='My agents']"), "Save revision").Click();
+        await fixture.Agents.Received(1).SaveAsync(Arg.Is<PrivateAgentDraft>(draft =>
+            draft.Subagents.Count == 2 && draft.Subagents[0].AgentId == "plugin.brief"
+            && draft.Subagents[0].Revision == "v2" && draft.Subagents[0].BuiltInFingerprint == "fingerprint-v2"
+            && draft.Subagents[0].FunctionName == "brief" && draft.Subagents[0].Description == "Summarize the selected feed."
+            && draft.Subagents[0].Sources["plugin.feed"] == "feed-1"
+            && draft.Subagents[1].FunctionName == "helper" && draft.Subagents[1].Revision == "2"), Arg.Any<CancellationToken>());
+
+        void OpenAgent()
+        {
+            Show(tab, "My agents");
+            tab.Find("ul[aria-label='Private definitions'] button").Click();
+        }
+        AngleSharp.Dom.IElement Row(int index) => tab.FindAll(".private-subagent")[index];
+        AngleSharp.Dom.IElement Tree() => tab.Find("section[aria-label='Draft agent tree for Weekly review']");
+    }
+
+    [Fact]
+    public async Task RemovedBuiltInVersionRequiresExplicitReplacementAndKeepsCompatibleSources()
+    {
+        var fixture = new SubagentFixture(missingBuiltIn: true);
+        fixture.Agents.When(agents => agents.SaveAsync(Arg.Is<PrivateAgentDraft>(draft => draft.Subagents[1].FunctionName == "helper"),
+            Arg.Any<CancellationToken>())).Do(_ => throw new PrivateAgentException("This function name is already used.") { SubagentIndex = 1 });
+        await using var ui = CreateContext(fixture.History, fixture.Owner, out _, agents: fixture.Agents, schedules: fixture.Schedules);
+        var tab = Render(ui, fixture.Owner);
+        Show(tab, "My agents");
+        tab.Find("ul[aria-label='Private definitions'] button").Click();
+        var section = () => tab.Find("section[aria-label='My agents']");
+        Assert.True(Button(section(), "Run private agent").HasAttribute("disabled"));
+        Button(section(), "Edit").Click();
+
+        Assert.Contains("Needs review", Row(1).TextContent);
+        Assert.DoesNotContain(Row(1).QuerySelectorAll("button"), button => button.TextContent.Trim() == "Update");
+        Row(1).QuerySelector("select")!.Change(Option(Row(1), "Brief (built-in, version v2)"));
+        Assert.DoesNotContain("Needs review", Row(1).TextContent);
+        Assert.Equal("feed-1", Row(1).QuerySelectorAll("select")[1].GetAttribute("value"));
+        Assert.Contains("Another reader (required)", Row(1).TextContent);
+        Row(1).QuerySelector("input[maxlength='64']")!.Change("helper");
+        Button(section(), "Save revision").Click();
+
+        Assert.Null(Row(0).QuerySelector("[role=alert]"));
+        Assert.Contains("This function name is already used.", Row(1).QuerySelector("[role=alert]")!.TextContent);
+        Assert.Contains("Draft agent tree", tab.Markup);
+        Show(tab, "Schedules");
+        var schedules = tab.Find("section[aria-label='Schedules']");
+        Button(schedules, "Review and enable").Click();
+        Assert.True(Button(schedules, "Enable schedule").HasAttribute("disabled"));
+        Assert.True(schedules.QuerySelector(".schedule-enable input[type=checkbox]")!.HasAttribute("disabled"));
+
+        AngleSharp.Dom.IElement Row(int index) => tab.FindAll(".private-subagent")[index];
+    }
+
+    [Fact]
+    public async Task UpdatingAnInstalledBuiltInPinRetainsItsCompatibleSources()
+    {
+        var fixture = new SubagentFixture(builtInUpdate: true);
+        await using var ui = CreateContext(fixture.History, fixture.Owner, out _, agents: fixture.Agents);
+        var tab = Render(ui, fixture.Owner);
+        Show(tab, "My agents");
+        tab.Find("ul[aria-label='Private definitions'] button").Click();
+        var section = () => tab.Find("section[aria-label='My agents']");
+        Button(section(), "Edit").Click();
+        var row = () => tab.FindAll(".private-subagent")[1];
+        Assert.Contains("Version v1", row().TextContent);
+        Assert.Contains("Update available", row().TextContent);
+        Button(row(), "Update").Click();
+        Assert.Contains("Version v2", row().TextContent);
+        Assert.DoesNotContain("Update available", row().TextContent);
+        Assert.Equal("feed-1", row().QuerySelectorAll("select")[1].GetAttribute("value"));
+    }
+
+    [Fact]
+    public async Task ReloadKeepsExactUnsavedPinMetadataButReflectsNewRevisionsAndArchive()
+    {
+        var fixture = new SubagentFixture();
+        var helper = new PrivateAgentDraft(Guid.NewGuid(), 1, "Fixture helper", "Help.", []);
+        var card = new PrivateAgentCard(helper, false, [])
+        {
+            ApprovalNodes = [new("root", helper.Title, "1", [new("fixture.tool", "Fixture reader", "Fixture source")])]
+        };
+        fixture.Agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(_ => new PrivateAgentsPage([card], [], null));
+        await using var ui = CreateContext(fixture.History, fixture.Owner, out var changes, agents: fixture.Agents);
+        var tab = Render(ui, fixture.Owner);
+        Show(tab, "My agents");
+        var section = () => tab.Find("section[aria-label='My agents']");
+        Button(section(), "New private agent").Click();
+        Button(section(), "Add subagent").Click();
+        var row = () => tab.Find(".private-subagent");
+        row().QuerySelector("select")!.Change(Option(row(), "Fixture helper (private, revision 1)"));
+        Assert.Contains("Fixture reader: Fixture source", tab.Find("[role=tree]").TextContent);
+
+        card = card with { Draft = helper with { Revision = 2, Title = "Renamed helper" }, ApprovalNodes = [] };
+        changes.Publish(fixture.Owner, ChangeTopic.AgentDefinitions);
+        tab.WaitForAssertion(() => Assert.Contains("Update available", row().TextContent));
+        Assert.Contains("Fixture helper", tab.Find("[role=tree]").TextContent);
+        Assert.Contains("Fixture reader: Fixture source", tab.Find("[role=tree]").TextContent);
+
+        card = card with { Archived = true };
+        changes.Publish(fixture.Owner, ChangeTopic.AgentDefinitions);
+        tab.WaitForAssertion(() => Assert.Contains("Needs review", row().TextContent));
+        Assert.DoesNotContain(row().QuerySelectorAll("button"), button => button.TextContent.Trim() == "Update");
+    }
+
+    [Fact]
+    public async Task ApprovalsShowSourcesByAgentAndArchiveShowsTransitiveDependents()
+    {
+        var fixture = new SubagentFixture();
+        await using var ui = CreateContext(fixture.History, fixture.Owner, out _, agents: fixture.Agents, schedules: fixture.Schedules);
+        var tab = Render(ui, fixture.Owner);
+        Show(tab, "My agents");
+        tab.Find("ul[aria-label='Private definitions'] button").Click();
+        AssertApprovalGroups();
+
+        tab.FindAll("ul[aria-label='Private definitions'] button")[1].Click();
+        Button(tab.Find("section[aria-label='My agents']"), "Archive").Click();
+        Assert.Contains("their schedules will pause", tab.Find("section[aria-label='My agents']").TextContent);
+        Assert.Equal(["Weekly review", "Monthly review"], tab.FindAll("ul[aria-label='Affected agents'] li").Select(item => item.TextContent));
+
+        Show(tab, "Schedules");
+        Button(tab.Find("section[aria-label='Schedules']"), "Review and enable").Click();
+        AssertApprovalGroups();
+
+        void AssertApprovalGroups()
+        {
+            var groups = tab.Find("ul[aria-label='Agents and sources']").Children;
+            Assert.Equal(2, groups.Length);
+            Assert.Contains("Weekly review", groups[0].TextContent);
+            Assert.Contains("No sources", groups[0].TextContent);
+            Assert.Contains("Helper", groups[1].TextContent);
+            Assert.Contains("Feed reader: Selected feed", groups[1].TextContent);
+        }
+    }
+
+    private static string? Option(AngleSharp.Dom.IElement row, string text) =>
+        row.QuerySelectorAll("option").Single(option => option.TextContent.Trim() == text).GetAttribute("value");
+
+    private sealed class SubagentFixture
+    {
+        public Guid Owner { get; } = Guid.NewGuid();
+        public IAgentRunHistory History { get; } = Substitute.For<IAgentRunHistory>();
+        public IPrivateAgents Agents { get; } = Substitute.For<IPrivateAgents>();
+        public IAgentSchedules Schedules { get; } = Substitute.For<IAgentSchedules>();
+
+        public SubagentFixture(bool missingBuiltIn = false, bool builtInUpdate = false)
+        {
+            History.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
+            var helper = new PrivateAgentDraft(Guid.NewGuid(), 2, "New helper", "Help.", []);
+            var oldHelper = new AgentSubagentDraft("helper", "Help.", $"private:{helper.Id:N}", "1");
+            var builtInPin = new AgentSubagentDraft("brief", "Summarize.", "plugin.brief", "v1")
+            {
+                BuiltInFingerprint = "fingerprint-v1",
+                Sources = new Dictionary<string, string> { ["plugin.feed"] = "feed-1", ["removed.reader"] = "removed-1" }
+            };
+            var root = new PrivateAgentDraft(Guid.NewGuid(), 1, "Weekly review", "Review the week.", [])
+                { Subagents = missingBuiltIn || builtInUpdate ? [oldHelper, builtInPin] : [oldHelper] };
+            AgentSubagentState[] pins = missingBuiltIn || builtInUpdate
+                ? [new(oldHelper, "Helper", AgentSubagentStatus.UpdateAvailable, []),
+                    new(builtInPin, builtInUpdate ? "Brief" : null,
+                        builtInUpdate ? AgentSubagentStatus.UpdateAvailable : AgentSubagentStatus.NeedsReview, []) { Unavailable = missingBuiltIn }]
+                : [new(oldHelper, "Helper", AgentSubagentStatus.UpdateAvailable, [])];
+            AgentApprovalNode[] approval =
+                [new("root", root.Title, "1", []), new("root/helper", "Helper", "1", [new("plugin.feed", "Feed reader", "Selected feed")])];
+            BuiltInAgentCard current = new("plugin.brief", "v2", "Brief", "Summarize sources.",
+                [new("plugin.feed", "Feed reader", "Read feed.", true, [new("feed-1", "Selected feed")]),
+                    new("plugin.another", "Another reader", "Read another feed.", true, [])], 2)
+                { Fingerprint = "fingerprint-v2" };
+            Agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(new PrivateAgentsPage(
+                [new(root, false, []) { Subagents = pins, ApprovalNodes = approval },
+                    new(helper, false, []) { ArchiveDependents = ["Weekly review", "Monthly review"] }], [], null)
+            {
+                BuiltInAgents = builtInUpdate
+                    ? [current, current with { Version = "v1", Fingerprint = "fingerprint-v1", UpdateVersion = "v2" }]
+                    : [current]
+            });
+            var key = $"private:{root.Id:N}";
+            Schedules.LoadAsync(Arg.Any<CancellationToken>()).Returns(new AgentSchedulesPage(
+                [new(new(Guid.NewGuid(), 1, key, "0 9 * * *", "UTC", new Dictionary<string, string>()), root.Title,
+                    false, ["Tomorrow"], null, null, null) { ApprovalNodes = approval }],
+                [new(key, root.Title, []) { Revision = "1", NeedsReview = missingBuiltIn }], ["UTC"], null));
+        }
     }
 
     [Fact]
