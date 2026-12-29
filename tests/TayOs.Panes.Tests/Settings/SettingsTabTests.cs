@@ -79,6 +79,24 @@ public sealed class SettingsTabTests
             StringSplitOptions.RemoveEmptyEntries)));
     }
 
+    [Fact]
+    public void SelectedConnectionTakesTheWholeWidthWithABreadcrumbBackToTheList()
+    {
+        ISettingsSection[] sections = [new ConnectionsFixture(), new SecondSection()];
+        using var ui = CreateContext(sections);
+
+        var list = Render(ui, ConnectionRoutes.List, sections);
+        Assert.DoesNotContain("settings-layout--focused", list.Find(".settings-layout").ClassList);
+        Assert.Empty(list.FindAll("nav[aria-label='Breadcrumb']"));
+
+        var selected = Render(ui, ConnectionRoutes.Item("accounts", "work"), sections);
+        Assert.Contains("settings-layout--focused", selected.Find(".settings-layout").ClassList);
+        var breadcrumb = selected.Find(".settings-page nav[aria-label='Breadcrumb']");
+        Assert.Equal("Settings › Connections", string.Join(" ", breadcrumb.TextContent.Split(default(char[]),
+            StringSplitOptions.RemoveEmptyEntries)));
+        Assert.Equal(["./settings", "./settings/connections"], breadcrumb.QuerySelectorAll("a").Select(link => link.GetAttribute("href")));
+    }
+
     private static BunitContext CreateContext(ISettingsSection[]? sections = null)
     {
         var ui = new BunitContext();
