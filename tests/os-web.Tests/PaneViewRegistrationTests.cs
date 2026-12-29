@@ -57,7 +57,7 @@ public sealed class PaneViewRegistrationTests
             services.Where(descriptor => descriptor.ServiceType == typeof(IPaneView)),
             descriptor => Assert.Equal(ServiceLifetime.Scoped, descriptor.Lifetime));
         Assert.Equal(
-            [typeof(TodayPaneView), typeof(NewspaperPaneView), typeof(OnboardingPaneView), typeof(CalendarPaneView), typeof(TasksPaneView), typeof(MailPaneView), typeof(NewsPaneView),
+            [typeof(TodayPaneView), typeof(NewspaperPaneView), typeof(CustomPagePaneView), typeof(OnboardingPaneView), typeof(CalendarPaneView), typeof(TasksPaneView), typeof(MailPaneView), typeof(NewsPaneView),
                 typeof(MessagesPaneView), typeof(AgentRunsPaneView), typeof(CopilotSessionsPaneView), typeof(QueuePaneView), typeof(SettingsPaneView)],
             services
                 .Where(descriptor => descriptor.ServiceType == typeof(IPaneView))
@@ -227,7 +227,7 @@ public sealed class PaneViewRegistrationTests
         var inputs = user.Features.Get<ISkiPaneInputs>()!;
 
         Assert.Equal(expected, await inputs.ReadUnitAsync(default));
-        Assert.Equal([WeatherPaneView.PreferencesChanged], inputs.ReloadTopics);
+        Assert.Equal([IUserProviders.Changed, WeatherPaneView.PreferencesChanged], inputs.ReloadTopics);
     }
 
     [Fact]
@@ -242,7 +242,7 @@ public sealed class PaneViewRegistrationTests
 
         Assert.Equal(SkiPlaceSearchStatus.Unregistered, await inputs.ReadSearchAsync(default));
         await Assert.ThrowsAsync<SkiPlaceSearchUnavailableException>(() => inputs.SearchAsync("Stevens", default));
-        Assert.Empty(user.Features.Get<ISkiPaneInputs>()!.ReloadTopics);
+        Assert.Equal([IUserProviders.Changed], user.Features.Get<ISkiPaneInputs>()!.ReloadTopics);
     }
 
     [Fact]
@@ -378,6 +378,7 @@ public sealed class PaneViewRegistrationTests
         [
             ("today", typeof(TodayTab)),
             ("newspaper", typeof(NewspaperTab)),
+            ("page", typeof(CustomPageTab)),
             ("get-started", typeof(OnboardingTab)),
             ("weather", typeof(WeatherTab)),
             ("calendar", typeof(CalendarTab)),
