@@ -31,7 +31,9 @@ internal static class PaneLayoutPage
             return route.FulfillAsync(new() { Status = 404 });
         return route.FulfillAsync(new()
         {
-            ContentType = file.EndsWith(".svg", StringComparison.Ordinal) ? "image/svg+xml" : "text/css",
+            ContentType = file.EndsWith(".svg", StringComparison.Ordinal) ? "image/svg+xml"
+                : file.EndsWith(".js", StringComparison.Ordinal) ? "text/javascript"
+                : "text/css",
             BodyBytes = File.ReadAllBytes(file)
         });
     }

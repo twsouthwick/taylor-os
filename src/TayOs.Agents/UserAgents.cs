@@ -23,7 +23,7 @@ internal sealed class UserAgents(ITayOsUser user, IServiceProvider services) : I
         ?? throw new InvalidOperationException("The Taylor OS user wasn't opened with an agent run store.");
 
     internal AgentScheduleStore ScheduleStore => field ??= Create<AgentScheduleStore>(user);
-    internal PrivateAgentStore PrivateStore => field ??= Create<PrivateAgentStore>(user);
+    internal PrivateAgentStore PrivateStore => field ??= Create<PrivateAgentStore>(user, ScheduleStore);
     internal AgentRunToolBindings Tools => field ??= Create<AgentRunToolBindings>(user, services);
     internal AgentSourceChoices Sources => field ??= Create<AgentSourceChoices>(user);
     internal AgentRunService Runs => field ??= Create<AgentRunService>(user.Jobs, RunStore, Tools);

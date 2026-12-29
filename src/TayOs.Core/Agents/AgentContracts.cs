@@ -70,6 +70,7 @@ public sealed record BuiltInAgentCard(string Id, string Version, string Title, s
     IReadOnlyList<BuiltInSourceChoice> Sources, int MinimumSources)
 {
     public bool StartsOutsideCatalog { get; init; }
+    public string? Fingerprint { get; init; }
 }
 
 public sealed record BuiltInSourceChoice(string Id, string Label, string Description, bool Required,
@@ -109,13 +110,40 @@ public sealed record BuiltInAgentCopy(string Id, string Version, IReadOnlyDictio
 public sealed record PrivateAgentsPage(IReadOnlyList<PrivateAgentCard> Agents, IReadOnlyList<PrivateAgentToolChoice> Tools,
     string? RunBlocked);
 
-public sealed record PrivateAgentCard(PrivateAgentDraft Draft, bool Archived, IReadOnlyList<string> UnavailableTools);
+public sealed record PrivateAgentCard(PrivateAgentDraft Draft, bool Archived, IReadOnlyList<string> UnavailableTools)
+{
+    public IReadOnlyList<AgentSubagentState> Subagents { get; init; } = [];
+    public IReadOnlyList<AgentApprovalNode> ApprovalNodes { get; init; } = [];
+}
+
+/// <summary>One occurrence of an agent in approval order, identified by the path of pinned function names from the root.</summary>
+public sealed record AgentApprovalNode(string Path, string Title, string Revision, IReadOnlyList<AgentSelectedSource> Sources);
+
+public sealed record AgentSelectedSource(string ToolId, string ToolLabel, string Label);
 
 public sealed record PrivateAgentDraft(Guid? Id, int? Revision, string Title, string Instructions, IReadOnlyList<PrivateAgentToolDraft> Tools)
 {
     /// <summary>Whether runs ask for an Adaptive Card result instead of plain text.</summary>
     public bool CardOutput { get; init; }
+    public IReadOnlyList<AgentSubagentDraft> Subagents { get; init; } = [];
 }
+
+/// <summary>A private revision uses a <c>private:&lt;id&gt;</c> key; a built-in version also requires a fingerprint and its sources.</summary>
+public sealed record AgentSubagentDraft(string FunctionName, string Description, string AgentId, string Revision)
+{
+    public string? BuiltInFingerprint { get; init; }
+    public IReadOnlyDictionary<string, string> Sources { get; init; } = new Dictionary<string, string>();
+}
+
+public enum AgentSubagentStatus
+{
+    Current,
+    UpdateAvailable,
+    NeedsReview
+}
+
+public sealed record AgentSubagentState(AgentSubagentDraft Reference, string? Title, AgentSubagentStatus Status,
+    IReadOnlyList<AgentSubagentState> Subagents);
 
 public sealed record PrivateAgentToolDraft(string Id, bool Required, string? Source);
 
@@ -146,7 +174,11 @@ public sealed record AgentScheduleDraft(Guid? Id, int? Revision, string AgentKey
 
 /// <param name="Upcoming">The next local times, with offsets, the schedule runs or would run once enabled.</param>
 public sealed record AgentScheduleCard(AgentScheduleDraft Draft, string AgentTitle, bool Enabled, IReadOnlyList<string> Upcoming,
-    string? LastDispatch, Guid? LastRunId, string? Error);
+    string? LastDispatch, Guid? LastRunId, string? Error)
+{
+    /// <summary>The current definition and sources to review before enabling the schedule.</summary>
+    public IReadOnlyList<AgentApprovalNode> ApprovalNodes { get; init; } = [];
+}
 
 public sealed record AgentSchedulePreview(IReadOnlyList<string> Upcoming, string? Error);
 

@@ -91,7 +91,7 @@ public sealed class AgentRunDeadlineTests
             var owner = TestUsers.Identity(Guid.NewGuid());
             var selection = new AgentRunToolSelection(TestAgentTools.Feed, new AgentFeedTarget(Guid.NewGuid()));
             var input = new AgentRunInput(Guid.NewGuid(), new("test.agent", "v1", "Read the selected feed.",
-                [selection]), AgentRunTrigger.Manual, true, new(owner.Id, [new(selection, new(Guid.NewGuid()))]));
+                [selection]), AgentRunTrigger.Manual, true, new(owner.Id, [new("root", [new(selection, new(Guid.NewGuid()))])]));
             Payload = new(input.SnapshotId);
             Claim = new()
             {

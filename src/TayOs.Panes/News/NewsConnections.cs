@@ -1,0 +1,29 @@
+using TayOs.Feeds;
+using TayOs.Models;
+using TayOs.Services;
+using TayOs.Services.News;
+
+namespace TayOs.Components.Panes.News;
+
+public sealed class NewsConnections : IConnectionGroup
+{
+    public string Id => NewsSourcesSection.SectionId;
+    public string Title => "News sources";
+    public string Icon => "▤";
+    public IReadOnlyList<ChangeTopic> ChangeTopics => [ChangeTopic.FeedSources, ChangeTopic.News];
+    public ConnectionDetail AddAction => new("Follow a news feed",
+        [new OwnedConnectionControl<NewsSourcesSettingsTab>("follow-feed", new(ConnectionDetailKind.Add))]);
+    public ConnectionDetail GroupDetail => new("Lists and publishers",
+        [new OwnedConnectionControl<NewsSourcesSettingsTab>("news-settings", new(ConnectionDetailKind.Group))]);
+    public IReadOnlyList<PaneControl> RowDetail(string itemId) =>
+        [new OwnedConnectionControl<NewsSourcesSettingsTab>($"feed-{itemId}", new(ConnectionDetailKind.Row, itemId))];
+
+    public async Task<ConnectionGroupRows> ReadAsync(ITayOsUser user, PaneViewContext context, CancellationToken ct)
+    {
+        var feeds = await user.ReadFeedsAsync(ct);
+        var subscriptions = (await user.News.Subscriptions.ListAsync(ct)).ToDictionary(feed => feed.Id);
+        return ConnectionGroupRows.Saved([.. feeds.Where(feed => feed.Kind == FeedSourceKind.Feed)
+            .Select(feed => new ConnectionRow(feed.Id.ToString("D"), feed.Title, feed.Url.Host,
+                subscriptions.TryGetValue(feed.Id, out var subscription) ? NewsLabels.FeedAttention(subscription) : null))]);
+    }
+}

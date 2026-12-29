@@ -1,5 +1,6 @@
 <PaneLayout Label="@Title" Rail="@OptionalRegion(PaneRegion.Rail, "Views and filters")" RailSummary="@RailSummary"
-            Detail="@OptionalRegion(PaneRegion.Detail)" BackLabel="@BackLabel" DetailRequest="@DetailRequest" OnBack="@DetailBack">
+            Detail="@OptionalRegion(PaneRegion.Detail)" BackLabel="@BackLabel" DetailRequest="@DetailRequest" OnBack="@DetailBack"
+            DetailPresentation="@DetailPresentation" DetailLabel="@DetailLabel">
     <CommandBar>
         <PaneCommandBar Title="@(CommandTitle ?? Title)" Label="@CommandLabel" Badge="@Badge"
                         Actions="@CommandActions">
@@ -32,6 +33,8 @@
     [Parameter] public string BackLabel { get; set; } = "Back to list";
     [Parameter] public int DetailRequest { get; set; }
     [Parameter] public EventCallback DetailBack { get; set; }
+    [Parameter] public PaneDetailPresentation DetailPresentation { get; set; }
+    [Parameter] public string DetailLabel { get; set; } = "Details";
 
     private ILookup<PaneRegion, PaneControl> _regions = default!;
     private RenderFragment? CommandActions => !_regions.Contains(PaneRegion.CommandActions) ? null : @<text>

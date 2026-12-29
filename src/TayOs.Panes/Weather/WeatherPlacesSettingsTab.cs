@@ -51,11 +51,30 @@ public sealed class WeatherPlacesSettingsTab : ControlPane
 
     protected override void OnParametersSet()
     {
-        var item = Navigation?.Current.ItemId;
+        var item = ConnectionDetailSelection is { } detail ? detail.ItemId : Navigation?.Current.ItemId;
         long? selection = item is not null && WeatherPaneView.TryParsePlaceId(item, out var id) ? id : null;
         if (_selectedId == selection) return;
         _selectedId = selection;
         _label = Selected?.Label ?? "";
+    }
+
+    protected override IEnumerable<PaneControl> DescribeConnectionControls(ConnectionSelection selection)
+    {
+        foreach (var control in DescribeControls())
+        {
+            if (control.Id is "weather-saved-unavailable" or "weather-saved-loading" or "weather-write-error" or "weather-write-notice"
+                || selection.Kind switch
+                {
+                    ConnectionDetailKind.Row => control.Id is "weather-edit-place" or "weather-place-unavailable",
+                    ConnectionDetailKind.Group => control.Id is "weather-units" or "weather-companions" or "weather-search-options-unavailable",
+                    ConnectionDetailKind.Add => control.Id is not ("weather-saved-places" or "weather-units" or "weather-companions"),
+                    _ => false,
+                })
+                yield return control;
+        }
+        if (selection.Kind == ConnectionDetailKind.Row && Selected is { } place)
+            yield return new PaneListControl("weather-place-actions", PaneRegion.Detail, "Forecast settings", "weather-place-actions-title",
+                [SavedRow(place, manage: false)]);
     }
 
     protected override IEnumerable<PaneControl> DescribeControls()
@@ -91,7 +110,7 @@ public sealed class WeatherPlacesSettingsTab : ControlPane
             yield return new PaneStateControl("weather-saved-loading", PaneRegion.Main, PaneStateKind.Loading, "Loading saved places…");
         else if (_places is { Count: > 0 } places)
             yield return new PaneListControl("weather-saved-places", PaneRegion.Main, "Saved places", "weather-saved-title",
-                [.. places.Select(SavedRow)]);
+                [.. places.Select(place => SavedRow(place))]);
 
         if (Selected is { } selected)
         {
@@ -119,7 +138,7 @@ public sealed class WeatherPlacesSettingsTab : ControlPane
             });
     }
 
-    private PaneListRow SavedRow(SavedWeatherPlace place)
+    private PaneListRow SavedRow(SavedWeatherPlace place, bool manage = true)
     {
         var id = place.Location.Id;
         var name = place.Label ?? PlaceName(place.Location);
@@ -136,7 +155,8 @@ public sealed class WeatherPlacesSettingsTab : ControlPane
                 AccessibleLabel = $"Resume {name}",
                 Disabled = _writing || _loadFailed,
             });
-        actions.Add(Link("Manage", WeatherPlacesSection.Destination(id)) with { AccessibleLabel = $"Manage {name}" });
+        if (manage)
+            actions.Add(Link("Manage", WeatherPlacesSection.Destination(id)) with { AccessibleLabel = $"Manage {name}" });
         return new(id, name, place.Label is null ? null : PlaceName(place.Location),
             Status: place.ResumeRequired ? new("Forecast paused", StatusTone.Warning)
                 : place.IsDefault ? new("Default", StatusTone.Neutral) : null, Actions: actions);

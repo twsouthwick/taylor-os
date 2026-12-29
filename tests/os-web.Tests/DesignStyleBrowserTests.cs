@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Authentication;
@@ -174,6 +176,126 @@ public sealed class DesignStyleBrowserTests
         await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", "taylor");
         Assert.Null(designs.Saved(Alice));
     }
+
+    [BrowserTheory]
+    [InlineData(390)]
+    public async Task BriefDisconnectRejoinsTheExistingCircuit(int width)
+    {
+        var designs = new FakeDesignStyles();
+        await using var app = await StartAsync(designs);
+        var origin = new Uri(app.Urls.Single());
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
+        var page = await OpenAsync(browser, origin, Alice, new() { Width = width, Height = 850 });
+        var socket = new TaskCompletionSource<IWebSocketRoute>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await RouteCircuitsAsync(page, socket);
+        await page.GotoAsync(new Uri(origin, "/settings/appearance").AbsoluteUri);
+        await ReadyAsync(page);
+        await page.EvaluateAsync("window.recoveryTestMarker = true");
+
+        await (await socket.Task.WaitAsync(TimeSpan.FromSeconds(10))).CloseAsync(new() { Code = 1011 });
+        var dialog = page.GetByRole(AriaRole.Dialog, new() { Name = "Dashboard connection" });
+        await Expect(dialog).ToBeVisibleAsync();
+        await Expect(dialog).ToBeHiddenAsync();
+
+        Assert.True(await page.EvaluateAsync<bool>("window.recoveryTestMarker === true"));
+        await page.GetByLabel("Design").SelectOptionAsync("fluent");
+        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", "fluent");
+    }
+
+    [BrowserTheory]
+    [InlineData(390, 1280)]
+    public async Task RestartRecoversInTheVisibleTabAfterStaleSessionNegotiation(int phoneWidth, int desktopWidth)
+    {
+        var designs = new FakeDesignStyles();
+        await using var app = await StartAsync(designs);
+        var origin = new Uri(app.Urls.Single());
+        var address = new Uri(origin, "/settings/appearance?source=recovery#design").AbsoluteUri;
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
+        var page = await OpenAsync(browser, origin, Alice, new() { Width = phoneWidth, Height = 850 });
+        var socket = new TaskCompletionSource<IWebSocketRoute>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await RouteCircuitsAsync(page, socket);
+        var down = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var navigated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var attemptsWhileDown = new ConcurrentQueue<long>();
+        await page.RouteAsync("**/_blazor/negotiate?**", route =>
+        {
+            if (!down.Task.IsCompleted || navigated.Task.IsCompleted)
+                return route.ContinueAsync();
+            if (ready.Task.IsCompleted)
+                return route.FulfillAsync(new() { Status = 401 });
+
+            attemptsWhileDown.Enqueue(Stopwatch.GetTimestamp());
+            return route.FulfillAsync(new() { Status = 503, Body = "no available server" });
+        });
+        await page.RouteAsync("**/health", route => route.FulfillAsync(ready.Task.IsCompleted
+            ? new() { Status = 200, Body = "Healthy" }
+            : new() { Status = 503, Body = "Unhealthy" }));
+        await page.GotoAsync(address);
+        await ReadyAsync(page);
+        await page.EvaluateAsync("""
+            () => {
+                window.recoveryVisibilityChanges = 0;
+                document.addEventListener("visibilitychange", () => window.recoveryVisibilityChanges++);
+            }
+            """);
+        var navigationCount = 0;
+        page.Request += (_, request) =>
+        {
+            if (request.IsNavigationRequest && request.Frame == page.MainFrame)
+            {
+                Interlocked.Increment(ref navigationCount);
+                navigated.TrySetResult();
+            }
+        };
+
+        down.SetResult();
+        var unavailable = page.WaitForResponseAsync(response => response.Url.EndsWith("/health", StringComparison.Ordinal) && response.Status == 503);
+        await (await socket.Task.WaitAsync(TimeSpan.FromSeconds(10))).CloseAsync(new() { Code = 1011 });
+        await unavailable;
+
+        var attempts = attemptsWhileDown.ToArray();
+        Assert.Equal(3, attempts.Length);
+        for (var i = 1; i < attempts.Length; i++)
+            Assert.True(Stopwatch.GetElapsedTime(attempts[i - 1], attempts[i]) >= TimeSpan.FromSeconds(2));
+        Assert.Equal(0, Volatile.Read(ref navigationCount));
+        var dialog = page.GetByRole(AriaRole.Dialog, new() { Name = "Dashboard connection" });
+        await Expect(dialog.GetByText("You may need to sign in again", new() { Exact = false })).ToBeVisibleAsync();
+        foreach (var style in new[] { "material", "fluent", "cupertino" })
+        {
+            await page.Locator("html").EvaluateAsync("(html, style) => html.dataset.design = style", style);
+            foreach (var width in new[] { phoneWidth, desktopWidth })
+            {
+                await page.SetViewportSizeAsync(width, 850);
+                await Expect(dialog.GetByRole(AriaRole.Button, new() { Name = "Retry" })).ToBeInViewportAsync();
+                var bounds = (await dialog.BoundingBoxAsync())!;
+                Assert.True(bounds.X >= 0 && bounds.X + bounds.Width <= width);
+            }
+        }
+
+        Assert.Equal(0, await page.EvaluateAsync<int>("window.recoveryVisibilityChanges"));
+        var stale = page.WaitForResponseAsync(response => response.Url.Contains("/_blazor/negotiate?", StringComparison.Ordinal) && response.Status == 401);
+        var reload = page.WaitForResponseAsync(response => response.Request.IsNavigationRequest && response.Request.Frame == page.MainFrame);
+        ready.SetResult();
+        await stale;
+        Assert.Equal(200, (await reload).Status);
+        await ReadyAsync(page);
+
+        Assert.Equal(address, page.Url);
+        Assert.Equal(1, Volatile.Read(ref navigationCount));
+        await Expect(dialog).ToBeHiddenAsync();
+        await page.GetByLabel("Design").SelectOptionAsync("cupertino");
+        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", "cupertino");
+    }
+
+    private static Task RouteCircuitsAsync(IPage page, TaskCompletionSource<IWebSocketRoute> connected) =>
+        page.RouteWebSocketAsync("**/_blazor?**", route =>
+        {
+            route.ConnectToServer();
+            connected.TrySetResult(route);
+        });
 
     // The first circuit in a cold test host can take longer to connect than Playwright's default wait.
     private static Task ReadyAsync(IPage page) =>

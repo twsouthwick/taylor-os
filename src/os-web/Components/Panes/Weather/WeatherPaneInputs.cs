@@ -245,6 +245,7 @@ internal static class WeatherPaneInputs
         var options = services.LastOrDefault(service => !service.IsKeyedService && service.ServiceType == typeof(Module.WeatherOptions));
         if (options?.ImplementationInstance is not Module.WeatherOptions weather)
             return services;
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IConnectionGroup, WeatherConnections>());
         services.AddSettingsSection<WeatherPlacesSection>();
         return weather.Enabled ? services.AddPaneView<WeatherPaneView>() : services;
     }
