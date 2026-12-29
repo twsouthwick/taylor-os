@@ -3,7 +3,8 @@ using TayOs.Services;
 namespace TayOs.Agents;
 
 internal sealed class PrivateAgents(PrivateAgentStore store, AgentRunToolBindings tools, AgentSourceChoices choices,
-    BuiltInAgentCatalog builtIns, AgentRunService runs, AgentDefinitionReviews reviews) : IPrivateAgents
+    BuiltInAgentCatalog builtIns, AgentRunService runs, AgentDefinitionReviews reviews, IBuiltInAgents builtInAgents,
+    AgentScheduleStore schedules) : IPrivateAgents
 {
     public Task<PrivateAgentsPage> LoadAsync(CancellationToken ct) => ShowErrorsAsync(() => LoadCoreAsync(ct));
 
@@ -56,7 +57,32 @@ internal sealed class PrivateAgents(PrivateAgentStore store, AgentRunToolBinding
                 ViewsImages = sourceNodes.Any(node => node.Tools.Any(tool => tool.AllowImages))
             });
         }
-        return new(cards, toolChoices, await choices.BlockerAsync(ct));
+        var builtInPage = await builtInAgents.LoadAsync(ct);
+        var activeTitles = cards.Where(card => !card.Archived)
+            .ToDictionary(card => Key(card), card => card.Draft.Title, StringComparer.Ordinal);
+        var savedReferences = cards.Where(card => !card.Archived)
+            .SelectMany(card => DescendantKeys(card.Subagents).Select(key => (Subagent: key, Parent: Key(card))));
+        var scheduledReferences = (await schedules.ListAsync(ct))
+            .Where(schedule => schedule.Run is not null && activeTitles.ContainsKey(schedule.AgentId))
+            .SelectMany(schedule => schedule.Run!.Definition.Descendants()
+                .Select(node => (Subagent: node.Definition.Id, Parent: schedule.AgentId)));
+        var dependents = savedReferences.Concat(scheduledReferences).Distinct()
+            .ToLookup(pair => pair.Subagent, pair => activeTitles[pair.Parent], StringComparer.Ordinal);
+        return new([.. cards.Select(card => card with
+        {
+            ArchiveDependents = [.. dependents[Key(card)].Order(StringComparer.Ordinal)]
+        })], toolChoices, builtInPage.RunBlocked) { BuiltInAgents = builtInPage.Agents };
+    }
+
+    private static string Key(PrivateAgentCard card) => $"{SavedPrivateAgent.IdPrefix}{card.Draft.Id:N}";
+
+    private static IEnumerable<string> DescendantKeys(IReadOnlyList<AgentSubagentState> pins)
+    {
+        foreach (var pin in pins.Where(pin => pin.Reference.BuiltInFingerprint is null))
+        {
+            yield return pin.Reference.AgentId;
+            foreach (var descendant in DescendantKeys(pin.Subagents)) yield return descendant;
+        }
     }
 
     public Task<PrivateAgentDraft> PrepareCopyAsync(BuiltInAgentCopy copy, CancellationToken ct) => ShowErrorsAsync(() =>
@@ -136,13 +162,27 @@ internal sealed class PrivateAgents(PrivateAgentStore store, AgentRunToolBinding
     private async Task<PinnedSubagent[]> ResolveSubagentsAsync(IReadOnlyList<AgentSubagentDraft> drafts,
         IReadOnlyDictionary<string, AgentToolRegistration> catalog, CancellationToken ct)
     {
-        if (drafts is not { Count: <= AgentSubagents.MaxDirect })
+        if (drafts.Count > AgentSubagents.MaxDirect)
         {
-            throw AgentSubagents.Invalid($"An agent can have at most {AgentSubagents.MaxDirect} direct subagents.");
+            throw new PrivateAgentException($"An agent can have at most {AgentSubagents.MaxDirect} direct subagents.")
+                { SubagentIndex = AgentSubagents.MaxDirect };
         }
         var pins = new List<PinnedSubagent>();
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (var draft in drafts)
+        {
+            try
+            {
+                pins.Add(await ResolvePinAsync(draft));
+            }
+            catch (JobFailedException error)
+            {
+                throw new PrivateAgentException(error.UserMessage ?? "This subagent couldn't be saved.") { SubagentIndex = pins.Count };
+            }
+        }
+        return [.. pins];
+
+        async Task<PinnedSubagent> ResolvePinAsync(AgentSubagentDraft? draft)
         {
             if (draft is null)
             {
@@ -164,8 +204,7 @@ internal sealed class PrivateAgents(PrivateAgentStore store, AgentRunToolBinding
                 {
                     throw AgentSubagents.Invalid($"Choose a private revision for '{draft.FunctionName}' without separate sources.");
                 }
-                pins.Add(new(draft.FunctionName, draft.Description, draft.AgentId, draft.Revision, null, []));
-                continue;
+                return new(draft.FunctionName, draft.Description, draft.AgentId, draft.Revision, null, []);
             }
 
             var definition = builtIns.GetPin(draft.FunctionName, draft.AgentId, draft.Revision, draft.BuiltInFingerprint);
@@ -198,9 +237,8 @@ internal sealed class PrivateAgents(PrivateAgentStore store, AgentRunToolBinding
                     selections.Add(selection);
                 }
             }
-            pins.Add(new(draft.FunctionName, draft.Description, draft.AgentId, draft.Revision, draft.BuiltInFingerprint, [.. selections]));
+            return new(draft.FunctionName, draft.Description, draft.AgentId, draft.Revision, draft.BuiltInFingerprint, [.. selections]);
         }
-        return [.. pins];
     }
 
     public Task ArchiveAsync(Guid id, int revision, CancellationToken ct) => ShowErrorsAsync(async () =>
