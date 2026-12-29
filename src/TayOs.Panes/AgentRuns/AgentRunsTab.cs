@@ -222,15 +222,16 @@ public sealed class AgentRunsTab : ControlPane
 
         if (state.LoadError is null && state.Draft is null && state.Selected is { Draft: { Id: not null, Revision: not null } } card)
         {
-            yield return PaneControl.For<AgentTree, AgentTreeData>("private-agent-tree", PaneRegion.Main, AgentTrees.ForPrivate(card) with
+            yield return PaneControl.For<AgentTree, AgentTreeData>("private-agent-tree", PaneRegion.Main, AgentTrees.ForPrivate(card, state.Page!.Agents) with
             {
-                OnEdit = card.Archived || state.Busy ? default : Handle(() =>
+                OnEdit = state.Busy ? default : Handle<Guid>(id =>
                 {
                     // An archive or other change can finish after the button was rendered.
-                    if (!state.Busy && state.Draft is null && state.Selected is { Archived: false } current
-                        && current.Draft.Id == card.Draft.Id)
+                    if (!state.Busy && state.Draft is null
+                        && state.Page?.Agents.FirstOrDefault(agent => agent.Draft.Id == id) is { Archived: false } holder)
                     {
-                        state.Edit(current.Draft);
+                        state.Select(id);
+                        state.Edit(holder.Draft);
                         _privateEditorFocus = new();
                     }
                     return Task.CompletedTask;

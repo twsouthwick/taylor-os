@@ -575,7 +575,7 @@ public sealed class AgentRunsTabTests
         var pin = new AgentSubagentDraft("news_digest", "Summarizes news.", "news.digest", "1") { BuiltInFingerprint = "old" };
         var agents = Substitute.For<IPrivateAgents>();
         agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(new PrivateAgentsPage(
-            [new(definition, false, []) { Subagents = [new(pin, null, AgentSubagentStatus.NeedsReview, [])] }], [], null));
+            [new(definition, false, []) { Subagents = [new(pin, null, AgentSubagentStatus.NeedsReview, []) { Unavailable = true }] }], [], null));
         await using var ui = CreateContext(history, owner, out _, agents: agents);
         var tab = Render(ui, owner);
 
@@ -586,11 +586,38 @@ public sealed class AgentRunsTabTests
         Assert.Equal(2, tree.QuerySelectorAll("[role=treeitem]").Length);
         Assert.Contains("Needs review", tree.TextContent);
 
-        tree.QuerySelectorAll(".agent-tree__edit").Last().Click();
+        tree.QuerySelector(".agent-tree__edit")!.Click();
 
         Assert.Equal("Edit revision 2", tab.Find("section[aria-label='My agents'] legend").TextContent);
         Assert.Empty(tab.FindAll("[role=tree]"));
         ui.JSInterop.VerifyFocusAsyncInvoke();
+    }
+
+    [Fact]
+    public async Task ANestedPinOpensTheEditorOfTheAgentThatHoldsIt()
+    {
+        var owner = Guid.NewGuid();
+        var history = Substitute.For<IAgentRunHistory>();
+        history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
+        var helper = new PrivateAgentDraft(Guid.NewGuid(), 3, "Helper", "Help.", []);
+        var root = new PrivateAgentDraft(Guid.NewGuid(), 2, "Weekly review", "Review the week.", []);
+        var missing = new AgentSubagentState(new("news_digest", "Summarizes news.", "news.digest", "1") { BuiltInFingerprint = "old" },
+            null, AgentSubagentStatus.NeedsReview, []) { Unavailable = true };
+        var pin = new AgentSubagentState(new("helper", "Helps.", $"private:{helper.Id}", "3"), "Helper",
+            AgentSubagentStatus.NeedsReview, [missing]);
+        var agents = Substitute.For<IPrivateAgents>();
+        agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(new PrivateAgentsPage(
+            [new(root, false, []) { Subagents = [pin] }, new(helper, false, []) { Subagents = [missing] }], [], null));
+        await using var ui = CreateContext(history, owner, out _, agents: agents);
+        var tab = Render(ui, owner);
+
+        Show(tab, "My agents");
+        tab.Find("ul[aria-label='Private definitions'] button").Click();
+        var edit = Assert.Single(tab.FindAll("[role=tree] .agent-tree__edit"), button =>
+            button.GetAttribute("aria-label") == "Open editor for Helper");
+        edit.Click();
+
+        Assert.Equal("Edit revision 3", tab.Find("section[aria-label='My agents'] legend").TextContent);
     }
 
     [Fact]

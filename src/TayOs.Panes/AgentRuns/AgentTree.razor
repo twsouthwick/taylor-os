@@ -53,11 +53,11 @@
                             <span class="agent-tree__hidden">@Hidden(node)</span>
                         }
                     </span>
-                    @if (node.Reason is not null && Model.OnEdit.HasDelegate)
+                    @if (node.Reason is not null && node.Editor is { } editor && Model.OnEdit.HasDelegate)
                     {
                         <button type="button" class="agent-tree__edit" tabindex="@(active ? 0 : -1)"
-                                aria-label="@($"Open editor for {node.Title}")"
-                                @onclick="Model.OnEdit" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true">
+                                aria-label="@($"Open editor for {row.Parent!.Title}")"
+                                @onclick="() => Model.OnEdit.InvokeAsync(editor)" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true">
                             Open editor
                         </button>
                     }

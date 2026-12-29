@@ -17,10 +17,11 @@ public sealed class AgentTreeTests
     public async Task DrawsEveryStatusAndFiveSubagentLevelsWithReasonsSourcesAndOutlineLabels()
     {
         await using var ui = CreateContext(out _);
-        var edits = 0;
-        var tree = Render(ui, AgentTrees.ForPrivate(Card()) with
+        var edits = new List<Guid>();
+        var card = Card();
+        var tree = Render(ui, AgentTrees.ForPrivate(card, Agents(card)) with
         {
-            OnEdit = EventCallback.Factory.Create(this, () => edits++),
+            OnEdit = EventCallback.Factory.Create<Guid>(this, edits.Add),
         });
 
         var root = tree.Find("[role=tree]");
@@ -63,20 +64,28 @@ public sealed class AgentTreeTests
         Assert.Contains("archived or its pinned revision is unavailable", Details(archived));
         Assert.Contains("A subagent needs review", Details(Item(tree, "Level one")));
 
-        // An outdated pin shows on the agent that owns it, and doesn't roll up further.
-        var owner = Item(tree, "Level three");
-        Assert.Equal("Update available", Status(owner));
-        Assert.Contains("A subagent has a newer revision", Details(owner));
-        Assert.Equal("Update available", Status(Item(tree, "Level four")));
+        // Needs review passes up through every parent, but an update shows only on the outdated pin.
+        Assert.Equal("Needs review", Status(Item(tree, "Level one")));
+        Assert.Equal("Needs review", Status(Item(tree, "Level two")));
+        var holder = Item(tree, "Level three");
+        Assert.Equal("Current", Status(holder));
+        Assert.Empty(holder.QuerySelectorAll(":scope > .agent-tree__node .agent-tree__edit"));
+        var outdated = Item(tree, "Level four");
+        Assert.Equal("Update available", Status(outdated));
         Assert.DoesNotContain("newer revision", Details(Item(tree, "Level two")));
+        Assert.DoesNotContain("newer revision", Details(weekly));
 
-        // Only the focused node's editor button is a Tab stop.
-        Assert.Equal("0", weekly.QuerySelector(":scope > .agent-tree__node .agent-tree__edit")!.GetAttribute("tabindex"));
+        // The root holds no pin, so its problems are fixed from the nodes below it.
+        Assert.Empty(weekly.QuerySelectorAll(":scope > .agent-tree__node .agent-tree__edit"));
+        // Editor buttons open the agent that holds the pin, and only the focused node's button is a Tab stop.
         var edit = builtIn.QuerySelector(".agent-tree__edit")!;
         Assert.Equal("-1", edit.GetAttribute("tabindex"));
-        Assert.Equal("Open editor for News digest", edit.GetAttribute("aria-label"));
+        Assert.Equal("Open editor for Weekly review", edit.GetAttribute("aria-label"));
         await edit.ClickAsync(new());
-        Assert.Equal(1, edits);
+        var nested = Item(tree, "Level four").QuerySelector(":scope > .agent-tree__node .agent-tree__edit")!;
+        Assert.Equal("Open editor for Level three", nested.GetAttribute("aria-label"));
+        await nested.ClickAsync(new());
+        Assert.Equal([card.Draft.Id!.Value, Id(card, "level_one", "level_two", "level_three")], edits);
     }
 
     [Fact]
@@ -88,7 +97,8 @@ public sealed class AgentTreeTests
         var archived = new AgentSubagentState(new("helper", "Helps.", $"private:{Guid.NewGuid()}", "2"), "Helper",
             AgentSubagentStatus.NeedsReview, [missing]) { Unavailable = true };
         var draft = new PrivateAgentDraft(Guid.NewGuid(), 1, "Parent", "Delegate.", []);
-        var tree = Render(ui, AgentTrees.ForPrivate(new(draft, false, []) { Subagents = [archived] }));
+        PrivateAgentCard card = new(draft, false, []) { Subagents = [archived] };
+        var tree = Render(ui, AgentTrees.ForPrivate(card, [card]));
 
         var reason = Item(tree, "Helper").QuerySelector(":scope > .agent-tree__node .agent-tree__reason")!.TextContent;
         Assert.StartsWith("This agent is archived or its pinned revision is unavailable.", reason, StringComparison.Ordinal);
@@ -99,7 +109,8 @@ public sealed class AgentTreeTests
     public async Task ClickingOrActivatingABranchOpensAndClosesIt()
     {
         await using var ui = CreateContext(out _);
-        var tree = Render(ui, AgentTrees.ForPrivate(Card()));
+        var card = Card();
+        var tree = Render(ui, AgentTrees.ForPrivate(card, Agents(card)));
 
         await Item(tree, "Level one").ClickAsync(new());
         Assert.Equal("false", Item(tree, "Level one").GetAttribute("aria-expanded"));
@@ -113,7 +124,8 @@ public sealed class AgentTreeTests
     public async Task ArrowKeysMoveFocusAndExpandOrCollapseNodes()
     {
         await using var ui = CreateContext(out var module);
-        var tree = Render(ui, AgentTrees.ForPrivate(Card()));
+        var card = Card();
+        var tree = Render(ui, AgentTrees.ForPrivate(card, Agents(card)));
 
         Assert.Equal("0", Item(tree, "Weekly review").GetAttribute("tabindex"));
         Assert.Single(tree.FindAll("[role=treeitem][tabindex='0']"));
@@ -178,11 +190,26 @@ public sealed class AgentTreeTests
     {
         await using var ui = CreateContext(out _);
         var draft = new PrivateAgentDraft(Guid.NewGuid(), 1, "Solo", "Work alone.", []);
-        var tree = Render(ui, AgentTrees.ForPrivate(new(draft, false, [])));
+        PrivateAgentCard card = new(draft, false, []);
+        var tree = Render(ui, AgentTrees.ForPrivate(card, [card]));
 
         var node = Assert.Single(tree.FindAll("[role=treeitem]"));
         Assert.Equal("Current", Status(node));
         Assert.Contains("No sources", Details(node));
+    }
+
+    [Fact]
+    public async Task NoEditorButtonWhenTheAgentHoldingThePinIsArchivedOrMissing()
+    {
+        await using var ui = CreateContext(out _);
+        var card = Card();
+        var levelOne = Agents(card).Single(agent => agent.Draft.Title == "Level one");
+        var tree = Render(ui, AgentTrees.ForPrivate(card with { Archived = true }, [levelOne with { Archived = true }]) with
+        {
+            OnEdit = EventCallback.Factory.Create<Guid>(this, _ => { }),
+        });
+
+        Assert.Empty(tree.FindAll(".agent-tree__edit"));
     }
 
     private static PrivateAgentCard Card()
@@ -210,6 +237,34 @@ public sealed class AgentTreeTests
                 new("root/news_digest", "News digest", "3", [new("feeds.read", "Feeds", "Tech news")]),
             ],
         };
+    }
+
+    // Every non-archived private agent in the tree, as the catalog would list it.
+    private static List<PrivateAgentCard> Agents(PrivateAgentCard card)
+    {
+        var agents = new List<PrivateAgentCard> { card };
+        void Add(IEnumerable<AgentSubagentState> pins)
+        {
+            foreach (var pin in pins.Where(pin => pin.Reference.BuiltInFingerprint is null && !pin.Unavailable))
+            {
+                agents.Add(new(new(Guid.Parse(pin.Reference.AgentId["private:".Length..]), 1, pin.Title!, "", []), false, []));
+                Add(pin.Subagents);
+            }
+        }
+        Add(card.Subagents);
+        return agents;
+    }
+
+    private static Guid Id(PrivateAgentCard card, params string[] path)
+    {
+        var pins = card.Subagents;
+        AgentSubagentState? pin = null;
+        foreach (var name in path)
+        {
+            pin = pins.Single(candidate => candidate.Reference.FunctionName == name);
+            pins = pin.Subagents;
+        }
+        return Guid.Parse(pin!.Reference.AgentId["private:".Length..]);
     }
 
     private static BunitContext CreateContext(out BunitJSModuleInterop module)
