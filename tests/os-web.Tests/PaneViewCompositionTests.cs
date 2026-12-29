@@ -265,7 +265,7 @@ public sealed class PaneViewCompositionTests
 
         Assert.Equal("Weather", shell.Find(".pane-chip-title").TextContent);
         Assert.Equal("☀", shell.Find(".pane-chip-icon").TextContent);
-        Assert.Equal("Set up Weather in Settings", shell.Find(".pane-unavailable a[href='./settings/weather']").TextContent);
+        Assert.Equal("Set up Weather in Settings", shell.Find(".pane-unavailable a[href='./settings/connections/weather/add']").TextContent);
     }
 
     [Fact]
@@ -364,6 +364,111 @@ public sealed class PaneViewCompositionTests
                 : PaneDestination.MailBriefing("work");
             yield return new PaneButtonControl("navigate", PaneRegion.Main, new("Navigate", Bind(destination, navigation.Navigate.InvokeAsync)));
             yield return new PaneTextControl("destination", PaneRegion.Main, $"{current.PaneId}:{current.Section}:{current.Account}");
+        }
+    }
+
+    [Fact]
+    public async Task OwnerPagesComeFirstAndTheRootFollowsTheFirstVisiblePage()
+    {
+        await using var context = new BunitContext();
+        context.AddDashboardShell();
+        PaneEntry[] entries =
+        [
+            new("hidden", "Hidden", "☆", PageHostTestPaneView.Page("hidden")) { InNavigation = false },
+            new("a", "Alpha", "◷", PageHostTestPaneView.Page("a")),
+            new("b", "Beta", "▦", PageHostTestPaneView.Page("b")),
+        ];
+        var tabs = ComposePageTabs(context, entries);
+        var landing = new PaneVisibilitySnapshot(new HashSet<string>(), true) { Entries = entries }.Landing;
+        Assert.Equal(PageHostTestPaneView.Page("a"), landing);
+
+        var shell = context.Render<DashboardShell>(p => p.Add(c => c.Tabs, tabs));
+        Assert.Equal("Today", shell.Find("nav [aria-current=true]").TextContent.Trim());
+
+        shell.Render(p => p.Add(c => c.Landing, landing));
+        Assert.Equal(["Alpha", "Beta", "Today", "Mail"], shell.FindAll("#pane-list a").Select(link => link.TextContent.Trim()));
+        Assert.Equal("Alpha", shell.Find("nav [aria-current=true]").TextContent.Trim());
+        Assert.Equal("./p/a", shell.Find("nav [aria-current=true]").GetAttribute("href"));
+        Assert.Equal("Alpha", shell.Find(".pane-chip-title").TextContent);
+        Assert.Equal("page:a", shell.Find("main .control-text").TextContent);
+
+        await FollowAsync(context, shell, "nav a[href='./p/b']");
+        Assert.Equal("Beta", shell.Find("nav [aria-current=true]").TextContent.Trim());
+        Assert.Equal("page:b", shell.Find("main .control-text").TextContent);
+        Assert.EndsWith("/p/b", context.Services.GetRequiredService<NavigationManager>().Uri);
+
+        // A hidden page stays reachable at its route under its own title.
+        await shell.InvokeAsync(() => context.Services.GetRequiredService<NavigationManager>().NavigateTo("p/hidden"));
+        Assert.Empty(shell.FindAll("nav [aria-current=true]"));
+        Assert.Equal("Hidden", shell.Find(".pane-chip-title").TextContent);
+        Assert.Equal("page:hidden", shell.Find("main .control-text").TextContent);
+
+        await FollowAsync(context, shell, "nav a[href='./today']");
+        Assert.Equal("Today", shell.Find("nav [aria-current=true]").TextContent.Trim());
+    }
+
+    [Fact]
+    public async Task EntriesComeFromTheirSourcePaneAndSurviveATransientReadFailure()
+    {
+        var host = new PageHostTestPaneView { Entries = [new("a", "Alpha", "◷", PageHostTestPaneView.Page("a"))] };
+        var manager = new PaneViewManager([new NavigationTestPaneView("today", "Today"), host]);
+        var user = Substitute.For<ITayOsUser>();
+        var failures = Substitute.For<IPaneFailures>();
+        failures.IsTransient(Arg.Any<TimeoutException>()).Returns(true);
+        var logger = Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
+
+        var first = await manager.ReadVisibilityAsync(user, failures, logger, null, default);
+        Assert.Equal(["a"], first.Entries.Select(entry => entry.Id));
+
+        host.Failure = new TimeoutException();
+        var second = await manager.ReadVisibilityAsync(user, failures, logger, first, default);
+        Assert.Equal(["a"], second.Entries.Select(entry => entry.Id));
+        Assert.Empty((await manager.ReadVisibilityAsync(user, failures, logger, null, default)).Entries);
+
+        var tabs = manager.Compose(new([], null, default, default), entries: first.Entries);
+        Assert.Equal(["page:a", "today", "page"], tabs.Select(tab => tab.Id));
+        Assert.Equal(PageHostTestPaneView.Page("a"), tabs[0].Destination);
+        Assert.True(tabs[0].KeysContentByItem);
+    }
+
+    private static IReadOnlyList<DashboardTab> ComposePageTabs(BunitContext ui, IReadOnlyList<PaneEntry> entries)
+    {
+        List<IPaneView> panes = [new NavigationTestPaneView("today", "Today"), new NavigationTestPaneView("mail", "Mail"), new PageHostTestPaneView()];
+        ui.Services.AddSingleton(new PaneRoutes(panes));
+        return new PaneViewManager(panes).Compose(new([], null, default, default), entries: entries);
+    }
+
+    private sealed class PageHostTestPaneView : ControlPaneView<PageHostTestPane>, IPaneView, IPaneEntrySource
+    {
+        private static readonly PaneDetailRoute[] Routes =
+        [
+            new("{pageId}", PaneRouteParameter.Create<string>("pageId",
+                (string segment, out string id) => { id = segment; return true; },
+                (destination, id) => destination with { ItemId = id },
+                destination => destination.ItemId))
+        ];
+
+        public static PaneDestination Page(string id) => new("page", ItemId: id);
+        public IReadOnlyList<PaneEntry> Entries { get; init; } = [];
+        public Exception? Failure { get; set; }
+        public override string Id => "page";
+        public override string Title => "Page";
+        public override string Icon => "▢";
+        public PaneGroup Group => PaneGroup.RouteOnly;
+        public string RouteSegment => "p";
+        public IReadOnlyList<PaneDetailRoute> DetailRoutes => Routes;
+        public bool KeysContentByItem => true;
+        public ChangeTopic EntriesChanged { get; } = new("test.pages");
+
+        public Task<IReadOnlyList<PaneEntry>> ReadEntriesAsync(ITayOsUser user, CancellationToken ct) =>
+            Failure is { } failure ? Task.FromException<IReadOnlyList<PaneEntry>>(failure) : Task.FromResult(Entries);
+    }
+
+    private sealed class PageHostTestPane : ControlPane
+    {
+        protected override IEnumerable<PaneControl> DescribeControls()
+        {
+            yield return new PaneTextControl("destination", PaneRegion.Main, $"{Navigation!.Current.PaneId}:{Navigation.Current.ItemId}");
         }
     }
 

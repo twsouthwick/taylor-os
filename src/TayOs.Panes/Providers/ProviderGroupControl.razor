@@ -61,29 +61,6 @@
             }
         </ul>
     }
-    @if (Model.Links.Count > 0)
-    {
-        <ul class="provider-group__sections" role="list">
-            @foreach (var link in Model.Links)
-            {
-                var titleId = $"provider-section-title-{link.Id}";
-                var summaryId = string.IsNullOrWhiteSpace(link.Summary) ? null : $"provider-section-summary-{link.Id}";
-                <li @key="link.Id">
-                    <a href="@link.Href" aria-labelledby="@titleId" aria-describedby="@summaryId">
-                        <span class="provider-group__section-icon" aria-hidden="true">@link.Icon</span>
-                        <span class="provider-group__section-copy">
-                            <span id="@titleId" class="provider-group__section-title">@link.Title</span>
-                            @if (summaryId is not null)
-                            {
-                                <span id="@summaryId" class="provider-group__section-summary">@link.Summary</span>
-                            }
-                        </span>
-                        <span class="provider-group__section-chevron" aria-hidden="true">›</span>
-                    </a>
-                </li>
-            }
-        </ul>
-    }
     @if (Model.NextStep is { } nextStep)
     {
         <PaneControlButton Button="nextStep" />

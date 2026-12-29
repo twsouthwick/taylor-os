@@ -4,7 +4,7 @@
 @inject ILogger<InboxDigestCard> Logger
 
 @* Without a mailbox, Today offers account setup instead of this card. *@
-@if (!_loading && _mailboxes.Count == 0 && _notice is null)
+@if (RendersNothing)
 {
     return;
 }
@@ -323,9 +323,12 @@
         }
     }
 
+    protected override bool RendersNothing => !_loading && _mailboxes.Count == 0 && _notice is null;
+
     protected override void Dispose(bool disposing)
     {
         _lifetime.Cancel();
         _lifetime.Dispose();
+        base.Dispose(disposing);
     }
 }

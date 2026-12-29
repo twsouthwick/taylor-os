@@ -1,0 +1,195 @@
+.connections {
+    display: grid;
+    gap: var(--space-4);
+    min-inline-size: 0;
+}
+
+h3 {
+    margin: 0;
+}
+
+ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.connections-attention {
+    padding: var(--space-2) var(--space-3);
+    border: var(--control-border-width) solid color-mix(in srgb, var(--warning) 35%, var(--line));
+    border-radius: var(--radius-small);
+    background: color-mix(in srgb, var(--warning) 8%, var(--surface));
+}
+
+.connections-attention h3 {
+    color: var(--warning);
+    font-size: 0.8125rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+.connections-attention .connection-row {
+    padding-inline: 0;
+}
+
+.connections-group {
+    display: grid;
+    gap: var(--space-2);
+    min-inline-size: 0;
+}
+
+.connections-group__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-1) var(--space-3);
+}
+
+.connections-group__head h3 {
+    font-size: 0.8125rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+}
+
+.connections-group__head h3 a {
+    color: inherit;
+}
+
+.connections-group__head h3 a[aria-current] {
+    color: var(--accent);
+}
+
+.connections-group__count,
+.connections-group__settings {
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+}
+
+.connections-group__settings {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+.connections-group__add {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: var(--touch-target);
+    margin-inline-start: auto;
+    color: var(--accent);
+    font-weight: var(--subheading-weight);
+    text-decoration: none;
+}
+
+.connections-group__add:hover {
+    text-decoration: underline;
+}
+
+.connections-group__add[aria-current] {
+    text-decoration: underline;
+}
+
+.connections-group__rows {
+    border: var(--control-border-width) solid var(--line);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    overflow: hidden;
+}
+
+.connections-group__rows > li + li {
+    border-block-start: var(--control-border-width) solid var(--line);
+}
+
+.connections-group__icon {
+    display: grid;
+    flex: none;
+    place-items: center;
+    inline-size: var(--space-6);
+    block-size: var(--space-6);
+    border-radius: var(--radius-small);
+    background: var(--accent-soft);
+    color: var(--accent);
+}
+
+.connection-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    min-block-size: var(--touch-target);
+    padding: var(--space-2) var(--space-3);
+    color: var(--text);
+    text-decoration: none;
+}
+
+.connection-row:hover {
+    background: var(--state-hover);
+}
+
+.connection-row[aria-current] {
+    background: var(--accent-soft);
+    box-shadow: inset var(--selected-indicator-width, 3px) 0 0 var(--accent);
+}
+
+.connection-row:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: -2px;
+}
+
+.connection-row__copy {
+    display: grid;
+    flex: 1;
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+}
+
+.connection-row__title {
+    font-weight: var(--subheading-weight);
+}
+
+.connection-row__text {
+    color: var(--text-muted);
+    font-size: 0.875rem;
+}
+
+.connection-row__attention {
+    color: var(--warning);
+    font-weight: var(--subheading-weight);
+}
+
+.connection-row__chevron {
+    flex: none;
+    color: var(--text-muted);
+}
+
+.connections-empty {
+    display: grid;
+    gap: var(--space-3);
+}
+
+.connections-empty p {
+    margin: 0;
+    color: var(--text-muted);
+}
+
+.connections-empty li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-3);
+    padding-block: var(--space-2);
+    border-block-end: var(--control-border-width) solid var(--line);
+}
+
+.connections-empty__title {
+    flex: 1;
+    min-inline-size: 8rem;
+    font-weight: var(--subheading-weight);
+}
+
+.connections-services {
+    margin: 0;
+}
