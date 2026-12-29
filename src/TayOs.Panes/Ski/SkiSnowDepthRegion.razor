@@ -1,0 +1,95 @@
+@using System.Globalization
+@using Microsoft.Extensions.Logging
+@using TayOs.Services
+@inherits SkiResortRegionComponent<ISnowDepthFeature>
+@implements IDisposable
+
+@{ var station = Feature.Station; var unit = Context.Unit; }
+
+<section class="ski-snow" aria-labelledby="@HeadingId">
+    <h4 id="@HeadingId" class="ski-snow__title">Snow depth</h4>
+    @if (_failure is { } failure)
+    {
+        <p class="ski-snow__state" role="status" data-state="snow-depth-unavailable">@failure</p>
+    }
+    else if (_report is not { } report)
+    {
+        <p class="ski-snow__state" role="status" data-state="snow-depth-loading">Loading snow depth…</p>
+    }
+    else
+    {
+        <dl class="ski-snow__facts">
+            <div class="ski-snow__fact" data-fact="depth">
+                <dt>On the ground</dt>
+                <dd>@Show(report.Depth, value => SkiUnits.FormatDepth(value, unit))</dd>
+            </div>
+            <div class="ski-snow__fact" data-fact="water">
+                <dt>Snow water equivalent</dt>
+                <dd>@Show(report.WaterEquivalent, value => SkiUnits.FormatWater(value, unit))</dd>
+            </div>
+            <div class="ski-snow__fact" data-fact="change-24h">
+                <dt>Past 24 hours</dt>
+                <dd>@Show(report.DepthChange24Hours, value => SkiUnits.FormatChange(value, unit))</dd>
+            </div>
+            <div class="ski-snow__fact" data-fact="change-7d">
+                <dt>Past 7 days</dt>
+                <dd>@Show(report.DepthChange7Days, value => SkiUnits.FormatChange(value, unit))</dd>
+            </div>
+        </dl>
+    }
+    <p class="ski-snow__station">
+        @station.Name station · @SkiUnits.Format(station.Elevation, unit) · @SkiUnits.FormatDistance(station.Distance, unit) away@(_report?.ObservedOn is { } day ? $" · {day.ToString("MMM d", CultureInfo.InvariantCulture)}" : "")
+    </p>
+    <p class="ski-snow__credit">
+        Data: <a href="@station.Link.AbsoluteUri" target="_blank" rel="noopener noreferrer">@Feature.Attribution<span class="visually-hidden"> (opens the @station.Name station's page)</span></a>
+    </p>
+</section>
+
+@code {
+    [Inject] private IPaneFailures Failures { get; set; } = default!;
+    [Inject] private ILogger<SkiSnowDepthRegion> Logger { get; set; } = default!;
+
+    private CancellationTokenSource? _loading;
+    private ISnowDepthFeature? _loaded;
+    private SnowDepthReport? _report;
+    private string? _failure;
+
+    private string HeadingId => $"ski-resort-{Context.Resort.Id.ToString(CultureInfo.InvariantCulture)}-snow-depth";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (ReferenceEquals(Feature, _loaded))
+            return;
+        _loaded = Feature;
+        _report = null;
+        _failure = null;
+        _loading?.Cancel();
+        _loading?.Dispose();
+        var loading = _loading = new CancellationTokenSource();
+        try
+        {
+            var report = await Feature.ReadSnowDepthAsync(loading.Token);
+            if (!loading.IsCancellationRequested)
+                _report = report;
+        }
+        catch (OperationCanceledException) when (loading.IsCancellationRequested) { }
+        catch (ProviderDisabledException ex)
+        {
+            if (!loading.IsCancellationRequested) _failure = ex.Message;
+        }
+        catch (Exception ex) when (ex is SnowDepthUnavailableException || Failures.IsTransient(ex))
+        {
+            Logger.LogWarning("Cannot read snow depth ({FailureType}).", ex.GetType().Name);
+            if (!loading.IsCancellationRequested) _failure = "Snow depth is unavailable right now.";
+        }
+    }
+
+    private static string Show(double? value, Func<double, string> format) => value is { } known ? format(known) : "Unavailable";
+
+    public void Dispose()
+    {
+        _loading?.Cancel();
+        _loading?.Dispose();
+        _loading = null;
+    }
+}

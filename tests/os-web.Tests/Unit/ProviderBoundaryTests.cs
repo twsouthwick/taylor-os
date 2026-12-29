@@ -29,6 +29,7 @@ using TayOs.Tasks;
 using TayOs.Today;
 using TayOs.Weather;
 using TayOs.Provider.Noaa;
+using TayOs.Provider.Nrcs;
 using TayOs.Provider.OpenMeteo;
 using TayOs.Provider.Wsdot;
 using TayOs.Provider.DriveBC;
@@ -46,7 +47,7 @@ public sealed partial class ProviderBoundaryTests
 {
     private static readonly Type[] ProviderEntryPoints =
         [typeof(CalDavExtensions), typeof(GoogleExtensions), typeof(IcsExtensions), typeof(MicrosoftExtensions), typeof(RssExtensions),
-            typeof(OpenMeteoExtensions), typeof(NoaaExtensions), typeof(TestProviderExtensions), typeof(WsdotExtensions),
+            typeof(OpenMeteoExtensions), typeof(NoaaExtensions), typeof(NrcsExtensions), typeof(TestProviderExtensions), typeof(WsdotExtensions),
             typeof(DriveBCExtensions),
             typeof(AvalancheOrgExtensions), typeof(TripCheckExtensions)];
     private static readonly Type[] ModuleEntryPoints =
