@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.Logging;
 using TayOs.Components.Panes.Layout;
@@ -32,11 +33,13 @@ public sealed class TrafficCamerasSettingsTab : ControlPane
     private string? _searchNotice, _writeError, _notice;
 
     private bool AtLimit => _data?.Cameras.Count >= ITrafficCameras.MaxCameras;
+    private bool ShowsCatalog => ConnectionDetailSelection?.Kind != ConnectionDetailKind.Row;
 
     protected override Task OnInitializedAsync()
     {
         Watch([ITrafficCameras.Changed, IUserProviders.Changed], LoadAsync);
-        Watch(IUserWeatherPlaces.Changed, LoadNearbyAsync);
+        if (ShowsCatalog)
+            Watch(IUserWeatherPlaces.Changed, LoadNearbyAsync);
         return LoadAsync();
     }
 
@@ -47,6 +50,27 @@ public sealed class TrafficCamerasSettingsTab : ControlPane
         await LoadNearbyAsync();
         if (!Lifetime.IsCancellationRequested)
             StateHasChanged();
+    }
+
+    protected override IEnumerable<PaneControl> DescribeConnectionControls(ConnectionSelection selection)
+    {
+        if (selection.Kind is ConnectionDetailKind.Add or ConnectionDetailKind.Group)
+        {
+            foreach (var control in DescribeControls().Where(control => control.Id is not ("traffic-saved-empty" or "traffic-saved-cameras")))
+                yield return control;
+            yield break;
+        }
+
+        foreach (var control in DescribeControls().Where(control => control.Id is "traffic-write-error" or "traffic-write-notice"
+            or "traffic-loading" or "traffic-unavailable" or "traffic-provider-off"))
+            yield return control;
+
+        if (_loadFailed || _data is not { } data)
+            yield break;
+        if (data.Cameras.FirstOrDefault(camera => camera.Id.ToString(CultureInfo.InvariantCulture) == selection.ItemId) is { } camera)
+            yield return new PaneListControl("traffic-camera", PaneRegion.Detail, "Saved camera", "traffic-camera-title", [CameraRow(camera, data)]);
+        else
+            yield return new PaneStateControl("traffic-camera-missing", PaneRegion.Detail, PaneStateKind.Notice, "This camera is no longer saved.");
     }
 
     protected override IEnumerable<PaneControl> DescribeControls()
@@ -83,10 +107,7 @@ public sealed class TrafficCamerasSettingsTab : ControlPane
         else
             yield return new PaneListControl("traffic-saved-cameras", PaneRegion.Main,
                 $"Saved cameras ({data.Cameras.Count} of {ITrafficCameras.MaxCameras})", "traffic-saved-title",
-                [.. data.Cameras.Select(camera => new PaneListRow(camera.Id, camera.Name,
-                    Status: camera.ResumeRequired ? new("Paused", StatusTone.Warning)
-                        : camera.NoLongerListed ? new($"No longer listed by {data.ProviderName}", StatusTone.Warning) : null,
-                    Actions: CameraActions(camera, data.Enabled)))]);
+                [.. data.Cameras.Select(camera => CameraRow(camera, data))]);
 
         if (!data.Enabled)
             yield break;
@@ -108,6 +129,11 @@ public sealed class TrafficCamerasSettingsTab : ControlPane
         foreach (var control in NearbyControls(AddAction))
             yield return control;
     }
+
+    private PaneListRow CameraRow(TrafficCameraRow camera, TrafficSettingsData data) =>
+        new(camera.Id, camera.Name,
+            Status: TrafficConnections.Attention(camera, data.ProviderName) is { } attention ? new(attention.Label, StatusTone.Warning) : null,
+            Actions: CameraActions(camera, data.Enabled));
 
     private IReadOnlyList<PaneButton> CameraActions(TrafficCameraRow camera, bool canSearch)
     {
@@ -384,7 +410,7 @@ public sealed class TrafficCamerasSettingsTab : ControlPane
         {
             var data = await Inputs.ReadAsync(Lifetime);
             if (Lifetime.IsCancellationRequested || version != _loadVersion) return;
-            _loadNearbyAfterRender = data.Enabled && (_loadNearbyAfterRender || _data?.Enabled != true || _loadFailed);
+            _loadNearbyAfterRender = ShowsCatalog && data.Enabled && (_loadNearbyAfterRender || _data?.Enabled != true || _loadFailed);
             _data = data;
             _loadFailed = false;
             if (!data.Enabled || !data.SupportsBrowsing)

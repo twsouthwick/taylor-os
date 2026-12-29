@@ -2,36 +2,51 @@
 @using TayOs.Tasks
 @inherits PaneControlComponent<TaskEditorData>
 
-<PaneCard Title="@Model.Title" HeadingId="task-editor-title">
-    <p>@Model.Source</p>
-    @if (Model.Unconfirmed)
-    {
-        <p role="alert">This draft will not be submitted again. Refresh and check whether the task was created before starting a new draft.</p>
-    }
-    <form class="task-editor" aria-labelledby="task-editor-title" aria-busy="@Model.Busy.ToString().ToLowerInvariant()"
-          @onsubmit="() => Model.Save.InvokeAsync()" @onsubmit:preventDefault>
-        <label for="task-editor-name">Title</label>
-        <input id="task-editor-name" required value="@Model.Draft.Title" disabled="@Model.Busy"
-               @oninput="e => Model.Change.InvokeAsync(Model.Draft with { Title = e.Value?.ToString() ?? string.Empty })" />
-        <label for="task-editor-notes">Notes (optional)</label>
-        <textarea id="task-editor-notes" rows="4" disabled="@Model.Busy"
-                  @oninput="e => Model.Change.InvokeAsync(Model.Draft with { Notes = e.Value?.ToString() is { Length: > 0 } notes ? notes : null })">@Model.Draft.Notes</textarea>
-        <label for="task-editor-due">Due date (optional)</label>
-        <input id="task-editor-due" type="date" value="@DateInput" disabled="@Model.Busy" @onchange="ChangeDueAsync" />
-        @if (Model.Draft.Due is { } due && due is TimedDue timed)
+<div class="task-editor-detail">
+    <PaneDetail Title="@Model.Title" Meta="@Meta">
+        @if (Model.Unconfirmed)
         {
-            <small>Currently due at @TimeZoneInfo.ConvertTime(timed.At, Model.Zone).ToString("g").
-                Changing the date replaces the time with a date-only due date.</small>
+            <p role="alert">This draft will not be submitted again. Refresh and check whether the task was created before starting a new draft.</p>
         }
-        <div class="task-editor-actions">
-            <button type="submit" class="button-primary" disabled="@Model.SaveDisabled">Save task</button>
-            <PaneControlButton Button="@(new("Discard draft", Model.Close) { Disabled = Model.Busy })" />
-        </div>
-    </form>
-</PaneCard>
+        <form class="task-editor" aria-label="@Model.Title" aria-busy="@Model.Busy.ToString().ToLowerInvariant()"
+              @onsubmit="() => Model.Save.InvokeAsync()" @onsubmit:preventDefault>
+            <div class="task-editor__field">
+                <label for="task-editor-name">Title</label>
+                <input id="task-editor-name" required value="@Model.Draft.Title" disabled="@Model.Busy"
+                       @oninput="e => Model.Change.InvokeAsync(Model.Draft with { Title = e.Value?.ToString() ?? string.Empty })" />
+            </div>
+            <div class="task-editor__field">
+                <label for="task-editor-notes">Notes <span class="task-editor__optional">(optional)</span></label>
+                <textarea id="task-editor-notes" rows="4" disabled="@Model.Busy"
+                          @oninput="e => Model.Change.InvokeAsync(Model.Draft with { Notes = e.Value?.ToString() is { Length: > 0 } notes ? notes : null })">@Model.Draft.Notes</textarea>
+            </div>
+            <div class="task-editor__field">
+                <label for="task-editor-due">Due date <span class="task-editor__optional">(optional)</span></label>
+                <input id="task-editor-due" type="date" value="@DateInput" disabled="@Model.Busy" @onchange="ChangeDueAsync"
+                       aria-describedby="@(TimedDue is null ? null : "task-editor-due-hint")" />
+                @if (TimedDue is { } timed)
+                {
+                    <small id="task-editor-due-hint" class="task-editor__hint">Currently due at @TimeZoneInfo.ConvertTime(timed.At, Model.Zone).ToString("g").
+                        Changing the date replaces the time with a date-only due date.</small>
+                }
+            </div>
+            <div class="task-editor-actions">
+                <button type="submit" class="button-primary" disabled="@Model.SaveDisabled">Save task</button>
+                <PaneControlButton Button="@(new("Discard draft", Model.Close) { Disabled = Model.Busy })" />
+            </div>
+        </form>
+    </PaneDetail>
+</div>
 
 @code {
     private string? DateInput => Model.Draft.Due?.InTimeZone(Model.Zone).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    private TimedDue? TimedDue => Model.Draft.Due is { } due && due is TimedDue timed ? timed : null;
+
+    private RenderFragment Meta => __builder =>
+    {
+        <span>@Model.Source</span>
+    };
 
     private Task ChangeDueAsync(ChangeEventArgs args)
     {

@@ -38,10 +38,14 @@ public sealed class TasksTabTests
 
         var groups = tab.FindAll(".task-account");
         Assert.Equal(["Personal", "Work"], groups.Select(group => group.GetAttribute("aria-label")));
-        Assert.All(groups, group => Assert.Equal("Inbox", group.QuerySelector("li button")!.TextContent));
+        Assert.All(groups, group => Assert.Equal("Inbox", group.QuerySelector(".pane-rail-item__text")!.TextContent));
+        Assert.Equal(["2", "1"], groups.Select(group => group.QuerySelector(".pane-rail-item__count")!.TextContent));
+        Assert.Equal("page", groups[0].QuerySelector("li button")!.GetAttribute("aria-current"));
         Assert.Equal(["Past due", "Due today"], Titles(tab));
         var rows = tab.FindAll(".task-items__row");
         Assert.Equal("Overdue · Dec 22", rows[0].QuerySelector(".task-items__status")!.TextContent.Trim());
+        var describedBy = rows[0].QuerySelector("button")!.GetAttribute("aria-describedby");
+        Assert.Equal("Overdue · Dec 22", tab.Find($"#{describedBy}").TextContent.Trim());
         Assert.Equal("Due today", rows[1].QuerySelector(".task-items__status")!.TextContent.Trim());
         Assert.DoesNotContain("Incomplete", tab.Find(".task-items").TextContent);
         Assert.Single(tab.FindAll(".task-items__row:first-child button"));
@@ -49,15 +53,18 @@ public sealed class TasksTabTests
         Assert.DoesNotContain("Personal", tab.Find(".pane-layout__rail-summary").TextContent);
 
         tab.Find("button[aria-label='View notes for Past due']").Click();
+        Assert.Contains("task-items__row--selected", tab.FindAll(".task-items__row")[0].ClassName);
         Assert.Equal("<b>Not markup</b>\nSecond line", tab.Find(".task-notes").TextContent);
         Assert.Empty(tab.FindAll(".task-notes b"));
         Assert.Contains("Personal / Inbox", tab.Find(".task-notes-detail").TextContent);
+        Assert.Empty(tab.FindAll(".task-notes-detail [role=toolbar]"));
         Assert.Contains($"Overdue · Due {new DateOnly(2026, 12, 22):d}", tab.Find(".task-notes-detail").TextContent);
         Assert.DoesNotContain("Incomplete", tab.Find(".task-notes-detail").TextContent);
 
         Button(tab, "Show completed").Click();
         Assert.Equal(["Past due", "Due today", "Finished"], Titles(tab));
         Assert.Equal("Completed", tab.FindAll(".task-items__status")[2].TextContent.Trim());
+        Assert.Equal([false, false, true], tab.FindAll(".task-items__row").Select(row => row.ClassList.Contains("task-items__row--completed")));
         tab.Find("[aria-label=Work] li button").Click();
         Assert.Equal(["Work task"], Titles(tab));
         Assert.Empty(tab.FindAll(".task-notes"));
@@ -77,6 +84,7 @@ public sealed class TasksTabTests
 
         Assert.Contains("This list has no tasks.", tab.Find("[data-state=tasks-empty]").TextContent);
         Assert.Contains("Last refreshed just now.", tab.Find("[aria-label='Empty account'] [role=status]").TextContent);
+        Assert.Equal("0", tab.Find("[aria-label='Empty account'] .pane-rail-item__count").TextContent);
         Assert.Contains("Tasks are unavailable.", tab.Find("[aria-label='Failed account'] [role=status]").TextContent);
         Assert.Contains("Reconnect this account", tab.Find("[aria-label='Reconnect account'] [role=status]").TextContent);
         Assert.Equal("./settings/accounts", tab.Find("[aria-label='Reconnect account'] a").GetAttribute("href"));

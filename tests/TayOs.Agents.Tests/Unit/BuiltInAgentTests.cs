@@ -92,4 +92,28 @@ public sealed class BuiltInAgentTests
             new BuiltInAgentCatalog(provider).Validate(snapshot);
         }
     }
+
+    [Fact]
+    public void SubagentStatusOnlyUsesTheExactBuiltInVersionAndFingerprint()
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.TayOs.AddBuiltInAgent(Brief).AddBuiltInAgent(Brief with { Version = "preview" }).AddTestAgentTools();
+        using var services = builder.Services.BuildServiceProvider();
+        var catalog = new BuiltInAgentCatalog(services);
+        var pin = new PinnedSubagent("brief", "Summarize the selected feed.", Brief.Id, Brief.Version,
+            BuiltInAgentCatalog.Fingerprint(Brief), [Feed]);
+
+        var snapshot = catalog.ResolvePin(pin);
+        Assert.Equal([Feed], snapshot.Tools);
+        Assert.Equal(AgentSubagentStatus.Current, catalog.DescribePin(pin).Status);
+        foreach (var unavailable in new[] { pin with { Revision = "removed" }, pin with { BuiltInFingerprint = new('A', 64) } })
+        {
+            Assert.Equal(AgentSubagentStatus.NeedsReview, catalog.DescribePin(unavailable).Status);
+            Assert.Equal("agent_subagent_unavailable",
+                Assert.Throws<JobFailedException>(() => catalog.ResolvePin(unavailable)).ErrorCode);
+            Assert.Equal("agent_subagent_unavailable", Assert.Throws<JobFailedException>(() => catalog.RequireAvailablePin(
+                new(unavailable.FunctionName, unavailable.Description,
+                    snapshot with { Revision = unavailable.Revision, BuiltInFingerprint = unavailable.BuiltInFingerprint }))).ErrorCode);
+        }
+    }
 }
