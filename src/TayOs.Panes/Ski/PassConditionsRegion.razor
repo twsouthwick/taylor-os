@@ -18,11 +18,11 @@ else if (_report is not { } report)
 }
 else
 {
-    @if (report.NeedsSetup)
+    @foreach (var serviceId in report.SetupServiceIds)
     {
-        <p><a href="@Routes.Href(SettingsPaneView.Destination(SettingsPaneView.ProvidersSection))">Set up mountain pass conditions in Providers</a></p>
+        <p><a href="@Routes.Href(ConnectionRoutes.Service(SkiResortsSection.SectionId, serviceId))">Set up mountain pass conditions</a></p>
     }
-    @if (report.Passes.Count == 0 && !report.NeedsSetup)
+    @if (report.Passes.Count == 0 && report.SetupServiceIds.Count == 0)
     {
         <p>No reported mountain passes near this resort.</p>
     }

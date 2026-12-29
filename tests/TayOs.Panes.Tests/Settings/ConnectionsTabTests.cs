@@ -293,15 +293,17 @@ public sealed class ConnectionsTabTests
             Assert.Empty(tab.FindAll(".connections-attention"));
     }
 
-    [Fact]
-    public async Task SkiServicesOpenInTheirOwnGroup()
+    [Theory]
+    [InlineData(typeof(ISnowDepthFeature))]
+    [InlineData(typeof(IPassConditionsFeature))]
+    public async Task SkiServicesOpenInTheirOwnGroup(Type capability)
     {
-        var snowDepth = new IntegrationProvider("fixture-snow-depth", "Fixture snow depth")
+        var service = new IntegrationProvider("fixture-ski-service", "Fixture ski service")
         {
-            Capabilities = [typeof(ISnowDepthFeature)], RequiresSetup = true
+            Capabilities = [capability], RequiresSetup = true
         };
         var choices = Substitute.For<IUserProviders>();
-        choices.ListAsync(Arg.Any<CancellationToken>()).Returns([new(snowDepth, false)]);
+        choices.ListAsync(Arg.Any<CancellationToken>()).Returns([new(service, false)]);
         var ski = Substitute.For<ISkiSettingsInputs>();
         ski.ListAsync(Arg.Any<CancellationToken>()).Returns([]);
         await using var ui = CreateContext([new SkiConnections()], user =>
@@ -310,10 +312,10 @@ public sealed class ConnectionsTabTests
             user.Features.Set(ski);
         });
 
-        var tab = Render(ui, ConnectionRoutes.Service("ski-resorts", snowDepth.Id));
+        var tab = Render(ui, ConnectionRoutes.Service("ski-resorts", service.Id));
 
         Assert.Equal("Ski resorts", tab.Find(".connection-detail-head__group").TextContent);
-        Assert.Equal("Fixture snow depth", tab.Find(".pane-layout__detail").GetAttribute("aria-label"));
+        Assert.Equal("Fixture ski service", tab.Find(".pane-layout__detail").GetAttribute("aria-label"));
         Assert.Single(tab.FindAll(".pane-layout__detail [role=switch]"));
     }
 

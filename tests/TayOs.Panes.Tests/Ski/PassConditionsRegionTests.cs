@@ -2,7 +2,7 @@ using Bunit;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using TayOs.Components.Panes;
-using TayOs.Components.Panes.Providers;
+using TayOs.Components.Panes.Settings;
 using TayOs.Components.Panes.Ski;
 using TayOs.Mountains;
 using Xunit;
@@ -36,18 +36,18 @@ public sealed class PassConditionsRegionTests
     }
 
     [Fact]
-    public async Task ShowsAProvidersLinkInsteadOfAnEmptyReportWhenSetupIsRequired()
+    public async Task ShowsAServiceDetailLinkInsteadOfAnEmptyReportWhenSetupIsRequired()
     {
         await using var ui = new BunitContext();
-        var card = Render(ui, new([], NeedsSetup: true));
-        Assert.Equal("./settings/providers", card.Find("a").GetAttribute("href"));
+        var card = Render(ui, new([]) { SetupServiceIds = ["fixture-pass-conditions"] });
+        Assert.Equal("./settings/connections/ski-resorts/~s~fixture-pass-conditions", card.Find("a").GetAttribute("href"));
         Assert.Empty(card.FindAll(".pass-list"));
     }
 
     private static IRenderedComponent<PassConditionsRegion> Render(BunitContext ui, PassConditionsReport report)
     {
         ui.Services.AddLogging().AddSingleton(TimeProvider.System).AddSingleton(Substitute.For<IPaneFailures>())
-            .AddSingleton(new PaneRoutes([new SettingsPaneView([new ProvidersSection()])]));
+            .AddSingleton(new PaneRoutes([new SettingsPaneView([new ConnectionsSection()])]));
         var feature = Substitute.For<IPassConditionsFeature>();
         feature.ReadAsync(Arg.Any<CancellationToken>()).Returns(report);
         return ui.Render<PassConditionsRegion>(p => p.Add(x => x.Feature, feature)
