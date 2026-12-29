@@ -7,6 +7,7 @@ namespace TayOs.Components.Panes.Agents;
 public sealed class AgentsPaneView : ControlPaneView<AgentsTab>, IPaneView
 {
     public const string PaneId = "agents";
+    internal const string ActivitySection = "activity";
     internal const string RunsSection = "runs";
     internal const string SessionsSection = "sessions";
     internal const string MyAgentsSection = "my-agents";
@@ -40,6 +41,7 @@ public sealed class AgentsPaneView : ControlPaneView<AgentsTab>, IPaneView
     public PaneGroup Group => PaneGroup.Manage;
     public IReadOnlyList<PaneDetailRoute> DetailRoutes { get; } =
     [
+        PaneDetailRoute.ForSection(ActivitySection),
         .. RunRoutes,
         PaneDetailRoute.ForSection(RunsSection),
         PaneDetailRoute.ForSection(SessionsSection),
@@ -56,6 +58,8 @@ public sealed class AgentsPaneView : ControlPaneView<AgentsTab>, IPaneView
     public PaneVisibility Visibility { get; }
 
     public static PaneDestination Run(Guid id) => new(PaneId, RunsSection, ItemId: id.ToString("D"));
+
+    public static PaneDestination Session(Guid id) => new(PaneId, SessionsSection, ItemId: id.ToString("D"));
 
     public static PaneDestination RunNode(Guid id, int node) => node == 0 ? Run(id)
         : Run(id) with { SubItemId = node.ToString(CultureInfo.InvariantCulture) };

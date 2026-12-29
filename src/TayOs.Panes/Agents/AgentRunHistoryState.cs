@@ -3,17 +3,25 @@ using TayOs.Components.Panes.Layout;
 
 namespace TayOs.Components.Panes.Agents;
 
-/// <summary>Run history and the selected run, owned by <see cref="AgentsTab"/> so they survive view changes and reloads.</summary>
+/// <summary>
+/// Loaded runs and the selected run, owned by <see cref="AgentsTab"/> so they survive view changes and reloads. Older pages
+/// append to the newest one, so a reload refreshes the newest runs and keeps the older ones already shown.
+/// </summary>
 internal sealed class AgentRunHistoryState(IAgentRunHistory runs, IPaneFailures failures, ILogger logger, CancellationToken lifetime)
     : IDisposable
 {
     private int _listVersion;
+    private int _olderVersion;
+    private bool _olderLoaded;
     private int _detailVersion;
     private CancellationTokenSource? _detailRead;
 
-    public AgentRunPage? Page { get; private set; }
+    /// <summary>The loaded runs, newest first, or null until the first page loads.</summary>
+    public IReadOnlyList<AgentRunSummary>? Runs { get; private set; }
     public AgentRunDetail? Detail { get; private set; }
-    public long? Cursor { get; private set; }
+    /// <summary>Where the next older page starts, or null when no older runs remain.</summary>
+    public long? NextCursor { get; private set; }
+    public bool LoadingOlder { get; private set; }
     public Guid? Selected { get; private set; }
     public bool ListFailed { get; private set; }
     public bool DetailFailed { get; private set; }
@@ -25,13 +33,38 @@ internal sealed class AgentRunHistoryState(IAgentRunHistory runs, IPaneFailures 
 
     public Task ReloadAsync() => Task.WhenAll(LoadListAsync(), LoadDetailAsync());
 
-    public Task PageAsync(long? cursor)
+    public async Task LoadOlderAsync()
     {
-        Cursor = cursor;
-        Page = null;
-        ListFailed = false;
-        RunQueued = false;
-        return LoadListAsync();
+        if (LoadingOlder || NextCursor is not { } cursor)
+        {
+            return;
+        }
+        var version = ++_olderVersion;
+        LoadingOlder = true;
+        try
+        {
+            var page = await runs.ListAsync(cursor, lifetime);
+            if (version == _olderVersion)
+            {
+                var known = (Runs ?? []).Select(run => run.Id).ToHashSet();
+                Runs = [.. Runs ?? [], .. page.Runs.Where(run => !known.Contains(run.Id))];
+                NextCursor = page.NextCursor;
+                _olderLoaded = true;
+                ListFailed = false;
+            }
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception) when (failures.IsTransient(exception))
+        {
+            logger.LogWarning("Could not load older agent runs ({ExceptionType}).", exception.GetType().Name);
+            if (version == _olderVersion) ListFailed = true;
+        }
+        finally
+        {
+            if (version == _olderVersion) LoadingOlder = false;
+        }
     }
 
     public Task SelectAsync(Guid id)
@@ -68,10 +101,10 @@ internal sealed class AgentRunHistoryState(IAgentRunHistory runs, IPaneFailures 
         return LoadDetailAsync();
     }
 
-    /// <summary>Returns to the newest runs and selects <paramref name="id"/>, such as a run that was just started.</summary>
+    /// <summary>Refreshes the newest runs and selects <paramref name="id"/>, such as a run that was just started.</summary>
     public Task FollowAsync(Guid id, bool queued)
     {
-        var list = Cursor is not null ? PageAsync(null) : LoadListAsync();
+        var list = LoadListAsync();
         var detail = SelectAsync(id);
         RunQueued = queued;
         return Task.WhenAll(list, detail);
@@ -82,10 +115,17 @@ internal sealed class AgentRunHistoryState(IAgentRunHistory runs, IPaneFailures 
         var version = ++_listVersion;
         try
         {
-            var page = await runs.ListAsync(Cursor, lifetime);
+            var page = await runs.ListAsync(null, lifetime);
             if (version == _listVersion)
             {
-                Page = page;
+                var newest = page.Runs.Select(run => run.Id).ToHashSet();
+                Runs = _olderLoaded && Runs is { } loaded
+                    ? [.. page.Runs, .. loaded.Where(run => !newest.Contains(run.Id))]
+                    : page.Runs;
+                if (!_olderLoaded)
+                {
+                    NextCursor = page.NextCursor;
+                }
                 ListFailed = false;
             }
         }

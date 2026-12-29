@@ -74,42 +74,8 @@ public interface ICopilotSessionsPaneSource
     string DownloadUrl(Guid sessionId);
 }
 
-/// <summary>A Copilot sessions rail view.</summary>
-public enum CopilotSessionFilter
-{
-    All,
-    Running,
-    Completed,
-    Failed,
-    Cancelled,
-}
-
 public static class CopilotSessionLabels
 {
-    public static IReadOnlyList<CopilotSessionFilter> Filters { get; } =
-        [CopilotSessionFilter.All, CopilotSessionFilter.Running, CopilotSessionFilter.Completed, CopilotSessionFilter.Failed,
-         CopilotSessionFilter.Cancelled];
-
-    public static bool Matches(this CopilotSessionFilter filter, CopilotSessionSummary session) => filter switch
-    {
-        CopilotSessionFilter.Running => session.Status == CopilotSessionState.Running,
-        CopilotSessionFilter.Completed => session.Status == CopilotSessionState.Completed,
-        CopilotSessionFilter.Failed => session.Status == CopilotSessionState.Failed,
-        CopilotSessionFilter.Cancelled => session.Status == CopilotSessionState.Cancelled,
-        _ => true,
-    };
-
-    public static string Label(this CopilotSessionFilter filter) => filter switch
-    {
-        CopilotSessionFilter.All => "All sessions",
-        CopilotSessionFilter.Running => "Active",
-        _ => filter.ToString(),
-    };
-
-    /// <summary>Active sessions first, then the most recently started.</summary>
-    public static IReadOnlyList<CopilotSessionSummary> Ordered(IEnumerable<CopilotSessionSummary> sessions) =>
-        [.. sessions.OrderByDescending(s => s.IsActive).ThenByDescending(s => s.StartedAt).ThenBy(s => s.Id)];
-
     public static string Label(this CopilotSessionState status) => status == CopilotSessionState.Running ? "Active" : status.ToString();
 
     public static StatusTone Tone(this CopilotSessionState status) => status switch
@@ -126,18 +92,8 @@ public static class CopilotSessionLabels
     public static string JobLabel(this CopilotSessionSummary session) =>
         session.JobTitle is { Length: > 0 } title ? title : "Job details unavailable";
 
-    public static string Duration(this CopilotSessionSummary session, DateTimeOffset now)
-    {
-        var elapsed = (session.EndedAt ?? now) - session.StartedAt;
-        if (elapsed < TimeSpan.Zero)
-        {
-            elapsed = TimeSpan.Zero;
-        }
-
-        return elapsed.TotalHours >= 1 ? $"{(int)elapsed.TotalHours}h {elapsed.Minutes:00}m"
-            : elapsed.TotalMinutes >= 1 ? $"{elapsed.Minutes}m {elapsed.Seconds:00}s"
-            : $"{elapsed.Seconds}s";
-    }
+    public static string Duration(this CopilotSessionSummary session, DateTimeOffset now) =>
+        AgentActivityLabels.Elapsed((session.EndedAt ?? now) - session.StartedAt);
 
     public static string Label(this CopilotSessionEntry entry) => entry.Kind switch
     {

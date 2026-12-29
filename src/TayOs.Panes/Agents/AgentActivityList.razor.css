@@ -1,0 +1,65 @@
+.activity-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: grid;
+    gap: 0.5rem;
+}
+
+.activity-row {
+    width: 100%;
+    min-block-size: var(--control-height-large);
+    display: grid;
+    gap: 0.25rem;
+    padding: 0.65rem 0.75rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    color: inherit;
+    text-align: start;
+    font-weight: 400;
+    overflow-wrap: anywhere;
+}
+
+.activity-row:hover,
+.activity-row[aria-current="true"] {
+    border-color: var(--accent);
+}
+
+.activity-row[aria-current="true"] {
+    background: var(--accent-soft);
+    box-shadow: inset var(--selected-indicator-width) 0 0 var(--accent);
+}
+
+.activity-row__heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.5rem;
+}
+
+.activity-row__title {
+    flex: 1 1 8rem;
+    min-width: 0;
+}
+
+.activity-row__kind {
+    padding: 0.05rem 0.45rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-pill);
+    color: var(--text-muted);
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+
+.activity-row__context,
+.activity-row__facts {
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+}
+
+.activity-list__older {
+    min-block-size: var(--touch-target);
+}

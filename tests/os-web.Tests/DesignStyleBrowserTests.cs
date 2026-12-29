@@ -57,11 +57,24 @@ public sealed class DesignStyleBrowserTests
     {
         var designs = new FakeDesignStyles();
         designs.Save(Alice, style);
+        var now = new DateTimeOffset(2026, 12, 29, 12, 0, 0, TimeSpan.Zero);
         var agents = Substitute.For<IUserAgents>();
-        agents.History.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
+        agents.History.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage(
+        [
+            new(Guid.NewGuid(), "Daily briefing with a deliberately long definition name", "3", "Scheduled", WorkItemStatus.Running,
+                now.AddMinutes(-2), now.AddMinutes(-1), now, null, false, "Running."),
+            new(Guid.NewGuid(), "Inbox triage", "1", "Manual", WorkItemStatus.Failed,
+                now.AddHours(-1), now.AddHours(-1), now.AddMinutes(-58), now.AddMinutes(-58), false, "Failed."),
+        ], 50));
         agents.PrivateAgents.LoadAsync(Arg.Any<CancellationToken>()).Returns(new PrivateAgentsPage([], [], null));
         agents.Schedules.LoadAsync(Arg.Any<CancellationToken>()).Returns(new AgentSchedulesPage([], [], [], null));
-        await using var app = await StartAsync(designs, agents);
+        var sessions = Substitute.For<ICopilotSessionsPaneSource>();
+        sessions.ListAsync(Arg.Any<CancellationToken>()).Returns(
+        [
+            new(Guid.NewGuid(), "job-1", "Summarize unread mail", null, 1, "summarizer", null, CopilotSessionState.Running,
+                now.AddMinutes(-5), null),
+        ]);
+        await using var app = await StartAsync(designs, agents, sessions: sessions);
         var origin = new Uri(app.Urls.Single());
         using var playwright = await Playwright.CreateAsync();
         await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
@@ -78,13 +91,38 @@ public sealed class DesignStyleBrowserTests
         await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
         await Expect(sections.GetByRole(AriaRole.Button)).ToHaveTextAsync(["Activity", "My agents", "Schedules"]);
         await Expect(activity).ToHaveAttributeAsync("aria-current", "page");
-        foreach (var section in new[] { activity, myAgents, schedules })
+        var summary = page.GetByRole(AriaRole.Group, new() { Name = "Activity summary" });
+        var filter = page.GetByRole(AriaRole.Group, new() { Name = "Show" });
+        var rows = page.Locator(".activity-row");
+        await Expect(rows).ToHaveCountAsync(3);
+        await Expect(rows.Locator(".activity-row__kind")).ToHaveTextAsync(["Run", "Session", "Run"]);
+        await Expect(filter.GetByRole(AriaRole.Button)).ToHaveTextAsync(["All activity", "Runs", "Sessions"]);
+        var targets = new[] { activity, myAgents, schedules }
+            .Concat(await summary.GetByRole(AriaRole.Button).AllAsync())
+            .Concat(await filter.GetByRole(AriaRole.Button).AllAsync())
+            .Append(page.GetByRole(AriaRole.Button, new() { Name = "Show older runs" }));
+        foreach (var target in targets)
         {
-            var box = await section.BoundingBoxAsync();
+            var box = await target.BoundingBoxAsync();
             Assert.NotNull(box);
             Assert.True(box.X >= 0 && box.X + box.Width <= width + 1);
             Assert.True(box.Width >= 44 && box.Height >= 44, $"{style} at {width}px: {box.Width}×{box.Height}px");
         }
+        foreach (var row in await rows.AllAsync())
+        {
+            Assert.True(await row.EvaluateAsync<bool>("row => row.getBoundingClientRect().right <= innerWidth + 1 && row.scrollWidth <= row.clientWidth + 1"));
+        }
+        Assert.True(await page.EvaluateAsync<bool>("() => document.documentElement.scrollWidth <= innerWidth"));
+        if (Environment.GetEnvironmentVariable("TAYOS_SCREENSHOTS") is { Length: > 0 } screenshots)
+            await page.ScreenshotAsync(new() { Path = Path.Combine(screenshots, $"agents-activity-{style}-{width}.png"), FullPage = true });
+
+        var attention = summary.GetByRole(AriaRole.Button, new() { Name = "1 Needs attention" });
+        await attention.FocusAsync();
+        await page.Keyboard.PressAsync("Enter");
+        await Expect(attention).ToHaveAttributeAsync("aria-pressed", "true");
+        await Expect(rows).ToHaveCountAsync(1);
+        await summary.GetByRole(AriaRole.Button, new() { Name = "Clear filter: Needs attention" }).ClickAsync();
+        await Expect(rows).ToHaveCountAsync(3);
 
         await activity.FocusAsync();
         await page.Keyboard.PressAsync("Tab");
@@ -461,7 +499,8 @@ public sealed class DesignStyleBrowserTests
         return await context.NewPageAsync();
     }
 
-    private static async Task<WebApplication> StartAsync(FakeDesignStyles designs, IUserAgents? agents = null, bool showSki = false)
+    private static async Task<WebApplication> StartAsync(FakeDesignStyles designs, IUserAgents? agents = null, bool showSki = false,
+        ICopilotSessionsPaneSource? sessions = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -488,7 +527,7 @@ public sealed class DesignStyleBrowserTests
         failures.IsTransient(Arg.Any<Exception>()).Returns(call => call.Arg<Exception>() is TimeoutException);
         builder.Services.AddSingleton(changes).AddSingleton(failures).AddSingleton(TimeProvider.System)
             .AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>()
-            .AddSingleton<TayOsUsers>(new Users(designs, agents, showSki));
+            .AddSingleton<TayOsUsers>(new Users(designs, agents, showSki, sessions));
 
         var app = builder.Build();
         app.UseAuthentication();
@@ -514,7 +553,8 @@ public sealed class DesignStyleBrowserTests
         }
     }
 
-    private sealed class Users(FakeDesignStyles designs, IUserAgents? agents, bool showSki) : TayOsUsers
+    private sealed class Users(FakeDesignStyles designs, IUserAgents? agents, bool showSki, ICopilotSessionsPaneSource? sessions)
+        : TayOsUsers
     {
         public override ValueTask<IOpenTayOsUser> OpenAsync(TayOsUser owner, CancellationToken ct = default)
         {
@@ -527,6 +567,11 @@ public sealed class DesignStyleBrowserTests
             {
                 user.Features.Set(agents);
                 user.Features.Set(OwnerAgentWork.Instance);
+            }
+            if (sessions is not null)
+            {
+                user.Features.Set(sessions);
+                user.Features.Set(OwnerCopilotSessions.Instance);
             }
             if (showSki)
             {
