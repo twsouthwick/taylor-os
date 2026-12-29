@@ -9,6 +9,6 @@
                    aria-describedby="traffic-search-help" disabled="@Model.Busy" />
             <button type="submit" class="button-primary" disabled="@Model.Busy">Search</button>
         </div>
-        <small id="traffic-search-help">Searches @Model.ProviderName's camera list. A camera is followed only when you add it.</small>
+        <small id="traffic-search-help">Searches @(Model.Sources.Count == 1 ? $"{Model.Sources[0]}'s camera list" : $"the {TrafficSourceNames.Join(Model.Sources)} camera lists"). A camera is followed only when you add it.</small>
     </form>
 </PaneCard>

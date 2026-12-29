@@ -29,6 +29,7 @@ unset.
 | Copilot | `COPILOT_GITHUB_TOKEN` | Classify, summarize, the Messages digest and agentic cleanup, all under one server token | Those jobs fail with "Copilot isn't configured"; nothing falls back to sample output. |
 | Embeddings | `EMBEDDINGS_ENDPOINT`, `EMBEDDINGS_MODEL`, `EMBEDDINGS_KEY`, optional `EMBEDDINGS_DIMENSIONS` and `EMBEDDINGS_SIMILARITY_THRESHOLD` | The semantic Inbox index, **More like this** and grouping cleanup by meaning | Cleanup groups by exact sender and subject only. See [optional integrations](../docs/developer/development.md#configure-optional-integrations). |
 | Private News feeds | `News__InternalFeeds__<n>__OwnerId`, `__Url`, `__Address` | One exact LAN feed URL for one owner | News fetches only public addresses. See [News subscriptions](../src/os-web/Data/README.md#news-subscriptions). |
+| Keyed providers | `Providers__<provider-id>__ApiKey` (AppHost parameter `<provider-id>-api-key`) | One shared API key for a provider that needs one, used for every owner | Settings › Providers lists the provider as not configured, and it makes no requests. |
 
 The Compose file passes the optional Outlook, Gmail, Copilot and embedding settings through from
 `.env`, so enabling one is a matter of adding its values to `.env` and running
