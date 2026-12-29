@@ -40,6 +40,7 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
     public FocusRequest? ErrorFocus { get; private set; }
 
     public bool HasUnsavedChanges => Draft is { } draft && (_baseline is null || !SameText(draft, _baseline));
+    public bool CanChooseTemplate => Draft is { Id: null, Title: "", Instructions: "", Tools.Count: 0 } && !HasUnsavedChanges;
 
     /// <summary>The latest requested review. It's kept while the draft changes and while other views are open.</summary>
     public PrivateAgentReview? Review { get; private set; }
@@ -93,9 +94,9 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
     }
 
     /// <summary>Opens a draft copied from a built-in agent, unless another draft or action is still open.</summary>
-    public Task CopyAsync(BuiltInAgentCopy copy)
+    public Task CopyAsync(BuiltInAgentCopy copy, bool replaceBlankDraft = false)
     {
-        if (Draft is not null)
+        if (Draft is not null && (!replaceBlankDraft || !CanChooseTemplate))
         {
             NoticeKind = PaneStateKind.Notice;
             Notice = "Save or cancel the current draft before copying another agent.";
@@ -113,6 +114,13 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
     public void Select(Guid id)
     {
         SelectedId = id;
+        Approved = ConfirmArchive = false;
+        Notice = null;
+    }
+
+    public void ClearSelection()
+    {
+        SelectedId = null;
         Approved = ConfirmArchive = false;
         Notice = null;
     }

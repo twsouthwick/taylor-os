@@ -189,8 +189,10 @@ plus jobs that need attention and up to three recommendations. The other dashboa
 **Weather**, **Calendar**, **Tasks**, **Mail**, **News**, and **Messages**, subject to the enabled
 features. Under **Manage** are **Agents**, **Queue**, and **Settings**. **Agents** opens **Activity** by default,
 which lists recent agent runs and agent sessions together, newest first. Filter it to **Runs** or **Sessions**, or
-use the **Needs attention**, **Runs in progress** and **Live sessions** tiles. Open **My agents** to manage private
-or built-in agents, or **Schedules** to manage when agents run.
+use the **Needs attention**, **Runs in progress** and **Live sessions** tiles. **My agents** lists your private and
+built-in agents together. Run or duplicate a built-in, or remove it from your list without changing its schedules
+or past runs. **New agent → Start from a template** lets you add a removed built-in back or create a private copy.
+Open **Schedules** to manage when agents run.
 
 In **Tasks**, pick an account and list to browse or refresh its tasks. Accounts with Tasks access also
 refresh automatically every 15 minutes; this only reads tasks and never changes them. To create, edit, complete, or
