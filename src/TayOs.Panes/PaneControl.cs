@@ -22,6 +22,19 @@ public enum PaneArrangement
     Overview,
 }
 
+/// <summary>How a narrow (stacked) pane shows a selected item's detail. Wide panes always keep list and detail side by side.</summary>
+public enum PaneDetailPresentation
+{
+    /// <summary>The detail replaces the list, with a button back to it.</summary>
+    Replace,
+
+    /// <summary>The detail rises as a bottom sheet over the list, which stays in place behind it.</summary>
+    Sheet,
+
+    /// <summary>Like <see cref="Sheet"/>, but the sheet fills the pane's height for long tasks such as forms.</summary>
+    TallSheet,
+}
+
 /// <summary>An application-authored control. IDs are unique within the pane and stable across refreshes.</summary>
 public abstract record PaneControl(string Id, PaneRegion Region)
 {
