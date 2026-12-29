@@ -1,0 +1,106 @@
+@* The current Today Paper edition as a read-only page block. Curation, scheduling and print stay on /today/paper. *@
+@inherits PaneControlComponent<TodayPaperEditionBlock.Content>
+
+<PaneCard Title="The Today Paper" HeadingId="@HeadingId" Class="today-edition">
+    @if (Model.Edition is { } edition)
+    {
+        var time = new TodayTime(edition.Zone);
+        <p class="today-edition__dateline">
+            <time datetime="@edition.Date.ToString("yyyy-MM-dd")">@edition.Date.ToString("D")</time>
+            <span>@(edition.Curation is { } curated ? $"Curated by Copilot at {time.Format(curated.CuratedAt, "t")}" : "From your saved sources")</span>
+            @if (PaperPrint.Weather(edition) is { } weather)
+            {
+                <span>@weather</span>
+            }
+        </p>
+        @if (edition.Curation is { } curation)
+        {
+            <p class="today-edition__standfirst">@curation.Standfirst</p>
+        }
+        @if (edition.Lead is { } lead)
+        {
+            <article class="today-edition__lead" aria-labelledby="today-edition-lead">
+                <p class="today-edition__kicker">The lead / @PaperPrint.LeadLabel(edition, lead)</p>
+                <h4 id="today-edition-lead">@Headline(edition, time, lead)</h4>
+                @if (Summary(lead) is { } summary)
+                {
+                    <p class="today-edition__summary">@summary</p>
+                }
+            </article>
+        }
+        @foreach (var (section, index) in edition.Sections.Select((section, index) => (section, index)))
+        {
+            var stories = section.Content.Items.Where(story => !ReferenceEquals(story, edition.Lead)).ToArray();
+            if (stories.Length == 0)
+                continue;
+            <section class="today-edition__section" aria-labelledby="today-edition-section-@index">
+                <h4 id="today-edition-section-@index">@(section.Descriptor.Display?.Heading ?? section.Descriptor.Label)</h4>
+                <ul>
+                    @foreach (var story in stories.Take(StoriesPerSection))
+                    {
+                        <li>@Headline(edition, time, story)</li>
+                    }
+                </ul>
+                @if (Math.Max(0, stories.Length - StoriesPerSection) + section.Content.MoreCount is > 0 and var more)
+                {
+                    <p class="today-edition__more">@more more in the full edition</p>
+                }
+            </section>
+        }
+        @if (edition.Lead is null && edition.Sections.All(section => section.Content.Items.Count == 0))
+        {
+            <p>Today's edition has no stories yet.</p>
+            @if (Notices(edition) is { Length: > 0 } notices)
+            {
+                <ul class="today-edition__notices">
+                    @foreach (var notice in notices)
+                    {
+                        <li>@notice</li>
+                    }
+                </ul>
+            }
+        }
+    }
+    else if (Model.Error is { } error)
+    {
+        <p role="status">@error</p>
+    }
+    else
+    {
+        <p role="status">Preparing today's edition from your saved sources…</p>
+    }
+    <p class="today-edition__open">
+        <a href="today/paper">Open The Today Paper</a>
+        <span>Curate, schedule and print the edition there.</span>
+    </p>
+</PaneCard>
+
+@code {
+    internal const string HeadingId = "today-paper-edition-heading";
+    private const int StoriesPerSection = 3;
+
+    public sealed record Content(TodayPaperEdition? Edition, string? Error);
+
+    private static string Headline(TodayPaperEdition edition, TodayTime time, PaperStory story) => story switch
+    {
+        PaperCorrespondence mail => PaperPrint.Subject(mail),
+        PaperReport { Statements: [var first, ..] } => first.Text,
+        PaperAppointment appointment => $"{time.EventTime(appointment.Event, edition.Date)} · {appointment.Event.Title}",
+        PaperArticle article => article.Title,
+        _ => "Story",
+    };
+
+    // Why an empty edition is empty, as /today/paper reports it. Disabled sections stay quiet.
+    private static string[] Notices(TodayPaperEdition edition) => edition.Sections
+        .SelectMany(section => section.Content.Notices)
+        .Where(notice => notice.State != PaperSourceState.Disabled)
+        .Select(notice => notice.Text).Distinct().ToArray();
+
+    private static string? Summary(PaperStory story) => story switch
+    {
+        PaperCorrespondence mail => string.IsNullOrWhiteSpace(mail.SavedSummary) ? $"From {mail.Facts.Sender}" : mail.SavedSummary,
+        PaperAppointment appointment => appointment.Source.CalendarName,
+        PaperArticle article => string.IsNullOrWhiteSpace(article.Text) ? null : article.Text,
+        _ => null,
+    };
+}

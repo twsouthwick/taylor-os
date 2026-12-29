@@ -1,0 +1,193 @@
+using Bunit;
+using Microsoft.Extensions.DependencyInjection;
+using TayOs.Components.Panes;
+using TayOs.Components.Panes.Today;
+using TayOs.Models;
+using TayOs.Pages;
+using TayOs.Services;
+using TayOs.Today;
+using Xunit;
+
+namespace TayOs.Panes.Tests.Today;
+
+public sealed partial class TodayTabTests
+{
+    [Fact]
+    public async Task NewspaperDefaultsToTheCurrentCuratedEditionAndLinksToThePaperForItsActions()
+    {
+        var (context, layouts, changes, _) = EditorContext();
+        await using var _ = context;
+        var paper = AddPaper(context);
+        var baseline = Edition(Now, lead: null);
+        paper.Edition = baseline;
+        paper.Curation = new(Edition(Now.AddMinutes(-30), Mail("Contract review")) with
+        {
+            Curation = new(Now.AddMinutes(-30), "A quiet morning before the contract call.", PaperLayout.FrontPage),
+        }, new(WorkItemStatus.Completed, "Done", Now.AddMinutes(-30)));
+
+        var tab = RenderNewspaper(context);
+
+        tab.WaitForAssertion(() => Assert.Equal("A quiet morning before the contract call.", tab.Find(".today-edition__standfirst").TextContent));
+        Assert.Equal("Contract review", tab.Find(".page-layout .today-edition__lead h4").TextContent);
+        Assert.Contains("Curated by Copilot", tab.Find(".today-edition__dateline").TextContent);
+        Assert.Equal(["Morning headline"], tab.FindAll(".today-edition__section li").Select(item => item.TextContent));
+        Assert.Equal("Open The Today Paper", tab.Find(".today-edition a[href='today/paper']").TextContent);
+        // Curation and scheduling stay on /today/paper, so the block offers no edition actions.
+        Assert.Empty(tab.FindAll(".today-edition button"));
+        Assert.Single(tab.FindAll("style.newspaper-style"));
+        Assert.Equal([OwnerId], paper.EditionReads);
+        Assert.Equal([OwnerId], paper.CurationReads);
+        Assert.Empty(layouts.Writes);
+
+        // A curated edition from another day isn't shown; the saved-source edition is.
+        paper.Curation = paper.Curation with { Completed = paper.Curation.Completed! with { PreparedAt = Now.AddDays(-1) } };
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Jobs));
+        tab.WaitForAssertion(() => Assert.Contains("From your saved sources", tab.Find(".today-edition__dateline").TextContent));
+        Assert.Empty(tab.FindAll(".today-edition__standfirst, .today-edition__lead"));
+        Assert.Single(paper.EditionReads);
+    }
+
+    [Fact]
+    public async Task NewspaperSavesItsOwnLayoutWithTodayBlocksAndLeavesTodayUnchanged()
+    {
+        var (context, layouts, _, _) = EditorContext();
+        await using var _ = context;
+        AddPaper(context).Edition = Edition(Now, lead: null);
+        var tab = RenderNewspaper(context);
+        tab.WaitForAssertion(() => Assert.Single(tab.FindAll(".today-edition__section")));
+
+        await Button(tab, "Edit layout").ClickAsync(new());
+        Assert.Equal([["today-paper-edition"]], tab.FindAll(".layout-editor__column").Select(column => column.QuerySelectorAll("[data-block]")
+            .Select(block => block.GetAttribute("data-block")!).ToArray()).ToArray());
+        await Button(tab, "Add a column to row 1").ClickAsync(new());
+        await tab.Find("#layout-editor-add-0-1").ChangeAsync(new() { Value = "today-now-next" });
+        await Button(tab, "Add the chosen block to row 1, column 2").ClickAsync(new());
+        await Button(tab, "Save layout").ClickAsync(new());
+
+        var (page, saved) = Assert.Single(layouts.Writes);
+        Assert.Equal("newspaper", page);
+        Assert.Equal(new PageLayout([new PageRow([new PageColumn(["today-paper-edition"]), new PageColumn(["today-now-next"])])]), saved);
+        Assert.Null(layouts.Today);
+        tab.WaitForAssertion(() => Assert.Single(tab.FindAll(".page-layout #today-now-next-heading")));
+        Assert.Single(tab.FindAll(".page-layout .today-edition"));
+    }
+
+    [Fact]
+    public async Task TodayReadsTheEditionOnlyOnceItsLayoutPlacesIt()
+    {
+        var (context, layouts, changes, _) = EditorContext();
+        await using var _ = context;
+        var paper = AddPaper(context);
+        paper.Edition = Edition(Now, lead: null);
+        var today = Render(context, OwnerContext());
+        today.WaitForAssertion(() => Assert.Single(today.FindAll("#today-now-next-heading")));
+        Assert.Empty(paper.EditionReads);
+        Assert.Empty(today.FindAll(".today-edition"));
+
+        layouts.Today = new([new PageRow([new PageColumn(["today-paper-edition"])])]);
+        await today.InvokeAsync(() => changes.Publish(OwnerId, IUserPageLayouts.Changed("today")));
+
+        today.WaitForAssertion(() => Assert.Single(today.FindAll(".page-layout .today-edition__section")));
+        Assert.Single(paper.EditionReads);
+    }
+
+    [Fact]
+    public async Task AFinishedJobRebuildsTheEditionFromSavedSources()
+    {
+        var (context, _, _, _) = EditorContext();
+        await using var _ = context;
+        var paper = AddPaper(context);
+        paper.Edition = Edition(Now, lead: null);
+        var running = Job("refresh", NewsJobKinds.RefreshNews, "", WorkItemStatus.Running);
+        var tab = context.Render<NewspaperTab>(parameters => parameters.Add(p => p.Title, "Newspaper")
+            .Add(p => p.Context, OwnerContext() with { WorkItems = [running] }));
+        tab.WaitForAssertion(() => Assert.Equal(["Morning headline"], tab.FindAll(".today-edition__section li").Select(item => item.TextContent)));
+
+        paper.Edition = Edition(Now, Mail("Fresh from the refresh"));
+        tab.Render(parameters => parameters.Add(p => p.Context, OwnerContext() with { WorkItems = [running with { Status = WorkItemStatus.Completed }] }));
+
+        tab.WaitForAssertion(() => Assert.Equal("Fresh from the refresh", tab.Find(".today-edition__lead h4").TextContent));
+        Assert.Equal(2, paper.EditionReads.Count);
+    }
+
+    [Fact]
+    public async Task AnEmptyEditionSaysWhyAsThePaperDoes()
+    {
+        var (context, _, _, _) = EditorContext();
+        await using var _ = context;
+        AddPaper(context).Edition = TodayPaperEdition.FromSections(Now, TimeZoneInfo.Utc, null,
+        [
+            new(new("news", "News", 1), new([], [new(PaperSourceState.Missing, "There is no saved News digest.")])),
+            new(new("tasks", "Tasks", 2), new([], [PaperSourceNotice.DisabledSection])),
+        ], null);
+
+        var tab = RenderNewspaper(context);
+
+        tab.WaitForAssertion(() => Assert.Equal(["There is no saved News digest."],
+            tab.FindAll(".today-edition__notices li").Select(item => item.TextContent)));
+    }
+
+    [Fact]
+    public async Task AnUnreadableEditionKeepsTheLinkToThePaper()
+    {
+        var (context, _, _, _) = EditorContext();
+        await using var _ = context;
+        AddPaper(context).Failure = new TimeoutException();
+
+        var tab = RenderNewspaper(context);
+
+        tab.WaitForAssertion(() => Assert.Equal("Today's edition couldn't be loaded. Open The Today Paper to try again.",
+            tab.Find(".today-edition [role=status]").TextContent));
+        Assert.Single(tab.FindAll(".today-edition a[href='today/paper']"));
+    }
+
+    private static FakePaper AddPaper(BunitContext context)
+    {
+        var paper = new FakePaper();
+        context.Services.AddSingleton<ITodayPaperSource>(paper).AddSingleton<ITodayPaperCurations>(paper);
+        return paper;
+    }
+
+    private static IRenderedComponent<NewspaperTab> RenderNewspaper(BunitContext context) =>
+        context.Render<NewspaperTab>(parameters => parameters.Add(p => p.Title, "Newspaper").Add(p => p.Context, OwnerContext()));
+
+    private static PaperCorrespondence Mail(string subject) =>
+        new(new("gmail-1", "Alice Gmail", subject, 1, "Sam Rivera", subject, Now.AddHours(-1), null), "Sign by noon.");
+
+    private static TodayPaperEdition Edition(DateTimeOffset prepared, PaperStory? lead)
+    {
+        PaperStory[] mail = lead is null ? [] : [lead];
+        return TodayPaperEdition.FromSections(prepared, TimeZoneInfo.Utc, null,
+        [
+            new(new("mail", "Mail", 1, PaperSectionPresentation.Correspondence), new(mail, [])),
+            new(new("news", "News", 2), new([new PaperArticle("Morning headline", "Details.")], [])),
+        ], lead);
+    }
+
+    private sealed class FakePaper : ITodayPaperSource, ITodayPaperCurations
+    {
+        public TodayPaperEdition? Edition { get; set; }
+        public TodayPaperCurationState Curation { get; set; } = new(null, null);
+        public Exception? Failure { get; set; }
+        public List<Guid> EditionReads { get; } = [];
+        public List<Guid> CurationReads { get; } = [];
+
+        public Task<TodayPaperEdition> ReadAsync(ITayOsUser user, TimeZoneInfo zone, string? zoneNotice, CancellationToken ct)
+        {
+            EditionReads.Add(user.Id);
+            return Failure is { } failure ? Task.FromException<TodayPaperEdition>(failure) : Task.FromResult(Edition!);
+        }
+
+        public Task<TodayPaperCurationState> ReadAsync(ITayOsUser user, CancellationToken ct)
+        {
+            CurationReads.Add(user.Id);
+            return Task.FromResult(Curation);
+        }
+
+        public Task QueueAsync(ITayOsUser user, TimeZoneInfo zone, CancellationToken ct) =>
+            throw new InvalidOperationException("The edition block is read-only.");
+
+        public Task QueueDailyAsync(ITayOsUser user, TimeZoneInfo zone, DateOnly editionDate, CancellationToken ct) =>
+            throw new InvalidOperationException("The edition block is read-only.");
+    }
+}
