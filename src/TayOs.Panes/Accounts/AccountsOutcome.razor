@@ -21,7 +21,7 @@
                 <a href="@feature">@label</a>
             }
             <a href="@setup.BackLink">@(setup.ReturnTo switch
-                { null or AccountSetupLinks.AccountsPath => "Back to Accounts", "" => "Back to Today", _ => "Return to previous page" })</a>
+                { null => "Back to Connections", "" => "Back to Today", _ => "Return to previous page" })</a>
         </p>
     }
 }

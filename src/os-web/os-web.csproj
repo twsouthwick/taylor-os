@@ -69,6 +69,7 @@
     <ProjectReference Include="..\Providers\TayOs.Provider.Noaa\TayOs.Provider.Noaa.csproj" />
     <ProjectReference Include="..\Providers\TayOs.Provider.OpenMeteo\TayOs.Provider.OpenMeteo.csproj" />
     <ProjectReference Include="..\Providers\TayOs.Provider.Wsdot\TayOs.Provider.Wsdot.csproj" />
+    <ProjectReference Include="..\Providers\TayOs.Provider.DriveBC\TayOs.Provider.DriveBC.csproj" />
     <ProjectReference Include="..\Providers\TayOs.Provider.Ibi511\TayOs.Provider.Ibi511.csproj" />
     <ProjectReference Include="..\Providers\TayOs.Provider.Test\TayOs.Provider.Test.csproj" />
     <Using Include="TayOs.Accounts" />
