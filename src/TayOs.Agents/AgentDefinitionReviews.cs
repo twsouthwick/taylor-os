@@ -166,7 +166,7 @@ internal static class AgentDefinitionReviewer
             {
                 continue;
             }
-            var reason = AiJobReplies.Clean(proposal.Reason, MaxReasonLength + 1);
+            var reason = AiJobReplies.Clean(proposal.Reason, proposal.Reason.Length);
             var subagent = string.IsNullOrEmpty(proposal.Subagent) ? null : proposal.Subagent;
             if (reason.Length is 0 or > MaxReasonLength
                 || Before(proposal.Field, subagent, text) is not { } before
@@ -201,37 +201,24 @@ internal static class AgentDefinitionReviewer
         _ => throw new ArgumentOutOfRangeException(nameof(field))
     };
 
+    // The whole replacement is normalized before its length is checked, so an oversized one is discarded, not truncated.
     private static string? Replacement(string field, string value)
     {
         var (text, max) = field switch
         {
-            Title => (AiJobReplies.Clean(value, MaxTitleLength + 1), MaxTitleLength),
-            SubagentDescription => (AiJobReplies.Clean(value, MaxSubagentDescriptionLength + 1), MaxSubagentDescriptionLength),
-            Instructions => (KeepLines(value, MaxInstructionsLength + 1), MaxInstructionsLength),
+            Title => (AiJobReplies.Clean(value, value.Length), MaxTitleLength),
+            SubagentDescription => (AiJobReplies.Clean(value, value.Length), MaxSubagentDescriptionLength),
+            Instructions => (KeepLines(value), MaxInstructionsLength),
             _ => ("", 0)
         };
         return text.Length > 0 && text.Length <= max && !string.IsNullOrWhiteSpace(text) ? text : null;
     }
 
     // Instructions keep their line breaks; other control characters are removed and trailing spaces trimmed.
-    private static string KeepLines(string value, int maxLength)
-    {
-        var builder = new StringBuilder(Math.Min(value.Length, maxLength));
-        foreach (var line in value.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n'))
-        {
-            if (builder.Length > 0)
-            {
-                builder.Append('\n');
-            }
-            builder.Append(new string([.. line.Where(character => character == '\t' || !char.IsControl(character))]).TrimEnd());
-            if (builder.Length >= maxLength)
-            {
-                break;
-            }
-        }
-        var text = builder.ToString().Trim('\n');
-        return text.Length > maxLength ? text[..maxLength] : text;
-    }
+    private static string KeepLines(string value) => string.Join('\n',
+        value.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n')
+            .Select(line => new string([.. line.Where(character => character == '\t' || !char.IsControl(character))]).TrimEnd()))
+        .Trim('\n');
 
     private static string? String(JsonElement item, string name) =>
         item.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
@@ -288,12 +275,17 @@ internal sealed class AgentDefinitionReviews(ITayOsUser user, IAgentOrchestrator
 
     public async Task<PrivateAgentReview?> ReadAsync(Guid id, CancellationToken ct)
     {
+        // Progress is read first, so a review that finished in between is read with its saved result.
+        if (await jobs.GetByIdAsync(id.ToString(), ct) is not { } progress)
+        {
+            return null;
+        }
         JobState? job;
         await using (var db = await user.Data.CreateDbContextAsync(ct))
         {
             job = await jobStates.Query(db).SingleOrDefaultAsync(job => job.Id == id && job.Kind == AgentJobKinds.ReviewDefinition, ct);
         }
-        if (job is null || await jobs.GetByIdAsync(id.ToString(), ct) is not { } progress)
+        if (job is null)
         {
             return null;
         }
@@ -531,7 +523,7 @@ internal static class AgentDefinitionReviewRegistration
             services.TryAddEnumerable(ServiceDescriptor.Scoped<IJobAdmissionPolicy, AgentDefinitionReviewAdmission>(
                 provider => provider.GetRequiredService<AgentDefinitionReviewAdmission>()));
             return builder.AddJob<AgentReviewPayload, AgentDefinitionReviewJobHandler>(AgentJobKinds.ReviewDefinition,
-                replaySafe: true, lane: "agent-runs", connection: JobConnection.None,
+                replaySafe: true, lane: "agent-runs", connection: JobConnection.None, recordCopilotSessions: false,
                 createPayload: request => new(AgentDefinitionReviewAdmission.Read(request).ReviewId));
         }
     }

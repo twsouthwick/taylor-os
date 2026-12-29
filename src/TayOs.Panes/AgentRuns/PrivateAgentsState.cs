@@ -106,6 +106,11 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
         {
             ClearReview();
         }
+        else if (Review is { } review)
+        {
+            // A reopened draft has its saved text, so proposals accepted before cancelling no longer apply.
+            _accepted.RemoveWhere(index => Current(draft, review.Proposals[index]) != review.Proposals[index].After);
+        }
     }
 
     public void Update(Func<PrivateAgentDraft, PrivateAgentDraft> change)
@@ -138,10 +143,8 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
         ClearReview();
         Review = review;
         _reviewDraftId = draft.Id;
-        if (review.Progress.IsTerminal)
-        {
-            await RefreshReviewAsync();
-        }
+        // The review can finish before its Jobs change is watched, so read it once now.
+        await RefreshReviewAsync();
     });
 
     /// <summary>Reads the review's progress and, once it finishes, its proposals.</summary>

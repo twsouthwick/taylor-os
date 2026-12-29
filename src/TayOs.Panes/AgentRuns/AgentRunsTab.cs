@@ -189,7 +189,11 @@ public sealed class AgentRunsTab : ControlPane
                 _privateFocus)
             {
                 OnCreate = Handle(() => Run(state.Create)),
-                OnRefresh = Handle(state.LoadAsync),
+                OnRefresh = Handle(async () =>
+                {
+                    await state.LoadAsync();
+                    await state.RefreshReviewAsync();
+                }),
                 OnSelect = Handle<Guid>(id => Run(() => state.Select(id))),
                 OnDuplicate = Handle<PrivateAgentDraft>(draft => Run(() => state.Duplicate(draft))),
                 OnEdit = Handle<PrivateAgentDraft>(draft => Run(() => state.Edit(draft))),

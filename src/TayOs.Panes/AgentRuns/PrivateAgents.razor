@@ -95,7 +95,7 @@
                     <label class="agent-choice">
                         <input type="checkbox" checked="@Model.ReviewApproved" disabled="@reviewBlocked"
                                @onchange="args => Model.OnApproveReview.InvokeAsync(args.Value is true)" />
-                        <span>Send this draft's name, instructions, result format and tool and source names to hosted GitHub Copilot for a review. No source data, tool results or run history is sent.</span>
+                        <span>Send this draft's name, instructions, result format, tool and source names, and subagent names and descriptions to hosted GitHub Copilot for a review. No source data, tool results or run history is sent.</span>
                     </label>
                     <div class="agent-actions">
                         <button type="button" disabled="@(reviewBlocked || !Model.ReviewApproved)" @onclick="Model.OnReview">Review draft</button>

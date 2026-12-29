@@ -607,7 +607,8 @@ public sealed class AgentRunsTabTests
         var id = Guid.NewGuid();
         agents.ReviewAsync(Arg.Any<PrivateAgentDraft>(), true, Arg.Any<CancellationToken>())
             .Returns(new PrivateAgentReview(id, sent, Progress(id, WorkItemStatus.Queued)));
-        agents.ReadReviewAsync(id, Arg.Any<CancellationToken>()).Returns(new PrivateAgentReview(id, sent, Progress(id, WorkItemStatus.Completed))
+        agents.ReadReviewAsync(id, Arg.Any<CancellationToken>()).Returns(new PrivateAgentReview(id, sent, Progress(id, WorkItemStatus.Queued)),
+            new PrivateAgentReview(id, sent, Progress(id, WorkItemStatus.Completed))
         {
             Proposals =
             [
@@ -680,6 +681,7 @@ public sealed class AgentRunsTabTests
         agents.ReadReviewAsync(empty, Arg.Any<CancellationToken>()).Returns(
             new PrivateAgentReview(empty, sent, Progress(empty, WorkItemStatus.Completed)));
         agents.ReadReviewAsync(failed, Arg.Any<CancellationToken>()).Returns(
+            new PrivateAgentReview(failed, sent, Progress(failed, WorkItemStatus.Running)),
             new PrivateAgentReview(failed, sent, Progress(failed, WorkItemStatus.Failed)) { Error = "Copilot returned a result that didn't pass validation." });
         await using var ui = CreateContext(history, owner, out var changes, agents: agents);
         var tab = Render(ui, owner);
@@ -759,6 +761,12 @@ public sealed class AgentRunsTabTests
         Assert.Null(section().QuerySelector("[data-state='review-outdated']"));
         Button(section().QuerySelector(".agent-proposal")!, "Accept").Click();
         Assert.Null(section().QuerySelector("[data-state='review-outdated']"));
+
+        // Reopening the saved agent restores its saved description, so the proposal can be accepted again.
+        Button(section(), "Cancel editing").Click();
+        Button(section(), "Edit").Click();
+        Assert.Equal("pending", section().QuerySelector(".agent-proposal")!.GetAttribute("data-proposal-state"));
+        Button(section().QuerySelector(".agent-proposal")!, "Accept").Click();
         Button(section(), "Save revision").Click();
 
         await agents.Received(1).SaveAsync(Arg.Is<PrivateAgentDraft>(draft => draft.Subagents.Count == 1

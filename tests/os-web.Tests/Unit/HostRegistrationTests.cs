@@ -204,7 +204,7 @@ public sealed class HostRegistrationTests
         Assert.Equal((true, "agent-runs", JobConnection.None, JobCoalescing.None, true),
             (agentRun.ReplaySafe, agentRun.Lane, agentRun.Connection, agentRun.Coalescing, agentRun.RecordCopilotSessions));
         var agentReview = Assert.Single(registrations, r => r.Kind == new JobKind("ReviewAgentDefinition"));
-        Assert.Equal((true, "agent-runs", JobConnection.None, JobCoalescing.None, true),
+        Assert.Equal((true, "agent-runs", JobConnection.None, JobCoalescing.None, false),
             (agentReview.ReplaySafe, agentReview.Lane, agentReview.Connection, agentReview.Coalescing, agentReview.RecordCopilotSessions));
         var tasksRefresh = Assert.Single(registrations, r => r.Kind == TaskJobKinds.Refresh);
         Assert.Equal((true, JobConnection.Required, JobCoalescing.SameKindAndConnection, false),

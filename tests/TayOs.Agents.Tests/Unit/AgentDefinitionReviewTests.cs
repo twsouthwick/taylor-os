@@ -100,6 +100,23 @@ public sealed class AgentDefinitionReviewTests
     }
 
     [Fact]
+    public void OversizedReplacementsAreDiscardedRatherThanTruncated()
+    {
+        var reply = JsonSerializer.Serialize(new
+        {
+            proposals = new[]
+            {
+                new { field = "instructions", subagent = "", reason = "Longer.", replacement = new string('i', 16_000) + "\n\nMore." },
+                new { field = "title", subagent = "", reason = "Longer.", replacement = new string('t', 160) + " more" },
+                new { field = "subagentDescription", subagent = "Mail triage", reason = "Longer.", replacement = new string('d', 512) + " more" }
+            },
+            notes = Array.Empty<string>()
+        });
+
+        Assert.Empty(AgentDefinitionReviewer.Read(reply, Text)!.Proposals);
+    }
+
+    [Fact]
     public void AtMostTenProposalsAreKept()
     {
         var subagents = Enumerable.Range(0, 12).Select(index => new AgentReviewSubagent($"Agent {index}", "Old.")).ToArray();
