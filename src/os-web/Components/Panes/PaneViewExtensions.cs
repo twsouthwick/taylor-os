@@ -61,6 +61,7 @@ internal static class PaneViewExtensions
             .AddAgentRunsPaneInputs()
             .AddPaneView<CopilotSessionsPaneView>()
             .AddPaneView<Workstreams.TasksPaneView>()
+            .AddSettingsSection<CustomPagesSection>()
             .AddAppearancePaneInputs()
             .AddPaneView<SettingsPaneView>();
     }

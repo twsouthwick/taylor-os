@@ -132,8 +132,8 @@ public sealed class PaneViewRegistrationTests
         await using var scope = app.Services.CreateAsyncScope();
         var sections = scope.ServiceProvider.GetServices<ISettingsSection>().Select(section => section.Id).ToArray();
 
-        Assert.Equal(traffic ? ["connections", "accounts", "weather", "traffic-cameras", "appearance"]
-            : ["connections", "accounts", "weather", "appearance"], sections);
+        Assert.Equal(traffic ? ["connections", "accounts", "weather", "traffic-cameras", "pages", "appearance"]
+            : ["connections", "accounts", "weather", "pages", "appearance"], sections);
         Assert.Equal(traffic ? ["accounts", "weather", "traffic-cameras", "assistance"] : ["accounts", "weather", "assistance"],
             scope.ServiceProvider.GetRequiredService<ConnectionGroups>().InOrder.Select(group => group.Id));
         var panes = scope.ServiceProvider.GetServices<IPaneView>().Where(pane => pane.Group == PaneGroup.Main).Select(pane => pane.Id);
@@ -176,8 +176,8 @@ public sealed class PaneViewRegistrationTests
         await using var scope = app.Services.CreateAsyncScope();
         var sections = scope.ServiceProvider.GetServices<ISettingsSection>().Select(section => section.Id).ToArray();
 
-        Assert.Equal(mountains ? ["connections", "accounts", "weather", "traffic-cameras", "ski-resorts", "appearance"]
-            : ["connections", "accounts", "weather", "traffic-cameras", "appearance"], sections);
+        Assert.Equal(mountains ? ["connections", "accounts", "weather", "traffic-cameras", "ski-resorts", "pages", "appearance"]
+            : ["connections", "accounts", "weather", "traffic-cameras", "pages", "appearance"], sections);
         Assert.Equal(mountains ? ["accounts", "weather", "traffic-cameras", "ski-resorts", "assistance"]
             : ["accounts", "weather", "traffic-cameras", "assistance"],
             scope.ServiceProvider.GetRequiredService<ConnectionGroups>().InOrder.Select(group => group.Id));
@@ -327,6 +327,7 @@ public sealed class PaneViewRegistrationTests
         List<Type> expectedSetup = [typeof(TayOs.Components.Panes.Settings.ConnectionsSection), typeof(AccountsSection)];
         if (weather) expectedSetup.Add(typeof(WeatherPlacesSection));
         if (news) expectedSetup.Add(typeof(NewsSourcesSection));
+        expectedSetup.Add(typeof(CustomPagesSection));
         expectedSetup.Add(typeof(AppearanceSection));
         Assert.Equal(expectedSetup, services.Where(descriptor => descriptor.ServiceType == typeof(ISettingsSection))
             .Select(descriptor => descriptor.ImplementationType));
