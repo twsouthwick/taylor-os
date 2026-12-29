@@ -212,18 +212,35 @@ public sealed class Ibi511Tests
         Assert.All(upstream.Requests, request => Assert.Equal(host, request.Host));
     }
 
-    [Fact]
-    public async Task ARecognizedRasterPlaceholderIsNotServedAndDoesNotImmediatelyRetry()
+    [Theory]
+    [InlineData(Idaho)]
+    [InlineData(Utah)]
+    public async Task TheAgencyNoFeedPlaceholderIsUnavailableWithoutAnImmediateRetryButAnotherPngIsServed(string source)
     {
+        // Both hosts return this PNG with HTTP 200 for a view with no live image.
+        var placeholder = await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "ibi511-placeholder.png"));
+        var clock = new FakeTimeProvider();
         var upstream = new Upstream();
-        using var cache = new PublicImageCache(new("Fixture", new HashSet<string> { "511.idaho.gov" }, "/fixture")
-        {
-            IsPlaceholder = image => image.ContentType == "image/jpeg",
-        }, () => upstream.CreateClient("fixture"), new FakeTimeProvider(), Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
-        var uri = new Uri("https://511.idaho.gov/map/Cctv/20");
-        Assert.Null(await cache.ReadAsync(uri, default));
-        Assert.Null(await cache.ReadAsync(uri, default));
-        Assert.Single(upstream.Requests);
+        await using var services = Build(upstream, clock, idahoKey: IdahoKey, utahKey: UtahKey);
+        var reader = services.GetServices<ITrafficSnapshotReader>().Single(item => item.Provider.Id == source);
+        var owner = new TestUser([source], new SavedTrafficCamera(1, source, "20", "Saved"));
+        var image = placeholder;
+        var send = upstream.Send;
+        upstream.Send = (uri, ct) => uri.AbsolutePath.StartsWith("/map/Cctv/", StringComparison.Ordinal)
+            ? Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
+                Content = new ByteArrayContent(image) { Headers = { ContentType = new("image/png") } },
+            })
+            : send(uri, ct);
+
+        Assert.Equal(TrafficSnapshot.Unavailable, await reader.ReadAsync(owner, "20", default));
+        Assert.Equal(TrafficSnapshot.Unavailable, await reader.ReadAsync(owner, "20", default));
+        Assert.Single(upstream.Requests, uri => uri.AbsolutePath == "/map/Cctv/20");
+
+        image = [.. placeholder[..^1], (byte)(placeholder[^1] ^ 0xFF)];
+        clock.Advance(TimeSpan.FromMinutes(2));
+        var served = await reader.ReadAsync(owner, "20", default);
+        Assert.Equal(TrafficSnapshotState.Available, served.State);
+        Assert.Equal(2, upstream.Requests.Count(uri => uri.AbsolutePath == "/map/Cctv/20"));
     }
 
     private static ITrafficCameraCatalog Catalog(IServiceProvider services, string source) =>
