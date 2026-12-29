@@ -9,32 +9,26 @@ namespace TayOs.Agents;
 internal sealed record AgentSourceApproval(AgentRunToolSelection Selection, AgentSourceRevision Revision);
 internal sealed record AgentNodeApproval(string Path, AgentSourceApproval[] Sources);
 
-internal sealed record AgentRunAuthorization(Guid OwnerId, AgentNodeApproval[] Nodes)
+internal sealed record AgentRunAuthorization(Guid OwnerId, [property: JsonRequired] AgentNodeApproval[] Nodes)
 {
-    // Before tree approvals, protected runs and schedules stored a flat, root-only approval.
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public AgentSourceApproval[]? Sources { get; init; }
-
     internal bool Matches(AgentDefinitionSnapshot definition) => MatchingNodes(definition) is not null;
 
     internal AgentNodeApproval[]? MatchingNodes(AgentDefinitionSnapshot definition)
     {
-        if (OwnerId == Guid.Empty || (Nodes is not null && Sources is not null))
+        if (OwnerId == Guid.Empty || Nodes is null)
         {
             return null;
         }
-        var approvals = Nodes ?? (definition.Subagents.Length == 0 && Sources is { } legacy
-            ? [new(AgentSubagents.RootPath, legacy)] : []);
         var i = 0;
         foreach (var (path, node) in definition.Nodes())
         {
-            if (i == approvals.Length || approvals[i++] is not { Sources: { } sources } approval || approval.Path != path
+            if (i == Nodes.Length || Nodes[i++] is not { Sources: { } sources } approval || approval.Path != path
                 || !sources.Select(source => source?.Selection).SequenceEqual(node.Tools))
             {
                 return null;
             }
         }
-        return i == approvals.Length ? approvals : null;
+        return i == Nodes.Length ? Nodes : null;
     }
 }
 

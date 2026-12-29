@@ -13,23 +13,73 @@
         </div>
         @if (Model.Draft is { } draft)
         {
-            <AgentEditor Model="Model" Page="page" Draft="draft" />
-        }
-        else
-        {
-            @if (page.Agents.Count == 0)
+            @if (Model.ChoosingTemplate)
             {
-                <PaneState State="no-private-agents">No private agents yet. Create one or copy a built-in agent.</PaneState>
+                <h4>Start from a template</h4>
+                <button type="button" disabled="@Model.Busy" @onclick="() => Model.OnChooseTemplate.InvokeAsync(false)">Back to new agent</button>
+                @if (page.BuiltInAgents.Count == 0)
+                {
+                    <PaneState Kind="PaneStateKind.Empty">No built-in templates are installed.</PaneState>
+                }
+                else
+                {
+                    <ul class="agent-card-list" aria-label="Built-in templates">
+                        @foreach (var agent in page.BuiltInAgents)
+                        {
+                            <li @key="(agent.Id, agent.Version)">
+                                <h5>@agent.Title (version @agent.Version)</h5>
+                                <p>@agent.Description</p>
+                                @if (agent.Hidden)
+                                {
+                                    <p>Removed from My agents</p>
+                                }
+                                <div class="agent-actions">
+                                    @if (agent.Hidden)
+                                    {
+                                        <button type="button" disabled="@Model.Busy" aria-label="@($"Add back {agent.Title} (version {agent.Version})")"
+                                                @onclick="() => Model.OnRestoreBuiltIn.InvokeAsync(agent)">Add back to My agents</button>
+                                    }
+                                    <button type="button" disabled="@Model.Busy" aria-label="@($"Create a private copy of {agent.Title} (version {agent.Version})")"
+                                            @onclick="() => Model.OnCopyTemplate.InvokeAsync(agent)">Create a private copy</button>
+                                </div>
+                            </li>
+                        }
+                    </ul>
+                }
             }
             else
             {
-                <ul class="agent-card-list" aria-label="Private definitions">
+                @if (Model.CanChooseTemplate)
+                {
+                    <button type="button" disabled="@Model.Busy" @onclick="() => Model.OnChooseTemplate.InvokeAsync(true)">Start from a template</button>
+                }
+                <AgentEditor Model="Model" Page="page" Draft="draft" />
+            }
+        }
+        else
+        {
+            @if (page.Agents.Count == 0 && page.BuiltInAgents.All(agent => agent.Hidden))
+            {
+                <PaneState State="no-private-agents">No agents yet. Create one or start from a template.</PaneState>
+            }
+            else
+            {
+                <ul class="agent-card-list" aria-label="Agent definitions">
                     @foreach (var agent in page.Agents)
                     {
                         <li @key="agent.Draft.Id">
                             <button type="button" disabled="@Model.Busy" aria-current="@(agent.Draft.Id == Model.Selected?.Draft.Id ? "true" : null)"
                                     @onclick="() => Model.OnSelect.InvokeAsync(agent.Draft.Id!.Value)">
                                 @($"{agent.Draft.Title} (revision {agent.Draft.Revision}{(agent.Archived ? ", archived" : "")})")
+                            </button>
+                        </li>
+                    }
+                    @foreach (var agent in page.BuiltInAgents.Where(agent => !agent.Hidden))
+                    {
+                        <li @key="(agent.Id, agent.Version)">
+                            <button type="button" disabled="@Model.Busy" aria-current="@(Model.SelectedBuiltIn == agent ? "true" : null)"
+                                    @onclick="() => Model.OnSelectBuiltIn.InvokeAsync(agent)">
+                                @($"{agent.Title} (version {agent.Version})") <span class="built-in-badge">Built-in</span>
                             </button>
                         </li>
                     }

@@ -174,6 +174,28 @@ public sealed partial class TodayTabTests
     }
 
     [Fact]
+    public async Task AttentionJobOpensWhereItsOwnerShowsItAndOtherJobsOpenInQueue()
+    {
+        await using var context = CreateContext(features: new(Mail: false, Calendar: false));
+        PaneDestination? destination = null;
+        context.RenderTree.Add<CascadingValue<PaneNavigation>>(p => p.Add(c => c.Value,
+            new(new("today"), EventCallback.Factory.Create<PaneDestination>(this, value => destination = value))));
+        var run = Job("run-1", default, "", WorkItemStatus.Failed) with
+        {
+            Title = "Build daily brief", ReplaySafe = true, View = new("View run", "Agents", "owner-pane", "runs", "run-1"),
+        };
+        var sync = Job("sync-1", default, "", WorkItemStatus.Reconnect) with { Title = "Sync status" };
+        var tab = Render(context, new PaneViewContext([run, sync], null, default, default));
+
+        const string attention = "section[aria-labelledby=today-job-attention-heading]";
+        Assert.Equal(["View run", "Retry", "View job"], tab.FindAll($"{attention} li button").Select(button => button.TextContent.Trim()));
+        await tab.InvokeAsync(() => Button(tab, "View run Build daily brief in Agents").Click());
+        Assert.Equal(new PaneDestination("owner-pane", "runs", ItemId: "run-1"), destination);
+        await tab.InvokeAsync(() => Button(tab, "View Sync status in Queue").Click());
+        Assert.Equal(PaneDestination.WorkstreamJob("sync-1"), destination);
+    }
+
+    [Fact]
     public async Task OwnerWithoutSourcesSeesOneClearNextStepInsteadOfEmptySections()
     {
         var (context, changes, user, _, _) = SetupContext(accounts: false);

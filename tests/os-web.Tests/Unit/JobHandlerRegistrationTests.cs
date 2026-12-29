@@ -83,22 +83,27 @@ public sealed class JobRegistrationTests
         Assert.Equal(Payload, result.WithSection("Module", Payload).GetSection<DashboardJobPayload>("Module"));
     }
 
-    [Theory]
-    [InlineData("""{"Source":"module","Title":"Review","OldValue":"selected"}""")]
-    [InlineData("""{"Source":"module","Title":"Review","Input":"selected","OldValue":"stale"}""")]
-    public async Task TheRegisteredReaderSuppliesTheTypedInputFromOldAndNewPayloads(string json)
+    [Fact]
+    public async Task TheRegisteredReaderSuppliesTheTypedInput()
     {
         var handler = Substitute.For<IJobHandler<JobPayload<string>>>();
         using var provider = new ServiceCollection().AddSingleton(handler).AddSingleton(_execution.User)
             .AddJob<JobPayload<string>, IJobHandler<JobPayload<string>>>(new("test.module"),
-                readPayload: json => JobPayload<string>.Read(json, "OldValue"))
+                readPayload: JobPayload<string>.Read)
             .BuildServiceProvider();
         var registration = Assert.Single(provider.GetServices<JobRegistration>());
         var expected = new JobOutcome(new JobResult([], [], 1, 0), "Done.");
         handler.RunAsync(new("module", "Review", null, "selected"), _execution, default).Returns(expected);
 
-        Assert.Same(expected, await registration.RunAsync(provider, json, _execution, default));
+        Assert.Same(expected, await registration.RunAsync(provider,
+            """{"Source":"module","Title":"Review","Input":"selected"}""", _execution, default));
     }
+
+    [Theory]
+    [InlineData("""{"Source":"module","Title":"Review"}""")]
+    [InlineData("""{"Source":"module","Title":"Review","Input":null}""")]
+    public void AJobPayloadRequiresInput(string json) =>
+        Assert.Throws<JsonException>(() => JobPayload<Guid>.Read(json));
 
     private sealed class ExplicitHandler(IJobHandler<DashboardJobPayload> handler) : IJobHandler<DashboardJobPayload>
     {

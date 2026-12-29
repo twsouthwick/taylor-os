@@ -70,8 +70,8 @@ public sealed record DashboardJobPayload(string Source, string Title, string? De
 /// <summary>A kind's typed input and its dashboard labels. The kind decides how to validate and build the input.</summary>
 public sealed record JobPayload<TInput>(string Source, string Title, string? Description, TInput Input) where TInput : notnull
 {
-    /// <summary>Reads the saved input, falling back to the kind's previous top-level property on older jobs.</summary>
-    public static JobPayload<TInput> Read(string json, string legacyProperty)
+    /// <summary>Reads the required input from the saved job payload.</summary>
+    public static JobPayload<TInput> Read(string json)
     {
         using var document = JsonDocument.Parse(json);
         var root = document.RootElement;
@@ -79,7 +79,7 @@ public sealed record JobPayload<TInput>(string Source, string Title, string? Des
         {
             throw new JsonException("Expected an object for the saved job payload.");
         }
-        if ((!root.TryGetProperty(nameof(Input), out var input) && !root.TryGetProperty(legacyProperty, out input))
+        if (!root.TryGetProperty(nameof(Input), out var input)
             || input.ValueKind == JsonValueKind.Null || input.Deserialize<TInput>() is not { } value)
         {
             throw new JsonException("Missing input in the saved job payload.");

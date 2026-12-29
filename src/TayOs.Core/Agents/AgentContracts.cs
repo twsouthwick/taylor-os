@@ -84,6 +84,8 @@ public sealed record AgentRunResult(string Revision, DateTimeOffset? CompletedAt
 public interface IBuiltInAgents
 {
     Task<BuiltInAgentsPage> LoadAsync(CancellationToken ct);
+    /// <summary>Changes only the owner's My agents list. Returns a user-facing error, or null on success.</summary>
+    Task<string?> SetHiddenAsync(string id, string version, bool hidden, CancellationToken ct);
     Task<BuiltInAgentStart> StartAsync(string id, string version, IReadOnlyDictionary<string, string> selections,
         bool approved, CancellationToken ct);
 }
@@ -94,6 +96,7 @@ public sealed record BuiltInAgentCard(string Id, string Version, string Title, s
     IReadOnlyList<BuiltInSourceChoice> Sources, int MinimumSources)
 {
     public bool StartsOutsideCatalog { get; init; }
+    public bool Hidden { get; init; }
     public string? Fingerprint { get; init; }
     public string? UpdateVersion { get; init; }
 }

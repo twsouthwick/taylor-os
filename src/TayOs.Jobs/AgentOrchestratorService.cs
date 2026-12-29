@@ -13,8 +13,10 @@ internal sealed class AgentOrchestrator(
     IJobQueue queue,
     ProtectedJobData jobData,
     IEnumerable<JobRegistration> handlers,
-    IEnumerable<AgentWorkflow>? workflows = null) : IAgentOrchestratorService
+    IEnumerable<AgentWorkflow>? workflows = null,
+    IEnumerable<IWorkItemViewSource>? views = null) : IAgentOrchestratorService
 {
+    private readonly IWorkItemViewSource[] _views = [.. views ?? []];
     private static readonly Encoding PayloadEncoding = new UTF8Encoding(false, true);
     private readonly IReadOnlyDictionary<JobKind, JobRegistration> _handlers = handlers.ToDictionary(handler => handler.Kind);
 
@@ -89,6 +91,10 @@ internal sealed class AgentOrchestrator(
         if (registration?.Progress is { } project)
         {
             progress = project(progress, job.Payload, result);
+        }
+        if (_views.Select(source => source.Find(progress)).FirstOrDefault(view => view is not null) is { } view)
+        {
+            progress = progress with { View = view };
         }
 
         // A temporarily unavailable protection key shouldn't cache an unreadable result.
