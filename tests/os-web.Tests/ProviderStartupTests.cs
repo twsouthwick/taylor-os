@@ -884,7 +884,9 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         Assert.True(await alice.SavedWeatherPlaces.SetUnitAsync(Weather.TemperatureUnit.Fahrenheit, default));
         Assert.Equal(real.Id, Assert.Single(await inputs.ListAsync(default)).Location.Id);
         var realHost = Assert.IsAssignableFrom<Weather.IWeatherPlace>(await alice.WeatherPlaces.GetAsync(real.Id, default));
-        var realForecast = Assert.IsAssignableFrom<Weather.IForecastFeature>(realHost.Features.Get<Weather.IForecastFeature>());
+        // A server that doesn't allow Open-Meteo gives real places no forecast to read.
+        var realForecast = realHost.Features.Get<Weather.IForecastFeature>();
+        Assert.Equal(liveWeatherEnabled, realForecast is not null);
 
         await settings.SetEnabledAsync(featureId, true, default);
         var places = await inputs.ListAsync(default);
