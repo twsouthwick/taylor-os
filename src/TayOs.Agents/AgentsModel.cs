@@ -1,7 +1,7 @@
 namespace TayOs.Agents;
 
 /// <summary>
-/// Agent runs' tables, in the <c>agents</c> schema: private agent definitions with their revisions, and agent schedules.
+/// Agent definitions, revisions, schedules, and built-in visibility preferences in the <c>agents</c> schema.
 /// Every row belongs to an owner and is removed with them.
 /// </summary>
 internal sealed class AgentsModel : IDbModelBuilderPlugin
@@ -18,11 +18,25 @@ internal sealed class AgentsModel : IDbModelBuilderPlugin
         modelBuilder.ApplyConfiguration(new AgentScheduleConfiguration());
 
         var owners = PlatformTables.ReferenceEntityName(modelBuilder, PlatformTables.Owners);
+        modelBuilder.Entity<HiddenBuiltInAgent>(entity =>
+        {
+            entity.ToTable("hidden_built_in_agents");
+            entity.HasKey(row => new { row.OwnerId, row.AgentId });
+            entity.Property(row => row.AgentId).HasMaxLength(128);
+            entity.HasOne(owners, null).WithMany().HasForeignKey(nameof(HiddenBuiltInAgent.OwnerId))
+                .OnDelete(DeleteBehavior.Cascade);
+        });
         modelBuilder.Entity<PrivateAgentDefinition>().HasOne(owners, null).WithMany()
             .HasForeignKey(nameof(PrivateAgentDefinition.OwnerId)).OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<AgentSchedule>().HasOne(owners, null).WithMany()
             .HasForeignKey(nameof(AgentSchedule.OwnerId)).OnDelete(DeleteBehavior.Cascade);
     }
+}
+
+internal sealed class HiddenBuiltInAgent : IOwnedEntity
+{
+    public Guid OwnerId { get; set; }
+    public required string AgentId { get; set; }
 }
 
 internal static class AgentsModelRegistration

@@ -9,7 +9,7 @@ internal sealed class InboxTriageJob(TimeProvider clock, ITransientFailureDetect
     private const int BatchSize = 8;
     private static readonly TimeSpan ThreadDeadline = TimeSpan.FromMinutes(3);
 
-    internal static JobPayload<Guid> ReadPayload(string json) => JobPayload<Guid>.Read(json, "InboxTriageConsentId");
+    internal static JobPayload<Guid> ReadPayload(string json) => JobPayload<Guid>.Read(json);
 
     public async Task<JobOutcome> RunAsync(JobPayload<Guid> payload, JobContext context, CancellationToken ct)
     {

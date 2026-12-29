@@ -80,7 +80,7 @@ public sealed class DesignStyleBrowserTests
         await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
         var page = await OpenAsync(browser, origin, Alice, new() { Width = width, Height = 850 });
         await page.RouteAsync("**/*", route => route.Request.Url.StartsWith(origin.AbsoluteUri, StringComparison.Ordinal)
-            ? route.ContinueAsync() : route.AbortAsync());
+            ? route.FallbackAsync() : route.AbortAsync());
         await page.GotoAsync(new Uri(origin, "/agents").AbsoluteUri);
         await ReadyAsync(page);
 
@@ -156,12 +156,20 @@ public sealed class DesignStyleBrowserTests
         designs.Save(Alice, style);
         var agents = Substitute.For<IUserAgents>();
         agents.History.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
-        agents.PrivateAgents.LoadAsync(Arg.Any<CancellationToken>()).Returns(new PrivateAgentsPage([],
+        var builtIn = new BuiltInAgentCard("fixture.brief", "1", "Fixture morning briefing", "Summarize fixture sources.", [], 0);
+        var hidden = false;
+        agents.PrivateAgents.LoadAsync(Arg.Any<CancellationToken>()).Returns(_ => new PrivateAgentsPage([],
         [
             new("fixture.feed", "Fixture feed reader", "Reads one followed fixture feed.", "Followed feed",
                 [new("feed-1", "Fixture morning feed"), new("feed-2", "Fixture evening feed with a much longer name")], false, null),
             new("fixture.notes", "Fixture notes reader", "Reads saved fixture notes.", "Plugin source", [], true, null)
-        ], null));
+        ], null) { BuiltInAgents = [builtIn with { Hidden = hidden }] });
+        agents.BuiltIn.SetHiddenAsync(builtIn.Id, builtIn.Version, Arg.Any<bool>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                hidden = call.Arg<bool>();
+                return Task.FromResult<string?>(null);
+            });
         agents.Schedules.LoadAsync(Arg.Any<CancellationToken>()).Returns(new AgentSchedulesPage([], [], [], null));
         await using var app = await StartAsync(designs, agents);
         var origin = new Uri(app.Urls.Single());
@@ -169,12 +177,31 @@ public sealed class DesignStyleBrowserTests
         await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
         var page = await OpenAsync(browser, origin, Alice, new() { Width = width, Height = 850 });
         await page.RouteAsync("**/*", route => route.Request.Url.StartsWith(origin.AbsoluteUri, StringComparison.Ordinal)
-            ? route.ContinueAsync() : route.AbortAsync());
+            ? route.FallbackAsync() : route.AbortAsync());
         await page.GotoAsync(new Uri(origin, "/agents").AbsoluteUri);
         await ReadyAsync(page);
 
         await page.GetByRole(AriaRole.Navigation, new() { Name = "Agents sections" })
             .GetByRole(AriaRole.Button, new() { Name = "My agents", Exact = true }).ClickAsync();
+        var builtInButton = page.GetByRole(AriaRole.List, new() { Name = "Agent definitions" })
+            .GetByRole(AriaRole.Button, new() { Name = "Fixture morning briefing (version 1) Built-in" });
+        await builtInButton.PressAsync("Enter");
+        await page.GetByRole(AriaRole.Button, new() { Name = "Remove", Exact = true }).PressAsync("Enter");
+        await Expect(page.GetByRole(AriaRole.Region, new() { Name = "Built-in agent details" }))
+            .ToContainTextAsync("Any active schedules will keep running");
+        await page.GetByRole(AriaRole.Button, new() { Name = "Confirm removal" }).PressAsync("Enter");
+        await Expect(builtInButton).ToHaveCountAsync(0);
+        await page.GetByRole(AriaRole.Button, new() { Name = "New agent", Exact = true }).PressAsync("Enter");
+        await page.GetByRole(AriaRole.Button, new() { Name = "Start from a template" }).PressAsync("Enter");
+        var templates = page.GetByRole(AriaRole.List, new() { Name = "Built-in templates" });
+        await Expect(templates).ToContainTextAsync("Removed from My agents");
+        Assert.True(await templates.EvaluateAsync<bool>("""
+            list => list.scrollWidth <= list.clientWidth + 1 &&
+                list.getBoundingClientRect().right <= innerWidth + 1 &&
+                document.documentElement.scrollWidth <= innerWidth
+            """));
+        await templates.GetByRole(AriaRole.Button, new() { Name = "Add back Fixture morning briefing (version 1)" }).PressAsync("Enter");
+        await Expect(builtInButton).ToHaveAttributeAsync("aria-current", "true");
         await page.GetByRole(AriaRole.Button, new() { Name = "New agent", Exact = true }).ClickAsync();
         var editor = page.Locator(".agent-editor");
         await Expect(editor.Locator(".agent-editor-row h4")).ToHaveTextAsync(["Instructions", "Tools & sources"]);
@@ -570,6 +597,7 @@ public sealed class DesignStyleBrowserTests
     private static async Task<IPage> OpenAsync(IBrowser browser, Uri origin, Guid owner, ViewportSize viewport, string? preseed = null)
     {
         var context = await browser.NewContextAsync(new() { ViewportSize = viewport });
+        await context.ServeSubresourcesAsync(origin);
         await context.AddCookiesAsync([new() { Name = FixtureAuthentication.Cookie, Value = owner.ToString("D"), Url = origin.AbsoluteUri }]);
         if (preseed is not null)
             await context.AddInitScriptAsync(preseed);
