@@ -452,11 +452,18 @@ public abstract class TodayPagePane : PageLayoutPane
 
     private IReadOnlyList<PaneButton> JobActions(WorkItemProgress item)
     {
-        var open = new PaneButton("View job", Bind(PaneDestination.WorkstreamJob(item.Id), NavigateAsync))
-        {
-            AccessibleLabel = $"View {item.Title} in Queue",
-            Kind = PaneActionKind.Primary,
-        };
+        // The job's owner can name where it shows the job; everything else opens in Queue.
+        var open = item.View is { } view
+            ? new PaneButton(view.Label, Bind(new PaneDestination(view.PaneId, view.Section, ItemId: view.ItemId), NavigateAsync))
+            {
+                AccessibleLabel = $"Open {item.Title} in {view.Place}",
+                Kind = PaneActionKind.Primary,
+            }
+            : new PaneButton("View job", Bind(PaneDestination.WorkstreamJob(item.Id), NavigateAsync))
+            {
+                AccessibleLabel = $"View {item.Title} in Queue",
+                Kind = PaneActionKind.Primary,
+            };
         return item.CanRetry ? [open, new("Retry", Bind(item, retry => Context.Retry.InvokeAsync(retry)))] : [open];
     }
 
