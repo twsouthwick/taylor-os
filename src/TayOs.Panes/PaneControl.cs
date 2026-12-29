@@ -59,7 +59,52 @@ public abstract record PaneControl(string Id, PaneRegion Region)
         : PaneControl(Id, Region), ComponentControl;
 }
 
-public abstract class PaneControlComponent : PaneComponent;
+public abstract class PaneControlComponent : PaneComponent
+{
+    /// <summary>The page block this control renders in, when a page layout places it.</summary>
+    [CascadingParameter] public PageBlockPresence? BlockPresence { get; set; }
+
+    /// <summary>
+    /// Whether the control currently renders nothing, such as a card with no source to show. A page block whose controls
+    /// all render nothing counts as unavailable.
+    /// </summary>
+    protected virtual bool RendersNothing => false;
+
+    protected override void OnAfterRender(bool firstRender) => BlockPresence?.Report(this, !RendersNothing);
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+            BlockPresence?.Withdraw(this);
+        base.Dispose(disposing);
+    }
+}
+
+/// <summary>
+/// Tracks whether a placed page block renders anything. Its control components report after each render. The block is
+/// absent only once every reporting component renders nothing; until a component reports, it counts as present.
+/// </summary>
+public sealed class PageBlockPresence(Action changed)
+{
+    private readonly Dictionary<object, bool> _reports = new(ReferenceEqualityComparer.Instance);
+
+    public bool IsAbsent => _reports.Count > 0 && !_reports.ContainsValue(true);
+
+    internal void Report(object reporter, bool rendersContent)
+    {
+        var before = IsAbsent;
+        _reports[reporter] = rendersContent;
+        if (IsAbsent != before)
+            changed();
+    }
+
+    internal void Withdraw(object reporter)
+    {
+        var before = IsAbsent;
+        if (_reports.Remove(reporter) && IsAbsent != before)
+            changed();
+    }
+}
 
 public abstract class PaneControlComponent<TModel> : PaneControlComponent
 {
