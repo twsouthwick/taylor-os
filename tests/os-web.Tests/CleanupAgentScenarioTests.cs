@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Microsoft.Agents.AI;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Data;
@@ -20,10 +19,8 @@ namespace TayOs.Tests;
 [Collection(AppHostCollection.Name)]
 public sealed class CleanupAgentScenarioTests(PostgresFixture postgres)
 {
-    [PostgresTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ATurnGetsOnlyTheThreeReadOnlyToolsAndTheOwnersWordsAsInstructions(bool legacy)
+    [PostgresFact]
+    public async Task ATurnGetsOnlyTheThreeReadOnlyToolsAndTheOwnersWordsAsInstructions()
     {
         await using var turn = await TurnHost.CreateAsync(postgres, _ => Task.FromResult("Nothing to clean up."));
         var (alias, _) = await turn.ConnectAsync();
@@ -38,13 +35,6 @@ public sealed class CleanupAgentScenarioTests(PostgresFixture postgres)
         Assert.Equal(["Description", "Input", "Source", "Title"],
             document.RootElement.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
         Assert.True(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(chat), document.RootElement.GetProperty("Input")));
-        if (legacy)
-        {
-            await using var db = turn.Test.Factory.CreateDbContext();
-            var payload = JsonSerializer.Serialize(new { Source = "mail", Title = "Ask Copilot", CleanupChat = chat });
-            Assert.Equal(1, await db.Database.ExecuteSqlAsync(
-                $"""UPDATE jobs.jobs SET "Payload" = CAST({payload} AS jsonb) WHERE "Id" = {id}"""));
-        }
         var outcome = await turn.Test.RunAsync(id);
 
         var request = Assert.Single(turn.Factory.Requests);

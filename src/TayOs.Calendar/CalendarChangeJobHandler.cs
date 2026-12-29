@@ -326,10 +326,7 @@ internal static class CalendarChangeJobRegistration
                 idempotencyKey: request => request.PreviewJobId is { } id ? $"calendar-confirm:{id:N}" : null,
                 createPayload: request => new(request.Source, request.Title, request.Description,
                     request.PreviewJobId ?? throw new CalendarChangeRejectedException("Confirm a current calendar preview.")),
-                progress: (progress, payload, _) => progress with
-                {
-                    ConfirmedCalendarPreviewId = ReadApply(payload).Input
-                }, readPayload: ReadApply);
+                progress: (progress, payload, _) => ProjectApplyProgress(progress, payload), readPayload: ReadApply);
             var services = builder.Builder.Services;
             services.TryAddEnumerable(ServiceDescriptor.Scoped<IJobAdmissionPolicy, CalendarPreviewAdmission>());
             services.TryAddEnumerable(ServiceDescriptor.Scoped<IJobAdmissionPolicy, CalendarApplyAdmission>());
@@ -339,7 +336,19 @@ internal static class CalendarChangeJobRegistration
     }
 
     internal static JobPayload<CalendarChangeRequest> ReadPreview(string json) =>
-        JobPayload<CalendarChangeRequest>.Read(json, "CalendarChange");
+        JobPayload<CalendarChangeRequest>.Read(json);
 
-    private static JobPayload<Guid> ReadApply(string json) => JobPayload<Guid>.Read(json, "CalendarPreviewId");
+    private static JobPayload<Guid> ReadApply(string json) => JobPayload<Guid>.Read(json);
+
+    private static WorkItemProgress ProjectApplyProgress(WorkItemProgress progress, string payload)
+    {
+        try
+        {
+            return progress with { ConfirmedCalendarPreviewId = ReadApply(payload).Input };
+        }
+        catch (JsonException)
+        {
+            return progress with { Message = $"{progress.Message} The saved job payload could not be read." };
+        }
+    }
 }

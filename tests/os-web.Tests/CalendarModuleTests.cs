@@ -249,10 +249,8 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
             ConnectionAlias: dest) { Input = request };
     }
 
-    [PostgresTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ApplyRechecksProviderDataBeforeMakingAnyWrites(bool legacy)
+    [PostgresFact]
+    public async Task ApplyRechecksProviderDataBeforeMakingAnyWrites()
     {
         await using var host = await CalendarHost.CreateAsync(postgres);
         await using var owner = await host.OpenAsync("alice");
@@ -267,13 +265,6 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
         var apply = await jobs.QueueAsync(new("apply", "Calendar", "Apply", Kind: CalendarJobKinds.ApplyCalendarChanges,
             PreviewJobId: Guid.Parse(preview.Id)));
         var applyId = Guid.Parse(apply.Id);
-        if (legacy)
-        {
-            await using var db = host.Factory.CreateDbContext();
-            var payload = System.Text.Json.JsonSerializer.Serialize(new { Source = "Calendar", Title = "Apply", CalendarPreviewId = Guid.Parse(preview.Id) });
-            Assert.Equal(1, await db.Database.ExecuteSqlAsync(
-                $"""UPDATE jobs.jobs SET "Payload" = CAST({payload} AS jsonb) WHERE "Id" = {applyId}"""));
-        }
         Assert.Equal(Guid.Parse(preview.Id), (await jobs.GetByIdAsync(apply.Id))!.ConfirmedCalendarPreviewId);
         host.Provider.EventChanged = true;
 
@@ -281,6 +272,33 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
 
         Assert.Equal("calendar_preview_stale", stale.ErrorCode);
         Assert.Empty(host.Provider.Writes);
+    }
+
+    [PostgresFact]
+    public async Task UnreadableApplyPayloadDoesNotBreakTheOwnersJobList()
+    {
+        await using var host = await CalendarHost.CreateAsync(postgres);
+        await using var owner = await host.OpenAsync("alice");
+        var alias = await host.ConnectAsync(owner, "destination");
+        var jobs = owner.Jobs;
+        var preview = await jobs.QueueAsync(new("preview", "Calendar", "Preview", Kind: CalendarJobKinds.PreviewCalendarChanges,
+            ConnectionAlias: alias)
+        {
+            Input = new CalendarChangeRequest(new(alias, "destination"), new(2026, 8, 1), new(2026, 8, 15))
+        });
+        await host.RunAsync(Guid.Parse(preview.Id));
+        var apply = await owner.JobQueue.EnqueueAsync(new("apply", "Calendar", "Apply", Kind: CalendarJobKinds.ApplyCalendarChanges,
+            PreviewJobId: Guid.Parse(preview.Id)), replaySafe: false, default);
+        const string malformed = """{"Source":"Calendar","Title":"Apply","Input":"not a GUID"}""";
+        await using var db = host.Factory.CreateDbContext();
+        Assert.Equal(1, await db.Database.ExecuteSqlAsync(
+            $"""UPDATE jobs.jobs SET "Payload" = CAST({malformed} AS jsonb) WHERE "Id" = {apply.Id}"""));
+
+        var listed = await jobs.GetAllAsync();
+        Assert.Contains(listed, item => item.Id == preview.Id);
+        var unreadable = Assert.Single(listed, item => item.Id == apply.Id.ToString());
+        Assert.Null(unreadable.ConfirmedCalendarPreviewId);
+        Assert.Contains("The saved job payload could not be read.", unreadable.Message);
     }
 
     private static TabWorkRequest SyncRequest(string alias) =>
