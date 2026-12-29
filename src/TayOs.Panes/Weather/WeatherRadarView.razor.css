@@ -7,6 +7,7 @@
 }
 
 .weather-radar__map {
+    display: block;
     position: relative;
     width: 100%;
     max-width: 600px;
@@ -15,6 +16,49 @@
     border: 1px solid var(--line);
     border-radius: var(--radius-small);
     background: #f4f4f1;
+}
+
+.weather-radar__toggle {
+    padding: 0;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+
+.weather-radar__toggle:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: 2px;
+}
+
+/* Shows what the map does when activated; the playing loop's pause badge stays faint until it's hovered or focused. */
+.weather-radar__playback {
+    position: absolute;
+    top: 0.5rem;
+    right: 0.5rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    border-radius: 50%;
+    background: rgb(17 17 17 / 0.72);
+    color: #fff;
+    transition: opacity 0.15s;
+}
+
+.weather-radar__toggle[data-playing="true"] .weather-radar__playback {
+    opacity: 0.35;
+}
+
+.weather-radar__toggle[data-playing="true"]:is(:hover, :focus-visible) .weather-radar__playback {
+    opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .weather-radar__playback {
+        transition: none;
+    }
 }
 
 .weather-radar__layer {
@@ -46,6 +90,7 @@
 }
 
 .weather-radar__overlay {
+    display: block;
     position: absolute;
     inset-inline: 0.5rem;
     bottom: 0.5rem;
@@ -59,49 +104,6 @@
 
 .weather-radar__note {
     margin: 0.5rem 0;
-}
-
-.weather-radar__controls {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-}
-
-.weather-radar__frames {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.25rem;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-}
-
-.weather-radar__frame-button {
-    padding: 0.2rem 0.45rem;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-small);
-    background: var(--surface);
-    color: inherit;
-    font-variant-numeric: tabular-nums;
-    cursor: pointer;
-}
-
-.weather-radar__frame-button[aria-current="true"] {
-    border-color: currentColor;
-    font-weight: 700;
-}
-
-@media (max-width: 56rem), (pointer: coarse) {
-    .weather-radar__frame-button,
-    .weather-radar__controls > button {
-        min-inline-size: var(--touch-target);
-        min-block-size: var(--touch-target);
-    }
-}
-
-.weather-radar__frame-button[data-frame-state="Unavailable"] {
-    text-decoration: line-through;
 }
 
 .weather-radar__legend {
@@ -128,35 +130,6 @@
     position: relative;
     max-width: 600px;
     margin-bottom: 0.5rem;
-}
-
-.weather-radar__time {
-    position: absolute;
-    top: 0.5rem;
-    left: 0.5rem;
-    display: flex;
-    align-items: baseline;
-    gap: 0.35rem;
-    margin: 0;
-    padding: 0.2rem 0.5rem;
-    border-radius: var(--radius-small);
-    background: rgb(17 17 17 / 0.82);
-    color: #fff;
-    font-size: 0.95rem;
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-    pointer-events: none;
-}
-
-.weather-radar__latest {
-    padding: 0 0.35rem;
-    border-radius: var(--radius-xsmall);
-    background: #fff;
-    color: #111;
-    font-size: 0.75rem;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
 }
 
 .visually-hidden {

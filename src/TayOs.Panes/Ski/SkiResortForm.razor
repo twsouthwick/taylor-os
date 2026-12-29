@@ -1,0 +1,29 @@
+@inherits PaneControlComponent<SkiResortFormControl>
+
+<PaneCard Title="@Model.Title" HeadingId="@($"{Model.Id}-title")">
+    @if (Model.Place is { } place)
+    {
+        <p class="ski-form__place">@place</p>
+    }
+    <form class="ski-form" @onsubmit="() => Model.Save.InvokeAsync()" @onsubmit:preventDefault>
+        <label for="@($"{Model.Id}-name")">Resort name</label>
+        <input id="@($"{Model.Id}-name")" value="@Model.Name" @oninput="e => Model.NameChanged.InvokeAsync(e.Value?.ToString() ?? string.Empty)"
+               maxlength="@SkiResortRules.MaxNameLength" autocomplete="off" required disabled="@Model.Busy" />
+        @if (Model.LinkChanged is { } linkChanged)
+        {
+            <label for="@($"{Model.Id}-link")">Conditions page (optional)</label>
+            <input id="@($"{Model.Id}-link")" type="url" value="@Model.Link" @oninput="e => linkChanged.InvokeAsync(e.Value?.ToString() ?? string.Empty)"
+                   maxlength="@SkiResortRules.MaxLinkLength" placeholder="https://" autocomplete="off" inputmode="url"
+                   aria-describedby="@($"{Model.Id}-link-help")" disabled="@Model.Busy" />
+            <small id="@($"{Model.Id}-link-help")">An HTTPS link to the resort's own conditions page. Taylor OS shows it as a link and never opens it for you.</small>
+        }
+        @if (Model.Error is { } error)
+        {
+            <p class="ski-form__error" role="alert">@error</p>
+        }
+        <div class="ski-form__row">
+            <button type="submit" class="button-primary" disabled="@Model.Busy">@Model.SaveLabel</button>
+            <button type="button" class="button-secondary" disabled="@Model.Busy" @onclick="() => Model.Cancel.InvokeAsync()">Cancel</button>
+        </div>
+    </form>
+</PaneCard>

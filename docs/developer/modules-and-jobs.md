@@ -307,6 +307,19 @@ custom plugin scopes use an owner-authorized source key. An optional tool withou
 to the model. Instructions are plain text, and a saved source is a typed reference, not a credential or endpoint.
 Copying preserves the declarative definition, not any built-in entry point or its implicit source selection.
 
+The editor's **Review** action queues an owner-scoped `ReviewAgentDefinition` job through `IAgentOrchestratorService`
+(`AgentDefinitionReviews` in `TayOs.Agents`). It sends only the draft's text: its name, instructions, card-output choice,
+tool and source labels, and its subagents' function names and descriptions. Source keys, source data, tool results
+and run history aren't sent. A review needs the same explicit hosted inference approval as a run, and
+`AgentRuns:AllowHostedInference` must be on when it's queued and when it runs. The draft is stored only in the job's
+protected input; the payload holds the review's ID. The reviewer is a fixed, versioned prompt
+(`AgentDefinitionReviewer.PromptVersion`) with no tools. Its reply is untrusted JSON: Taylor OS keeps at most ten
+proposals, one per field, that name the title, the instructions or a listed subagent's description and fit that field's
+limits, plus at most five short notes, and discards everything else. A reply that isn't the expected JSON object fails the
+job. Saved results are validated again when read. Proposals never change tools, sources or subagents, and a review never
+saves or approves anything; the editor applies an accepted proposal to the unsaved draft only, and an accepted subagent
+description keeps that subagent's pinned agent, revision and sources.
+
 Saving appends an encrypted, owner-scoped revision. Starts verify the current active revision under the
 same owner lock as edits and archives, then queue an encrypted snapshot. Archiving blocks new starts
 from every trigger, including cron and explicit retry, but leaves queued runs and history intact. The worker still checks
@@ -327,8 +340,29 @@ stays **Current**; built-in version strings aren't ordered. An unavailable pin p
 Admission checks the resolved tree against the owner's saved revision under the owner lock, and retry also
 requires the original root revision to still be current. Archiving a private agent pauses enabled schedules for
 the archived agent and for definitions that reference it directly or through pinned descendants, in the same transaction.
-Until delegation is implemented, a resolved tree with subagents cannot be queued or
-enabled for scheduled runs; it never silently executes just the root.
+
+Manual and scheduled runs require hosted inference approval for all source selections in the resolved tree.
+The worker binds that approval to the owner and to every node path before running. It rechecks the whole tree
+before inference dispatch, before and after delegation, and before publishing the final result. Each source read
+also rechecks its own grant before and after retrieval. No node can borrow a sibling's or ancestor's tools.
+
+Each parent sees one host-owned function per direct child. Calling it with a non-blank `task` (up to 4,000
+characters; only CR and LF are allowed as control characters) starts a separate Copilot turn using the pinned
+instructions and that child's bound read tools. Pre-read children get their source sections instead of tools.
+Children don't request or render cards. They return cleaned text, capped at 8,000 characters, in an
+`UntrustedSubagentReply` tool result. No Copilot built-in tools or SDK custom agents are enabled.
+
+Sibling calls run serially. Each function can run at most three times per parent turn, and the run can start at
+most 16 delegate calls. Each call gets a fresh read budget (24 calls, 4 KB arguments and 16 KB per result)
+and the `Copilot:RunTimeout` turn limit. A tree run has an overall `AgentRuns:TreeRunTimeout` limit (default 10
+minutes); a run without children retains the existing `Copilot:RunTimeout` deadline. A delegate stops the
+whole run on failure, even if the parent model catches the tool error. Errors name the failing node path and
+do not include prompts, model output or tool payloads.
+
+`AgentRunProgress` checkpoints contain only per-call status, path, title, timestamps and counts. A retried tree
+starts over. Tree turns skip the Copilot session journal so it can't publish prompts or replies mid-run.
+Only the job's lease-fenced final save publishes `AgentRunSteps` (one entry per call, in start order, with
+pinned revision, sources read and a 500-character text excerpt) and the combined `AgentRunSources` attribution.
 
 The **Agent runs** tab shows the status, timing, definition revision and trigger for each retained
 run. Selecting a failed or cancelled run shows the latest retained success for the same definition

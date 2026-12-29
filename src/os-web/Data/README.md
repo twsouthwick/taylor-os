@@ -726,7 +726,9 @@ Accepting triage consent does not authorize journaling, and the protected bodies
 separate from the journal.
 `JobWorker` begins an attempt around the handler run, and `TayOs.AI`'s `AddAI()` decorates its
 internal `IAgentFactory`, so sessions are captured at the `AIAgent` layer under every `IChatClient` call,
-never from Copilot SDK session types. Agents created outside a job aren't recorded.
+never from Copilot SDK session types. Agents created outside a job aren't recorded. Agent runs with
+subagents also skip the journal for the whole tree: live checkpoints contain only call metadata, and
+delegated output is published only by the run's lease-fenced final save.
 
 - **Tables.** `TayOs.AI` owns both tables in the `ai` schema. `ai.copilot_sessions` holds the owner, job, attempt, agent (the request name), model,
   status (`Running`, `Completed`, `Failed`, `Cancelled`) and start and end times. The append-only

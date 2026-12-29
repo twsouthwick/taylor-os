@@ -4,6 +4,7 @@ using NSubstitute;
 using TayOs.Components.Panes.Traffic;
 using TayOs.Services;
 using TayOs.Traffic;
+using TayOs.Weather;
 using Xunit;
 
 namespace TayOs.Tests.Unit;
@@ -27,7 +28,53 @@ public sealed class TrafficPaneSourceTests
         await choices.Received(1).IsEnabledAsync(Provider.Id, Arg.Any<CancellationToken>());
         Assert.DoesNotContain(catalog.ReceivedCalls(), call => call.GetMethodInfo().Name is
             nameof(ITrafficCameraCatalog.SearchAsync) or nameof(ITrafficCameraCatalog.FindAsync)
-            or nameof(ITrafficCameraCatalog.ListGroupsAsync) or nameof(ITrafficCameraCatalog.ListGroupAsync));
+            or nameof(ITrafficCameraCatalog.ListGroupsAsync) or nameof(ITrafficCameraCatalog.ListGroupAsync)
+            or nameof(ITrafficCameraCatalog.ListLocatedAsync));
+
+        var weather = Weather(user, Place(1, "Home", 0, 0));
+        var inputs = Inputs(user, catalog);
+        await Assert.ThrowsAsync<ProviderDisabledException>(() => inputs.ListLocatedAsync(default));
+        await Assert.ThrowsAsync<ProviderDisabledException>(() => inputs.ListNearbyAsync(default));
+        await weather.DidNotReceiveWithAnyArgs().ListAsync(default);
+        await catalog.DidNotReceiveWithAnyArgs().ListLocatedAsync(default!, default);
+    }
+
+    [Fact]
+    public async Task NearbyUsesTheOwnersLocationsAndOnlyReturnsTheClosestTenWithinTwentyFiveKilometers()
+    {
+        var (user, _, choices) = User();
+        choices.IsEnabledAsync(Provider.Id, Arg.Any<CancellationToken>()).Returns(true);
+        var catalog = Catalog();
+        Weather(user, Place(1, "Home", 0, 0), Place(2, "Work", 0, 1), Place(3, "Away", 42, 30));
+        catalog.ListLocatedAsync(user, Arg.Any<CancellationToken>()).Returns([
+            Camera("outside", 0.2249), Camera("inside", 0.2248), Camera("nearest", -0.05), new("unlocated", "No coordinates"),
+            .. Enumerable.Range(1, 11).Reverse().Select(index => Camera($"work-{index}", 1 + index * 0.001)),
+        ]);
+
+        var nearby = await Inputs(user, catalog).ListNearbyAsync(default);
+
+        Assert.Equal(["Home", "Work", "Away"], nearby.Select(place => place.Name));
+        Assert.Equal(["nearest", "inside"], nearby[0].Cameras.Select(entry => entry.Camera.CameraId));
+        Assert.InRange(nearby[0].Cameras[1].DistanceKm, 24.99, 25);
+        Assert.Equal(Enumerable.Range(1, 10).Select(index => $"work-{index}"),
+            nearby[1].Cameras.Select(entry => entry.Camera.CameraId));
+        Assert.Empty(nearby[2].Cameras);
+
+        static TrafficCameraListing Camera(string id, double longitude) => new(id, id) { Location = new(0, longitude) };
+    }
+
+    [Fact]
+    public async Task NearbyDoesNotReadTheCatalogWithoutSavedPlaces()
+    {
+        var (user, _, choices) = User();
+        choices.IsEnabledAsync(Provider.Id, Arg.Any<CancellationToken>()).Returns(true);
+        var catalog = Catalog();
+        var inputs = Inputs(user, catalog);
+
+        Assert.Empty(await inputs.ListNearbyAsync(default));
+        Weather(user);
+        Assert.Empty(await inputs.ListNearbyAsync(default));
+        await catalog.DidNotReceiveWithAnyArgs().ListLocatedAsync(default!, default);
     }
 
     [Fact]
@@ -137,6 +184,24 @@ public sealed class TrafficPaneSourceTests
         var catalog = Substitute.For<ITrafficCameraCatalog>();
         catalog.Provider.Returns(Provider);
         return catalog;
+    }
+
+    private static IUserWeatherPlaces Weather(ITayOsUser user, params IWeatherPlace[] places)
+    {
+        var weather = Substitute.For<IUserWeatherPlaces>();
+        weather.ListAsync(Arg.Any<CancellationToken>()).Returns(places);
+        user.Features.Set(weather);
+        return weather;
+    }
+
+    private static IWeatherPlace Place(long id, string name, double latitude, double longitude)
+    {
+        var place = Substitute.For<IWeatherPlace>();
+        place.Id.Returns(id);
+        place.Name.Returns(name);
+        place.Latitude.Returns(latitude);
+        place.Longitude.Returns(longitude);
+        return place;
     }
 
     private static ITrafficSettingsInputs Inputs(ITayOsUser user, ITrafficCameraCatalog? catalog)

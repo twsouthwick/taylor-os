@@ -10,8 +10,27 @@ public sealed record TrafficCameraListing(string CameraId, string Name)
     public const int MaxIdLength = 64;
     public const int MaxNameLength = 200;
 
+    public TrafficCameraLocation? Location { get; init; }
+
     public bool IsValid => !string.IsNullOrWhiteSpace(CameraId) && CameraId.Length <= MaxIdLength
         && !string.IsNullOrWhiteSpace(Name) && Name.Length <= MaxNameLength;
+}
+
+public readonly record struct TrafficCameraLocation(double Latitude, double Longitude)
+{
+    public bool IsValid => Latitude is >= -90 and <= 90 && Longitude is >= -180 and <= 180;
+
+    public double DistanceInKilometers(TrafficCameraLocation other)
+    {
+        const double radians = Math.PI / 180;
+        const double earthRadiusKm = 6371.0088;
+        var latitude = Latitude * radians;
+        var otherLatitude = other.Latitude * radians;
+        var sinLatitude = Math.Sin((otherLatitude - latitude) / 2);
+        var sinLongitude = Math.Sin((other.Longitude - Longitude) * radians / 2);
+        var haversine = sinLatitude * sinLatitude + Math.Cos(latitude) * Math.Cos(otherLatitude) * sinLongitude * sinLongitude;
+        return 2 * earthRadiusKm * Math.Asin(Math.Sqrt(Math.Clamp(haversine, 0, 1)));
+    }
 }
 
 /// <summary>A catalog-defined group. Its ID is opaque to callers.</summary>
@@ -32,6 +51,13 @@ public enum AddTrafficCameraResult
     Added,
     AlreadySaved,
     LimitReached,
+}
+
+/// <summary>The owner has saved traffic cameras, including paused ones.</summary>
+public sealed class OwnerTrafficCameras
+{
+    public static OwnerTrafficCameras Instance { get; } = new();
+    private OwnerTrafficCameras() { }
 }
 
 /// <summary>The owner's saved traffic cameras, read with <c>user.TrafficCameras</c>.</summary>
@@ -90,6 +116,12 @@ public interface ITrafficCameraCatalog
     /// <exception cref="ProviderDisabledException">The provider isn't available to this owner.</exception>
     /// <exception cref="TrafficCatalogUnavailableException">The catalog can't be read.</exception>
     Task<IReadOnlyList<TrafficCameraListing>> ListGroupAsync(ITayOsUser user, string groupId, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<TrafficCameraListing>>([]);
+
+    /// <summary>All listed cameras with known coordinates, or no results when locations aren't available.</summary>
+    /// <exception cref="ProviderDisabledException">The provider isn't available to this owner.</exception>
+    /// <exception cref="TrafficCatalogUnavailableException">The catalog can't be read.</exception>
+    Task<IReadOnlyList<TrafficCameraListing>> ListLocatedAsync(ITayOsUser user, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<TrafficCameraListing>>([]);
 
     /// <summary>Reports known catalog membership without reading the provider, or null if it isn't known.</summary>

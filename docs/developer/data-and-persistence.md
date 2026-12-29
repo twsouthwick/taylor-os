@@ -194,9 +194,14 @@ foreign key to a News table.
 `user.TrafficCameras` and the registered `ITrafficCameraCatalog` to `/settings/traffic-cameras` in
 `TrafficPaneSource`. The Traffic group in Settings › Providers links to **Traffic cameras** and claims
 providers declaring `ITrafficCameraCatalog` in their capabilities or setup capabilities. The catalog is read when the
-owner searches for, browses, or saves a camera there. When the provider supports browsing, **Browse by route** lists
-its groups and counts from the same cached catalog as search. A selected group keeps catalog order and can be
-scrolled past the 25-result search limit. Both views use the same provider access check and 12-camera saved limit.
+owner searches, browses, maps, or saves a camera there, or has saved places for nearby results. When the provider
+supports browsing, **Browse by route** lists its groups and counts from the same cached catalog as search. A selected
+group keeps catalog order and can be scrolled past the 25-result search limit. **Map** plots cameras with coordinates
+using a local outline, with zoomable
+clusters and no tile service or snapshots. The host also shows the ten nearest cameras within 25 km of each saved
+weather place. All views use the same provider opt-in and 12-camera saved limit. WSDOT joins coordinates from its
+public KML feed by camera ID; the RSS still determines which cameras are listed. The feeds are shared, with independent
+24-hour refreshes and last-good copies, so unavailable locations don't prevent searching or browsing by route.
 Saved cameras the catalog no longer lists are marked and can still be removed.
 
 The **Traffic** pane, registered after Weather, shows each saved camera's current snapshot in saved order through the
@@ -209,6 +214,15 @@ non-image or SVG body, or one over 2 MB is unavailable and remembered for 60 sec
 at most four run at once, and the shared cache holds about 32 MB. Capture time is the snapshot's `Last-Modified`, never the
 RSS `updated` stamp; the pane marks a snapshot stale after 10 minutes or when the capture time is unknown. Each card shows
 the provider's `TrafficImageCredit`, linking to WSDOT's camera page, and only snapshots, never video.
+
+`TayOs.Mountains` owns `mountains.resorts`, with its own `mountains.__ef_migrations_mountains` history. Each owner can
+save up to 12 resorts with a name, coordinates, optional elevation in metres and an optional `https` conditions link.
+The host adapts `user.SkiResorts` to `/settings/ski-resorts` and the **Ski** pane in `SkiPaneSource`. Settings adds
+resorts through Core `IWeatherPlaceSearch`, so `TayOs.Mountains` doesn't reference `TayOs.Weather`; renaming changes
+only the display name. `SkiConnections` describes the saved resorts for shared Settings, reusing the tab's
+add, rename and remove controls. The Ski pane, registered after Traffic, is shown once the owner has saved a resort and lists a
+card per resort in saved order with its elevation, in feet when the owner's Weather unit is Fahrenheit and in metres
+when it's Celsius (otherwise from the browser's region), and its conditions link.
 
 `TayOs.Weather` owns `weather.places` and `weather.preferences`, with its own
 `weather.__ef_migrations_weather` history.
@@ -232,8 +246,9 @@ for places saved during its initial pass and reads those too. Until readings
 arrive, the Weather pane and Today distinguish a pending forecast from a completed read with no temperature.
 A radar reading is served for an hour at most, since its image URLs expire with the provider's frame cache. Readings don't
 survive a restart; the pane then reads live as before.
-`WeatherRadarView` loops the cached frames itself on the injected `TimeProvider`, with the frame time overlaid on the map and
-a short hold on the latest frame. Its `weather/radar.js` module reports reduced-motion preference, which starts it paused,
+`WeatherRadarView` loops the cached frames itself on the injected `TimeProvider`, with a short hold on the latest frame. The
+frame images carry their own timestamps, so the card adds no time text; the map itself is the button that pauses and resumes
+the loop. Its `weather/radar.js` module reports reduced-motion preference, which starts it paused,
 and stops the loop while the card is off screen or the tab is hidden.
 
 `TayOs.Today` owns `today.paper_schedules`, with its own `today.__ef_migrations_today` history.

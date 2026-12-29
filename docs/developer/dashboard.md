@@ -53,10 +53,18 @@ owner-scoped refresh accessor when the entries can be invalidated or load lazily
 checks feature presence, not results from a provider or counts from a pane's read model. The dashboard
 rechecks on `ITayOsUser.ChangeToken` and leaves unreadable panes visible. A user link can call
 `IUserFeatureContext.Watch(topic)` for the owner topic that invalidates its entries.
+`PaneVisibility.UntilUserHas(requirement)` does the reverse: it hides the pane once the requirement holds,
+and an unreadable requirement keeps the owner's last known state.
 
 Today is selected at `/` only when a registered `ITodaySourceRequirement` confirms a useful source.
 If none does, including when a read fails, `/` opens the pane that declares `IPaneView.IsSetupLanding`
-(Get started). It stays there when the first source appears and offers an explicit Go to Today link.
+(Get started). Get started is available only while no Settings section's `ConfiguredWhen` reports a saved
+source, so a module whose section declares its saved sources hides it without shared code naming the module.
+Enabling a provider or changing a preference doesn't count, and a source that needs repair or is paused still
+does. Once Get started is hidden, `/` and its own path (including setup return links) open Today when it's
+confirmed, or Get started's `SetupDestination` (Settings) otherwise. If Get started is open when the first source
+is saved, the dashboard leaves it the same way; any other open pane stays put. Removing the last source brings
+it back.
 Global links back to the dashboard use the root path rather than a specific pane URL. The dashboard
 doesn't render the active pane until the owner's first visibility read finishes.
 
@@ -65,16 +73,20 @@ A destination without a natural source feature gets a marker from its owning mod
 `HasAsync` query, and register it with `AddUserPresence<TMarker, TLink>()` from the module's `Add<Area>()`.
 Binding only watches the topics; the marker is read on the first `user.ReadPresenceAsync<TMarker>(ct)`
 and again after a topic changes, and a failed read keeps the previous marker. Queue uses `OwnerJobs`
-(Jobs), Copilot sessions `OwnerCopilotSessions` (AI), and Agent runs `OwnerAgentWork` (Agents) or
-any configured Settings section, so an owner with sources can start a first agent.
+(Jobs), Copilot sessions `OwnerCopilotSessions` (AI), Traffic and its cameras section `OwnerTrafficCameras`
+(Traffic), and Agent runs `OwnerAgentWork` (Agents) or any configured Settings section, so an owner with sources
+can start a first agent.
 
 At a hidden pane's route, the shell shows a labeled unavailable state. It links to the pane's
 `IPaneView.SetupDestination`, or to Get started when the pane has none, and back to the default pane
-only while that pane is visible.
+only while that pane is visible. While Get started is hidden, a pane without its own setup destination links
+to Settings instead, or only back to the default pane when that's confirmed.
 
 A section's `ConfiguredWhen` uses the same `UserFeatureRequirement` type and `SetupActions`
 contributes the commands shown on Today. An unreadable requirement is not evidence that an
 owner has no sources. Use `UserFeatureRequirement.Never` for sections that don't configure a source.
+The module's user link should watch the owner topic its saved sources publish, so Get started and Today
+recheck when the first one is saved or the last one removed.
 
 To contribute to Get started, implement `IOnboardingSource` on the owning Settings section. Return
 the existing setup and recovery destinations, any providers that still need **Set up** to use them,
@@ -130,7 +142,7 @@ Settings even when their readers have no source and are absent from the rail.
 - Queue puts its counted filters, virtualized job list and selected job detail in the shell's `Rail`, `Main` and `Detail` regions. Accounts puts its connect forms in `CommandActions`, connection outcomes in `Intro`, and its account cards and permission disclosure in `Main`. Each account card puts per-account settings, such as Change access and Calendars, in an `AccountCardSection`: a collapsed-by-default section with a summary header whose open state is remembered per account and section, and which opens itself when its `Attention` flag turns on. Keep HTTP forms in narrow renderers that use the existing antiforgery token and server endpoint; don't replace them with interactive callbacks.
 - Calendar puts loading and errors in `Primary` and its schedule with calendar drawer in `Main`. Messages puts view selection in `Rail`, progress and notices in `Top`, its virtualized conversation or digest content in `Main`, and the selected conversation in `Detail`. The controllers own draft and selection state; leaf renderers dispatch typed callbacks.
 - News puts view and feed filters in `Rail`, stories or the grouped digest in `Main`, and the selected story in `Detail`. When every story from a source is a feed excerpt, the story list says so once for that source instead of on each row; the story detail still explains it. Refresh digest belongs to the grouped digest, whose state reloads on each visit. News sources Settings owns the separate subscription selection, forms, publishers, and Refresh feeds. Messages similarly puts digest refresh in its Digest view, not over the conversation list.
-- In Agent activity, Agent runs puts its view navigation in `Rail`, queued, busy and outcome notices in `Top`, and run history, built-in agents, private agents or schedules in `Main`. The selected run goes in `Detail`, only for run history. The controller owns the selected run, each view's loaded data and unsaved drafts, so switching views keeps drafts and pending actions; it loads each management view when first opened. Copilot sessions puts status filters in `Rail`, its virtualized list in `Main` and the selected session in `Detail`. That detail control is keyed by session, and it stays a narrow renderer that streams output and shows the JSON viewer for tool data and for JSON in prompts and replies.
+- In Agent activity, Agent runs puts its view navigation in `Rail`, queued, busy and outcome notices in `Top`, and run history, built-in agents, private agents or schedules in `Main`. The selected run goes in `Detail`, only for run history. The controller owns the selected run, each view's loaded data and unsaved drafts, so switching views keeps drafts and pending actions; it loads each management view when first opened. The private agent editor's **Review** section queues a definition review through `IPrivateAgents.ReviewAsync` once the owner approves sending the draft's text, and reads its `WorkItemProgress` and proposals with `ReadReviewAsync` when the Jobs topic changes. The controller keeps the review with the draft, marks it outdated when the draft changed apart from accepted proposals, and shows each proposal as a word diff. Accepting a proposal replaces only that field in the unsaved draft; a proposal whose field changed since the review can only be dismissed. Copilot sessions puts status filters in `Rail`, its virtualized list in `Main` and the selected session in `Detail`. That detail control is keyed by session, and it stays a narrow renderer that streams output and shows the JSON viewer for tool data and for JSON in prompts and replies.
 - Mail puts Inbox filters in `CommandInfo`, folders and mailbox commands in `Rail`, notices in `Top`, and the open view in `Main`. The Inbox list is keyed by folder and refreshes its visible rows without remounting on a data reload. Its selected message is shown in `Detail` only while browsing folders. Cleanup renders a separate control per mailbox; cleanup and briefing still require explicit approval through the existing owner-scoped job handlers.
 - Tasks groups saved task lists and refresh actions by connected account in `Rail`, shows the selected list in `Main`, and renders task notes as plain text in `Detail`. The list heading is the only place that names the account and list. Each row is the task title, which opens its notes, and one status or due line such as "Overdue · Dec 20"; Edit, Complete and Reopen live in the notes detail. It reloads from the Tasks change topic; refresh-job progress updates account status without re-reading snapshots.
 - Tasks contributes a read-only `TasksTodayCard` to Today's `Side` region. It lists up to eight incomplete tasks that are overdue or due today in the device time zone, overdue first, grouped under one label per account and list, with each account's stale, unavailable or reconnect state. It says nothing is due only when every source is fresh. Tasks and lists open the Tasks tab through a `PaneDestination` (list ID in `Section`, account alias in `Account`, task ID in `ItemId`), which the Tasks tab applies once.
