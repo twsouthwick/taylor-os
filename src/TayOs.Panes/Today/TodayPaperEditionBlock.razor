@@ -8,9 +8,9 @@
         <p class="today-edition__dateline">
             <time datetime="@edition.Date.ToString("yyyy-MM-dd")">@edition.Date.ToString("D")</time>
             <span>@(edition.Curation is { } curated ? $"Curated by Copilot at {time.Format(curated.CuratedAt, "t")}" : "From your saved sources")</span>
-            @if (PaperPrint.Weather(edition) is { } weather)
+            @foreach (var text in edition.Masthead.Select(content => content.Text).OfType<string>())
             {
-                <span>@weather</span>
+                <span>@text</span>
             }
         </p>
         @if (edition.Curation is { } curation)

@@ -13,7 +13,6 @@ using TayOs.Components.Layout;
 using TayOs.Components.Panes.Today;
 using TayOs.Models;
 using TayOs.Services;
-using TayOs.Services.Weather;
 using TayOs.Today;
 using UglyToad.PdfPig;
 using Xunit;
@@ -33,6 +32,7 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
     private static readonly TimeZoneInfo Pacific = TimeZoneInfo.FindSystemTimeZoneById("America/Los_Angeles");
     private const string Unbroken = "REF-7F3A9C2E1B4D8F6A0C5E9B3D7F1A4C8E2B6D0F9A3C7E1B5D9F2A6C0E4B8D3F7A1C5E9B";
     private const string OversizedEnd = "END-OF-THE-VERY-LONG-THREAD";
+    private const string Forecast = "Home · High 54°F · Low 41°F · 40% chance of precipitation";
 
     private IPlaywright? _playwright;
     private IBrowser? _browser;
@@ -81,7 +81,7 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
         Assert.DoesNotContain(Squash("Legal print preview"), all);
         Assert.DoesNotContain(Squash("Curate with Copilot"), all);
         Assert.DoesNotContain(Squash("Git revision:"), all);
-        Assert.Equal(Squash(PaperPrint.Weather(edition)!), Assert.Single(await PrintedAsync(page, sheet, ".print-weather")));
+        Assert.Equal(Squash(Forecast), Assert.Single(await PrintedAsync(page, sheet, ".print-masthead-text")));
         Assert.DoesNotContain(Squash("Weather data by"), all);
         Assert.DoesNotContain(Squash("CC BY"), all);
 
@@ -200,6 +200,7 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
             Assert.Equal(PaperPrintFit.Fits, fit.State);
             Assert.Equal(0, await page.EvaluateAsync<int>(ClippedRequiredElements));
             Assert.True(await page.EvaluateAsync<bool>("() => document.documentElement.scrollWidth <= innerWidth"));
+            Assert.True(await page.Locator(".paper-masthead").GetByText(Forecast, new() { Exact = true }).IsVisibleAsync());
             Assert.True(await page.GetByRole(AriaRole.Heading, new() { Name = "Tasks", Exact = true }).IsVisibleAsync());
             Assert.True(await page.Locator("article.paper").GetByText("Meeting 0: planning review", new() { Exact = true }).IsVisibleAsync());
             Assert.True(await page.GetByText("3 more", new() { Exact = true }).First.IsVisibleAsync());
@@ -207,6 +208,7 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
             var pdf = await PrintAsync(page, $"tasks-{design}-{width}");
             using var document = PdfDocument.Open(pdf);
             var text = Squash(string.Concat(Assert.Single(document.GetPages()).GetWords().Select(word => word.Text)));
+            Assert.Contains(Squash(Forecast), text);
             Assert.Contains(Squash("Return the library books"), text);
             Assert.Contains(Squash("Studio · Print queue"), text);
             Assert.Contains(Squash("3 more"), text);
@@ -352,7 +354,6 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
     private static TodayPaperEdition Sample(string sample, PaperLayout layout)
     {
         var curation = new PaperCuration(Now, "Proofs are due before the 9 AM handoff, and the studio closes early today.", layout);
-        var forecast = new DailyWeather("Home", DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(Now, Pacific).DateTime), 54, 41, 40, true, Now);
         return (sample switch
         {
             "sparse" => new(Now, Pacific, null,
@@ -366,7 +367,7 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
             "busy" => Typical(curation, 12, 8, 5, body: Body(6)),
             "oversized" => Typical(curation, 8, 5, 4, body: Body(400) + $"\n{OversizedEnd}"),
             _ => throw new ArgumentOutOfRangeException(nameof(sample))
-        }) with { Weather = new([forecast], []) };
+        }) with { Masthead = [new(Forecast)] };
     }
 
     private static TodayPaperEdition Typical(PaperCuration curation, int events, int mail, int news, string body)

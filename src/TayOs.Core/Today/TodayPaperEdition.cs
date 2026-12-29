@@ -1,6 +1,5 @@
 using System.Text.Json.Serialization;
 using TayOs.Services;
-using TayOs.Services.Weather;
 
 namespace TayOs.Today;
 
@@ -12,13 +11,14 @@ public sealed record TodayPaperEdition(DateTimeOffset PreparedAt, TimeZoneInfo Z
     /// <summary>Copilot's validated editorial choices, or null for the edition built straight from saved sources.</summary>
     public PaperCuration? Curation { get; init; }
 
-    /// <summary>The day's forecast at the owner's default place, shown in the masthead. It is never a story.</summary>
-    public PaperSection<DailyWeather> Weather { get; init; } = new([], []);
+    public IReadOnlyList<PaperMastheadContent> Masthead { get; init; } = [];
 
     public static TodayPaperEdition FromSections(DateTimeOffset preparedAt, TimeZoneInfo zone, string? zoneNotice,
         IReadOnlyList<PaperEditionSection> sections, PaperStory? lead) =>
         new(preparedAt, zone, zoneNotice, sections, lead);
 }
+
+public sealed record PaperMastheadContent(string? Text, string? Notice = null);
 
 public enum PaperSectionPresentation { Articles, Schedule, Correspondence, Reports }
 

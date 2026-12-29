@@ -14,7 +14,7 @@ public static class WeatherModule
         /// <c>user.SavedWeatherPlaces</c>, and its saved places as <c>user.WeatherPlaces</c>. Each place is an
         /// <see cref="IWeatherPlace"/> host whose forecast, radar and alert features come from provider links, such as
         /// <c>AddOpenMeteo()</c> and <c>AddNoaa()</c>. The user also gets Core's <c>user.DailyWeather</c>, the default
-        /// place's daily forecast that other modules such as the Today Paper read.
+        /// place's daily forecast, which Weather contributes to the Today Paper masthead.
         /// </summary>
         public ITayOsBuilder AddWeather()
         {
@@ -25,6 +25,7 @@ public static class WeatherModule
             });
             return builder.AddWeatherModel().AddWeatherReadings().AddWeatherAgentTools()
                 .AddTodaySourceRequirement<WeatherTodaySource>()
+                .AddTodayPaperMastheadContributor<WeatherPaperMasthead>()
                 .AddFeatureProvider<IUserFeatureContext, WeatherPlaceUserLink>();
         }
     }

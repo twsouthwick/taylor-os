@@ -207,21 +207,20 @@ public sealed class TodayPaperTests
     public async Task TheMastheadShowsTheForecastWithoutCreditsOnScreenAndInPrint()
     {
         var empty = new TodayPaperEdition(Now, Pacific, null, [], null);
-        var forecast = empty with { Weather = new([new("Home", new(2026, 12, 21), 54.4, 40.6, 40, true, Now)], []) };
-        var quiet = empty with { Weather = new([], [new(PaperSourceState.Missing, "No default weather place is saved.")]) };
-        var failed = empty with { Weather = new([], [new(PaperSourceState.Failed, "The weather forecast could not be loaded.")]) };
+        const string line = "Home · High 54°F · Low 41°F · 40% chance of precipitation";
+        var forecast = empty with { Masthead = [new(line)] };
+        var failed = empty with { Masthead = [new(null, "The weather forecast could not be loaded.")] };
         await using var ui = CreatePaperContext();
         ui.JSInterop.Mode = JSRuntimeMode.Loose;
 
         var paper = ui.Render<TodayPaper>(parameters => parameters.Add(view => view.Edition, forecast));
-        const string line = "Home · High 54°F · Low 41°F · 40% chance of precipitation";
-        Assert.Equal(line, paper.Find(".paper-edition-line .paper-weather").TextContent);
-        Assert.Equal(line, paper.Find(".print-edition-line .print-weather").TextContent);
+        Assert.Equal(line, paper.Find(".paper-edition-line .paper-masthead-text").TextContent);
+        Assert.Equal(line, paper.Find(".print-edition-line .print-masthead-text").TextContent);
         Assert.DoesNotContain("Weather data by", paper.Markup, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("CC BY", paper.Markup, StringComparison.OrdinalIgnoreCase);
 
-        var missing = ui.Render<TodayPaper>(parameters => parameters.Add(view => view.Edition, quiet));
-        Assert.Empty(missing.FindAll(".paper-weather, .print-weather"));
+        var missing = ui.Render<TodayPaper>(parameters => parameters.Add(view => view.Edition, empty));
+        Assert.Empty(missing.FindAll(".paper-masthead-text, .print-masthead-text"));
         Assert.DoesNotContain("weather", missing.Markup, StringComparison.OrdinalIgnoreCase);
 
         var unavailable = ui.Render<TodayPaper>(parameters => parameters.Add(view => view.Edition, failed));

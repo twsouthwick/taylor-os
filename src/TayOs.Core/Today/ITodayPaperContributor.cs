@@ -4,6 +4,12 @@ using TayOs.Today;
 
 namespace TayOs.Papers;
 
+/// <summary>Supplies display-only content that is never a story or a curation candidate.</summary>
+public interface ITodayPaperMastheadContributor
+{
+    Task<PaperMastheadContent?> ReadAsync(PaperReadContext context, CancellationToken ct);
+}
+
 /// <summary>A scoped source for the current owner's saved Paper content.</summary>
 public interface ITodayPaperContributor
 {

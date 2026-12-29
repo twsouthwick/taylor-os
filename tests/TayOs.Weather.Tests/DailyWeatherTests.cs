@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using TayOs.Papers;
 using TayOs.Plugins;
 using TayOs.Services;
 using TayOs.Services.Weather;
@@ -48,8 +49,39 @@ public sealed class DailyWeatherTests
     }
 
     private static async Task<IDailyWeather> DailyAsync(IWeatherPlaces places, FakeForecast? forecast)
+        => (await WeatherTestUser.OpenAsync(WeatherServices(places, forecast))).DailyWeather!;
+
+    [Theory]
+    [InlineData(false, false, null, null)]
+    [InlineData(true, false, null, "The weather forecast could not be loaded.")]
+    [InlineData(true, true, "Home · High 54°F · Low 41°F · 40% chance of precipitation", null)]
+    public async Task RegisteredMastheadUsesTheDeviceDateAndSuppliesTheDisplayText(
+        bool isDefault, bool available, string? text, string? notice)
+    {
+        var places = new FakePlaces([new(Seattle, "Home", isDefault)], TemperatureUnit.Fahrenheit);
+        var forecast = new FakeForecast(available
+            ? new(Retrieved, null, new(TimeZoneInfo.Utc, [], [new(Day, 12.4, 5, 40, null, null, null, null)]))
+            : null);
+        await using var services = WeatherServices(places, forecast);
+        await using var user = await WeatherTestUser.OpenAsync(services);
+        var context = new PaperReadContext(new(2026, 12, 22, 1, 30, 0, TimeSpan.Zero),
+            TimeZoneInfo.FindSystemTimeZoneById("America/Los_Angeles")) { User = user };
+
+        var content = await user.Services.GetRequiredService<ITodayPaperMastheadContributor>().ReadAsync(context, default);
+
+        Assert.Equal(text, content?.Text);
+        Assert.Equal(notice, content?.Notice);
+        if (!isDefault)
+        {
+            Assert.Null(content);
+            Assert.Null(forecast.Requested);
+        }
+    }
+
+    private static ServiceProvider WeatherServices(IWeatherPlaces places, FakeForecast? forecast)
     {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
+        builder.Services.AddLogging().AddSingleton<ITransientFailureDetector, NoTransientFailures>();
         WeatherTestUser.Register(builder.TayOs, places, new());
         builder.TayOs.AddWeather();
         if (forecast is not null)
@@ -57,8 +89,12 @@ public sealed class DailyWeatherTests
             builder.Services.AddSingleton(forecast);
             builder.TayOs.AddFeatureProvider<IWeatherPlaceFeatureContext, FakeForecastLink>();
         }
-        var user = await WeatherTestUser.OpenAsync(builder.Services.BuildServiceProvider());
-        return user.DailyWeather!;
+        return builder.Services.BuildServiceProvider();
+    }
+
+    private sealed class NoTransientFailures : ITransientFailureDetector
+    {
+        public bool IsTransient(Exception? exception) => false;
     }
 
     /// <summary>Returns <paramref name="report"/>, or reports the forecast unavailable when it is null.</summary>
