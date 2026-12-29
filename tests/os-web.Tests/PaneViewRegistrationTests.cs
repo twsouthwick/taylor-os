@@ -190,6 +190,8 @@ public sealed class PaneViewRegistrationTests
         var skiPane = scope.ServiceProvider.GetServices<IPaneView>().SingleOrDefault(pane => pane.Id == SkiPaneView.PaneId);
         Assert.Equal(mountains, skiPane is not null);
         Assert.Equal(mountains, scope.ServiceProvider.GetRequiredService<PaneViewManager>().TodayControls().Any(control => control.Id == "ski-today"));
+        Assert.Equal(mountains ? 1 : 0, scope.ServiceProvider.GetServices<ITodaySourceRequirement>()
+            .Count(source => !source.SuppliesNewspaper));
         if (skiPane is not null)
             Assert.Equal(ConnectionRoutes.Add(SkiResortsSection.SectionId), skiPane.SetupDestination);
         Assert.Equal(mountains, scope.ServiceProvider.GetServices<ISkiResortCardRegion>()
