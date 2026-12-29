@@ -35,7 +35,7 @@ internal sealed class SnotelData(IHttpClientFactory clients, TimeProvider clock,
             // The station's local day: a daily value is reported for the day it ends.
             var today = DateOnly.FromDateTime(clock.GetUtcNow().ToOffset(station.UtcOffset).DateTime);
             var url = new Uri(NrcsHttp.BaseUrl, $"data?stationTriplets={station.Triplet}&elements=SNWD,WTEQ&duration=DAILY"
-                + $"&beginDate={Format(today.AddDays(-(ChangeDays + 1)))}&endDate={Format(today)}");
+                + $"&beginDate={Format(today.AddDays(-(ChangeDays + 1)))}&endDate={Format(today)}&returnFlags=true");
             return NrcsHttp.GetAsync(clients, clock, url, MaxDataBytes, body => Parse(body, station.Triplet), token);
         }, logger, "station data", ct) ?? throw new SnowDepthUnavailableException();
     }

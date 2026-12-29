@@ -156,7 +156,7 @@ public sealed class SnotelSnowDepthTests
         Assert.Equal(12 * CmPerInch, report.DepthChange7Days!.Value, 6);
         // The station's local day is 29 December at 02:00 PST, so the request covers the eight days before it.
         Assert.Equal("https://wcc.sc.egov.usda.gov/awdbRestApi/services/v1/data?stationTriplets=642:WA:SNTL&elements=SNWD,WTEQ"
-            + "&duration=DAILY&beginDate=2026-12-21&endDate=2026-12-29", test.Http.Requests[^1]);
+            + "&duration=DAILY&beginDate=2026-12-21&endDate=2026-12-29&returnFlags=true", test.Http.Requests[^1]);
     }
 
     [Theory]
@@ -164,6 +164,7 @@ public sealed class SnotelSnowDepthTests
     [InlineData("SNWD", "2026-12-28", "\"value\": 88", "\"value\": null", true)]
     [InlineData("SNWD", "2026-12-28", "\"value\": 88", "\"value\": -2", true)]
     [InlineData("WTEQ", "2026-12-28", "\"qcFlag\": \"V\"", "\"qcFlag\": \"K\"", false)] // Estimated water equivalent
+    [InlineData("SNWD", "2026-12-28", "\"qcFlag\": \"V\",", "", true)] // A reading without a flag
     public async Task MissingOrFlaggedLatestValuesAreUnavailableNotZero(string element, string date, string find, string replace, bool depth)
     {
         await using var test = new Test { Http = { DataBody = ChangeValue(Data, element, date, find, replace) } };
