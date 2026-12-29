@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2">
+  <Document>
+    <Folder>
+      <name>Ignored folder</name>
+      <Placemark id="ID 8205">
+        <name>Not the catalog camera name</name>
+        <description><![CDATA[<img src="https://example.test/untrusted.jpg">]]></description>
+        <Point><coordinates>-121.41025,47.42234</coordinates></Point>
+      </Placemark>
+      <Placemark id="ID 8206"><Point><coordinates>-121.40,47.43,0</coordinates></Point></Placemark>
+      <Placemark id="ID 9909"><Point><coordinates>-120.21,47.40</coordinates></Point></Placemark>
+      <Placemark id="ID 123456"><Point><coordinates>-121.42,47.43</coordinates></Point></Placemark>
+    </Folder>
+  </Document>
+</kml>

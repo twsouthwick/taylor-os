@@ -77,7 +77,29 @@ public sealed record PrivateAgentsData(PrivateAgentsPage? Page, PrivateAgentDraf
     public EventCallback<bool> OnConfirmArchive { get; init; }
     public EventCallback<PrivateAgentDraft> OnArchive { get; init; }
     public EventCallback<PrivateAgentDraft> OnStart { get; init; }
+    /// <summary>The open draft's review, if one was requested for it.</summary>
+    public PrivateAgentReviewView? Review { get; init; }
+    public bool ReviewApproved { get; init; }
+    public EventCallback<bool> OnApproveReview { get; init; }
+    public EventCallback OnReview { get; init; }
+    public EventCallback<int> OnAcceptProposal { get; init; }
+    public EventCallback<int> OnDismissProposal { get; init; }
 }
+
+public enum PrivateAgentProposalState
+{
+    Pending,
+    Accepted,
+    Dismissed,
+    /// <summary>The field no longer has the reviewed text, so the proposal can't be accepted.</summary>
+    Changed
+}
+
+/// <param name="Outdated">Whether the draft changed since the review, apart from accepted proposals.</param>
+/// <param name="Proposals">Each proposal's state, in the review's order.</param>
+/// <param name="LoadError">Why the review's latest progress couldn't be read.</param>
+public sealed record PrivateAgentReviewView(PrivateAgentReview Review, bool Outdated,
+    IReadOnlyList<PrivateAgentProposalState> Proposals, string? LoadError);
 
 /// <param name="Page">The loaded schedules, or null while they load or after they fail.</param>
 /// <param name="EditorFocus">Focuses the editor's agent choice when the editor opens.</param>

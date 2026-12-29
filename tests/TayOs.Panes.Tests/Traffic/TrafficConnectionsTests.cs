@@ -33,6 +33,8 @@ public sealed class TrafficConnectionsTests
         Assert.Contains("At the bridge", detail.Markup);
         Assert.DoesNotContain("At the junction", detail.Markup);
         Assert.Empty(detail.FindAll("#traffic-query"));
+        await settings.DidNotReceiveWithAnyArgs().ListNearbyAsync(default);
+        await settings.DidNotReceiveWithAnyArgs().ListLocatedAsync(default);
         await detail.Find("button[aria-label='Remove At the bridge']").ClickAsync(new());
         await settings.Received(1).RemoveAsync(15, Arg.Any<CancellationToken>());
     }

@@ -1,19 +1,18 @@
-namespace TayOs.Components.Panes.Weather;
+namespace TayOs.Components.Panes;
 
-internal sealed class WeatherOverviewMap
+internal sealed class MapProjection
 {
     private const double WorldWidth = 360;
     private const double WorldHeight = 180;
-    private const double MinimumWidth = 36;
     private const double FitFraction = 0.70;
 
     // Pins closer than this, as a share of the map, would overlap at phone width, so they share a cluster.
     private const double ClusterWidth = 16, ClusterHeight = 32;
     private readonly double _left, _top, _width, _height, _start;
 
-    public WeatherOverviewMap(IReadOnlyList<WeatherOverviewPlace> places)
+    public MapProjection(IReadOnlyList<(double Latitude, double Longitude)> points, double minimumWidth = 36)
     {
-        var longitudes = places.Select(place => LongitudeX(place.Location.Longitude)).Order().ToArray();
+        var longitudes = points.Select(point => LongitudeX(point.Longitude)).Order().ToArray();
 
         // Cut the longitude circle at the largest gap so neighboring places across the date line stay together.
         _start = longitudes[0];
@@ -26,9 +25,9 @@ internal sealed class WeatherOverviewMap
         }
 
         var westEastSpan = WorldWidth - gap;
-        var north = places.Max(place => place.Location.Latitude);
-        var south = places.Min(place => place.Location.Latitude);
-        _width = Math.Max(MinimumWidth, Math.Max(westEastSpan, (north - south) * 2) / FitFraction);
+        var north = points.Max(point => point.Latitude);
+        var south = points.Min(point => point.Latitude);
+        _width = Math.Max(minimumWidth, Math.Max(westEastSpan, (north - south) * 2) / FitFraction);
         _height = _width / 2;
         _left = _start + (westEastSpan - _width) / 2;
         _top = (WorldHeight - north - south - _height) / 2;
@@ -40,12 +39,13 @@ internal sealed class WeatherOverviewMap
         return (PercentX(x < _start ? x + WorldWidth : x), PercentY(90 - latitude));
     }
 
-    public IReadOnlyList<WeatherOverviewGroup> Groups(IEnumerable<WeatherOverviewPlace> places)
+    public IReadOnlyList<MapCluster<T>> Groups<T>(IEnumerable<T> items, Func<T, (double Latitude, double Longitude)> location)
     {
-        var groups = places.Select(place =>
+        var groups = items.Select(item =>
         {
-            var (x, y) = Position(place.Location.Latitude, place.Location.Longitude);
-            return new WeatherOverviewGroup(x, y, [place]);
+            var (latitude, longitude) = location(item);
+            var (x, y) = Position(latitude, longitude);
+            return new MapCluster<T>(x, y, [item]);
         }).ToList();
         for (var merged = true; merged;)
         {
@@ -56,9 +56,9 @@ internal sealed class WeatherOverviewMap
                 if (Math.Abs(groups[i].X - groups[j].X) >= ClusterWidth || Math.Abs(groups[i].Y - groups[j].Y) >= ClusterHeight)
                     continue;
                 var (a, b) = (groups[i], groups[j]);
-                var count = a.Places.Count + b.Places.Count;
-                groups[i] = new((a.X * a.Places.Count + b.X * b.Places.Count) / count,
-                    (a.Y * a.Places.Count + b.Y * b.Places.Count) / count, [.. a.Places, .. b.Places]);
+                var count = a.Items.Count + b.Items.Count;
+                groups[i] = new((a.X * a.Items.Count + b.X * b.Items.Count) / count,
+                    (a.Y * a.Items.Count + b.Y * b.Items.Count) / count, [.. a.Items, .. b.Items]);
                 groups.RemoveAt(j);
                 merged = true;
             }
@@ -77,7 +77,4 @@ internal sealed class WeatherOverviewMap
     private double PercentY(double y) => (y - _top) / _height * 100;
 }
 
-internal sealed record WeatherOverviewGroup(double X, double Y, IReadOnlyList<WeatherOverviewPlace> Places)
-{
-    public long Id => Places[0].Location.Id;
-}
+internal sealed record MapCluster<T>(double X, double Y, IReadOnlyList<T> Items);

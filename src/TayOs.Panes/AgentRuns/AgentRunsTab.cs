@@ -197,7 +197,11 @@ public sealed class AgentRunsTab : ControlPane
             {
                 EditorFocus = _privateEditorFocus,
                 OnCreate = Handle(() => Run(state.Create)),
-                OnRefresh = Handle(state.LoadAsync),
+                OnRefresh = Handle(async () =>
+                {
+                    await state.LoadAsync();
+                    await state.RefreshReviewAsync();
+                }),
                 OnSelect = Handle<Guid>(id => Run(() => state.Select(id))),
                 OnDuplicate = Handle<PrivateAgentDraft>(draft => Run(() => state.Duplicate(draft))),
                 OnEdit = Handle<PrivateAgentDraft>(draft => Run(() => state.Edit(draft))),
@@ -208,6 +212,12 @@ public sealed class AgentRunsTab : ControlPane
                 OnConfirmArchive = Handle<bool>(confirm => Run(() => state.StartArchive(confirm))),
                 OnArchive = Handle<PrivateAgentDraft>(draft => state.ArchiveAsync(draft.Id!.Value, draft.Revision!.Value)),
                 OnStart = Handle<PrivateAgentDraft>(draft => state.StartAsync(draft.Id!.Value, draft.Revision!.Value)),
+                Review = state.ReviewView,
+                ReviewApproved = state.ReviewApproved,
+                OnApproveReview = Handle<bool>(approved => Run(() => state.ApproveReview(approved))),
+                OnReview = Handle(state.RequestReviewAsync),
+                OnAcceptProposal = Handle<int>(index => Run(() => state.AcceptProposal(index))),
+                OnDismissProposal = Handle<int>(index => Run(() => state.DismissProposal(index))),
             });
 
         if (state.LoadError is null && state.Draft is null && state.Selected is { Draft: { Id: not null, Revision: not null } } card)
@@ -302,6 +312,7 @@ public sealed class AgentRunsTab : ControlPane
                 _private = new(Agents.PrivateAgents, Failures, Logger,
                     run => FollowRunAsync(run, queued: true), Lifetime);
                 Watch(ChangeTopic.AgentDefinitions, _private.LoadAsync);
+                Watch(ChangeTopic.Jobs, _private.RefreshReviewAsync);
                 return _private.LoadAsync();
             case AgentRunsView.Schedules when _schedules is null:
                 _schedules = new(Agents.Schedules, Failures, Logger, Lifetime);
