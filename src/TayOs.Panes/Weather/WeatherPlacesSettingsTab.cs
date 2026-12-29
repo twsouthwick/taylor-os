@@ -149,17 +149,10 @@ public sealed class WeatherPlacesSettingsTab : ControlPane
                 AccessibleLabel = $"Set {name} as default",
                 Disabled = _writing || _loadFailed,
             });
-        if (place.ResumeRequired)
-            actions.Add(new("Resume", Bind(id, ResumeAsync))
-            {
-                AccessibleLabel = $"Resume {name}",
-                Disabled = _writing || _loadFailed,
-            });
         if (manage)
             actions.Add(Link("Manage", WeatherPlacesSection.Destination(id)) with { AccessibleLabel = $"Manage {name}" });
         return new(id, name, place.Label is null ? null : PlaceName(place.Location),
-            Status: place.ResumeRequired ? new("Forecast paused", StatusTone.Warning)
-                : place.IsDefault ? new("Default", StatusTone.Neutral) : null, Actions: actions);
+            Status: place.IsDefault ? new("Default", StatusTone.Neutral) : null, Actions: actions);
     }
 
     private PaneListRow CompanionRow(IntegrationProviderChoice choice) =>
@@ -350,9 +343,6 @@ public sealed class WeatherPlacesSettingsTab : ControlPane
 
     private Task SetDefaultAsync(long id) =>
         UpdateAsync(() => Inputs.SetDefaultAsync(id, Lifetime), "Default place updated.");
-
-    private Task ResumeAsync(long id) =>
-        UpdateAsync(() => Inputs.ResumeAsync(id, Lifetime), "Forecast resumed.");
 
     private async Task SetUnitAsync(TemperatureUnit unit)
     {

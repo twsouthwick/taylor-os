@@ -75,9 +75,6 @@ internal sealed class UserWeatherPlaces(ITayOsUser user, IServiceProvider servic
                 [user.Changes.Watch(WeatherPlaceStore.PlacesChanged), user.Changes.Watch(IUserProviders.Changed)]);
             var store = user.SavedWeatherPlaces;
             var saved = await store.ListAsync(ct);
-            var companionsConfigured = saved.Any(place => place.ResumeRequired)
-                && (await user.Providers.ListAsync(ct)).Any(choice => choice is { Enabled: true, Provider.RequiresSetup: true }
-                    && choice.Provider.Capabilities.Any(type => type == typeof(IRadarFeature) || type == typeof(IAlertFeature)));
             var chain = services.GetService<IFeatureChain<IWeatherPlaceFeatureContext>>();
             var places = new List<IWeatherPlace>(saved.Count);
             var lifetime = services.GetRequiredService<FeatureHostLifetime>();
@@ -87,12 +84,10 @@ internal sealed class UserWeatherPlaces(ITayOsUser user, IServiceProvider servic
                 {
                     var host = new WeatherPlace(place.Location.Id, place.Label ?? place.Location.City, place.Location.Latitude,
                         place.Location.Longitude, lifetime.CreateFeatures(), changed);
-                    if (chain is not null && (!place.ResumeRequired || companionsConfigured))
+                    if (chain is not null)
                     {
                         host.Features.Set(new SavedPlaceReadFence(store, host.Id));
                         await chain.AddFeaturesAsync(new Context(host, services, user), ct);
-                        if (place.ResumeRequired)
-                            host.Features.Set<IForecastFeature>(null);
                     }
                     places.Add(host);
                 }
@@ -125,5 +120,5 @@ internal sealed class UserWeatherPlaces(ITayOsUser user, IServiceProvider servic
 
 internal sealed record SavedPlaceReadFence(IWeatherPlaces Store, long Id)
 {
-    public Task<bool> CanReadAsync(bool forecast, CancellationToken ct) => Store.CanReadAsync(Id, forecast, ct);
+    public Task<bool> CanReadAsync(CancellationToken ct) => Store.CanReadAsync(Id, ct);
 }

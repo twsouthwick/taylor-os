@@ -29,7 +29,6 @@ public interface IWeatherSettingsInputs
     Task<bool> RenameAsync(long id, string label, CancellationToken ct);
     Task<bool> RemoveAsync(long id, CancellationToken ct);
     Task<bool> SetDefaultAsync(long id, CancellationToken ct);
-    Task<bool> ResumeAsync(long id, CancellationToken ct);
     /// <summary>The owner's chosen units, or null when they haven't chosen and the pane shows the browser locale's default.</summary>
     Task<TemperatureUnit?> ReadUnitAsync(CancellationToken ct);
     Task SetUnitAsync(TemperatureUnit unit, CancellationToken ct);
@@ -53,7 +52,6 @@ public sealed record WeatherLocation(long Id, string City, string? Region, strin
 public sealed record SavedWeatherPlace(WeatherLocation Location, string? Label, bool IsDefault)
 {
     public const int MaxLabelLength = 80;
-    public bool ResumeRequired { get; init; }
 }
 
 public enum SaveWeatherPlaceResult

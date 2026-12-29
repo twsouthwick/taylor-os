@@ -38,7 +38,6 @@ public sealed class TrafficConnections : IConnectionGroup
     internal static ConnectionAttention? Attention(TrafficCameraRow camera, TrafficSource? source) =>
         camera.SourceName is null ? new("Source unavailable", "No camera provider on this server serves this camera. Remove it.")
         : source is { Enabled: false } ? new("Source unavailable", $"Manage {source.Name} to restore snapshots for this camera.")
-        : camera.ResumeRequired ? new("Paused", "Resume this camera to see its snapshots.")
         : camera.NoLongerListed ? new($"No longer listed by {camera.SourceName}", "The camera is no longer in the catalog.")
         : null;
 }

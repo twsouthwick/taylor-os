@@ -55,6 +55,6 @@ internal sealed class TripCheckSnapshotReader(TripCheckCameraCatalog catalog, Tr
             : TrafficSnapshot.Unavailable;
 
         async Task<bool> IsActiveAsync(ITrafficCameras owned) => (await owned.ListAsync(ct)).Any(camera =>
-            camera.Source == Provider.Id && camera.CameraId == cameraId && !camera.ResumeRequired);
+            camera.Source == Provider.Id && camera.CameraId == cameraId);
     }
 }

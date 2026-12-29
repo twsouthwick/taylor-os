@@ -16,14 +16,13 @@ internal sealed record WeatherAlertSource(long PlaceId) : AgentToolResource;
 /// <summary>
 /// Lists the owner's saved places for one weather capability and resolves only the selected place for the user this scope was
 /// bound to. A place is selectable only while it is saved, its host has the capability and a provider supplying the
-/// capability is set up. The grant revision is the saved place's revision, which changes when the place is saved again or
-/// resumed. Turning a provider off fails resolution closed; turning it back on doesn't change the revision.
+/// capability is set up. The grant revision changes when the place is saved again. Turning a provider off fails resolution
+/// closed; turning it back on doesn't change the revision.
 /// </summary>
 internal abstract class WeatherPlaceScope<TResource>(ITayOsUser user) : AgentToolScopeProvider<TResource>
     where TResource : AgentToolResource
 {
     protected abstract Type Capability { get; }
-    protected abstract bool RequiresForecast { get; }
     protected abstract TResource Create(long placeId);
 
     public override async Task<IReadOnlyList<AgentToolScopeOption>> ListAsync(CancellationToken ct)
@@ -52,8 +51,7 @@ internal abstract class WeatherPlaceScope<TResource>(ITayOsUser user) : AgentToo
     }
 
     private bool Available(SavedWeatherPlace saved, IWeatherPlace? host) =>
-        host is not null && host.Id == saved.Location.Id && host.Features[Capability] is not null
-        && (!RequiresForecast || !saved.ResumeRequired);
+        host is not null && host.Id == saved.Location.Id && host.Features[Capability] is not null;
 
     private async Task<bool> CapabilityEnabledAsync(CancellationToken ct) =>
         (await user.Providers.ListAsync(ct)).Any(choice => choice.Enabled && choice.Provider.Capabilities.Contains(Capability));
@@ -68,9 +66,8 @@ internal sealed class WeatherForecastScope(ITayOsUser user) : WeatherPlaceScope<
 {
     public override string ToolLabel => "Weather forecast";
     public override string ScopeLabel => "Saved weather place";
-    public override string Missing => "Save a place in Weather, or resume it, then choose it here.";
+    public override string Missing => "Save a place in Weather, then choose it here.";
     protected override Type Capability => typeof(IForecastFeature);
-    protected override bool RequiresForecast => true;
     protected override WeatherForecastSource Create(long placeId) => new(placeId);
     public override string Describe(WeatherForecastSource resource) => $"Weather place: {resource.PlaceId}";
 }
@@ -81,7 +78,6 @@ internal sealed class WeatherAlertScope(ITayOsUser user) : WeatherPlaceScope<Wea
     public override string ScopeLabel => "Saved weather place with official alerts";
     public override string Missing => "Save a place that an alert provider covers, and set that provider up in Settings.";
     protected override Type Capability => typeof(IAlertFeature);
-    protected override bool RequiresForecast => false;
     protected override WeatherAlertSource Create(long placeId) => new(placeId);
     public override string Describe(WeatherAlertSource resource) => $"Weather place: {resource.PlaceId}";
 }
