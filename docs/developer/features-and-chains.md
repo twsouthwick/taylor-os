@@ -172,6 +172,12 @@ and elevation. NWS point-to-grid mappings are cached for 24 hours.
 While a resort card is open, it refreshes its rolling windows every five minutes and retries failed
 reads after one minute. Closing the pane cancels pending reads.
 
+`IPassConditionsFeature` reports the three nearest passes and keeps each report's direction restrictions, update time,
+agency link, and credit. Providers call `AddPassConditions` to combine their contributions rather than overwrite an
+existing feature. WSDOT matches its RSS reports to its KML locations within 60 km of a resort. Its separate **Mountain
+pass conditions** opt-in in Settings › Providers defaults to off and doesn't change Traffic cameras. A shared refresh
+runs at most once per ten minutes, and the Ski card marks the last good reports when a refresh fails.
+
 The NWS provider prefers its forecast over Open-Meteo within a conservative offline footprint. The bundled
 geometry comes from the public-domain [NWS Public Forecast Zones](https://www.weather.gov/gis/publiczones)
 release **z_16ap26** (April 16, 2026). The [generator](../../scripts/generate-nws-snow-coverage.py) unions
