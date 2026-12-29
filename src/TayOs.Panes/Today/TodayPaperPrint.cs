@@ -51,58 +51,35 @@ public static class PaperPrint
 
     private static string Whole(double value) => Math.Round(value).ToString("0", CultureInfo.InvariantCulture);
 
-    public static string Id(TodayPaperEdition edition, PaperStory story) => story switch
-    {
-        PaperCorrespondence mail when IndexOf(edition.Correspondence.Items, mail) is >= 0 and var i => $"mail-{i}",
-        PaperReport news when IndexOf(edition.Reports.Items, news) is >= 0 and var i => $"news-{i}",
-        PaperAppointment appointment when IndexOf(edition.Agenda.Items, appointment) is >= 0 and var i => $"agenda-{i}",
-        PaperArticle => edition.Sections.Select(section => (section.Descriptor.Id, Index: IndexOf(section.Content.Items, story)))
-            .Where(match => match.Index >= 0).Select(match => $"article-{match.Id}-{match.Index}").FirstOrDefault() ?? "lead",
-        _ => "lead"
-    };
+    internal static IEnumerable<PaperEditionSection> Sections(TodayPaperEdition edition, PaperSectionPresentation presentation) =>
+        edition.Sections.Where(section => section.Descriptor.Presentation == presentation);
+
+    internal static PaperEditionSection? SectionFor(TodayPaperEdition edition, PaperStory story) =>
+        edition.Sections.FirstOrDefault(section => IndexOf(section.Content.Items, story) >= 0);
+
+    public static string Id(TodayPaperEdition edition, PaperStory story) =>
+        SectionFor(edition, story) is { } section
+            ? $"{section.Descriptor.Id}-{IndexOf(section.Content.Items, story)}"
+            : throw new ArgumentException("The story doesn't belong to this edition.", nameof(story));
 
     /// <summary>The reader view's element for a story, used to route from print omissions to the full text.</summary>
     public static string Anchor(TodayPaperEdition edition, PaperStory story) => $"paper-story-{Id(edition, story)}";
 
     public static string LeadLabel(TodayPaperEdition edition, PaperStory story)
     {
-        var section = edition.Sections.FirstOrDefault(section => section.Content.Items.Any(item => ReferenceEquals(item, story)));
-        return section?.Descriptor.Display?.LeadLabel ?? section?.Descriptor.Label ?? (story switch
-        {
-            PaperCorrespondence => LegacyDisplay(PaperSectionPresentation.Correspondence).LeadLabel,
-            PaperReport => LegacyDisplay(PaperSectionPresentation.Reports).LeadLabel,
-            PaperAppointment => LegacyDisplay(PaperSectionPresentation.Schedule).LeadLabel,
-            _ => "Story"
-        });
+        var descriptor = SectionFor(edition, story)?.Descriptor;
+        return descriptor?.Display?.LeadLabel ?? descriptor?.Label ?? "Story";
     }
 
-    internal static PaperSectionDisplay Display(TodayPaperEdition edition, PaperSectionPresentation presentation) =>
-        edition.Sections.FirstOrDefault(section => section.Descriptor.Presentation == presentation)?.Descriptor.Display
-        ?? LegacyDisplay(presentation);
+    internal static string Heading(PaperEditionSection section) => section.Descriptor.Display?.Heading ?? section.Descriptor.Label;
 
-    // Stored editions from before contributors and vacant layout slots have no display descriptor.
-    private static PaperSectionDisplay LegacyDisplay(PaperSectionPresentation presentation) => presentation switch
-    {
-        PaperSectionPresentation.Schedule => new("Today at a glance", "On the calendar", "Calendar",
-            "No events today on your selected calendars.", PaneId: "calendar", LinkLabel: "Open Calendar"),
-        PaperSectionPresentation.Correspondence => new("Needs you", "From your Inbox", "Needs you", "No saved Needs you items.",
-            "Copilot didn't choose any Inbox items for this edition.", "mail", "Open Mail"),
-        PaperSectionPresentation.Reports => new("Worth reading", "From your feeds", "News", "No saved stories match your News preferences.",
-            "Copilot didn't choose any feed stories for this edition.", "news", "Open News"),
-        _ => throw new ArgumentOutOfRangeException(nameof(presentation)),
-    };
+    internal static string? EmptyText(TodayPaperEdition edition, PaperEditionSection section) =>
+        section.Content.Items.Count != 0 ? null
+        : edition.Curation is not null && section.Descriptor.Display?.Unselected is { } unselected ? unselected
+        : section.Content.Notices.Count == 0 ? section.Descriptor.Display?.Empty : null;
 
-    internal static IEnumerable<PaperSourceNotice> Notices(IEnumerable<PaperSourceNotice> notices, PaperSectionPresentation presentation) =>
-        notices.Select(notice => notice != PaperSourceNotice.DisabledSection ? notice : notice with
-        {
-            Text = presentation switch
-            {
-                PaperSectionPresentation.Schedule => "Calendar is disabled.",
-                PaperSectionPresentation.Correspondence => "Mail is disabled.",
-                PaperSectionPresentation.Reports => "News is disabled.",
-                _ => notice.Text,
-            }
-        });
+    private static IEnumerable<T> Stories<T>(TodayPaperEdition edition) where T : PaperStory =>
+        edition.Sections.SelectMany(section => section.Content.Items).OfType<T>();
 
     /// <summary>The order optional stories are removed in when a column overflows, highest first; null when required.</summary>
     public static int? DropRank(TodayPaperEdition edition, PaperStory story)
@@ -111,17 +88,20 @@ public static class PaperPrint
             return null;
         var optional = edition.Sections.Where(section => section.Descriptor.KeepAll)
             .SelectMany(section => section.Content.Items.OfType<PaperArticle>()).Cast<PaperStory>()
-            .Concat(edition.Correspondence.Items.Where(mail => mail.FullText is null))
-            .Concat(edition.Reports.Items)
+            .Concat(Stories<PaperCorrespondence>(edition).Where(mail => mail.FullText is null))
+            .Concat(Stories<PaperReport>(edition))
             .Concat(edition.Sections.Where(section => !section.Descriptor.KeepAll)
                 .SelectMany(section => section.Content.Items.OfType<PaperArticle>()))
             .Where(item => !ReferenceEquals(item, edition.Lead)).ToList();
         var index = optional.FindIndex(item => ReferenceEquals(item, story));
-        return index < 0 ? null : edition.Agenda.Items.Count + index + 1;
+        return index < 0 ? null : Stories<PaperAppointment>(edition).Count() + index + 1;
     }
 
     /// <summary>The removal order of an event's calendar name and location: after every optional story, latest event first.</summary>
-    public static int DetailRank(TodayPaperEdition edition, int index) => index + 1;
+    public static int DetailRank(TodayPaperEdition edition, PaperAppointment story) =>
+        IndexOf(Stories<PaperAppointment>(edition).ToArray(), story) + 1;
+
+    internal static string DetailId(TodayPaperEdition edition, PaperAppointment story) => $"{Id(edition, story)}:detail";
 
     /// <summary>
     /// The order loaded full messages are shortened to their labeled summary once no optional story is left to remove
@@ -130,42 +110,31 @@ public static class PaperPrint
     public static int? SummaryRank(TodayPaperEdition edition, PaperCorrespondence story) =>
         story.FullText is not { State: PaperFullTextState.Loaded } ? null
         : ReferenceEquals(story, edition.Lead) ? 0
-        : IndexOf(edition.Correspondence.Items, story) + 1;
+        : IndexOf(Stories<PaperCorrespondence>(edition).ToArray(), story) + 1;
 
     public static string Subject(PaperCorrespondence story) => string.IsNullOrWhiteSpace(story.Facts.Subject) ? "(No subject)" : story.Facts.Subject;
 
-    public static string Title(TodayPaperEdition edition, string id)
+    public static string Title(TodayPaperEdition edition, string id) => Find(edition, id) switch
     {
-        var dash = id.LastIndexOf('-');
-        if (dash < 0 || !int.TryParse(id.AsSpan(dash + 1), out var index) || index < 0)
-            return id;
-        return id[..dash] switch
-        {
-            "mail" when index < edition.Correspondence.Items.Count => Subject(edition.Correspondence.Items[index]),
-            "news" when index < edition.Reports.Items.Count => Shorten(edition.Reports.Items[index].Statements[0].Text),
-            "agenda" when index < edition.Agenda.Items.Count => edition.Agenda.Items[index].Event.Title,
-            "agenda-detail" when index < edition.Agenda.Items.Count => edition.Agenda.Items[index].Event.Title,
-            _ => Find(edition, id) is PaperArticle article ? Shorten(article.Title) : id
-        };
-    }
+        PaperCorrespondence story => Subject(story),
+        PaperReport { Statements: [var first, ..] } => Shorten(first.Text),
+        PaperAppointment story => story.Event.Title,
+        PaperArticle story => Shorten(story.Title),
+        _ => id,
+    };
 
     public static PaperStory? Find(TodayPaperEdition edition, string id)
     {
+        const string detailSuffix = ":detail";
+        var detail = id.EndsWith(detailSuffix, StringComparison.Ordinal);
+        if (detail)
+            id = id[..^detailSuffix.Length];
         var dash = id.LastIndexOf('-');
         if (dash < 0 || !int.TryParse(id.AsSpan(dash + 1), out var index) || index < 0)
             return null;
-        if (id.StartsWith("article-", StringComparison.Ordinal) && dash >= 8)
-        {
-            var section = edition.Sections.FirstOrDefault(section => section.Descriptor.Id == id[8..dash]);
-            return section is not null && index < section.Content.Items.Count ? section.Content.Items[index] : null;
-        }
-        return id[..dash] switch
-        {
-            "mail" when index < edition.Correspondence.Items.Count => edition.Correspondence.Items[index],
-            "news" when index < edition.Reports.Items.Count => edition.Reports.Items[index],
-            "agenda" or "agenda-detail" when index < edition.Agenda.Items.Count => edition.Agenda.Items[index],
-            _ => null
-        };
+        var section = edition.Sections.FirstOrDefault(section => section.Descriptor.Id == id[..dash]);
+        var story = section is not null && index < section.Content.Items.Count ? section.Content.Items[index] : null;
+        return !detail || story is PaperAppointment ? story : null;
     }
 
     public static string? WebUrl(string? value) => Uri.TryCreate(value, UriKind.Absolute, out var uri)

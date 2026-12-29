@@ -17,8 +17,8 @@ public sealed class ResponsivePaneTests
         await using var ui = new BunitContext();
         var module = ui.JSInterop.SetupModule(Module);
         module.Setup<bool>("openDetail", _ => true).SetResult(true);
-        module.SetupVoid("focusDetail", _ => true);
-        module.SetupVoid("restoreList", _ => true);
+        module.SetupVoid("focusDetail", _ => true).SetVoidResult();
+        module.SetupVoid("restoreList", _ => true).SetVoidResult();
         module.Setup<bool>("hasSelection", _ => true).SetResult(true);
         var pane = Render(ui);
 
@@ -102,7 +102,7 @@ public sealed class ResponsivePaneTests
         await using var ui = new BunitContext();
         var module = ui.JSInterop.SetupModule(Module);
         module.Setup<bool>("openRailSheet", _ => true).SetResult(true);
-        module.SetupVoid("closeRailSheet", _ => true);
+        module.SetupVoid("closeRailSheet", _ => true).SetVoidResult();
         var pane = Render(ui);
 
         await pane.Find(".pane-layout__rail-toggle").ClickAsync(new());
@@ -147,7 +147,7 @@ public sealed class ResponsivePaneTests
         await using var ui = new BunitContext();
         var module = ui.JSInterop.SetupModule(Module);
         module.Setup<bool>("openRailSheet", _ => true).SetResult(true);
-        module.SetupVoid("closeRailSheet", _ => true);
+        module.SetupVoid("closeRailSheet", _ => true).SetVoidResult();
         var pane = Render(ui);
         await pane.Find(".pane-layout__rail-toggle").ClickAsync(new());
 
@@ -179,7 +179,7 @@ public sealed class ResponsivePaneTests
         await using var ui = new BunitContext();
         var module = ui.JSInterop.SetupModule(Module);
         module.Setup<bool>("openDetail", _ => true).SetResult(true);
-        module.SetupVoid("focusDetail", _ => true);
+        module.SetupVoid("focusDetail", _ => true).SetVoidResult();
         var pane = Render(ui);
         await pane.Find("button[aria-label='Open Second item']").ClickAsync(new());
         Assert.Equal("detail", pane.Find(".pane-layout__grid").GetAttribute("data-view"));
@@ -196,8 +196,8 @@ public sealed class ResponsivePaneTests
         await using var ui = new BunitContext();
         var module = ui.JSInterop.SetupModule(Module);
         module.Setup<bool>("openDetail", _ => true).SetResult(true);
-        module.SetupVoid("focusDetail", _ => true);
-        module.SetupVoid("restoreList", _ => true);
+        module.SetupVoid("focusDetail", _ => true).SetVoidResult();
+        module.SetupVoid("restoreList", _ => true).SetVoidResult();
         var selection = module.Setup<bool>("hasSelection", _ => true);
         selection.SetResult(true);
         var pane = Render(ui);
