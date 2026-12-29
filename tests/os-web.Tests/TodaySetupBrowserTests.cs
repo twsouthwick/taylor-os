@@ -480,7 +480,7 @@ public sealed class TodaySetupBrowserTests
         var origin = new Uri(app.Urls.Single());
         await page.Context.ServeSubresourcesAsync(origin);
         await page.RouteAsync("**/*", route => new Uri(route.Request.Url).Authority == origin.Authority
-            ? route.ContinueAsync() : route.AbortAsync());
+            ? route.FallbackAsync() : route.AbortAsync());
         var today = page.Locator("#pane-list a[href='./p/today']");
         var newspaper = page.Locator("#pane-list a[href='./p/newspaper'], #pane-list a[href='./newspaper']");
         var paper = page.GetByRole(AriaRole.Link, new() { Name = "Open The Today Paper", IncludeHidden = true });

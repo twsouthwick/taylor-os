@@ -67,7 +67,7 @@ public sealed class DesignStyleBrowserTests
         await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
         var page = await OpenAsync(browser, origin, Alice, new() { Width = width, Height = 850 });
         await page.RouteAsync("**/*", route => route.Request.Url.StartsWith(origin.AbsoluteUri, StringComparison.Ordinal)
-            ? route.ContinueAsync() : route.AbortAsync());
+            ? route.FallbackAsync() : route.AbortAsync());
         await page.GotoAsync(new Uri(origin, "/agents").AbsoluteUri);
         await ReadyAsync(page);
 
