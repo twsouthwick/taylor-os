@@ -33,7 +33,7 @@ public sealed partial class TodayTabTests
 
         await Button(tab, "Remove Jobs need attention").ClickAsync(new());
         Assert.Equal("Jobs need attention removed.", Status(tab));
-        Assert.Equal(["Choose a block", "Jobs need attention (unavailable)", "generic-card", "unavailable-card (unavailable)"],
+        Assert.Equal(["Choose a block", "Jobs need attention (unavailable)", "The Today Paper (unavailable)", "generic-card", "unavailable-card (unavailable)"],
             tab.FindAll("#layout-editor-add-1-0 option").Select(option => option.TextContent));
 
         await Button(tab, "Move Agenda up").ClickAsync(new());
@@ -243,7 +243,7 @@ public sealed partial class TodayTabTests
     }
 
     private static readonly string[] TodayBlocks =
-        ["today-now-next", "today-needs-you", "today-agenda", "today-recommendations", "today-job-attention", "today-sources"];
+        ["today-now-next", "today-needs-you", "today-agenda", "today-recommendations", "today-job-attention", "today-sources", "today-paper-edition"];
 
     private static (BunitContext Context, FakeLayouts Layouts, FakeOwnerChanges Changes, BunitJSModuleInterop Focus) EditorContext(FakeInbox? inbox = null)
     {

@@ -1,23 +1,23 @@
-@using System.Globalization
 @inherits PaneControlComponent<WeatherForecastControl>
 
 <PaneCard Title="Forecast" HeadingId="weather-forecast-title">
-    <p class="weather-forecast__source">
-        @if (WeatherFormat.ZoneLabel(Zone, Model.DeviceZone, Model.Now ?? Model.RetrievedAt, Model.Place) is { } label)
-        {
-            <span class="weather-forecast__zone">@label</span>
-        }
-        <span>
-            Retrieved <time datetime="@Model.RetrievedAt.ToString("O", CultureInfo.InvariantCulture)">@WeatherFormat.Time(Model.RetrievedAt, Zone, "ddd d MMM HH:mm")</time>
-        </span>
-        @if (Model.IsStale)
-        {
-            <StatusChip Tone="StatusTone.Warning">Stale</StatusChip>
-        }
-    </p>
+    @{ var zoneLabel = WeatherFormat.ZoneLabel(Zone, Model.DeviceZone, Model.Now ?? Model.RetrievedAt, Model.Place); }
+    @if (zoneLabel is not null || Model.IsStale)
+    {
+        <p class="weather-forecast__source">
+            @if (zoneLabel is not null)
+            {
+                <span class="weather-forecast__zone">@zoneLabel</span>
+            }
+            @if (Model.IsStale)
+            {
+                <StatusChip Tone="StatusTone.Warning">Stale</StatusChip>
+            }
+        </p>
+    }
 
     <h3 id="weather-hourly-title">Next 48 hours</h3>
-    <WeatherHourlyStrip Hours="Model.Forecast.Hours" Zone="Zone" Unit="Model.Unit" Now="Model.Now" HeadingId="weather-hourly-title" />
+    <WeatherHourlyGraph Hours="Model.Forecast.Hours" Zone="Zone" Unit="Model.Unit" Now="Model.Now" HeadingId="weather-hourly-title" />
 
     <h3 id="weather-daily-title">7-day outlook</h3>
     <WeatherDailyOutlook Days="Model.Forecast.Days" Zone="Zone" Unit="Model.Unit" Now="Model.Now" HeadingId="weather-daily-title" />

@@ -30,7 +30,8 @@ internal sealed class AgentSchedulesState(IAgentSchedules schedules, IPaneFailur
             {
                 var before = Find(Page, Enabling);
                 var after = Find(page, Enabling);
-                if (after?.Draft.Revision != before?.Draft.Revision || Page?.RunBlocked != page.RunBlocked)
+                if (after?.Draft.Revision != before?.Draft.Revision || Page?.RunBlocked != page.RunBlocked
+                    || Agent(Page, before) != Agent(page, after))
                 {
                     Approved = false;
                 }
@@ -55,6 +56,11 @@ internal sealed class AgentSchedulesState(IAgentSchedules schedules, IPaneFailur
             if (version == _loadVersion) LoadError = "Schedules are temporarily unavailable.";
         }
     }
+
+    // Approval covers what the owner saw, including whether the agent can view images.
+    private static (bool ViewsImages, string? Revision)? Agent(AgentSchedulesPage? page, AgentScheduleCard? schedule) =>
+        page?.Agents.FirstOrDefault(agent => agent.Key == schedule?.Draft.AgentKey) is { } choice
+            ? (choice.ViewsImages, choice.Revision) : null;
 
     private static AgentScheduleCard? Find(AgentSchedulesPage? page, Guid? id) =>
         id is null ? null : page?.Schedules.FirstOrDefault(schedule => schedule.Draft.Id == id);
@@ -126,7 +132,8 @@ internal sealed class AgentSchedulesState(IAgentSchedules schedules, IPaneFailur
     {
         var approved = Approved;
         Approved = false;
-        await schedules.EnableAsync(draft.Id!.Value, draft.Revision!.Value, approved, ct);
+        var reviewed = Page?.Agents.FirstOrDefault(agent => agent.Key == draft.AgentKey)?.Revision;
+        await schedules.EnableAsync(draft.Id!.Value, draft.Revision!.Value, approved, ct, reviewed);
         Enabling = null;
         Notice = "Schedule enabled.";
         await LoadAsync();

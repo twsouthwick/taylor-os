@@ -59,6 +59,13 @@ public enum AddTrafficCameraResult
     LimitReached,
 }
 
+/// <summary>The owner has saved traffic cameras, including paused ones.</summary>
+public sealed class OwnerTrafficCameras
+{
+    public static OwnerTrafficCameras Instance { get; } = new();
+    private OwnerTrafficCameras() { }
+}
+
 /// <summary>The owner's saved traffic cameras, read with <c>user.TrafficCameras</c>.</summary>
 public interface ITrafficCameras
 {

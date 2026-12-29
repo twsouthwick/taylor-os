@@ -96,7 +96,7 @@ internal sealed class CopilotAgentFactory(IOptions<CopilotOptions> options, Time
         try
         {
             var reply = await session.SendAndWaitAsync(
-                new MessageOptions { Prompt = prompt, ResponseSchema = request.ResponseSchema }, options.Value.RunTimeout,
+                new MessageOptions { Prompt = prompt, ResponseSchema = request.ResponseSchema }, request.TurnTimeout ?? options.Value.RunTimeout,
                 cancellationToken);
             // The final reply must not leave a tool call pending, and may only ever name the request's own tools.
             return new CopilotTurn(reply?.Data.Content, reply?.Data.ToolRequests?.Any() == true);

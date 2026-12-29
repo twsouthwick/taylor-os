@@ -278,11 +278,45 @@ target format and list their choices in the agent editor:
 |---|---|---|
 | `tayos.weather.forecast` | A saved place whose host has an `IForecastFeature` | Current conditions and 1-7 days in the owner's units, with the provider's credit and licence |
 | `tayos.weather.alerts` | A saved place whose host has an `IAlertFeature` | Up to ten active alert summaries with each issuer's link; the status separates `active`, `none-active`, `not-covered` and `unavailable` |
-| `tayos.traffic.snapshot` | A saved camera whose source has a registered `ITrafficSnapshotReader` | Whether a validated snapshot is cached, its reported capture time and the provider's credit |
+| `tayos.traffic.snapshot` | A saved camera whose source has a registered `ITrafficSnapshotReader` | Whether a validated snapshot is cached, its reported capture time and the provider's credit; with the image opt-in, the cached snapshot image too |
 
 The handlers read only the bound place or camera through the user's provider-neutral place features or the snapshot
-reader whose provider ID matches the camera's source. The snapshot tool never returns image bytes or image URLs and
-doesn't describe road conditions. None of these tools is added to existing agents or Daily Briefing.
+reader whose provider ID matches the camera's source. The snapshot tool never returns image URLs and doesn't describe
+road conditions itself. None of these tools is added to existing agents or Daily Briefing.
+
+### Image results
+
+A tool that can show the model an image registers with `builder.AddAgentImageTool<THandler, TResource, TArguments,
+TResult>(id, description, imageOptIn, validateArguments, validateResult)` and implements
+`IAgentToolImageHandler<TResource, TArguments, TResult>`. `imageOptIn` is the owner-facing label, such as
+"Let this agent view camera images". Image access is a separate per-agent opt-in in **My agents**, off by default:
+
+- The opt-in is stored on the private agent's tool selection (`AllowImages`) and is part of the approved selection, so
+  turning it on needs a new approval. Existing agents, schedules approved without it, built-in agents and briefings
+  never get images; built-in snapshots that ask for images are rejected, and the opt-in is rejected for text-only tools.
+  A pinned private subagent keeps its own opt-in, so its parent's run and schedule approvals show the image notice too.
+- Without the opt-in the runner calls `ReadAsync` and the model gets the JSON result unchanged. With it the runner calls
+  `ReadWithImageAsync`, which returns the JSON result and at most one `AgentToolImage`.
+- An image must be JPEG or PNG, at most `AgentToolImage.MaxBytes` (512 KiB), and its bytes must carry the declared type's
+  signature. GIF (which can animate), WebP and every other type are rejected. A run sends at most
+  `AgentRunToolSession.MaxImages` (4) images; one more read fails the run with `agent_tool_limit`.
+- An image comes only from data the provider already holds for the exact bound resource. Never accept a URL,
+  ID or image address from the model, and never fetch an address found in a result or image. The Traffic tool reads
+  the bytes the camera's own snapshot reader cached, through the `ICachedImageReader` that serves its same-origin path;
+  reading that cache never fetches.
+- The usual owner, source, grant and revision checks run before retrieval and again before the image is sent. The
+  Traffic handler also checks the camera and its provider again after reading the cache, so a removed or paused camera
+  or a provider that's turned off fails closed with `AgentToolAccessException`. Images over the limits or of another
+  type aren't sent; the result says `unsupported`, or `unavailable` when there's no cached snapshot.
+- Each image carries a citation naming its source and capture time and saying that conditions are interpreted from
+  the image. The model gets it as text with the image and is told to cite it when its answer uses the image, and the
+  run adds it to the result's sources.
+- Enabling a schedule for a private agent that can view images requires the agent revision the owner reviewed
+  (`IAgentSchedules.EnableAsync(..., agentRevision)`). The Schedules pane clears a pending approval when the agent's
+  image access or revision changes.
+- Image bytes and prompts aren't logged. The Copilot session journal keeps a tool's text, redacted as JSON, and records an image
+  only as `{"omitted":"binary"}`. The agent editor, private agent card and schedule approval tell owners that each image the
+  agent views is sent to hosted GitHub Copilot.
 
 A place or camera is selectable only while it is saved, not waiting to be resumed, has the capability and a provider
 supplying it is set up. Otherwise the option is disabled and resolution returns null. A saved place's revision is
@@ -343,8 +377,29 @@ stays **Current**; built-in version strings aren't ordered. An unavailable pin p
 Admission checks the resolved tree against the owner's saved revision under the owner lock, and retry also
 requires the original root revision to still be current. Archiving a private agent pauses enabled schedules for
 the archived agent and for definitions that reference it directly or through pinned descendants, in the same transaction.
-Until delegation is implemented, a resolved tree with subagents cannot be queued or
-enabled for scheduled runs; it never silently executes just the root.
+
+Manual and scheduled runs require hosted inference approval for all source selections in the resolved tree.
+The worker binds that approval to the owner and to every node path before running. It rechecks the whole tree
+before inference dispatch, before and after delegation, and before publishing the final result. Each source read
+also rechecks its own grant before and after retrieval. No node can borrow a sibling's or ancestor's tools.
+
+Each parent sees one host-owned function per direct child. Calling it with a non-blank `task` (up to 4,000
+characters; only CR and LF are allowed as control characters) starts a separate Copilot turn using the pinned
+instructions and that child's bound read tools. Pre-read children get their source sections instead of tools.
+Children don't request or render cards. They return cleaned text, capped at 8,000 characters, in an
+`UntrustedSubagentReply` tool result. No Copilot built-in tools or SDK custom agents are enabled.
+
+Sibling calls run serially. Each function can run at most three times per parent turn, and the run can start at
+most 16 delegate calls. Each call gets a fresh read budget (24 calls, 4 KB arguments and 16 KB per result)
+and the `Copilot:RunTimeout` turn limit. A tree run has an overall `AgentRuns:TreeRunTimeout` limit (default 10
+minutes); a run without children retains the existing `Copilot:RunTimeout` deadline. A delegate stops the
+whole run on failure, even if the parent model catches the tool error. Errors name the failing node path and
+do not include prompts, model output or tool payloads.
+
+`AgentRunProgress` checkpoints contain only per-call status, path, title, timestamps and counts. A retried tree
+starts over. Tree turns skip the Copilot session journal so it can't publish prompts or replies mid-run.
+Only the job's lease-fenced final save publishes `AgentRunSteps` (one entry per call, in start order, with
+pinned revision, sources read and a 500-character text excerpt) and the combined `AgentRunSources` attribution.
 
 The **Agent runs** tab shows the status, timing, definition revision and trigger for each retained
 run. Selecting a failed or cancelled run shows the latest retained success for the same definition

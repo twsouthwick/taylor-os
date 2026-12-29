@@ -62,6 +62,7 @@
     <ProjectReference Include="..\Providers\TayOs.Provider.Rss\TayOs.Provider.Rss.csproj" />
     <ProjectReference Include="..\TayOs.ServiceDefaults\TayOs.ServiceDefaults.csproj" />
     <ProjectReference Include="..\TayOs.Today\TayOs.Today.csproj" />
+    <ProjectReference Include="..\TayOs.Mountains\TayOs.Mountains.csproj" />
     <ProjectReference Include="..\TayOs.Traffic\TayOs.Traffic.csproj" />
     <ProjectReference Include="..\TayOs.Weather\TayOs.Weather.csproj" />
     <ProjectReference Include="..\TayOs.Tasks\TayOs.Tasks.csproj" />

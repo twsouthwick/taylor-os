@@ -146,7 +146,9 @@ its configured instructions and bounded excerpts, timestamps and references from
 hosted GitHub Copilot. Copilot handles that data under its service terms. Taylor OS journals the
 run's Copilot session for its owner, redacted, trimmed and protected as described in
 [Copilot session journals](../src/os-web/Data/README.md#copilot-session-journals). The encrypted configuration snapshot and bounded final result
-follow normal job retention. Disabling the operator setting blocks new tool disclosures and final
+follow normal job retention. Runs with subagents skip the session journal and disclose only status,
+timings and counts in live progress. Set `AgentRuns__TreeRunTimeout` to change their overall deadline
+(default `00:10:00`); nested turns still use `Copilot__RunTimeout`. Disabling the operator setting blocks new tool disclosures and final
 results at the next authorization check; it cannot recall data already sent.
 
 In **Agent runs → Built-in agents**, choose Daily Briefing and select at least one synced mailbox,

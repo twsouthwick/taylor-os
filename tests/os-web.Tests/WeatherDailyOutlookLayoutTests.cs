@@ -11,7 +11,7 @@ namespace TayOs.Tests;
 
 /// <summary>
 /// Lays out Weather's 7-day outlook in Chromium with the app's styles for a full week, missing values and a uniform week,
-/// and checks that each day's values, bar and details stay inside the card without sideways scrolling, and that bars
+/// and checks that each day's values, bar, wind and sun times stay inside the card without sideways scrolling, and that bars
 /// share one scale.
 /// </summary>
 [Trait("Category", "Integration")]
@@ -125,7 +125,7 @@ public sealed class WeatherDailyOutlookLayoutTests : IAsyncLifetime
                                     part('Low', day.querySelector('.weather-daily__low')),
                                     part('Range', day.querySelector('.weather-daily__range')),
                                     part('High', day.querySelector('.weather-daily__high')),
-                                    ...[...day.querySelectorAll('.weather-daily__details > div')].map(detail => part(detail.querySelector('dt').textContent, detail)),
+                                    ...[...day.querySelectorAll('.weather-daily__fact')].map(fact => part(fact.querySelector('.weather-daily__label').textContent, fact)),
                                 ],
                                 range: box(day.querySelector('.weather-daily__range')),
                                 bar: bar ? box(bar) : null,

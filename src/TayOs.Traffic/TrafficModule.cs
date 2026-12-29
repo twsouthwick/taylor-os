@@ -14,7 +14,8 @@ public static class TrafficModule
         /// <c>TryAddEnumerable</c>; each saved camera's source selects its catalog and snapshot reader.
         /// </summary>
         public ITayOsBuilder AddTraffic() =>
-            builder.AddTrafficModel().AddTrafficAgentTools().AddFeatureProvider<IUserFeatureContext, TrafficCameraUserLink>();
+            builder.AddTrafficModel().AddTrafficAgentTools().AddFeatureProvider<IUserFeatureContext, TrafficCameraUserLink>()
+                .AddUserPresence<OwnerTrafficCameras, OwnerTrafficCamerasLink>();
     }
 }
 

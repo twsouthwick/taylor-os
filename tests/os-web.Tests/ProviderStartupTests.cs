@@ -102,7 +102,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
             ("today", "20261223013534_InitialCreate"),
             ("weather", "20261223013536_InitialCreate"),
         ];
-        string[] postBaselinePlugins = ["caldav", "google", "ics", "microsoft", "tasks", "test_provider", "traffic"];
+        string[] postBaselinePlugins = ["caldav", "google", "ics", "microsoft", "mountains", "tasks", "test_provider", "traffic"];
         Assert.Equal(baselines.Skip(1).Select(baseline => baseline.Name).Concat(postBaselinePlugins).Order(),
             contributions.Keys.Order());
 

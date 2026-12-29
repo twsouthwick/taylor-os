@@ -223,6 +223,15 @@ at most four run at once, and the shared cache holds about 32 MB. Capture time i
 RSS `updated` stamp; the pane marks a snapshot stale after 10 minutes or when the capture time is unknown. Each card shows
 its own source's `TrafficImageCredit` (for WSDOT, a link to its camera page) and only snapshots, never video.
 
+`TayOs.Mountains` owns `mountains.resorts`, with its own `mountains.__ef_migrations_mountains` history. Each owner can
+save up to 12 resorts with a name, coordinates, optional elevation in metres and an optional `https` conditions link.
+The host adapts `user.SkiResorts` to `/settings/ski-resorts` and the **Ski** pane in `SkiPaneSource`. Settings adds
+resorts through Core `IWeatherPlaceSearch`, so `TayOs.Mountains` doesn't reference `TayOs.Weather`; renaming changes
+only the display name. `SkiConnections` describes the saved resorts for shared Settings, reusing the tab's
+add, rename and remove controls. The Ski pane, registered after Traffic, is shown once the owner has saved a resort and lists a
+card per resort in saved order with its elevation, in feet when the owner's Weather unit is Fahrenheit and in metres
+when it's Celsius (otherwise from the browser's region), and its conditions link.
+
 `TayOs.Weather` owns `weather.places` and `weather.preferences`, with its own
 `weather.__ef_migrations_weather` history.
 The host adapts the module's contracts to Weather pane inputs in `WeatherPaneSource`. The forecast
@@ -245,8 +254,9 @@ for places saved during its initial pass and reads those too. Until readings
 arrive, the Weather pane and Today distinguish a pending forecast from a completed read with no temperature.
 A radar reading is served for an hour at most, since its image URLs expire with the provider's frame cache. Readings don't
 survive a restart; the pane then reads live as before.
-`WeatherRadarView` loops the cached frames itself on the injected `TimeProvider`, with the frame time overlaid on the map and
-a short hold on the latest frame. Its `weather/radar.js` module reports reduced-motion preference, which starts it paused,
+`WeatherRadarView` loops the cached frames itself on the injected `TimeProvider`, with a short hold on the latest frame. The
+frame images carry their own timestamps, so the card adds no time text; the map itself is the button that pauses and resumes
+the loop. Its `weather/radar.js` module reports reduced-motion preference, which starts it paused,
 and stops the loop while the card is off screen or the tab is hidden.
 
 `TayOs.Today` owns `today.paper_schedules`, with its own `today.__ef_migrations_today` history.

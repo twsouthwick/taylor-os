@@ -79,6 +79,8 @@
 
 .layout-editor__column {
     display: grid;
+    /* Without a zero minimum, a picker's longest option widens the column past a narrow screen. */
+    grid-template-columns: minmax(0, 1fr);
     align-content: start;
     gap: var(--space-3);
     min-inline-size: 0;

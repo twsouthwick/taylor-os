@@ -33,6 +33,7 @@
 | [`IUserFeatureContext`](../../src/TayOs.Core/Services/ITayOsUser.cs) → `ITayOsUser` | Publish owner-bound features on `Host.Features`; use `Watch(ChangeTopic)` to include an owner topic in the user's change token. | [News user link](../../src/TayOs.News/UserFeedsLink.cs) and [registration](../../src/TayOs.News/FeedSourceBinder.cs) |
 | [`IAccountFeatureContext`](../../src/TayOs.Core/Accounts/AccountProviders.cs) → [`IConnectedAccount`](../../src/TayOs.Core/Services/ConnectedAccounts.cs) | Match your exact row with `ProviderRow<TRow>()`, then use `Bind<T>(create)` to publish only when allowed and the factory returns a feature. Map each capability with [`AddAccountScopes` or `AddCredentialAccountAccess`](../../src/TayOs.Plugins/TayOsBuilder.cs). A decorator can use `Deny<T>()` to remove a bound feature and record the denial for `account.IsNotAllowed<T>()`. | [Google binding](../../src/Providers/TayOs.Provider.Google/GoogleAccountProvider.cs) and [OAuth scopes](../../src/Providers/TayOs.Provider.Google/GoogleExtensions.cs); [CalDAV binding](../../src/Providers/TayOs.Provider.CalDav/CalDavAccountProvider.cs) and [credential access](../../src/Providers/TayOs.Provider.CalDav/CalDavExtensions.cs) |
 | [`IFeedFeatureContext`](../../src/TayOs.Core/Feeds/FeedSources.cs) → `IFeedSource` | Publish features only for supported kinds and when any required credential is present. Fetch through the host-provided `FetchAsync(FeedValidators? validators, CancellationToken ct)` to preserve its SSRF and credential checks. When `IsPreview` is true, do not read or write stored provider state. | [RSS/OPML binding](../../src/Providers/TayOs.Provider.Rss/RssFeedProvider.cs) and [registration](../../src/Providers/TayOs.Provider.Rss/RssExtensions.cs) |
+| [`ISkiResortFeatureContext`](../../src/TayOs.Core/Mountains/SkiResorts.cs) → `ISkiResort` | Use `Host.Latitude`, `Host.Longitude` and `Host.Elevation` to publish features only where supported. No provider binds resort features yet. | [Ski resort host tests](../../tests/TayOs.Mountains.Tests/SkiResortHostTests.cs) |
 | [`IWeatherPlaceFeatureContext`](../../src/TayOs.Core/Weather/WeatherProviders.cs) → `IWeatherPlace` | Use `Host.Latitude` and `Host.Longitude` to publish features only where supported. Look up capabilities on the place's `Features`. | [NOAA radar and alert links](../../src/Providers/TayOs.Provider.Noaa/NoaaPlaceLinks.cs) and [registration](../../src/Providers/TayOs.Provider.Noaa/NoaaExtensions.cs) |
 
 **Host infrastructure, not provider authoring:** Host creators use
@@ -53,6 +54,7 @@ Each host gets one fixed context:
 | `IAccountFeatureContext` | `IConnectedAccount` | `Access`, `Revision`, `Tokens`, `Http`, `IsCurrentClient`, `Allows(Type)`, `ProviderRow<TRow>()` |
 | `IFeedFeatureContext` | `IFeedSource` | `User`, `OwnerId`, `IsPreview`, `CredentialRevision`, `CredentialRequired`, `Credential`, `FetchAsync` |
 | `IWeatherPlaceFeatureContext` | `IWeatherPlace` | `User`, `OwnerId` |
+| `ISkiResortFeatureContext` | `ISkiResort` | `User`, `OwnerId` |
 
 Register an internal link from its owning module or provider's `Add<Area>()` or
 `Add<Provider>()` extension: `tayOs.AddFeatureProvider<TContext, TProvider>(order: 0)`.
@@ -135,6 +137,21 @@ treat a missing radar or alert feature as not covered and a missing forecast as 
 can override a provider with a positive-order link; the Weather module's `LatestWeatherLink` at order
 100 records reads this way. Place search isn't tied to a place, so it
 stays a module service, `IWeatherPlaceSearch`.
+
+### Ski resort links
+
+Each saved ski resort is an `ISkiResort` host (`Id`, `Name`, `Latitude`, `Longitude`, optional `Elevation` in metres
+and optional conditions `Link`) built by the `ISkiResortFeatureContext` chain, whose `OwnerId` is the owner who saved
+it. The `TayOs.Mountains` owner link adds the user's store as `user.SavedSkiResorts` and `IUserSkiResorts`, read as
+`user.SkiResorts`. Like weather places, resorts load on the first `ListAsync` or `GetAsync`. Unlike weather places, a
+change rebuilds only the resort that changed: the store publishes `ISkiResorts.Resort(id)` when a resort is added,
+renamed or removed, and the owner link watches `ISkiResorts.Changed`, so the user's change token fires. The next read
+compares the saved rows with the built hosts, replaces a changed resort with `SetKeyedAsync` and removes a deleted one
+with `RemoveKeyedAsync`. A resort's `ChangeToken` fires only when that read replaces or removes it; owner-change watches
+also expire on a poll without a write, so they stay internal to the reread check.
+
+No provider binds resort features yet. The Ski pane renders a capability on a resort's card through an
+`ISkiResortCardRegion` that the capability's owner registers; regions apply only to resorts with their feature.
 
 ### Worked examples
 

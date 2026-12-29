@@ -29,7 +29,11 @@ internal sealed class AgentSchedules(AgentScheduleStore schedules, BuiltInAgentC
             titles[key] = agent.Configuration.Title + (agent.Archived ? " (archived)" : "");
             if (!agent.Archived)
             {
-                agents.Add(new(key, agent.Configuration.Title, []));
+                agents.Add(new(key, agent.Configuration.Title, [])
+                {
+                    ViewsImages = nodes.Any(node => node.Tools.Any(tool => tool.AllowImages)),
+                    Revision = agent.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                });
                 privateSources.Add(key, nodes);
             }
         }
@@ -106,7 +110,8 @@ internal sealed class AgentSchedules(AgentScheduleStore schedules, BuiltInAgentC
         return true;
     });
 
-    public Task EnableAsync(Guid id, int revision, bool approved, CancellationToken ct) => ShowErrorsAsync(async () =>
+    public Task EnableAsync(Guid id, int revision, bool approved, CancellationToken ct, string? agentRevision = null) =>
+        ShowErrorsAsync(async () =>
     {
         if (!approved)
         {
@@ -127,7 +132,12 @@ internal sealed class AgentSchedules(AgentScheduleStore schedules, BuiltInAgentC
                 && Guid.TryParseExact(schedule.AgentId.AsSpan(SavedPrivateAgent.IdPrefix.Length), "N", out var privateId)
                 ? await privateAgents.ReadForStartAsync(privateId, ct)
                 : throw Invalid("This schedule's agent is no longer available.");
-        AgentSubagents.RequireExecutionAvailable(snapshot);
+        if (schedule.AgentVersion is null && (agentRevision is not null || snapshot.Nodes().Any(node => node.Definition.Tools.Any(tool => tool.AllowImages)))
+            && agentRevision != snapshot.Revision)
+        {
+            // The owner approved what they saw; image access added since then needs a fresh review.
+            throw PrivateAgentStore.Stale();
+        }
         await schedules.EnableAsync(id, revision, new(snapshot, await runs.AuthorizeAsync(snapshot, ct)), ct);
         return true;
     });

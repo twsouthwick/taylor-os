@@ -12,6 +12,7 @@ using TayOs.Components.Panes.Messages;
 using TayOs.Components.Panes.News;
 using TayOs.Components.Panes.Tasks;
 using TayOs.Components.Panes.Today;
+using TayOs.Components.Panes.Ski;
 using TayOs.Components.Panes.Traffic;
 using TayOs.Components.Panes.Weather;
 using TayOs.Mail;
@@ -78,6 +79,8 @@ internal static class TestCurrentUserExtensions
         Add<IUserProviders>();
         Add<ITrafficSettingsInputs>();
         Add<ITrafficPaneInputs>();
+        Add<ISkiSettingsInputs>();
+        Add<ISkiPaneInputs>();
         Add<ICopilotSessionsPaneSource>();
         Add<ICardImageStore>();
         user.Features.Set(services.GetService<IUserPageLayouts>() ?? new DefaultPageLayouts());

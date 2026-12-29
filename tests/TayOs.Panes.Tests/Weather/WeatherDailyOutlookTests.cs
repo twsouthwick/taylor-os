@@ -60,35 +60,28 @@ public sealed class WeatherDailyOutlookTests
     }
 
     [Fact]
-    public async Task DetailsAreOnDemandAndShowValuesTheSameEveryDayOnce()
+    public async Task EachDayShowsItsWindGustsSunriseAndSunsetInThePlacesTimeAndTheOwnersUnits()
     {
         await using var context = new BunitContext();
         var days = Week.Select((day, index) => day with { WindSpeed = 10 + index, Sunset = day.Sunset!.Value.AddMinutes(index) }).ToArray();
-        var outlook = Render(context, days);
 
-        var details = outlook.Find("details.weather-daily__more");
-        Assert.Null(details.GetAttribute("open"));
-        Assert.Equal("Wind, sunrise and sunset", details.QuerySelector("summary")!.TextContent);
-        Assert.Equal(["Gusts, every day 35 km/h", "Sunrise, every day 07:30"], Shared(outlook));
-        var region = outlook.Find(".weather-daily__table");
-        Assert.Equal(("region", "0"), (region.GetAttribute("role"), region.GetAttribute("tabindex")));
-        Assert.Equal("Wind, sunrise and sunset by day", region.GetAttribute("aria-label"));
-        Assert.Equal(["Day", "Wind", "Sunset"], outlook.FindAll(".weather-daily__details thead th").Select(th => th.TextContent));
-        var rows = outlook.FindAll(".weather-daily__details tbody tr").Select(row => row.Children.Select(cell => cell.TextContent).ToArray()).ToArray();
-        Assert.Equal(7, rows.Length);
-        Assert.Equal(["Today", "10 km/h", "16:30"], rows[0]);
-        Assert.Equal(["Wed 23 Dec", "11 km/h", "16:31"], rows[1]);
+        var celsius = Facts(Render(context, days));
+        Assert.Equal(7, celsius.Length);
+        Assert.Equal(["Wind 10 km/h, gusts 35 km/h", "Sunrise 07:30", "Sunset 16:30"], celsius[0]);
+        Assert.Equal(["Wind 11 km/h, gusts 35 km/h", "Sunrise 07:30", "Sunset 16:31"], celsius[1]);
+
+        var fahrenheit = Facts(Render(context, days, TemperatureUnit.Fahrenheit));
+        Assert.Equal(["Wind 6 mph, gusts 22 mph", "Sunrise 07:30", "Sunset 16:30"], fahrenheit[0]);
     }
 
     [Fact]
-    public async Task AWeekWithTheSameDetailsEveryDayHasNoTable()
+    public async Task TheOutlookHasNoSeparateDetailsTable()
     {
         await using var context = new BunitContext();
         var outlook = Render(context, Week);
 
-        Assert.Equal(["Wind, every day 15 km/h", "Gusts, every day 35 km/h", "Sunrise, every day 07:30", "Sunset, every day 16:30"],
-            Shared(outlook));
-        Assert.Empty(outlook.FindAll(".weather-daily__details"));
+        Assert.Empty(outlook.FindAll("details, table, .weather-daily__shared"));
+        Assert.DoesNotContain("every day", outlook.Markup);
     }
 
     [Fact]
@@ -99,15 +92,15 @@ public sealed class WeatherDailyOutlookTests
         [
             new(new(2026, 12, 22), null, 4, null, null, null, null, null),
             new(new(2026, 12, 23), 9, 2, 40, 10, 25, null, null) { Condition = WeatherCondition.Cloudy },
-            new(new(2026, 12, 24), null, null, null, null, null, null, null),
+            new(new(2026, 12, 24), null, null, null, null, 30, null, Now.AddHours(8.5)),
         ];
         var outlook = Render(context, days, today: false);
 
         var rows = DayRows(outlook.Find(".weather-daily"));
         Assert.Equal(["Tue 22 Dec", "Condition unavailable", "Precipitation chance Unavailable", "Low 4 °C", "High Unavailable"], rows[0]);
-        Assert.Equal(["Sunrise, every day Unavailable", "Sunset, every day Unavailable"], Shared(outlook));
-        Assert.Equal(["Tue 22 Dec", "Unavailable", "Unavailable"],
-            outlook.FindAll(".weather-daily__details tbody tr")[0].Children.Select(cell => cell.TextContent));
+        Assert.Equal([[], ["Wind 10 km/h, gusts 25 km/h"], ["Gusts 30 km/h", "Sunset 16:30"]], Facts(outlook));
+        Assert.Null(outlook.Find(".weather-daily__day").QuerySelector(".weather-daily__facts"));
+        Assert.DoesNotContain("Sunrise", outlook.Markup);
         Assert.Equal(["Low Unavailable", "High Unavailable"], rows[2][3..5]);
         Assert.Empty(outlook.FindAll("[aria-current]"));
         var ranges = outlook.FindAll(".weather-daily__range");
@@ -144,8 +137,10 @@ public sealed class WeatherDailyOutlookTests
         .Select(part => string.Join(' ', part.TextContent.Split((char[])[' ', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries)).Replace(" ,", ","))
         .ToArray()).ToArray();
 
-    private static string[] Shared(IRenderedComponent<WeatherDailyOutlook> outlook) =>
-        [.. outlook.FindAll(".weather-daily__shared > div").Select(detail => string.Join(' ', detail.TextContent.Split(' ', StringSplitOptions.RemoveEmptyEntries)))];
+    /// <summary>Each day's wind, sunrise and sunset facts, in order; a day without any has none.</summary>
+    private static string[][] Facts(IRenderedComponent<WeatherDailyOutlook> outlook) => [.. outlook.FindAll(".weather-daily__day")
+        .Select(day => day.QuerySelectorAll(".weather-daily__fact")
+            .Select(fact => string.Join(' ', fact.TextContent.Split(' ', StringSplitOptions.RemoveEmptyEntries))).ToArray())];
 
     private static Dictionary<string, string>[] Bars(IRenderedComponent<WeatherDailyOutlook> outlook) => outlook.FindAll(".weather-daily__bar")
         .Select(bar => bar.GetAttribute("style")!.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
