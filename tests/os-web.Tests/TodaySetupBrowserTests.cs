@@ -18,11 +18,13 @@ using TayOs.Components.Panes.Appearance;
 using TayOs.Components.Panes.News;
 using TayOs.Components.Panes.Onboarding;
 using TayOs.Components.Panes.Providers;
+using TayOs.Components.Panes.Ski;
 using TayOs.Components.Panes.Today;
 using TayOs.Components.Panes.Weather;
 using TayOs.Data;
 using TayOs.Feeds;
 using TayOs.Models;
+using TayOs.Mountains;
 using TayOs.Pages;
 using TayOs.Services;
 using TayOs.Services.News;
@@ -43,6 +45,7 @@ public sealed class TodaySetupBrowserTests
         ConnectedAccountAccess.MailRead, Provider);
     private static readonly PaneInboxMailbox Mailbox = new("fixture", "Fixture mailbox", "Fixture Mail", DateTimeOffset.UtcNow, null, false, false);
     private static readonly SavedWeatherPlace Place = new(new(1, "Portland", "Oregon", "United States", 45.52, -122.68), null, true);
+    private static readonly SavedSkiResort Resort = new(1, "Fixture Mountain", 46, -121, null, null);
     private static readonly NewsSubscriptionView Feed = new(Guid.NewGuid(), "https://news.example.test/feed", "Fixture feed", null, null,
         false, null, null, 1);
     private static readonly IntegrationProvider[] Providers =
@@ -451,6 +454,62 @@ public sealed class TodaySetupBrowserTests
         await Expect(heading).ToBeVisibleAsync();
     }
 
+    [BrowserTheory]
+    [InlineData(390, "material")]
+    [InlineData(1280, "material")]
+    [InlineData(390, "fluent")]
+    [InlineData(1280, "fluent")]
+    [InlineData(390, "cupertino")]
+    [InlineData(1280, "cupertino")]
+    public async Task SkiOnlyOwnersGetTodayWithoutNewspaper(int width, string style)
+    {
+        var designs = new FakeDesignStyles();
+        designs.Save(Guid.Parse(FixtureAuthentication.Owner), style);
+        var fixture = new Fixture { Designs = designs, ShowSki = true, SkiResortSaved = true };
+        await using var app = await StartAsync(fixture);
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
+        var page = await browser.NewPageAsync(new()
+        {
+            ViewportSize = new() { Width = width, Height = 850 },
+            ServiceWorkers = ServiceWorkerPolicy.Block
+        });
+        var origin = new Uri(app.Urls.Single());
+        await page.RouteAsync("**/*", route => new Uri(route.Request.Url).Authority == origin.Authority
+            ? route.ContinueAsync() : route.AbortAsync());
+        var today = page.Locator("#pane-list a[href='./p/today']");
+        var newspaper = page.Locator("#pane-list a[href='./p/newspaper'], #pane-list a[href='./newspaper']");
+        var paper = page.GetByRole(AriaRole.Link, new() { Name = "Open The Today Paper", IncludeHidden = true });
+        var ski = page.GetByRole(AriaRole.Region, new() { Name = "Ski conditions" });
+
+        foreach (var path in new[] { "/", "/p/today", "/today" })
+        {
+            await page.GotoAsync(new Uri(origin, path).AbsoluteUri);
+            await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
+            await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
+            await Expect(today).ToHaveCountAsync(1);
+            await Expect(newspaper).ToHaveCountAsync(0);
+            await Expect(paper).ToHaveCountAsync(0);
+            await Expect(ski).ToContainTextAsync(Resort.Name);
+            await AssertNoGapsAsync(page, width);
+        }
+
+        fixture.ChangeSkiResort(saved: false);
+        await Expect(today).ToHaveCountAsync(0);
+        await Expect(ski).ToHaveCountAsync(0);
+
+        fixture.ChangeSkiResort(saved: true);
+        await Expect(today).ToHaveCountAsync(1);
+        await Expect(newspaper).ToHaveCountAsync(0);
+        fixture.ChangePlaces([Place]);
+        await Expect(newspaper).ToHaveCountAsync(1);
+        await Expect(paper).ToBeVisibleAsync();
+        fixture.ChangeSkiResort(saved: false);
+        await Expect(ski).ToHaveCountAsync(0);
+        await Expect(today).ToHaveCountAsync(1);
+        await Expect(newspaper).ToHaveCountAsync(1);
+    }
+
     private static async Task<WebApplication> StartAsync(Fixture fixture)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
@@ -472,6 +531,12 @@ public sealed class TodaySetupBrowserTests
             .AddSettingsSection<NewsSourcesSection>().AddSettingsSection<AppearanceSection>()
             .AddScoped<ConnectionGroups>().AddSingleton<IConnectionGroup, AccountConnectionGroup>()
             .AddSingleton<IConnectionGroup, WeatherConnections>().AddSingleton<IConnectionGroup, NewsConnections>();
+        if (fixture.ShowSki)
+        {
+            builder.TayOs.AddMountains();
+            builder.Services.AddSingleton(Substitute.For<IDatabaseProvider>());
+            builder.Services.AddPaneView<NewspaperPaneView>().AddPaneView<SkiPaneView>().AddSettingsSection<SkiResortsSection>();
+        }
         if (fixture.ShowProviderSettings)
         {
             builder.Services.AddSettingsSection<ProvidersSection>()
@@ -554,9 +619,11 @@ public sealed class TodaySetupBrowserTests
             Description = "Sample tasks, mail, calendar, news, and weather.",
             DevelopmentOnly = true
         };
-        private CancellationTokenSource _placeChanges = new();
+        private CancellationTokenSource _sourceChanges = new();
 
         public bool ShowProviderSettings { get; init; }
+        public bool ShowSki { get; init; }
+        public bool SkiResortSaved { get; set; }
         public FakeDesignStyles? Designs { get; init; }
         public PageLayout? Layout { get; set; }
         public FixtureAccounts Accounts { get; } = new() { Providers = [Provider] };
@@ -574,7 +641,18 @@ public sealed class TodaySetupBrowserTests
         public void ChangePlaces(SavedWeatherPlace[] places)
         {
             Places = places;
-            using var previous = Interlocked.Exchange(ref _placeChanges, new());
+            SourcesChanged();
+        }
+
+        public void ChangeSkiResort(bool saved)
+        {
+            SkiResortSaved = saved;
+            SourcesChanged();
+        }
+
+        private void SourcesChanged()
+        {
+            using var previous = Interlocked.Exchange(ref _sourceChanges, new());
             previous.Cancel();
         }
 
@@ -587,14 +665,26 @@ public sealed class TodaySetupBrowserTests
             var pages = Substitute.For<IUserPages>();
             pages.Templates.Returns([TodayPaneView.PageTemplate]);
             pages.ListAsync(Arg.Any<CancellationToken>()).Returns(_ => (IReadOnlyList<CustomPage>)[TodayPage()]);
+            if (ShowSki)
+            {
+                var newspaper = new CustomPage("newspaper", "Newspaper", "paper", "newspaper", 1, false, PageLayout.Empty)
+                {
+                    TemplateId = "newspaper"
+                };
+                pages.Templates.Returns([TodayPaneView.PageTemplate, NewspaperPaneView.PageTemplate]);
+                pages.ListAsync(Arg.Any<CancellationToken>()).Returns(_ => (IReadOnlyList<CustomPage>)[TodayPage(), newspaper]);
+                pages.GetAsync("newspaper", Arg.Any<CancellationToken>()).Returns(newspaper);
+                AddSkiFeatures(user);
+            }
             pages.GetAsync("today", Arg.Any<CancellationToken>()).Returns(_ => TodayPage());
             user.Features.Set(pages);
             if (Designs is not null)
                 user.Features.Set(Designs.For(user.Id));
-            user.ChangeToken.Returns(_ => new CancellationChangeToken(Volatile.Read(ref _placeChanges).Token));
+            user.ChangeToken.Returns(_ => new CancellationChangeToken(Volatile.Read(ref _sourceChanges).Token));
             var ownerChanges = Substitute.For<IUserChanges>();
-            ownerChanges.Watch(Arg.Any<ChangeTopic>()).Returns(call => call.Arg<ChangeTopic>() == WeatherPaneView.SavedPlacesChanged
-                ? user.ChangeToken : NullChangeToken.Singleton);
+            ownerChanges.Watch(Arg.Any<ChangeTopic>()).Returns(call =>
+                call.Arg<ChangeTopic>() == WeatherPaneView.SavedPlacesChanged || call.Arg<ChangeTopic>() == ISkiResorts.Changed
+                    ? user.ChangeToken : NullChangeToken.Singleton);
             user.Features.Set(ownerChanges);
             var providers = Substitute.For<IUserProviders>();
             var choices = Providers.Select(provider => new IntegrationProviderChoice(provider, true)).ToList();
@@ -643,6 +733,40 @@ public sealed class TodaySetupBrowserTests
             storedPlaces.ListAsync(Arg.Any<CancellationToken>()).Returns(_ => Task.FromResult<IReadOnlyList<TayOs.Weather.SavedWeatherPlace>>([.. Places.Select(place => new TayOs.Weather.SavedWeatherPlace(new(place.Location.Id, place.Location.City, place.Location.Region, place.Location.Country, place.Location.Latitude, place.Location.Longitude), place.Label, place.IsDefault))]));
             user.Features.Set(storedPlaces);
             return user;
+        }
+
+        private void AddSkiFeatures(ITayOsUser user)
+        {
+            var store = Substitute.For<ISkiResorts>();
+            store.ListAsync(Arg.Any<CancellationToken>()).Returns(_ => (IReadOnlyList<SavedSkiResort>)(SkiResortSaved ? [Resort] : []));
+            user.Features.Set(store);
+            var resort = Substitute.For<ISkiResort>();
+            resort.Id.Returns(Resort.Id);
+            resort.Name.Returns(Resort.Name);
+            resort.Features.Returns(new FeatureCollection());
+            var forecast = Substitute.For<ISnowForecastFeature>();
+            var now = TimeProvider.System.GetUtcNow();
+            forecast.ReadAsync(Arg.Any<CancellationToken>()).Returns(new SnowForecast(now, now, now.AddDays(1), 30, null, [], null));
+            resort.Features.Set(forecast);
+
+            IReadOnlyList<ISkiResort> ReadResorts()
+            {
+                if (SkiResortSaved)
+                {
+                    user.Features.TryAddKeyed("1", resort);
+                    return [resort];
+                }
+                user.Features.RemoveKeyed<ISkiResort>("1");
+                return [];
+            }
+
+            var hosts = Substitute.For<IUserSkiResorts>();
+            hosts.ListAsync(Arg.Any<CancellationToken>()).Returns(_ => ReadResorts());
+            user.Features.Set(hosts);
+            var inputs = Substitute.For<ISkiPaneInputs>();
+            inputs.ReloadTopics.Returns([]);
+            inputs.ListAsync(Arg.Any<CancellationToken>()).Returns(_ => ReadResorts());
+            user.Features.Set(inputs);
         }
     }
 
