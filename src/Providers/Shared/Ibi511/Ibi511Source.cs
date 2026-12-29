@@ -10,12 +10,13 @@ using TayOs.Traffic;
 
 namespace TayOs.Provider.Ibi511;
 
+/// <summary>A keyed camera catalog and snapshot reader for an IBI Group 511 site, shared by its per-agency providers.</summary>
 internal abstract class Ibi511Source(
     IntegrationProvider provider, Uri origin, string agency, ProviderHostKey key, IHttpClientFactory clients,
     TimeProvider clock, ILogger logger) : ITrafficCameraCatalog, ITrafficSnapshotReader, ICachedImageReader, IDisposable
 {
-    internal const string CatalogClient = "traffic-511-catalog";
-    internal const string SnapshotClient = "traffic-511-snapshot";
+    internal static string CatalogClient(string providerId) => $"{providerId}-catalog";
+    internal static string SnapshotClient(string providerId) => $"{providerId}-snapshot";
     private const int MaxCatalogBytes = 8 * 1024 * 1024;
     private static readonly TimeSpan RefreshInterval = TimeSpan.FromHours(24);
     private static readonly TimeSpan FetchTimeout = TimeSpan.FromSeconds(30);
@@ -32,7 +33,7 @@ internal abstract class Ibi511Source(
     {
         IsPlaceholder = static image => image.ContentType == "image/png"
             && SHA256.HashData(image.Bytes.Span).AsSpan().SequenceEqual(UnavailablePng),
-    }, () => clients.CreateClient(SnapshotClient), clock, logger);
+    }, () => clients.CreateClient(SnapshotClient(provider.Id)), clock, logger);
 
     public IntegrationProvider Provider => provider;
     public TrafficImageCredit Credit { get; } = new($"Camera image provided by {agency}", origin);
@@ -152,7 +153,7 @@ internal abstract class Ibi511Source(
         using var suppression = SuppressInstrumentationScope.Begin();
         try
         {
-            using var client = clients.CreateClient(CatalogClient);
+            using var client = clients.CreateClient(CatalogClient(provider.Id));
             using var request = new HttpRequestMessage(HttpMethod.Get,
                 new Uri(origin, $"api/v2/get/cameras?key={Uri.EscapeDataString(apiKey)}&format=json"));
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);

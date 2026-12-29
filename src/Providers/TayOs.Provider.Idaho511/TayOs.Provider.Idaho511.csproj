@@ -9,5 +9,6 @@
     <ProjectReference Include="..\..\TayOs.Plugins\TayOs.Plugins.csproj" />
     <PackageReference Include="Microsoft.Extensions.Http" Version="11.0.1" />
     <PackageReference Include="OpenTelemetry" Version="1.22.0" />
+    <Compile Include="..\Shared\Ibi511\*.cs" LinkBase="Ibi511" />
   </ItemGroup>
 </Project>
