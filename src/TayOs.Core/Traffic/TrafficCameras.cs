@@ -49,7 +49,6 @@ public sealed record TrafficCameraGroup(string Id, string Name, int Count);
 public sealed record SavedTrafficCamera(long Id, string Source, string CameraId, string Name)
 {
     public const int MaxSourceLength = 64;
-    public bool ResumeRequired { get; init; }
 }
 
 public enum AddTrafficCameraResult
@@ -82,7 +81,6 @@ public interface ITrafficCameras
 
     /// <summary>Removes the saved camera with <paramref name="id"/>, returning whether the owner had saved it.</summary>
     Task<bool> RemoveAsync(long id, CancellationToken ct);
-    Task<bool> ResumeAsync(long id, CancellationToken ct);
 }
 
 /// <summary>

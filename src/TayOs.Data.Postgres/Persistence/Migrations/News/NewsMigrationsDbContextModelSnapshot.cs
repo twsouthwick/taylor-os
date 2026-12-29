@@ -16,7 +16,7 @@ partial class NewsMigrationsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261228210018_PreservePausedNewsSetup";
+    public override string LastMigrationId => "20261229213938_DropSetupResumeFlags";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -48,9 +48,6 @@ partial class NewsMigrationsDbContextModelSnapshot : ModelSnapshot
                 b.Property<string>("Provider")
                     .IsRequired()
                     .HasColumnType("text");
-
-                b.Property<bool>("ResumeRequired")
-                    .HasColumnType("boolean");
 
                 b.HasKey("OwnerId", "Alias");
 
@@ -194,9 +191,6 @@ partial class NewsMigrationsDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<DateTimeOffset?>("LastSuccessfulSyncAtUtc")
                     .HasColumnType("timestamp with time zone");
-
-                b.Property<bool>("ResumeRequired")
-                    .HasColumnType("boolean");
 
                 b.Property<string>("SyncError")
                     .HasMaxLength(256)

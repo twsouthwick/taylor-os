@@ -117,7 +117,7 @@ internal abstract class Ibi511Source(
             : TrafficSnapshot.Unavailable;
 
         async Task<bool> IsActiveAsync(ITrafficCameras owned) => (await owned.ListAsync(ct))
-            .Any(camera => camera.Source == provider.Id && camera.CameraId == cameraId && !camera.ResumeRequired);
+            .Any(camera => camera.Source == provider.Id && camera.CameraId == cameraId);
     }
 
     private async Task RequireEnabledAsync(ITayOsUser user, CancellationToken ct)

@@ -26,8 +26,6 @@ public sealed record PaneAccount(string Alias, string DisplayName, string Provid
     ConnectedAccountAccess Access, AccountProvider? Provider = null)
 {
     public string? ProviderId { get; init; }
-    public string? ResumeAction { get; init; }
-    public bool ResumeRequired { get; init; }
     public ConnectedAccountAccess? AddAccess { get; init; }
     public AccountSetupContext? Setup { get; init; }
 

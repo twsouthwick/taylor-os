@@ -251,6 +251,5 @@ public sealed class TripCheckCameraTests
         public Task<(AddTrafficCameraResult Outcome, long? Id)> AddAsync(string source, TrafficCameraListing camera, CancellationToken ct) =>
             throw new NotSupportedException();
         public Task<bool> RemoveAsync(long id, CancellationToken ct) => throw new NotSupportedException();
-        public Task<bool> ResumeAsync(long id, CancellationToken ct) => throw new NotSupportedException();
     }
 }

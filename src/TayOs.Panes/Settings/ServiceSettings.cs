@@ -57,11 +57,7 @@ internal sealed class ServiceSettings : ControlPane
         {
             var change = Handle(() => SaveAsync((user, ct) => Settings(user)
                 .SetEnabledAsync(feature.Id, !feature.Enabled, ct)));
-            if (feature.ResumeRequired)
-                yield return new PaneButtonControl($"feature-{feature.Id}", PaneRegion.Detail,
-                    new($"Resume {feature.DisplayName}", change) { Disabled = _saving });
-            else
-                yield return Switch($"feature-{feature.Id}", new(feature.DisplayName, feature.Enabled, change, _saving));
+            yield return Switch($"feature-{feature.Id}", new(feature.DisplayName, feature.Enabled, change, _saving));
         }
         if (_confirmation is { } confirmation && choice.Enabled)
             yield return new PaneStateControl("service-confirmation", PaneRegion.Detail, PaneStateKind.Notice, confirmation);

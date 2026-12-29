@@ -1246,13 +1246,6 @@ public sealed class NewsTabTests
             return Task.FromResult(Lists.RemoveAll(list => list.Id == id) == 1);
         }
 
-        public Task<bool> ResumeOpmlAsync(Guid id, CancellationToken ct = default)
-        {
-            var index = Lists.FindIndex(list => list.Id == id && list.ResumeRequired);
-            if (index < 0) return Task.FromResult(false);
-            Lists[index] = Lists[index] with { ResumeRequired = false };
-            return Task.FromResult(true);
-        }
     }
 
     private sealed class FakeOrchestrator : IAgentOrchestratorService
