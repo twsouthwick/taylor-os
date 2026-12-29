@@ -31,7 +31,7 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
         await using var bob = await host.OpenAsync("bob");
         var personal = await host.ConnectAsync(alice, "Personal", Read);
         var work = await host.ConnectAsync(alice, "Work", Write);
-        var other = await host.ConnectAsync(bob, "Other owner", Write);
+        var other = await host.ConnectAsync(bob, "Other owner", Read);
         await host.ConnectAsync(alice, "Mail only", ConnectedAccountAccess.MailRead | ConnectedAccountAccess.CalendarRead);
         await Assert.ThrowsAsync<InvalidOperationException>(() => host.RefreshAsync(bob, personal));
 
