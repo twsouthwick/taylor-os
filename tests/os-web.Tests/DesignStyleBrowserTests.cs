@@ -80,7 +80,7 @@ public sealed class DesignStyleBrowserTests
         await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
         var page = await OpenAsync(browser, origin, Alice, new() { Width = width, Height = 850 });
         await page.RouteAsync("**/*", route => route.Request.Url.StartsWith(origin.AbsoluteUri, StringComparison.Ordinal)
-            ? route.ContinueAsync() : route.AbortAsync());
+            ? route.FallbackAsync() : route.AbortAsync());
         await page.GotoAsync(new Uri(origin, "/agents").AbsoluteUri);
         await ReadyAsync(page);
 
@@ -177,7 +177,7 @@ public sealed class DesignStyleBrowserTests
         await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
         var page = await OpenAsync(browser, origin, Alice, new() { Width = width, Height = 850 });
         await page.RouteAsync("**/*", route => route.Request.Url.StartsWith(origin.AbsoluteUri, StringComparison.Ordinal)
-            ? route.ContinueAsync() : route.AbortAsync());
+            ? route.FallbackAsync() : route.AbortAsync());
         await page.GotoAsync(new Uri(origin, "/agents").AbsoluteUri);
         await ReadyAsync(page);
 
@@ -597,6 +597,7 @@ public sealed class DesignStyleBrowserTests
     private static async Task<IPage> OpenAsync(IBrowser browser, Uri origin, Guid owner, ViewportSize viewport, string? preseed = null)
     {
         var context = await browser.NewContextAsync(new() { ViewportSize = viewport });
+        await context.ServeSubresourcesAsync(origin);
         await context.AddCookiesAsync([new() { Name = FixtureAuthentication.Cookie, Value = owner.ToString("D"), Url = origin.AbsoluteUri }]);
         if (preseed is not null)
             await context.AddInitScriptAsync(preseed);

@@ -638,8 +638,8 @@ public sealed class NewsTabTests
             [new(Daily.Id, "a", headline, Daily.Title, "https://publisher.example/a", "Short excerpt", null, null)]));
         var module = context.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js");
         module.Setup<bool>("openDetail", _ => true).SetResult(true);
-        module.SetupVoid("focusDetail", _ => true);
-        module.SetupVoid("restoreList", _ => true);
+        module.SetupVoid("focusDetail", _ => true).SetVoidResult();
+        module.SetupVoid("restoreList", _ => true).SetVoidResult();
         module.Setup<bool>("hasSelection", _ => true).SetResult(true);
         var tab = Render(context);
 

@@ -132,6 +132,7 @@ public sealed class TodaySetupBrowserTests
         await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
         var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = 1280, Height = 850 } });
         var origin = new Uri(app.Urls.Single());
+        await page.Context.ServeSubresourcesAsync(origin);
         await page.GotoAsync(new Uri(origin, "/settings/connections").AbsoluteUri);
         await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
         var assistance = page.GetByRole(AriaRole.Region, new() { Name = "AI and assistance", Exact = true });
@@ -170,6 +171,7 @@ public sealed class TodaySetupBrowserTests
         await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
         var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 850 } });
         var origin = new Uri(app.Urls.Single());
+        await page.Context.ServeSubresourcesAsync(origin);
         await page.GotoAsync(new Uri(origin, "/settings/connections").AbsoluteUri);
         await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
         await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
@@ -231,8 +233,9 @@ public sealed class TodaySetupBrowserTests
             ServiceWorkers = ServiceWorkerPolicy.Block
         });
         var origin = new Uri(app.Urls.Single());
+        await page.Context.ServeSubresourcesAsync(origin);
         await page.RouteAsync("**/*", route => new Uri(route.Request.Url).Authority == origin.Authority
-            ? route.ContinueAsync() : route.AbortAsync());
+            ? route.FallbackAsync() : route.AbortAsync());
 
         // Zero sources: the root lands in onboarding, with one-action setup links and no Today link.
         await page.GotoAsync(new Uri(origin, "/").AbsoluteUri);
@@ -496,6 +499,7 @@ public sealed class TodaySetupBrowserTests
         await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
         var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 850 } });
         var origin = new Uri(app.Urls.Single());
+        await page.Context.ServeSubresourcesAsync(origin);
         var circuitStarted = page.WaitForWebSocketAsync();
 
         await page.GotoAsync(new Uri(origin, "/").AbsoluteUri);
@@ -535,8 +539,9 @@ public sealed class TodaySetupBrowserTests
             ServiceWorkers = ServiceWorkerPolicy.Block
         });
         var origin = new Uri(app.Urls.Single());
+        await page.Context.ServeSubresourcesAsync(origin);
         await page.RouteAsync("**/*", route => new Uri(route.Request.Url).Authority == origin.Authority
-            ? route.ContinueAsync() : route.AbortAsync());
+            ? route.FallbackAsync() : route.AbortAsync());
         var today = page.Locator("#pane-list a[href='./p/today']");
         var newspaper = page.Locator("#pane-list a[href='./p/newspaper'], #pane-list a[href='./newspaper']");
         var paper = page.GetByRole(AriaRole.Link, new() { Name = "Open The Today Paper", IncludeHidden = true });
