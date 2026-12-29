@@ -16,7 +16,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261229103234_AddCustomPages";
+    public override string LastMigrationId => "20261229122907_AddPageTemplates";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -140,6 +140,11 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.Property<int>("Order")
                     .HasColumnType("integer");
 
+                b.Property<string>("TemplateId")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)")
+                    .UseCollation("C");
+
                 b.Property<string>("Title")
                     .IsRequired()
                     .HasMaxLength(120)
@@ -148,6 +153,16 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("OwnerId", "Id");
 
                 b.ToTable("custom_pages");
+            });
+
+        modelBuilder.Entity("TayOs.Data.CustomPageSeedRecord", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.HasKey("OwnerId");
+
+                b.ToTable("custom_page_seeds");
             });
 
         modelBuilder.Entity("TayOs.Data.DashboardPreference", b =>
@@ -266,6 +281,15 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("TayOs.Data.OwnerRecord", null)
                     .WithMany()
                     .HasForeignKey("OwnerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("TayOs.Data.CustomPageSeedRecord", b =>
+            {
+                b.HasOne("TayOs.Data.OwnerRecord", null)
+                    .WithOne()
+                    .HasForeignKey("TayOs.Data.CustomPageSeedRecord", "OwnerId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
             });

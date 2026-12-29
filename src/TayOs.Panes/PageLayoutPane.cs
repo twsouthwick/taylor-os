@@ -100,6 +100,12 @@ public abstract class PageLayoutPane : ControlPane
         await LoadSelectedCardsAsync(user, owner);
     }
 
+    /// <summary>Loads blocks newly selected by a change to <see cref="DefaultLayout"/>, such as page metadata arriving after the layout.</summary>
+    protected Task RefreshSelectedBlocksAsync() =>
+        _user is { } user && _owner is { } owner && IsCurrent(user, owner) && _layoutRead > 0
+            ? LoadSelectedCardsAsync(user, owner, onlyNew: true)
+            : Task.CompletedTask;
+
     // The page's layout decides which card blocks load. While editing, every catalog card loads so the picker knows
     // which ones are unavailable.
     private bool IsSelected(string id) => (SavedLayout ?? DefaultLayout).Contains(id) || _draft is not null;

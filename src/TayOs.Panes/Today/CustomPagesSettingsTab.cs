@@ -9,10 +9,19 @@ namespace TayOs.Components.Panes.Today;
 /// <summary>The title, icon and layout style form for a new or existing page.</summary>
 public sealed record CustomPageFormControl(string Id, string Title, string Name, string IconId, string StyleId, string? Error,
     bool Busy, string SaveLabel, EventCallback<string> NameChanged, EventCallback<string> IconChanged,
-    EventCallback<string> StyleChanged, EventCallback Save, EventCallback Cancel);
+    EventCallback<string> StyleChanged, EventCallback Save, EventCallback Cancel)
+{
+    /// <summary>The templates a new page can start from; empty when editing or when none are registered.</summary>
+    public IReadOnlyList<PageTemplate> Templates { get; init; } = [];
+
+    /// <summary>The chosen template's ID, or empty for a blank page.</summary>
+    public string TemplateId { get; init; } = "";
+    public EventCallback<string> TemplateChanged { get; init; }
+}
 
 /// <summary>
 /// Lists the owner's pages in nav order, including hidden ones, and creates, edits, reorders, hides and deletes them.
+/// A new page starts blank or from a registered template, and a template's page can be reset to its default.
 /// Blocks are edited on each page. The store keeps at least one page visible, so the last visible page can't be hidden or
 /// deleted; deleting the landing page makes the next visible page the landing page.
 /// </summary>
@@ -25,8 +34,8 @@ public sealed class CustomPagesSettingsTab : ControlPane
     private IReadOnlyList<CustomPage>? _pages;
     private int _loadVersion;
     private bool _loadFailed, _writing, _creating;
-    private CustomPage? _editing, _deleting;
-    private string _name = "", _iconId = "", _styleId = "";
+    private CustomPage? _editing, _deleting, _resetting;
+    private string _name = "", _iconId = "", _styleId = "", _templateId = "";
     private string? _formError, _writeError, _notice;
     private PaneButton? _noticeAction;
 
@@ -69,13 +78,27 @@ public sealed class CustomPagesSettingsTab : ControlPane
                 new("Keep page", Handle(CancelAsync)) { Disabled = _writing });
         }
 
+        if (_resetting is { } resetting && Template(resetting) is { } template)
+        {
+            yield return new PaneStateControl("pages-reset-confirm", PaneRegion.Main, PaneStateKind.Notice,
+                $"Reset {resetting.Title} to the {template.Title} default? Its title, icon, style and blocks go back to the template's.",
+                new("Reset page", Bind(resetting, ResetAsync)) { Kind = PaneActionKind.Destructive, Disabled = _writing });
+            yield return new PaneButtonControl("pages-reset-cancel", PaneRegion.Main,
+                new("Keep changes", Handle(CancelAsync)) { Disabled = _writing });
+        }
+
         if (_creating || _editing is not null)
         {
             var editing = _editing;
             yield return PaneControl.For<CustomPageForm, CustomPageFormControl>("pages-form", PaneRegion.Main,
                 new("pages-form", editing is null ? "New page" : $"Edit {editing.Title}", _name, _iconId, _styleId, _formError, _writing,
                     editing is null ? "Create page" : "Save page", Handle<string>(SetName), Handle<string>(SetIcon), Handle<string>(SetStyle),
-                    Handle(SaveAsync), Handle(CancelAsync)));
+                    Handle(SaveAsync), Handle(CancelAsync))
+                {
+                    Templates = editing is null ? Pages?.Templates ?? [] : [],
+                    TemplateId = _templateId,
+                    TemplateChanged = Handle<string>(SetTemplate),
+                });
         }
 
         var list = pages.Count == 0
@@ -99,8 +122,10 @@ public sealed class CustomPagesSettingsTab : ControlPane
         var style = PageLayoutStyles.Find(page.LayoutStyleId) ?? PageLayoutStyles.Default;
         // The store keeps one page visible, so the last visible page can't be hidden or deleted.
         var lastVisible = !page.IsHidden && pages.Count(other => !other.IsHidden) == 1;
-        var busy = _writing || _deleting is not null;
-        return new(page.Id, $"{icon.Glyph} {page.Title}", $"{style.DisplayName} style · {icon.DisplayName} icon",
+        var busy = _writing || _deleting is not null || _resetting is not null;
+        var template = Template(page);
+        return new(page.Id, $"{icon.Glyph} {page.Title}",
+            $"{style.DisplayName} style · {icon.DisplayName} icon" + (template is null ? "" : $" · From the {template.Title} template"),
             Status: page.IsHidden ? new("Hidden", StatusTone.Neutral)
                 : pages.First(other => !other.IsHidden) == page ? new("Landing page", StatusTone.Success) : null,
             Actions:
@@ -117,6 +142,13 @@ public sealed class CustomPagesSettingsTab : ControlPane
                         : page.IsHidden ? $"Show {page.Title} in the menu" : $"Hide {page.Title} from the menu",
                     Disabled = busy || lastVisible,
                 },
+                .. (template is null ? Array.Empty<PaneButton>() :
+                [
+                    new("Reset to default", Bind(page, StartResetAsync))
+                    {
+                        AccessibleLabel = $"Reset {page.Title} to the {template.Title} default", Disabled = busy,
+                    },
+                ]),
                 new("Delete", Bind(page, StartDeleteAsync))
                 {
                     Kind = PaneActionKind.Destructive,
@@ -144,10 +176,27 @@ public sealed class CustomPagesSettingsTab : ControlPane
         return Task.CompletedTask;
     }
 
+    private PageTemplate? Template(CustomPage page) =>
+        page.TemplateId is { } id ? Pages?.Templates.FirstOrDefault(template => template.Id == id) : null;
+
+    // Choosing a template fills in its title, icon and style, keeping a title the owner already typed.
+    private Task SetTemplate(string templateId)
+    {
+        var previous = Pages?.Templates.FirstOrDefault(template => template.Id == _templateId);
+        var next = Pages?.Templates.FirstOrDefault(template => template.Id == templateId);
+        _templateId = next?.Id ?? "";
+        if (_name.Trim().Length == 0 || _name == previous?.Title)
+            _name = next?.Title ?? "";
+        _iconId = next?.IconId ?? PageIcons.All[0].Id;
+        _styleId = next?.LayoutStyleId ?? PageLayoutStyles.Default.Id;
+        return Task.CompletedTask;
+    }
+
     private Task StartCreateAsync()
     {
         _creating = true;
-        _editing = _deleting = null;
+        _editing = _deleting = _resetting = null;
+        _templateId = "";
         _name = "";
         _iconId = PageIcons.All[0].Id;
         _styleId = PageLayoutStyles.Default.Id;
@@ -159,7 +208,7 @@ public sealed class CustomPagesSettingsTab : ControlPane
     {
         _editing = page;
         _creating = false;
-        _deleting = null;
+        _deleting = _resetting = null;
         _name = page.Title;
         _iconId = page.IconId;
         _styleId = page.LayoutStyleId;
@@ -171,7 +220,16 @@ public sealed class CustomPagesSettingsTab : ControlPane
     {
         _deleting = page;
         _creating = false;
-        _editing = null;
+        _editing = _resetting = null;
+        ClearMessages();
+        return Task.CompletedTask;
+    }
+
+    private Task StartResetAsync(CustomPage page)
+    {
+        _resetting = page;
+        _creating = false;
+        _editing = _deleting = null;
         ClearMessages();
         return Task.CompletedTask;
     }
@@ -179,7 +237,7 @@ public sealed class CustomPagesSettingsTab : ControlPane
     private Task CancelAsync()
     {
         _creating = false;
-        _editing = _deleting = null;
+        _editing = _deleting = _resetting = null;
         _formError = null;
         return Task.CompletedTask;
     }
@@ -209,8 +267,10 @@ public sealed class CustomPagesSettingsTab : ControlPane
 
         return WriteAsync(async pages =>
         {
-            var page = await pages.CreateAsync(name, _iconId, _styleId, PageLayout.Empty, Lifetime);
-            _notice = $"Created {page.Title}. Open it to add blocks.";
+            var page = _templateId.Length > 0
+                ? await pages.CreateFromTemplateAsync(_templateId, name, _iconId, _styleId, Lifetime)
+                : await pages.CreateAsync(name, _iconId, _styleId, PageLayout.Empty, Lifetime);
+            _notice = page.TemplateId is null ? $"Created {page.Title}. Open it to add blocks." : $"Created {page.Title}.";
             _noticeAction = new("Open page", default) { Href = Routes.Href(CustomPagePaneView.Destination(page.Id)), SameTab = true };
             _creating = false;
         });
@@ -235,6 +295,13 @@ public sealed class CustomPagesSettingsTab : ControlPane
         _deleting = null;
     });
 
+    private Task ResetAsync(CustomPage page) => WriteAsync(async pages =>
+    {
+        await pages.ResetAsync(page.Id, Lifetime);
+        _notice = $"Reset {page.Title} to its default.";
+        _resetting = null;
+    });
+
     private async Task LoadAsync()
     {
         if (Pages is not { } pages)
@@ -248,6 +315,7 @@ public sealed class CustomPagesSettingsTab : ControlPane
             // Keep the open form on the page's current order and visibility; the draft title, icon and style stay as typed.
             _editing = _editing is { } editing ? list.FirstOrDefault(page => page.Id == editing.Id) : null;
             _deleting = _deleting is { } deleting ? list.FirstOrDefault(page => page.Id == deleting.Id) : null;
+            _resetting = _resetting is { } resetting ? list.FirstOrDefault(page => page.Id == resetting.Id) : null;
             _loadFailed = false;
         }
         catch (OperationCanceledException) when (Lifetime.IsCancellationRequested) { }
@@ -276,13 +344,13 @@ public sealed class CustomPagesSettingsTab : ControlPane
         catch (KeyNotFoundException)
         {
             _writeError = "That page no longer exists.";
-            _editing = _deleting = null;
+            _editing = _deleting = _resetting = null;
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentOutOfRangeException)
         {
             // The store's rules: the page cap and keeping one page visible. Another session may have changed the pages.
             _writeError = ex is InvalidOperationException ? ex.Message : "The pages changed. Try again.";
-            _deleting = null;
+            _deleting = _resetting = null;
         }
         catch (Exception ex) when (IsStoreFailure(ex))
         {
