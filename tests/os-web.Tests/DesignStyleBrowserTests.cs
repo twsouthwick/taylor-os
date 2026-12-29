@@ -17,8 +17,10 @@ using TayOs.Components;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.AgentRuns;
 using TayOs.Components.Panes.Appearance;
+using TayOs.Components.Panes.Ski;
 using TayOs.Data;
 using TayOs.Models;
+using TayOs.Mountains;
 using TayOs.Services;
 using TayOs.Services.Agents;
 using TayOs.Tests.Infrastructure;
@@ -89,6 +91,38 @@ public sealed class DesignStyleBrowserTests
         await ReadyAsync(page);
         await Expect(selected).ToContainTextAsync("Research");
         await Expect(excerpt).ToBeVisibleAsync();
+    }
+
+    [BrowserTheory]
+    [InlineData("material", 390)]
+    [InlineData("material", 1280)]
+    [InlineData("fluent", 390)]
+    [InlineData("fluent", 1280)]
+    [InlineData("cupertino", 390)]
+    [InlineData("cupertino", 1280)]
+    public async Task SkiAvalancheDangerFitsAndLinksToTheAuthoritativeForecast(string style, int width)
+    {
+        var designs = new FakeDesignStyles();
+        designs.Save(Alice, style);
+        await using var app = await StartAsync(designs, showSki: true);
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
+        var origin = new Uri(app.Urls.Single());
+        var page = await OpenAsync(browser, origin, Alice, new() { Width = width, Height = 850 });
+        await page.GotoAsync(new Uri(origin, "/ski").AbsoluteUri);
+        await ReadyAsync(page);
+
+        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
+        var region = page.Locator("[data-region=avalanche-danger]");
+        await Expect(region.GetByText("3 - Considerable", new() { Exact = true })).ToBeVisibleAsync();
+        await Expect(region.GetByText("Summit Zone · Fixture Avalanche Center")).ToBeVisibleAsync();
+        await Expect(region.Locator("time")).ToHaveCountAsync(2);
+        await Expect(region.GetByRole(AriaRole.Link, new() { Name = "Full forecast for Summit Zone" }))
+            .ToHaveAttributeAsync("href", "https://forecast.example/forecasts/#/summit");
+        Assert.True(await region.EvaluateAsync<bool>("""
+            region => region.scrollWidth <= region.clientWidth + 1 &&
+                region.getBoundingClientRect().right <= window.innerWidth
+            """));
     }
 
     [BrowserTheory]
@@ -368,7 +402,7 @@ public sealed class DesignStyleBrowserTests
         return await context.NewPageAsync();
     }
 
-    private static async Task<WebApplication> StartAsync(FakeDesignStyles designs, IUserAgents? agents = null)
+    private static async Task<WebApplication> StartAsync(FakeDesignStyles designs, IUserAgents? agents = null, bool showSki = false)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -387,13 +421,15 @@ public sealed class DesignStyleBrowserTests
         {
             builder.Services.AddPaneView<AgentRunsPaneView>();
         }
+        if (showSki)
+            builder.Services.AddPaneView<SkiPaneView>().AddSingleton<ISkiResortCardRegion, AvalancheDangerRegion>();
         var changes = Substitute.For<IOwnerChanges>();
         changes.Watch(Arg.Any<ChangeTopic>()).Returns(NullChangeToken.Singleton);
         var failures = Substitute.For<IPaneFailures>();
         failures.IsTransient(Arg.Any<Exception>()).Returns(call => call.Arg<Exception>() is TimeoutException);
         builder.Services.AddSingleton(changes).AddSingleton(failures).AddSingleton(TimeProvider.System)
             .AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>()
-            .AddSingleton<TayOsUsers>(new Users(designs, agents));
+            .AddSingleton<TayOsUsers>(new Users(designs, agents, showSki));
 
         var app = builder.Build();
         app.UseAuthentication();
@@ -419,7 +455,7 @@ public sealed class DesignStyleBrowserTests
         }
     }
 
-    private sealed class Users(FakeDesignStyles designs, IUserAgents? agents) : TayOsUsers
+    private sealed class Users(FakeDesignStyles designs, IUserAgents? agents, bool showSki) : TayOsUsers
     {
         public override ValueTask<IOpenTayOsUser> OpenAsync(TayOsUser owner, CancellationToken ct = default)
         {
@@ -432,6 +468,27 @@ public sealed class DesignStyleBrowserTests
             {
                 user.Features.Set(agents);
                 user.Features.Set(OwnerAgentWork.Instance);
+            }
+            if (showSki)
+            {
+                var now = TimeProvider.System.GetUtcNow();
+                var forecast = Substitute.For<IAvalancheDangerFeature>();
+                forecast.ReadAsync(Arg.Any<CancellationToken>()).Returns(new AvalancheDanger[]
+                {
+                    new("Summit Zone", "Fixture Avalanche Center", AvalancheDangerLevel.Considerable,
+                        now.AddHours(-2), now.AddHours(2), null, new("https://forecast.example/forecasts/#/summit"),
+                        new("Fixture Service", new("https://forecast.example/")))
+                });
+                var resort = Substitute.For<ISkiResort>();
+                resort.Id.Returns(1);
+                resort.Name.Returns("Fixture Ski Resort");
+                resort.Features.Returns(new FeatureCollection());
+                resort.Features.AddKeyed("fixture", forecast);
+                user.Features.AddKeyed("1", resort);
+                var ski = Substitute.For<ISkiPaneInputs>();
+                ski.ListAsync(Arg.Any<CancellationToken>()).Returns(new ISkiResort[] { resort });
+                ski.ReloadTopics.Returns(Array.Empty<ChangeTopic>());
+                user.Features.Set(ski);
             }
             return ValueTask.FromResult<IOpenTayOsUser>(new Opened(user));
         }
