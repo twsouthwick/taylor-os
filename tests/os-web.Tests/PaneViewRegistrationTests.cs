@@ -162,16 +162,21 @@ public sealed class PaneViewRegistrationTests
     }
 
     [Fact]
-    public async Task DisabledWeatherDoesNotRequireAPlaceSearchWhenTheUserHasSavedPlaces()
+    public async Task DisabledForecastsKeepWeatherSettingsWithoutRequiringPlaceSearch()
     {
-        using var services = new ServiceCollection().AddSingleton(new WeatherOptions()).BuildServiceProvider();
+        using var services = new ServiceCollection().AddSingleton(new WeatherOptions())
+            .AddSingleton(TimeProvider.System)
+            .AddSingleton(Substitute.For<IOwnerChangePublisher>())
+            .AddSingleton(Substitute.For<IPaneFailures>())
+            .BuildServiceProvider();
         var user = TestUsers.Features(Guid.NewGuid());
         user.Features.Set(Substitute.For<IWeatherPlaces>());
 
         await new WeatherPaneInputs.Link().BindAsync(user, services);
 
         Assert.Null(user.Features.Get<IWeatherPaneInputs>());
-        Assert.Null(user.Features.Get<IWeatherSettingsInputs>());
+        var settings = Assert.IsAssignableFrom<IWeatherSettingsInputs>(user.Features.Get<IWeatherSettingsInputs>());
+        await Assert.ThrowsAsync<TayOs.Components.Panes.Weather.WeatherUnavailableException>(() => settings.SearchAsync("Portland", default));
     }
 
     [Fact]
@@ -273,6 +278,7 @@ public sealed class PaneViewRegistrationTests
         var panes = scope.ServiceProvider.GetServices<IPaneView>().Where(pane => pane.Group != PaneGroup.RouteOnly).Select(pane => pane.Id);
         Assert.Equal(expectedWeather ? ["today", "get-started", "weather", "copilot-sessions", "workstreams", "settings"]
             : new[] { "today", "get-started", "copilot-sessions", "workstreams", "settings" }, panes);
+        Assert.Equal(addWeather, scope.ServiceProvider.GetServices<ISettingsSection>().Any(section => section is WeatherPlacesSection));
     }
 
     [Fact]

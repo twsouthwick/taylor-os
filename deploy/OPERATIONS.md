@@ -188,7 +188,8 @@ Taylor; the migration adds the table without backfilling rows. The color theme s
 
 ### Hosted Weather
 
-Weather is off by default. Set `Weather__AllowNonCommercialOpenMeteo=true` on the web host only
+Hosted forecasts and place search are off by default. **Weather places** remains available to
+manage saved places and the separate NOAA choice. Set `Weather__AllowNonCommercialOpenMeteo=true` on the web host only
 for an eligible non-commercial installation, such as a personal dashboard without subscriptions
 or advertising. The free hosted API has no uptime guarantee and does not permit commercial use.
 Taylor OS does not configure the commercial API in this release. See the [terms](https://open-meteo.com/en/terms),

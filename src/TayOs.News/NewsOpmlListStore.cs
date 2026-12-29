@@ -22,6 +22,7 @@ internal sealed record NewsOpmlSyncResult(IFeedStateUpdate? StateUpdate, string?
 
 internal interface INewsOpmlSyncStore
 {
+    Task<bool> IsActiveAsync(Guid id, CancellationToken ct);
     Task<NewsOpmlSyncState?> ReadForSyncAsync(Guid id, CancellationToken ct);
     Task<Guid[]> FailAsync(JobLease lease, Guid id, string error, CancellationToken ct);
     Task<Guid[]> SaveAsync(JobLease lease, Guid id, NewsOpmlSyncResult result, CancellationToken ct);
@@ -42,6 +43,9 @@ internal sealed class NewsOpmlListStore(IUserData contexts, TimeProvider time,
 
     public Task<bool> ExistsAsync(string url, CancellationToken ct) =>
         WithDatabaseAsync(ct, db => db.NewsOpmlLists.AnyAsync(list => list.Url == url, ct));
+
+    public Task<bool> IsActiveAsync(Guid id, CancellationToken ct) =>
+        WithJobDatabaseAsync(ct, db => db.NewsOpmlLists.AnyAsync(list => list.Id == id && !list.ResumeRequired, ct));
 
     public Task<bool> ResumeAsync(Guid id, CancellationToken ct) => WithDatabaseAsync(ct, async db =>
     {

@@ -120,14 +120,15 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProv
     internal static Uri ParseUrl(string? value, bool fromOpml = false) => FeedAddress.Parse(value, fromOpml);
 
     internal Task<FeedResponse> FetchSubscriptionAsync(Guid ownerId, Uri uri, CancellationToken ct,
-        FeedValidators? validators = null, NewsRequestCredential? credential = null) =>
-        FetchAsync(uri, ct, validators, credential, ownerId);
+        FeedValidators? validators = null, NewsRequestCredential? credential = null,
+        Func<CancellationToken, Task<bool>>? canRead = null) =>
+        FetchAsync(uri, ct, validators, credential, ownerId, canRead);
 
     internal Task<FeedResponse> FetchAsync(Uri uri, CancellationToken ct, FeedValidators? validators = null,
         NewsRequestCredential? credential = null) => FetchAsync(uri, ct, validators, credential, null);
 
     private async Task<FeedResponse> FetchAsync(Uri uri, CancellationToken ct, FeedValidators? validators,
-        NewsRequestCredential? credential, Guid? subscriptionOwner)
+        NewsRequestCredential? credential, Guid? subscriptionOwner, Func<CancellationToken, Task<bool>>? canRead = null)
     {
         using var deadline = new CancellationTokenSource(Timeout, timeProvider);
         using var request = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
@@ -151,7 +152,7 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProv
                 throw new FeedInputException("Credential data cannot appear in the request URL.");
             }
             var response = await FetchCoreAsync(uri, credential is null ? validators : null, robots: false, request.Token,
-                credential, internalClient);
+                credential, internalClient, canRead);
             return response with { FromInternalFeed = internalClient is not null };
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -180,7 +181,8 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProv
     }
 
     private async Task<FeedResponse> FetchCoreAsync(Uri uri, FeedValidators? validators, bool robots, CancellationToken ct,
-        NewsRequestCredential? credential = null, HttpClient? internalClient = null)
+        NewsRequestCredential? credential = null, HttpClient? internalClient = null,
+        Func<CancellationToken, Task<bool>>? canRead = null)
     {
         var canonical = uri;
         var permanent = true;
@@ -192,7 +194,7 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProv
             var slot = _origins[(int)((uint)StringComparer.Ordinal.GetHashCode(origin) % (uint)_origins.Length)];
             // Checked per hop, so a redirect off an exempt address checks robots.txt again.
             var policy = robots || internalClient is not null || _robotsExemptions.Any(exemption => exemption.Matches(uri))
-                ? RobotsPolicy.AllowAll : await GetRobotsAsync(uri, origin, slot, ct);
+                ? RobotsPolicy.AllowAll : await GetRobotsAsync(uri, origin, slot, ct, canRead);
             if (!policy.Allows(uri.PathAndQuery))
             {
                 throw new FeedInputException("The publisher's robots.txt disallows this URL.");
@@ -220,6 +222,8 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProv
             {
                 throw new FeedInputException("The saved access changed before fetching could finish.");
             }
+            if (canRead is not null && !await canRead(ct))
+                throw new FeedInputException("This source is no longer active.");
             ct.ThrowIfCancellationRequested();
             using var response = await (internalClient ?? client).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
             if ((int)response.StatusCode is 429 or 503 && response.Headers.RetryAfter is { } retry)
@@ -321,7 +325,8 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProv
         }
     }
 
-    private async Task<RobotsPolicy> GetRobotsAsync(Uri uri, string origin, OriginSlot slot, CancellationToken ct)
+    private async Task<RobotsPolicy> GetRobotsAsync(Uri uri, string origin, OriginSlot slot, CancellationToken ct,
+        Func<CancellationToken, Task<bool>>? canRead)
     {
         if (_robots.TryGetValue(origin, out RobotsPolicy? cached))
         {
@@ -339,7 +344,7 @@ internal sealed class PublicHttpFetcher(HttpClient client, TimeProvider timeProv
             RobotsPolicy policy;
             try
             {
-                var response = await FetchCoreAsync(new Uri(uri, "/robots.txt"), null, robots: true, ct);
+                var response = await FetchCoreAsync(new Uri(uri, "/robots.txt"), null, robots: true, ct, canRead: canRead);
                 if (response.Partial)
                 {
                     throw new FeedInputException("The publisher returned an incomplete robots.txt.");

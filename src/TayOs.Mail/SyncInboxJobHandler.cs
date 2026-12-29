@@ -125,6 +125,10 @@ internal sealed class SyncInboxJobHandler(
             return new JobOutcome(new JobResult([new TabSummary($"{context.Job.Id}-inbox", payload.Title, detail, null, payload.Source)], [], 1, 0),
                 "Inbox synced. No mailbox changes were made.");
         }
+        catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.ConnectionChanged)
+        {
+            throw ConnectionChanged();
+        }
         catch (AccountProviderException ex)
         {
             var (status, message) = ex.Failure switch

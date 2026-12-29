@@ -43,7 +43,7 @@ internal sealed class ConnectedAccountResolver(
             if (target is not { ResumeRequired: false })
                 throw new AccountProviderException(AccountProviderFailure.NotFound);
             if (target.Revision != grant.Revision)
-                throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
+                throw new AccountProviderException(AccountProviderFailure.ConnectionChanged);
         }
 
         if (grant.LocalProvider is null)

@@ -35,8 +35,10 @@ internal sealed class DelegatedAccessTokens(IProviderAccountStore accounts, Conn
         var saved = await accounts.SaveRefreshedTokensAsync(grant, refreshed, ct);
         if (saved is null)
         {
-            // The connection changed; keep using the refreshed token for this attempt. Its writes are revision-fenced.
-            logger.LogInformation("The connection changed while its tokens were refreshed; the newer grant was kept.");
+            // A different attempt may have saved tokens, or the connection may have changed.
+            if (checkProvider is not null)
+                await checkProvider(ct);
+            logger.LogInformation("The stored tokens changed during refresh; the newer stored tokens were kept.");
         }
         grant = saved ?? grant with { Tokens = refreshed };
         return refreshed.AccessToken;

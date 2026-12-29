@@ -299,7 +299,7 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
         var failure = await Assert.ThrowsAsync<TransientJobException>(() => test.SyncAsync(test.OwnerId, alias));
 
         Assert.Equal("connection_changed", failure.ErrorCode);
-        Assert.Equal(["synthetic-access-alice", "refreshed-1", "refreshed-1"], test.Provider.InboxReads.Select(r => r.AccessToken));
+        Assert.Equal(["synthetic-access-alice"], test.Provider.InboxReads.Select(r => r.AccessToken));
         Assert.Empty(await MessageIdsAsync(test));
         Assert.DoesNotContain(await test.Orchestrator.GetAllAsync(), job => job.Kind == MailJobKinds.EmbedMessages);
 
