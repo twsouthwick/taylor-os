@@ -6,7 +6,6 @@ namespace TayOs.Components.Panes.Agents;
 public enum AgentsView
 {
     Activity,
-    BuiltIn,
     Private,
     Schedules,
 }
@@ -42,18 +41,15 @@ public sealed record RunDetailData(Guid? Selected, AgentRunDetail? Detail, bool 
 
 public sealed record RunTreeData(AgentRunSummary Run, AgentRunNode Root, int Selected, EventCallback<int> OnSelect);
 
-/// <param name="Page">The loaded catalog, or null while it loads or after it fails.</param>
-/// <param name="CanStart">Whether the selected agent can run with the current sources and approval.</param>
-/// <param name="HasSources">Whether the required sources for the selected agent are chosen.</param>
-public sealed record BuiltInAgentsData(BuiltInAgentsPage? Page, BuiltInAgentCard? Selected, int SelectedIndex,
-    IReadOnlyDictionary<string, string> Sources, bool Approved, bool Starting, bool CanStart, bool HasSources)
+public sealed record BuiltInAgentsData(BuiltInAgentCard Selected, string? RunBlocked,
+    IReadOnlyDictionary<string, string> Sources, bool Approved, bool Busy, bool CanStart, bool HasSources, bool ConfirmRemove)
 {
-    public EventCallback OnRefresh { get; init; }
-    public EventCallback<int> OnSelect { get; init; }
     public EventCallback<(string Id, string? Value)> OnSource { get; init; }
     public EventCallback<bool> OnApprove { get; init; }
     public EventCallback OnStart { get; init; }
     public EventCallback OnCopy { get; init; }
+    public EventCallback<bool> OnConfirmRemove { get; init; }
+    public EventCallback OnRemove { get; init; }
 }
 
 /// <param name="Page">The loaded agents and tools, or null while they load or after they fail.</param>
@@ -61,6 +57,13 @@ public sealed record BuiltInAgentsData(BuiltInAgentsPage? Page, BuiltInAgentCard
 public sealed record PrivateAgentsData(PrivateAgentsPage? Page, PrivateAgentDraft? Draft, PrivateAgentCard? Selected, bool Approved,
     bool ConfirmArchive, bool Busy, FocusRequest? Focus)
 {
+    public BuiltInAgentCard? SelectedBuiltIn { get; init; }
+    public bool CanChooseTemplate { get; init; }
+    public bool ChoosingTemplate { get; init; }
+    public EventCallback<bool> OnChooseTemplate { get; init; }
+    public EventCallback<BuiltInAgentCard> OnSelectBuiltIn { get; init; }
+    public EventCallback<BuiltInAgentCard> OnCopyTemplate { get; init; }
+    public EventCallback<BuiltInAgentCard> OnRestoreBuiltIn { get; init; }
     /// <summary>Focuses the editor's agent name when the editor opens from elsewhere, such as the agent tree.</summary>
     public FocusRequest? EditorFocus { get; init; }
     public PrivateAgentException? SubagentError { get; init; }

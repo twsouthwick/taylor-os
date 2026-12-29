@@ -63,7 +63,7 @@ public sealed partial class AgentsTabTests
         var saved = new PrivateAgentDraft(id, 3, "Brief", "Summarize.", [new("plugin.feed", true, "feed-1")]);
         var (ui, tab, agents) = await EditorAsync([new(saved, false, [])], [FeedTool, NotesTool]);
         await using var _ = ui;
-        tab.Find("ul[aria-label='Private definitions'] button").Click();
+        tab.Find("ul[aria-label='Agent definitions'] button").Click();
         Button(Editor(tab), "Edit").Click();
 
         Assert.Equal("Edit revision 3", tab.Find(".agent-editor legend").TextContent);
@@ -85,7 +85,7 @@ public sealed partial class AgentsTabTests
             [new("plugin.feed", false, "feed-gone"), new("plugin.retired", false, null)]);
         var (ui, tab, agents) = await EditorAsync([new(saved, false, [])], [FeedTool]);
         await using var _ = ui;
-        tab.Find("ul[aria-label='Private definitions'] button").Click();
+        tab.Find("ul[aria-label='Agent definitions'] button").Click();
         Button(Editor(tab), "Edit").Click();
         var heading = RefId(tab.Find("#agent-editor-tools"));
         var picker = RefId(tab.Find(".agent-tool-picker select"));
@@ -117,7 +117,7 @@ public sealed partial class AgentsTabTests
         var saved = new PrivateAgentDraft(Guid.NewGuid(), 1, "Brief", "Summarize.", [new("plugin.feed", false, "feed-1")]);
         var (ui, tab, agents) = await EditorAsync([new(saved, false, ["plugin.feed"])], [feed]);
         await using var _ = ui;
-        tab.Find("ul[aria-label='Private definitions'] button").Click();
+        tab.Find("ul[aria-label='Agent definitions'] button").Click();
         Button(Editor(tab), "Duplicate").Click();
 
         Assert.Equal("New agent", tab.Find(".agent-editor legend").TextContent);
