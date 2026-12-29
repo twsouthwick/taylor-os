@@ -16,7 +16,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261229071801_AddPageLayouts";
+    public override string LastMigrationId => "20261229103234_AddCustomPages";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -110,6 +110,44 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("OwnerId", "ConnectionId");
 
                 b.ToTable("connection_cache_generations");
+            });
+
+        modelBuilder.Entity("TayOs.Data.CustomPageRecord", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("Id")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)")
+                    .UseCollation("C");
+
+                b.Property<string>("IconId")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)")
+                    .UseCollation("C");
+
+                b.Property<bool>("IsHidden")
+                    .HasColumnType("boolean");
+
+                b.Property<string>("LayoutStyleId")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)")
+                    .UseCollation("C");
+
+                b.Property<int>("Order")
+                    .HasColumnType("integer");
+
+                b.Property<string>("Title")
+                    .IsRequired()
+                    .HasMaxLength(120)
+                    .HasColumnType("character varying(120)");
+
+                b.HasKey("OwnerId", "Id");
+
+                b.ToTable("custom_pages");
             });
 
         modelBuilder.Entity("TayOs.Data.DashboardPreference", b =>
@@ -215,6 +253,15 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
             });
 
         modelBuilder.Entity("TayOs.Data.ConnectionCacheGeneration", b =>
+            {
+                b.HasOne("TayOs.Data.OwnerRecord", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("TayOs.Data.CustomPageRecord", b =>
             {
                 b.HasOne("TayOs.Data.OwnerRecord", null)
                     .WithMany()

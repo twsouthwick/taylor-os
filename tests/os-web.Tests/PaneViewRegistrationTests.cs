@@ -191,8 +191,8 @@ public sealed class PaneViewRegistrationTests
         Assert.Equal(mountains, skiPane is not null);
         if (skiPane is not null)
             Assert.Equal(SettingsPaneView.Destination(SkiResortsSection.SectionId), skiPane.SetupDestination);
-        Assert.Equal(mountains ? [SkiNearbyCamerasRegion.RegionId] : [],
-            scope.ServiceProvider.GetServices<ISkiResortCardRegion>().Select(region => region.Id));
+        Assert.Equal(mountains, scope.ServiceProvider.GetServices<ISkiResortCardRegion>()
+            .Any(region => region.Id == SkiNearbyCamerasRegion.RegionId));
     }
 
     [Fact]
@@ -204,7 +204,7 @@ public sealed class PaneViewRegistrationTests
 
         await using var app = builder.Build();
 
-        Assert.Empty(app.Services.GetServices<ISkiResortCardRegion>());
+        Assert.DoesNotContain(app.Services.GetServices<ISkiResortCardRegion>(), region => region.Id == SkiNearbyCamerasRegion.RegionId);
     }
 
     [Fact]
