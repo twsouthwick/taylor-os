@@ -1,0 +1,20 @@
+.traffic-browse {
+    display: grid;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
+.traffic-modes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.traffic-modes button[aria-pressed="true"] {
+    font-weight: bold;
+    border-color: currentColor;
+}
+
+.traffic-browse select {
+    max-width: 100%;
+}

@@ -15,6 +15,9 @@ public interface ITrafficSettingsInputs
     /// <exception cref="TayOs.Services.ProviderDisabledException">The owner hasn't enabled the catalog's provider.</exception>
     Task<IReadOnlyList<TrafficCameraListing>> SearchAsync(string query, CancellationToken ct);
 
+    Task<IReadOnlyList<TrafficCameraGroup>> ListGroupsAsync(CancellationToken ct);
+    Task<IReadOnlyList<TrafficCameraListing>> ListGroupAsync(string groupId, CancellationToken ct);
+
     Task<AddTrafficCameraResult> AddAsync(TrafficCameraListing camera, CancellationToken ct);
     Task<bool> RemoveAsync(long id, CancellationToken ct);
     Task<bool> ResumeAsync(long id, CancellationToken ct);
@@ -24,7 +27,10 @@ public interface ITrafficSettingsInputs
 /// <paramref name="ProviderName"/> names the catalog's provider, or is null when no catalog is registered.
 /// <paramref name="Enabled"/> is whether the owner has enabled it.
 /// </summary>
-public sealed record TrafficSettingsData(string? ProviderName, bool Enabled, IReadOnlyList<TrafficCameraRow> Cameras);
+public sealed record TrafficSettingsData(string? ProviderName, bool Enabled, IReadOnlyList<TrafficCameraRow> Cameras)
+{
+    public bool SupportsBrowsing { get; init; }
+}
 
 /// <summary>
 /// A saved camera. <paramref name="CatalogId"/> is its ID in the registered catalog, or null when it came from another source.
@@ -37,6 +43,12 @@ public sealed record TrafficCameraRow(long Id, string? CatalogId, string Name, b
 
 public sealed record TrafficSearchControl(string Query, bool Busy, string ProviderName, EventCallback<string> QueryChanged,
     EventCallback Submit);
+
+public sealed record TrafficBrowseControl(bool Browsing, bool Busy, IReadOnlyList<TrafficCameraGroup>? Groups,
+    string? GroupId, EventCallback<bool> ModeChanged, EventCallback<string> GroupChanged);
+
+public sealed record TrafficGroupControl(TrafficCameraGroup Group, IReadOnlyList<TrafficCameraListing> Cameras,
+    Func<TrafficCameraListing, PaneButton> AddAction);
 
 /// <summary>The owner's saved cameras with their current snapshots, for the Traffic pane.</summary>
 public interface ITrafficPaneInputs

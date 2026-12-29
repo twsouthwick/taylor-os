@@ -194,7 +194,10 @@ foreign key to a News table.
 `user.TrafficCameras` and the registered `ITrafficCameraCatalog` to `/settings/traffic-cameras` in
 `TrafficPaneSource`. The Traffic group in Settings › Providers links to **Traffic cameras** and claims
 providers declaring `ITrafficCameraCatalog` in their capabilities or setup capabilities. The catalog is read when the
-owner searches for or saves a camera there. Saved cameras the catalog no longer lists are marked and can still be removed.
+owner searches for, browses, or saves a camera there. When the provider supports browsing, **Browse by route** lists
+its groups and counts from the same cached catalog as search. A selected group keeps catalog order and can be
+scrolled past the 25-result search limit. Both views use the same provider access check and 12-camera saved limit.
+Saved cameras the catalog no longer lists are marked and can still be removed.
 
 The **Traffic** pane, registered after Weather, shows each saved camera's current snapshot in saved order through the
 registered `ITrafficSnapshotReader`, which the same `TrafficPaneSource` adapts. It's shown once the owner has saved a

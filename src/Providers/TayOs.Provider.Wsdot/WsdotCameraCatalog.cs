@@ -37,6 +37,7 @@ internal sealed class WsdotCameraCatalog(IHttpClientFactory clients, TimeProvide
     private DateTimeOffset? _failedAt;
 
     public IntegrationProvider Provider => Registration;
+    public bool SupportsBrowsing => true;
 
     public bool? IsListedInCache(string cameraId) => Volatile.Read(ref _current) is { } current && IsFresh(current)
         ? current.ById.ContainsKey(cameraId) : null;
@@ -62,6 +63,18 @@ internal sealed class WsdotCameraCatalog(IHttpClientFactory clients, TimeProvide
         return catalog.ById.TryGetValue(cameraId, out var camera) ? new(camera.Id, camera.Name) : null;
     }
 
+    public async Task<IReadOnlyList<TrafficCameraGroup>> ListGroupsAsync(ITayOsUser user, CancellationToken ct)
+    {
+        await user.Providers.RequireEnabledAsync(Registration, ct);
+        return (await ReadAsync(ct)).Groups.Summaries;
+    }
+
+    public async Task<IReadOnlyList<TrafficCameraListing>> ListGroupAsync(ITayOsUser user, string groupId, CancellationToken ct)
+    {
+        await user.Providers.RequireEnabledAsync(Registration, ct);
+        return (await ReadAsync(ct)).Groups.ById.GetValueOrDefault(groupId) ?? [];
+    }
+
     /// <summary>The listed camera with <paramref name="cameraId"/> and its snapshot URL, without checking the owner's opt-in.</summary>
     /// <exception cref="TrafficCatalogUnavailableException">The catalog can't be read.</exception>
     internal async Task<WsdotCamera?> FindCameraAsync(string cameraId, CancellationToken ct) =>
@@ -83,7 +96,8 @@ internal sealed class WsdotCameraCatalog(IHttpClientFactory clients, TimeProvide
             try
             {
                 var cameras = await FetchAsync(ct);
-                var catalog = new Catalog(cameras, cameras.ToDictionary(camera => camera.Id, StringComparer.Ordinal), clock.GetUtcNow());
+                var catalog = new Catalog(cameras, cameras.ToDictionary(camera => camera.Id, StringComparer.Ordinal),
+                    WsdotCameraGroups.Create(cameras), clock.GetUtcNow());
                 _failedAt = null;
                 Volatile.Write(ref _current, catalog);
                 return catalog;
@@ -169,5 +183,5 @@ internal sealed class WsdotCameraCatalog(IHttpClientFactory clients, TimeProvide
     }
 
     private sealed record Catalog(IReadOnlyList<WsdotCamera> Cameras, IReadOnlyDictionary<string, WsdotCamera> ById,
-        DateTimeOffset FetchedAt);
+        WsdotCameraGroups Groups, DateTimeOffset FetchedAt);
 }
