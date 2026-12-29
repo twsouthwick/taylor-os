@@ -48,8 +48,8 @@
 
 /* With room, the at-a-glance blocks sit beside the day's agenda. */
 @container now-next (min-width: 44rem) {
-    .now-next-day:has(> .now-next) { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
-    .now-next-day > .now-next { grid-template-columns: minmax(0, 1fr); }
+    .now-next-day:has(> .now-next):has(> .now-next__agenda) { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+    .now-next-day:has(> .now-next__agenda) > .now-next { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (max-width: 56rem), (pointer: coarse) {

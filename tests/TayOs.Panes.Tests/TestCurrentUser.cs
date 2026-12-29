@@ -16,6 +16,7 @@ using TayOs.Components.Panes.Traffic;
 using TayOs.Components.Panes.Weather;
 using TayOs.Mail;
 using TayOs.Models;
+using TayOs.Pages;
 using TayOs.Services;
 using TayOs.Services.Agents;
 using TayOs.Services.News;
@@ -79,6 +80,7 @@ internal static class TestCurrentUserExtensions
         Add<ITrafficPaneInputs>();
         Add<ICopilotSessionsPaneSource>();
         Add<ICardImageStore>();
+        user.Features.Set(services.GetService<IUserPageLayouts>() ?? new DefaultPageLayouts());
         if (services.GetService<INewsSubscriptionStore>() is { } subscriptions)
         {
             var news = Substitute.For<IUserNews>();
@@ -90,6 +92,7 @@ internal static class TestCurrentUserExtensions
             news.Preferences.Returns(services.GetRequiredService<INewsPreferenceSettings>());
             user.Features.Set(news);
         }
+
         if (services.GetService<IAgentRunHistory>() is { } history)
             user.Features.Set<IUserAgents>(new TestAgents(history, services));
         if (services.GetService<IMailFolderBrowsing>() is not null || services.GetService<IMailFolderSelection>() is not null)
@@ -108,6 +111,13 @@ internal static class TestCurrentUserExtensions
             if (services.GetService<T>() is { } feature)
                 user.Features.Set(feature);
         }
+    }
+
+    private sealed class DefaultPageLayouts : IUserPageLayouts
+    {
+        public Task<PageLayout?> GetAsync(string pageId, CancellationToken ct) => Task.FromResult<PageLayout?>(null);
+        public Task SaveAsync(string pageId, PageLayout layout, CancellationToken ct) => throw new NotSupportedException();
+        public Task ResetAsync(string pageId, CancellationToken ct) => throw new NotSupportedException();
     }
 
     private sealed class TestAgents(IAgentRunHistory history, IServiceProvider services) : IUserAgents
