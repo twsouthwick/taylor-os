@@ -91,9 +91,13 @@
                 </fieldset>
                 <PrivateSubagents Page="page" Draft="draft" Nodes="@(Model.DraftTree?.Root.Children ?? DraftSubagents.ForDraft(page, draft).Root.Children)"
                                   Error="Model.SubagentError" OnChanged="Model.OnDraftChanged" />
-                @if (Model.DraftTree?.Root.Children.Any(HasNestedEditor) == true)
+                @if (Model.PendingEditor is { } pendingTitle)
                 {
-                    <p class="agent-hint">Save or cancel this draft before opening another agent's editor from the tree.</p>
+                    <PaneState Kind="PaneStateKind.Notice">Discard your unsaved changes and open the editor for @pendingTitle?</PaneState>
+                    <div class="agent-actions">
+                        <button type="button" disabled="@Model.Busy" @onclick="() => Model.OnConfirmEditor.InvokeAsync(true)">Discard changes and open</button>
+                        <button type="button" @onclick="() => Model.OnConfirmEditor.InvokeAsync(false)">Keep editing</button>
+                    </div>
                 }
                 @{
                     var view = Model.Review;
@@ -338,9 +342,6 @@
     }
 
     private Task Change(Func<PrivateAgentDraft, PrivateAgentDraft> change) => Model.OnDraftChanged.InvokeAsync(change);
-
-    private static bool HasNestedEditor(AgentTreeNode node) =>
-        node.Children.Any(child => (child.Editor is not null && child.Reason is not null) || HasNestedEditor(child));
 
     private Task SetTitle(string? title) => Change(draft => draft with { Title = title ?? "" });
 

@@ -26,6 +26,12 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
     public PrivateAgentException? SubagentError { get; private set; }
     public IReadOnlyList<PrivateAgentCard> PriorDraftCards { get; private set; } = [];
 
+    /// <summary>Another agent whose editor was asked for while this draft has unsaved changes, until the owner confirms or keeps editing.</summary>
+    public PrivateAgentCard? PendingEditor { get; private set; }
+    private PrivateAgentDraft? _baseline;
+
+    public bool HasUnsavedChanges => Draft is { } draft && (_baseline is null || !SameText(draft, _baseline));
+
     /// <summary>The latest requested review. It's kept while the draft changes and while other views are open.</summary>
     public PrivateAgentReview? Review { get; private set; }
     public bool ReviewApproved { get; private set; }
@@ -108,7 +114,8 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
 
     public void Edit(PrivateAgentDraft draft)
     {
-        Draft = draft;
+        Draft = _baseline = draft;
+        PendingEditor = null;
         PriorDraftCards = [];
         SubagentError = null;
         Approved = ConfirmArchive = ReviewApproved = false;
@@ -136,7 +143,8 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
 
     public void CancelEdit()
     {
-        Draft = null;
+        Draft = _baseline = null;
+        PendingEditor = null;
         PriorDraftCards = [];
         SubagentError = null;
         Notice = null;
@@ -285,12 +293,49 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
 
     public void StartArchive(bool confirm) => ConfirmArchive = confirm;
 
+    /// <summary>
+    /// Opens the editor of the agent that holds a pin. An unchanged draft is replaced straight away; unsaved changes
+    /// are kept until the owner confirms discarding them. Returns whether an editor was opened.
+    /// </summary>
+    public bool OpenEditor(Guid id, bool discard = false)
+    {
+        // An archive or other change can finish after the button was rendered.
+        if (Busy || Page?.Agents.FirstOrDefault(agent => agent.Draft.Id == id) is not { Archived: false } holder)
+        {
+            return false;
+        }
+        if (Draft is { } draft)
+        {
+            if (draft.Id == id)
+            {
+                return true;
+            }
+            if (!discard && HasUnsavedChanges)
+            {
+                PendingEditor = holder;
+                return false;
+            }
+        }
+        Select(id);
+        Edit(holder.Draft);
+        return true;
+    }
+
+    /// <summary>Discards the unsaved draft and opens the pending editor, or keeps the draft. Returns whether an editor was opened.</summary>
+    public bool ConfirmOpenEditor(bool discard)
+    {
+        var pending = PendingEditor;
+        PendingEditor = null;
+        return discard && pending?.Draft.Id is { } id && OpenEditor(id, discard: true);
+    }
+
     public Task SaveAsync() => PerformAsync(async ct =>
     {
         if (Draft is not { } draft) return;
         SubagentError = null;
         await agents.SaveAsync(draft, ct);
-        Draft = null;
+        Draft = _baseline = null;
+        PendingEditor = null;
         PriorDraftCards = [];
         Notice = "Private agent revision saved.";
         await LoadAsync();

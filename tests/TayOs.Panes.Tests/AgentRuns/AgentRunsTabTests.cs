@@ -667,6 +667,66 @@ public sealed class AgentRunsTabTests
     }
 
     [Fact]
+    public async Task DraftTreeOpensAnotherEditorDirectlyWhenNothingChanged()
+    {
+        var (ui, tab) = RenderNestedReview();
+        await using var _ = ui;
+        Button(tab.Find("section[aria-label='My agents']"), "Edit").Click();
+
+        HelperEditor(tab).Click();
+
+        Assert.Equal("Edit revision 3", tab.Find("section[aria-label='My agents'] legend").TextContent);
+        Assert.DoesNotContain("Discard your unsaved changes", tab.Markup);
+    }
+
+    [Fact]
+    public async Task DraftTreeConfirmsBeforeDiscardingUnsavedChangesAndKeepingEditingKeepsThem()
+    {
+        var (ui, tab) = RenderNestedReview();
+        await using var _ = ui;
+        var section = () => tab.Find("section[aria-label='My agents']");
+        Button(section(), "Edit").Click();
+        section().QuerySelector("input[maxlength='160']")!.Change("Changed review");
+
+        HelperEditor(tab).Click();
+        Assert.Contains("Discard your unsaved changes and open the editor for Helper?", section().TextContent);
+        Assert.Equal("Edit revision 2", section().QuerySelector("legend")!.TextContent);
+
+        Button(section(), "Keep editing").Click();
+        Assert.DoesNotContain("Discard your unsaved changes", section().TextContent);
+        Assert.Equal("Changed review", section().QuerySelector("input[maxlength='160']")!.GetAttribute("value"));
+
+        HelperEditor(tab).Click();
+        Button(section(), "Discard changes and open").Click();
+        Assert.Equal("Edit revision 3", section().QuerySelector("legend")!.TextContent);
+        Assert.Equal("Helper", section().QuerySelector("input[maxlength='160']")!.GetAttribute("value"));
+    }
+
+    private static AngleSharp.Dom.IElement HelperEditor(IRenderedComponent<AgentRunsTab> tab) =>
+        Assert.Single(tab.FindAll("[role=tree] .agent-tree__edit"), button => button.GetAttribute("aria-label") == "Open editor for Helper");
+
+    private static (BunitContext Ui, IRenderedComponent<AgentRunsTab> Tab) RenderNestedReview()
+    {
+        var owner = Guid.NewGuid();
+        var history = Substitute.For<IAgentRunHistory>();
+        history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
+        var helper = new PrivateAgentDraft(Guid.NewGuid(), 3, "Helper", "Help.", []);
+        var missing = new AgentSubagentState(new("news_digest", "Summarizes news.", "news.digest", "1") { BuiltInFingerprint = "old" },
+            null, AgentSubagentStatus.NeedsReview, []) { Unavailable = true };
+        var helperPin = new AgentSubagentDraft("helper", "Helps.", $"private:{helper.Id:N}", "3");
+        var root = new PrivateAgentDraft(Guid.NewGuid(), 2, "Weekly review", "Review the week.", []) { Subagents = [helperPin] };
+        var agents = Substitute.For<IPrivateAgents>();
+        agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(new PrivateAgentsPage(
+            [new(root, false, []) { Subagents = [new(helperPin, "Helper", AgentSubagentStatus.NeedsReview, [missing])] },
+             new(helper, false, []) { Subagents = [missing] }], [], null));
+        var ui = CreateContext(history, owner, out _, agents: agents);
+        var tab = Render(ui, owner);
+        Show(tab, "My agents");
+        tab.Find("ul[aria-label='Private definitions'] button").Click();
+        return (ui, tab);
+    }
+
+    [Fact]
     public async Task SelectingABuiltInAgentShowsItAsOneNodeWithItsSources()
     {
         var owner = Guid.NewGuid();

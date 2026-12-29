@@ -191,6 +191,11 @@ public sealed class AgentRunsTab : ControlPane
             yield return new PaneStateControl("private-notice", PaneRegion.Top, state.NoticeKind, notice);
         }
 
+        var openEditor = Handle<Guid>(id =>
+        {
+            if (state.OpenEditor(id)) _privateEditorFocus = new();
+            return Task.CompletedTask;
+        });
         var draftTree = state.LoadError is null && state is { Page: { } page, Draft: { } draft }
             ? DraftSubagents.ForDraft(page, draft, state.PriorDraftCards) : null;
 
@@ -201,6 +206,12 @@ public sealed class AgentRunsTab : ControlPane
                 EditorFocus = _privateEditorFocus,
                 SubagentError = state.SubagentError,
                 DraftTree = draftTree,
+                PendingEditor = state.PendingEditor?.Draft.Title,
+                OnConfirmEditor = Handle<bool>(discard =>
+                {
+                    if (state.ConfirmOpenEditor(discard)) _privateEditorFocus = new();
+                    return Task.CompletedTask;
+                }),
                 OnCreate = Handle(() => Run(state.Create)),
                 OnRefresh = Handle(async () =>
                 {
@@ -227,24 +238,16 @@ public sealed class AgentRunsTab : ControlPane
 
         if (draftTree is not null)
         {
-            yield return PaneControl.For<AgentTree, AgentTreeData>("private-agent-tree", PaneRegion.Main, draftTree);
+            yield return PaneControl.For<AgentTree, AgentTreeData>("private-agent-tree", PaneRegion.Main, draftTree with
+            {
+                OnEdit = state.Busy ? default : openEditor,
+            });
         }
         else if (state.LoadError is null && state.Selected is { Draft: { Id: not null, Revision: not null } } card)
         {
             yield return PaneControl.For<AgentTree, AgentTreeData>("private-agent-tree", PaneRegion.Main, AgentTrees.ForPrivate(card, state.Page!.Agents) with
             {
-                OnEdit = state.Busy ? default : Handle<Guid>(id =>
-                {
-                    // An archive or other change can finish after the button was rendered.
-                    if (!state.Busy && state.Draft is null
-                        && state.Page?.Agents.FirstOrDefault(agent => agent.Draft.Id == id) is { Archived: false } holder)
-                    {
-                        state.Select(id);
-                        state.Edit(holder.Draft);
-                        _privateEditorFocus = new();
-                    }
-                    return Task.CompletedTask;
-                }),
+                OnEdit = state.Busy ? default : openEditor,
             });
         }
 

@@ -66,6 +66,9 @@ public sealed record PrivateAgentsData(PrivateAgentsPage? Page, PrivateAgentDraf
     public FocusRequest? EditorFocus { get; init; }
     public PrivateAgentException? SubagentError { get; init; }
     public AgentTreeData? DraftTree { get; init; }
+    /// <summary>The title of another agent whose editor would discard this draft's unsaved changes, awaiting confirmation.</summary>
+    public string? PendingEditor { get; init; }
+    public EventCallback<bool> OnConfirmEditor { get; init; }
     public EventCallback OnCreate { get; init; }
     public EventCallback OnRefresh { get; init; }
     public EventCallback<Guid> OnSelect { get; init; }
