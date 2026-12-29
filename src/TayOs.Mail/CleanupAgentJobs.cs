@@ -461,7 +461,7 @@ internal static class AgenticCleanupRegistration
             var services = builder.Builder.Services;
             services.AddJob<JobPayload<CleanupChatTurn>, AgenticCleanupTurnJobHandler>(MailJobKinds.AgenticCleanupTurn, replaySafe: true,
                 createPayload: CreatePayload, reconnect: JobReconnect.DeleteAll, requestInputType: typeof(CleanupChatTurn),
-                readPayload: json => JobPayload<CleanupChatTurn>.Read(json, "CleanupChat"));
+                readPayload: JobPayload<CleanupChatTurn>.Read);
             return builder;
         }
     }

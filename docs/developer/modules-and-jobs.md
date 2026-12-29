@@ -183,8 +183,9 @@ To add a job:
    Reuse the public `DashboardJobPayload` if it carries the inputs you need. Otherwise pass
    `createPayload` to validate and build your own typed payload from the request on the server;
    only the value it returns is saved. For typed pane input, put it in `TabWorkRequest.Input` and
-   declare its `requestInputType` on the registration. For a changed saved shape, pass a
-   module-owned `readPayload` fallback. Progress shows the payload's `Source` and `Title`, or the kind's name, unless
+   declare its `requestInputType` on the registration. Use `JobPayload<TInput>.Read` for jobs that
+   save their typed value under `Input`. Readers use the current saved shape only.
+   Progress shows the payload's `Source` and `Title`, or the kind's name, unless
    the registration sets fixed `labels`.
 2. Register it with `AddJob<TPayload, THandler>(kind, ...)` on `ITayOsBuilder` or
    `IServiceCollection`, in the feature's `Add…`. The registration also tells the queue how to
