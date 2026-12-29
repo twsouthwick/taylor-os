@@ -8,6 +8,11 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
     Func<Guid, Task> onStarted, CancellationToken lifetime)
 {
     private int _loadVersion;
+    private int _reviewVersion;
+    private bool _reviewSettled;
+    private Guid? _reviewDraftId;
+    private readonly HashSet<int> _accepted = [];
+    private readonly HashSet<int> _dismissed = [];
 
     public PrivateAgentsPage? Page { get; private set; }
     public PrivateAgentDraft? Draft { get; private set; }
@@ -18,6 +23,11 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
     public bool Approved { get; private set; }
     public bool ConfirmArchive { get; private set; }
     public bool Busy { get; private set; }
+
+    /// <summary>The latest requested review. It's kept while the draft changes and while other views are open.</summary>
+    public PrivateAgentReview? Review { get; private set; }
+    public bool ReviewApproved { get; private set; }
+    public string? ReviewLoadError { get; private set; }
 
     public PrivateAgentCard? Selected => Page?.Agents.FirstOrDefault(agent => agent.Draft.Id == SelectedId);
 
@@ -89,8 +99,18 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
     public void Edit(PrivateAgentDraft draft)
     {
         Draft = draft;
-        Approved = ConfirmArchive = false;
+        Approved = ConfirmArchive = ReviewApproved = false;
         Notice = null;
+        // Reopening the same agent keeps its review; any other draft starts without one.
+        if (Review is not null && (draft.Id is null || draft.Id != _reviewDraftId))
+        {
+            ClearReview();
+        }
+        else if (Review is { } review)
+        {
+            // A reopened draft has its saved text, so proposals accepted before cancelling no longer apply.
+            _accepted.RemoveWhere(index => Current(draft, review.Proposals[index]) != review.Proposals[index].After);
+        }
     }
 
     public void Update(Func<PrivateAgentDraft, PrivateAgentDraft> change)
@@ -105,6 +125,139 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
     }
 
     public void Approve(bool approved) => Approved = approved;
+
+    public void ApproveReview(bool approved) => ReviewApproved = approved;
+
+    /// <summary>The review for the open draft, with whether the draft changed since and each proposal's state.</summary>
+    public PrivateAgentReviewView? ReviewView => Draft is { } draft && Review is { } review && draft.Id == _reviewDraftId
+        ? new(review, review.Error is null && !SameText(draft, Expected(review)),
+            [.. review.Proposals.Select((proposal, index) => ProposalState(draft, proposal, index))], ReviewLoadError)
+        : null;
+
+    public Task RequestReviewAsync() => PerformAsync(async ct =>
+    {
+        if (Draft is not { } draft) return;
+        var approved = ReviewApproved;
+        ReviewApproved = false;
+        var review = await agents.ReviewAsync(draft, approved, ct);
+        ClearReview();
+        Review = review;
+        _reviewDraftId = draft.Id;
+        // The review can finish before its Jobs change is watched, so read it once now.
+        await RefreshReviewAsync();
+    });
+
+    /// <summary>Reads the review's progress and, once it finishes, its proposals.</summary>
+    public async Task RefreshReviewAsync()
+    {
+        if (Review is not { } review || _reviewSettled) return;
+        var version = ++_reviewVersion;
+        try
+        {
+            var current = await agents.ReadReviewAsync(review.Id, lifetime);
+            if (version != _reviewVersion || Review?.Id != review.Id) return;
+            ReviewLoadError = null;
+            if (current is null)
+            {
+                Review = review with { Error = "This review is no longer available. Request a new review." };
+                _reviewSettled = true;
+                return;
+            }
+            Review = current;
+            _reviewSettled = current.Progress.IsTerminal || current.Error is not null;
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
+        {
+        }
+        catch (PrivateAgentException error)
+        {
+            if (version == _reviewVersion) ReviewLoadError = error.Message;
+        }
+        catch (Exception error) when (failures.IsTransient(error))
+        {
+            logger.LogWarning("Could not read the agent review ({ExceptionType}).", error.GetType().Name);
+            if (version == _reviewVersion) ReviewLoadError = "Couldn't refresh the review. It will update when the review changes.";
+        }
+    }
+
+    /// <summary>Applies one proposal to the unsaved draft. Nothing is saved.</summary>
+    public void AcceptProposal(int index)
+    {
+        if (Draft is not { } draft || ReviewView is not { } view || index < 0 || index >= view.Proposals.Count
+            || view.Proposals[index] != PrivateAgentProposalState.Pending)
+        {
+            return;
+        }
+        if (Apply(draft, view.Review.Proposals[index]) is { } changed)
+        {
+            Draft = changed;
+            _accepted.Add(index);
+        }
+    }
+
+    public void DismissProposal(int index)
+    {
+        if (ReviewView is { } view && index >= 0 && index < view.Proposals.Count
+            && view.Proposals[index] is PrivateAgentProposalState.Pending or PrivateAgentProposalState.Changed)
+        {
+            _dismissed.Add(index);
+        }
+    }
+
+    private void ClearReview()
+    {
+        Review = null;
+        ReviewLoadError = null;
+        _reviewDraftId = null;
+        _reviewSettled = false;
+        _reviewVersion++;
+        _accepted.Clear();
+        _dismissed.Clear();
+    }
+
+    private PrivateAgentProposalState ProposalState(PrivateAgentDraft draft, PrivateAgentProposal proposal, int index) =>
+        _accepted.Contains(index) ? PrivateAgentProposalState.Accepted
+        : _dismissed.Contains(index) ? PrivateAgentProposalState.Dismissed
+        : Current(draft, proposal) == proposal.Before ? PrivateAgentProposalState.Pending
+        : PrivateAgentProposalState.Changed;
+
+    // The reviewed draft with the accepted proposals applied: what the draft is if the owner changed nothing else.
+    private PrivateAgentDraft Expected(PrivateAgentReview review) => _accepted.Order()
+        .Aggregate(review.Reviewed, (draft, index) => Apply(draft, review.Proposals[index]) ?? draft);
+
+    private static string? Current(PrivateAgentDraft draft, PrivateAgentProposal proposal) => proposal.Field switch
+    {
+        PrivateAgentReviewField.Title => draft.Title,
+        PrivateAgentReviewField.Instructions => draft.Instructions,
+        PrivateAgentReviewField.SubagentDescription =>
+            draft.Subagents.SingleOrDefault(subagent => subagent.FunctionName == proposal.Subagent)?.Description,
+        _ => null
+    };
+
+    // Proposals change only text; a subagent keeps its pinned agent, revision and sources.
+    private static PrivateAgentDraft? Apply(PrivateAgentDraft draft, PrivateAgentProposal proposal) => proposal.Field switch
+    {
+        PrivateAgentReviewField.Title => draft with { Title = proposal.After },
+        PrivateAgentReviewField.Instructions => draft with { Instructions = proposal.After },
+        PrivateAgentReviewField.SubagentDescription when draft.Subagents.Any(subagent => subagent.FunctionName == proposal.Subagent) =>
+            draft with
+            {
+                Subagents = [.. draft.Subagents.Select(subagent => subagent.FunctionName == proposal.Subagent
+                    ? subagent with { Description = proposal.After } : subagent)]
+            },
+        _ => null
+    };
+
+    private static bool SameText(PrivateAgentDraft draft, PrivateAgentDraft reviewed) =>
+        draft.Title == reviewed.Title && draft.Instructions == reviewed.Instructions && draft.CardOutput == reviewed.CardOutput
+        && draft.Tools.SequenceEqual(reviewed.Tools)
+        && draft.Subagents.Count == reviewed.Subagents.Count && draft.Subagents.Zip(reviewed.Subagents).All(pair => SameSubagent(pair.First, pair.Second));
+
+    // A reviewed draft is read back from JSON, so its source selections are compared by value.
+    private static bool SameSubagent(AgentSubagentDraft draft, AgentSubagentDraft reviewed) =>
+        draft with { Sources = reviewed.Sources } == reviewed
+        && draft.Sources.Count == reviewed.Sources.Count
+        && draft.Sources.All(source => reviewed.Sources.TryGetValue(source.Key, out var value) && value == source.Value);
 
     public void StartArchive(bool confirm) => ConfirmArchive = confirm;
 

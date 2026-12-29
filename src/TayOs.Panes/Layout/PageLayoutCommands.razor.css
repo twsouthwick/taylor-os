@@ -1,0 +1,28 @@
+.layout-commands {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: start;
+    gap: var(--space-2);
+}
+
+.layout-commands__reset {
+    border-color: currentColor;
+    color: var(--danger);
+}
+
+.layout-commands__status {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+/* In the command bar, the confirmation sits beside Save and Cancel instead of below a divider. */
+.layout-commands ::deep .action-confirmation {
+    margin: 0;
+    padding: 0;
+    border: 0;
+}

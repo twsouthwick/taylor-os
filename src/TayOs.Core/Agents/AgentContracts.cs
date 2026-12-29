@@ -6,6 +6,9 @@ namespace TayOs.Services.Agents;
 public static class AgentJobKinds
 {
     public static readonly JobKind Run = new("RunAgent");
+
+    /// <summary>Reviews an unsaved private agent draft's text and proposes wording changes. It never runs the agent.</summary>
+    public static readonly JobKind ReviewDefinition = new("ReviewAgentDefinition");
 }
 
 /// <summary>The stores and catalog that the Agents module binds to an opened user.</summary>
@@ -103,7 +106,41 @@ public interface IPrivateAgents
     Task SaveAsync(PrivateAgentDraft draft, CancellationToken ct);
     Task ArchiveAsync(Guid id, int revision, CancellationToken ct);
     Task<Guid> StartAsync(Guid id, int revision, bool approved, CancellationToken ct);
+
+    /// <summary>
+    /// Queues a review of the draft's text: its name, instructions, output choice and tool and source labels. It sends no
+    /// source data and needs the owner's explicit approval to use hosted inference. The draft itself isn't saved.
+    /// </summary>
+    Task<PrivateAgentReview> ReviewAsync(PrivateAgentDraft draft, bool approved, CancellationToken ct);
+
+    /// <summary>The owner's review and its validated proposals, or null when it doesn't exist or belongs to someone else.</summary>
+    Task<PrivateAgentReview?> ReadReviewAsync(Guid id, CancellationToken ct);
 }
+
+/// <summary>
+/// A review of a private agent draft. <see cref="Reviewed"/> is the draft as it was sent, so an editor can tell whether its
+/// current draft has changed since. Proposals and notes are validated, untrusted model text.
+/// </summary>
+public sealed record PrivateAgentReview(Guid Id, PrivateAgentDraft Reviewed, WorkItemProgress Progress)
+{
+    public IReadOnlyList<PrivateAgentProposal> Proposals { get; init; } = [];
+
+    /// <summary>Suggestions outside the editable text, such as tools or sources. They're never applied.</summary>
+    public IReadOnlyList<string> Notes { get; init; } = [];
+
+    /// <summary>Why the review has no usable result, such as a failed job or an unreadable saved review.</summary>
+    public string? Error { get; init; }
+}
+
+public enum PrivateAgentReviewField
+{
+    Title = 1,
+    Instructions,
+    SubagentDescription
+}
+
+/// <summary>A proposed replacement for one field of the reviewed draft. <see cref="Subagent"/> names the subagent it changes.</summary>
+public sealed record PrivateAgentProposal(PrivateAgentReviewField Field, string? Subagent, string Reason, string Before, string After);
 
 public sealed record BuiltInAgentCopy(string Id, string Version, IReadOnlyDictionary<string, string> Sources);
 
