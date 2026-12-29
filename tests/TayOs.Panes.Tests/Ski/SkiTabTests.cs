@@ -110,7 +110,7 @@ public sealed class SkiTabTests
         var now = new DateTimeOffset(2026, 12, 29, 20, 0, 0, TimeSpan.Zero);
         var forecast = new Uri("https://center.example/forecasts/#/summit");
         resort.Features.AddKeyed<IAvalancheDangerFeature>("fixture", new Danger(new("Summit Zone", "Fixture Center",
-            AvalancheDangerLevel.Considerable, now.AddHours(-2), now.AddMinutes(1), true,
+            AvalancheDangerLevel.Considerable, now.AddHours(-2), now.AddMinutes(1), new(null, null),
             forecast, new("Fixture Service", new("https://source.example/")))));
         inputs.Resorts.Add(resort);
         var clock = new FakeTimeProvider(now);
@@ -132,6 +132,7 @@ public sealed class SkiTabTests
             var expired = tab.Find("[data-region=avalanche-danger]");
             Assert.Contains("Last rating: 3 - Considerable", expired.TextContent);
             Assert.Contains("Stale forecast", expired.TextContent);
+            Assert.DoesNotContain("Avalanche warning", expired.TextContent);
             Assert.Null(expired.QuerySelector(".avalanche-danger__swatch"));
             Assert.Equal(forecast.AbsoluteUri, expired.QuerySelector("a")!.GetAttribute("href"));
             Assert.Contains("Fixture Service", expired.TextContent);
@@ -160,6 +161,54 @@ public sealed class SkiTabTests
 
     private sealed record TestResort(long Id, string Name, double Latitude, double Longitude, double? Elevation, Uri? Link,
         IFeatureCollection Features, IChangeToken ChangeToken) : ISkiResort;
+
+    [Fact]
+    public async Task AWarningFollowsItsOwnDatesAndAHomepageFallbackIsNotCalledTheForecast()
+    {
+        var inputs = new SkiInputsFake();
+        var resort = Resort(1, "Stevens Pass", null, null);
+        var now = new DateTimeOffset(2026, 12, 29, 20, 0, 0, TimeSpan.Zero);
+        resort.Features.AddKeyed<IAvalancheDangerFeature>("fixture", new Danger(new("Summit Zone", "Fixture Center",
+            AvalancheDangerLevel.NoRating, now.AddHours(-2), now.AddHours(10), new(now.AddMinutes(30), now.AddHours(2)),
+            new("https://center.example/"), new("Fixture Service", new("https://source.example/"))) { LinksToCenterSite = true }));
+        inputs.Resorts.Add(resort);
+        var clock = new FakeTimeProvider(now);
+        await using var context = CreateContext(inputs, new AvalancheDangerRegion());
+        context.Services.AddSingleton<TimeProvider>(clock);
+
+        var tab = context.Render<SkiTab>();
+        var region = tab.Find("[data-region=avalanche-danger]");
+        Assert.DoesNotContain("Avalanche warning", region.TextContent);
+        var link = region.QuerySelector("a")!;
+        Assert.Equal("Avalanche center site", link.TextContent.Trim());
+        Assert.Equal("Fixture Center site for Summit Zone", link.GetAttribute("aria-label"));
+
+        clock.Advance(TimeSpan.FromMinutes(30));
+        tab.WaitForAssertion(() => Assert.Contains("Avalanche warning", tab.Find("[data-region=avalanche-danger]").TextContent));
+        clock.Advance(TimeSpan.FromMinutes(90));
+        tab.WaitForAssertion(() => Assert.DoesNotContain("Avalanche warning", tab.Find("[data-region=avalanche-danger]").TextContent));
+    }
+
+    [Fact]
+    public async Task AnOptInStoreFailureShowsTheForecastAsUnavailableAndKeepsTheCard()
+    {
+        var inputs = new SkiInputsFake();
+        var resort = Resort(1, "Stevens Pass", null, null);
+        var failing = Substitute.For<IAvalancheDangerFeature>();
+        failing.ReadAsync(Arg.Any<CancellationToken>()).Returns(Task.FromException<IReadOnlyList<AvalancheDanger>>(new TimeoutException()));
+        resort.Features.AddKeyed("fixture", failing);
+        inputs.Resorts.Add(resort);
+        await using var context = CreateContext(inputs, new AvalancheDangerRegion());
+        context.Services.AddSingleton(TimeProvider.System);
+        context.Services.GetRequiredService<IPaneFailures>().IsTransient(Arg.Any<Exception>())
+            .Returns(call => call.Arg<Exception>() is TimeoutException);
+
+        var tab = context.Render<SkiTab>();
+
+        tab.WaitForAssertion(() => Assert.Contains("Avalanche forecast data is temporarily unavailable.",
+            tab.Find("[data-region=avalanche-danger]").TextContent));
+        Assert.Equal("Stevens Pass", tab.Find(".ski-resort h3").TextContent.Trim());
+    }
 
     private sealed record SnowFeature(int Centimetres);
 

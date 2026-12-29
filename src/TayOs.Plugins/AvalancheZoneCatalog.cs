@@ -5,11 +5,21 @@ using TayOs.Services;
 
 namespace TayOs.Plugins;
 
-public sealed record AvalancheZone<TReport>(AvalancheZoneGeometry Geometry, TReport Report);
+/// <summary>A zone keyed by its stable source ID.</summary>
+public sealed record AvalancheZone<TReport>(string Id, AvalancheZoneGeometry Geometry, TReport Report);
 
-/// <summary>One process-wide snapshot per public forecast source. Readers share a refresh and can cancel their own wait.</summary>
+/// <summary>
+/// One read of a source's catalog: the zones that parsed and the IDs of listed zones that failed validation. The catalog
+/// keeps its last good entry for each rejected ID.
+/// </summary>
+public sealed record AvalancheZoneRead<TReport>(IReadOnlyList<AvalancheZone<TReport>> Zones, IReadOnlyCollection<string> Rejected);
+
+/// <summary>
+/// One process-wide snapshot per public forecast source. Readers share a refresh and can cancel their own wait. A failed
+/// refresh keeps the last good snapshot, and a zone that fails validation keeps its last good entry.
+/// </summary>
 public sealed class AvalancheZoneCatalog<TReport>(TimeProvider clock, ILogger logger,
-    Func<CancellationToken, Task<AvalancheZone<TReport>[]>> fetch)
+    Func<CancellationToken, Task<AvalancheZoneRead<TReport>>> fetch)
 {
     private readonly object _gate = new();
     private Task<AvalancheZone<TReport>[]?>? _refresh;
@@ -40,7 +50,9 @@ public sealed class AvalancheZoneCatalog<TReport>(TimeProvider clock, ILogger lo
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15), clock);
         try
         {
-            var zones = await fetch(deadline.Token);
+            var read = await fetch(deadline.Token);
+            AvalancheZone<TReport>[] zones = [.. read.Zones,
+                .. (_lastGood ?? []).Where(zone => read.Rejected.Contains(zone.Id))];
             if (zones.Length == 0)
                 throw new InvalidDataException("The forecast catalog contains no zones.");
             return _lastGood = zones;

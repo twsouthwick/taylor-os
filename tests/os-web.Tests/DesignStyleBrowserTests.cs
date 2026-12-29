@@ -412,7 +412,7 @@ public sealed class DesignStyleBrowserTests
                 forecast.ReadAsync(Arg.Any<CancellationToken>()).Returns(new AvalancheDanger[]
                 {
                     new("Summit Zone", "Fixture Avalanche Center", AvalancheDangerLevel.Considerable,
-                        now.AddHours(-2), now.AddHours(2), false, new("https://forecast.example/forecasts/#/summit"),
+                        now.AddHours(-2), now.AddHours(2), null, new("https://forecast.example/forecasts/#/summit"),
                         new("Fixture Service", new("https://forecast.example/")))
                 });
                 var resort = Substitute.For<ISkiResort>();

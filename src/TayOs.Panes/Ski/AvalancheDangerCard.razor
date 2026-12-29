@@ -2,6 +2,7 @@
 @implements IDisposable
 @inject TimeProvider Clock
 @inject ILogger<AvalancheDangerCard> Logger
+@inject IPaneFailures Failures
 
 @if (_reports.Count > 0 || _unavailable)
 {
@@ -28,7 +29,7 @@
                     {
                         <span> · Stale forecast</span>
                     }
-                    @if (report.HasWarning && current)
+                    @if (report.IsWarningActive(now))
                     {
                         <span> · Avalanche warning</span>
                     }
@@ -49,7 +50,7 @@
                     </p>
                 }
                 <p><a href="@report.Forecast.AbsoluteUri" target="_blank" rel="noopener noreferrer"
-                      aria-label="@($"Full forecast for {report.Zone}")">Full forecast</a>
+                      aria-label="@(report.LinksToCenterSite ? $"{report.Center} site for {report.Zone}" : $"Full forecast for {report.Zone}")">@(report.LinksToCenterSite ? "Avalanche center site" : "Full forecast")</a>
                     <span> · Source: <a href="@report.Credit.Link.AbsoluteUri" target="_blank" rel="noopener noreferrer">@report.Credit.Text</a></span></p>
             </div>
         }
@@ -90,8 +91,10 @@
         {
             return await feature.ReadAsync(ct);
         }
-        catch (AvalancheDangerUnavailableException)
+        catch (Exception ex) when (ex is AvalancheDangerUnavailableException || Failures.IsTransient(ex) || Failures.IsSavedDataUnavailable(ex))
         {
+            if (ex is not AvalancheDangerUnavailableException)
+                Logger.LogWarning("Cannot read the avalanche forecast ({FailureType}).", ex.GetType().Name);
             return null;
         }
     }
@@ -103,8 +106,8 @@
             while (!ct.IsCancellationRequested)
             {
                 var now = Clock.GetUtcNow();
-                var next = _reports.SelectMany(report => new[] { report.ValidFrom, report.ValidTo })
-                    .Where(time => time > now).Min();
+                var next = _reports.SelectMany(report => report.Transitions)
+                    .Where(time => time > now).Cast<DateTimeOffset?>().Min();
                 if (next is not { } transition)
                     return;
                 var delay = transition - now;

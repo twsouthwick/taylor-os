@@ -1,6 +1,8 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Primitives;
 using TayOs.Mountains;
 using TayOs.Plugins;
 using TayOs.Services;
@@ -26,37 +28,55 @@ internal sealed class AvalancheOrgProvider(IHttpClientFactory clients, TimeProvi
         return Parse(document, logger);
     });
 
-    private static AvalancheZone<AvalancheDanger>[] Parse(JsonDocument document, ILogger logger)
+    private readonly ConditionalWeakTable<IUserProviders, OwnerOptIn> _optIns = new();
+
+    /// <exception cref="InvalidDataException">A zone failed validation and has no ID to keep its last good entry by.</exception>
+    private static AvalancheZoneRead<AvalancheDanger> Parse(JsonDocument document, ILogger logger)
     {
         var catalog = document.Deserialize<Collection>(Json);
         if (catalog is not { Type: "FeatureCollection", Features: { } features })
             throw new InvalidDataException("Expected an Avalanche.org GeoJSON feature collection.");
 
         List<AvalancheZone<AvalancheDanger>> zones = [];
+        HashSet<string> rejected = [];
         foreach (var feature in features)
         {
+            var id = feature?.Id is { ValueKind: JsonValueKind.Number or JsonValueKind.String } value ? value.ToString() : null;
             try
             {
+                if (id is null)
+                    throw new InvalidDataException("The forecast zone has no ID.");
                 if (feature?.Properties is not { Name.Length: > 0, Center.Length: > 0 } properties)
                     throw new InvalidDataException("The forecast zone or center is missing.");
 
-                var forecast = ForecastLink(properties.Link) ?? ForecastLink(properties.CenterLink)
-                    ?? throw new InvalidDataException("The forecast zone has no HTTPS link.");
                 var start = ReadDate(properties.StartDate, properties.Timezone);
                 var end = ReadDate(properties.EndDate, properties.Timezone);
                 var level = properties is { OffSeason: false, DangerLevel: >= 1 and <= 5 }
                     && Enum.TryParse<AvalancheDangerLevel>(properties.Danger, ignoreCase: true, out var parsed)
                     && (int)parsed == properties.DangerLevel ? parsed : AvalancheDangerLevel.NoRating;
-                var warning = properties.Warning is { Product.ValueKind: not (JsonValueKind.Undefined or JsonValueKind.Null) };
-                zones.Add(new(AvalancheZoneGeometry.Parse(feature.Geometry),
-                    new(properties.Name, properties.Center, level, start, end, warning, forecast, Credit)));
+                var warning = properties.Warning is { Product.ValueKind: not (JsonValueKind.Undefined or JsonValueKind.Null) } issued
+                    ? new AvalancheWarning(ReadDate(issued.StartDate, properties.Timezone), ReadDate(issued.EndDate, properties.Timezone))
+                    : null;
+
+                // A rating is shown only with a verified link to the zone's forecast; otherwise link to the center's site.
+                var forecast = ForecastLink(properties.Link);
+                var site = forecast is null;
+                forecast ??= ForecastLink(properties.CenterLink)
+                    ?? throw new InvalidDataException("The forecast zone has no HTTPS link.");
+                var danger = new AvalancheDanger(properties.Name, properties.Center, site ? AvalancheDangerLevel.NoRating : level,
+                    start, end, warning, forecast, Credit) { LinksToCenterSite = site };
+                zones.Add(new(id, AvalancheZoneGeometry.Parse(feature.Geometry), danger));
             }
             catch (InvalidDataException ex)
             {
                 logger.LogWarning("Skipping an invalid Avalanche.org zone: {Reason}", ex.Message);
+                // Without an ID the zone's last good entry can't be kept, so keep the whole previous catalog instead.
+                if (id is null)
+                    throw;
+                rejected.Add(id);
             }
         }
-        return [.. zones];
+        return new(zones, rejected);
     }
 
     private static Uri? ForecastLink(string? value)
@@ -97,24 +117,57 @@ internal sealed class AvalancheOrgProvider(IHttpClientFactory clients, TimeProvi
                 || (resort.Latitude is >= 51 and <= 72 && (resort.Longitude <= -129 || resort.Longitude >= 172)))
             {
                 resort.Features.TryAddKeyed<IAvalancheDangerFeature>(Registration.Id,
-                    new DangerFeature(provider._catalog, context.User.Providers, resort.Latitude, resort.Longitude));
+                    new DangerFeature(provider._catalog, provider.OptIn(context.User), resort.Latitude, resort.Longitude));
             }
             return next();
         }
     }
 
-    private sealed class DangerFeature(AvalancheZoneCatalog<AvalancheDanger> catalog, IUserProviders choices, double latitude, double longitude)
+    private OwnerOptIn OptIn(ITayOsUser user) =>
+        _optIns.GetValue(user.Providers, providers => new(providers, user.Features.Get<IUserChanges>()));
+
+    /// <summary>
+    /// The owner's opt-in, read once for all of their resorts until the owner's provider choices change or the change watch
+    /// expires on its poll. Without a change watch every read checks the store.
+    /// </summary>
+    private sealed class OwnerOptIn(IUserProviders choices, IUserChanges? changes)
+    {
+        private readonly Lock _gate = new();
+        private Task<bool>? _read;
+        private IChangeToken? _token;
+
+        public Task<bool> IsEnabledAsync(CancellationToken ct)
+        {
+            if (changes is null)
+                return choices.IsEnabledAsync(Registration.Id, ct);
+
+            Task<bool> read;
+            lock (_gate)
+            {
+                if (_read is null || _token is not { HasChanged: false } || _read.IsFaulted || _read.IsCanceled)
+                {
+                    // Watch before reading, so a change during the read starts a fresh one.
+                    _token = changes.Watch(IUserProviders.Changed);
+                    _read = choices.IsEnabledAsync(Registration.Id, CancellationToken.None);
+                }
+                read = _read;
+            }
+            return read.WaitAsync(ct);
+        }
+    }
+
+    private sealed class DangerFeature(AvalancheZoneCatalog<AvalancheDanger> catalog, OwnerOptIn optIn, double latitude, double longitude)
         : IAvalancheDangerFeature
     {
         public async Task<IReadOnlyList<AvalancheDanger>> ReadAsync(CancellationToken ct) =>
-            await choices.IsEnabledAsync(Registration.Id, ct)
+            await optIn.IsEnabledAsync(ct)
                 ? await catalog.FindAsync(latitude, longitude, ct) ?? throw new AvalancheDangerUnavailableException()
                 : [];
     }
 
     private sealed record Collection(string? Type, Feature?[]? Features);
-    private sealed record Feature(JsonElement Geometry, Properties? Properties);
+    private sealed record Feature(JsonElement Id, JsonElement Geometry, Properties? Properties);
     private sealed record Properties(string? Name, string? Center, string? Link, string? CenterLink, string? Timezone,
         string? StartDate, string? EndDate, string? Danger, int? DangerLevel, bool OffSeason, Warning? Warning);
-    private sealed record Warning(JsonElement Product);
+    private sealed record Warning(JsonElement Product, string? StartDate, string? EndDate);
 }
