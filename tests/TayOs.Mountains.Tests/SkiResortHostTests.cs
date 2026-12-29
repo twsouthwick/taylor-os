@@ -52,9 +52,10 @@ public sealed class SkiResortHostTests
         test.Publish(ISkiResorts.Resort(2));
         test.Publish(ISkiResorts.Resort(3));
 
+        Assert.False(before[1].ChangeToken.HasChanged);
+        var after = await test.User.SkiResorts.ListAsync(default);
         Assert.True(before[1].ChangeToken.HasChanged);
         Assert.False(before[0].ChangeToken.HasChanged);
-        var after = await test.User.SkiResorts.ListAsync(default);
         Assert.Equal(["Stevens Pass", "Crystal", "Whistler"], after.Select(resort => resort.Name));
         Assert.Same(before[0], after[0]);
         Assert.NotSame(before[1], after[1]);
@@ -85,6 +86,28 @@ public sealed class SkiResortHostTests
         Assert.Equal(2, resorts.Reads);
         Assert.False(before.Features.GetRequiredFeature<Probe>().Disposed);
     }
+
+    [Fact]
+    public async Task ExpiredWatchesWithoutAWriteLeaveEachResortsTokenUnchanged()
+    {
+        var resorts = new FakeResorts([Stevens, Crystal]);
+        await using var test = await TestUser.OpenAsync(resorts);
+        var before = await test.User.SkiResorts.ListAsync(default);
+
+        test.Expire(ISkiResorts.Resort(1));
+        test.Expire(ISkiResorts.Changed);
+        var after = await test.User.SkiResorts.ListAsync(default);
+        test.Expire(ISkiResorts.Changed);
+        after = await test.User.SkiResorts.ListAsync(default);
+
+        Assert.Equal(3, resorts.Reads);
+        Assert.Equal(before, after);
+        Assert.All(after, resort => Assert.False(resort.ChangeToken.HasChanged));
+    }
+
+    [Fact]
+    public async Task TheUserLinkWatchesSavedResortsSoNavigationUpdatesOnAWrite() =>
+        Assert.Contains(ISkiResorts.Changed, await TestUser.OpenWatches());
 
     [Fact]
     public async Task DisposingTheUserReleasesEachResortsResources()
@@ -155,6 +178,7 @@ public sealed class SkiResortHostTests
     {
         private readonly AsyncServiceScope _scope;
         private readonly Changes _changes = new();
+        private Context? _context;
 
         private TestUser(AsyncServiceScope scope) => _scope = scope;
 
@@ -175,12 +199,21 @@ public sealed class SkiResortHostTests
             features.Set<IUserChanges>(test._changes);
             var user = new OpenedUser(Guid.NewGuid(), features);
             test.User = user;
-            await test.Services.GetRequiredService<IFeatureChain<IUserFeatureContext>>()
-                .AddFeaturesAsync(new Context(user, test.Services), default);
+            test._context = new Context(user, test.Services);
+            await test.Services.GetRequiredService<IFeatureChain<IUserFeatureContext>>().AddFeaturesAsync(test._context, default);
             return test;
         }
 
         public void Publish(ChangeTopic topic) => _changes.Publish(topic);
+
+        /// <summary>Fires the topic's watches as a poll does when no write was seen; the saved data hasn't changed.</summary>
+        public void Expire(ChangeTopic topic) => _changes.Publish(topic);
+
+        public static async Task<IReadOnlyList<ChangeTopic>> OpenWatches()
+        {
+            await using var test = await OpenAsync(new FakeResorts([]));
+            return test._context!.Watches;
+        }
 
         public async ValueTask DisposeAsync()
         {
@@ -228,7 +261,9 @@ public sealed class SkiResortHostTests
 
         private sealed record Context(ITayOsUser Host, IServiceProvider Services) : IUserFeatureContext
         {
-            public void Watch(ChangeTopic topic) { }
+            public List<ChangeTopic> Watches { get; } = [];
+
+            public void Watch(ChangeTopic topic) => Watches.Add(topic);
         }
     }
 }

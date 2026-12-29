@@ -12,7 +12,9 @@ namespace TayOs.Mountains;
 /// Resorts load on first read, so scopes that never read them don't query the store. After the owner's resorts change, the
 /// next read rebuilds only the resorts whose saved row changed, adds new ones and removes deleted ones; the other hosts and
 /// their features stay as they are. Each host's features come from the scope's <see cref="FeatureHostLifetime"/>, so its
-/// registered resources are released when it is replaced or removed, or when the user is disposed.
+/// registered resources are released when it is replaced or removed, or when the user is disposed. A host's change token
+/// fires only when a read replaces or removes it: owner-change watches also expire on a poll without a write, so they're
+/// kept internal to deciding whether to reread, and the user's change token signals that a reread is due.
 /// </summary>
 internal sealed class UserSkiResorts(ITayOsUser user, IServiceProvider services) : IUserSkiResorts
 {
@@ -57,8 +59,7 @@ internal sealed class UserSkiResorts(ITayOsUser user, IServiceProvider services)
                 {
                     var replaced = new CancellationTokenSource();
                     var host = new SkiResort(resort.Id, resort.Name, resort.Latitude, resort.Longitude, resort.Elevation, resort.Link,
-                        lifetime.CreateFeatures(), new CompositeChangeToken(
-                            [user.Changes.Watch(ISkiResorts.Resort(resort.Id)), new CancellationChangeToken(replaced.Token)]));
+                        lifetime.CreateFeatures(), new CancellationChangeToken(replaced.Token));
                     rebuilt.Add(new(resort, host, replaced));
                     if (chain is not null)
                         await chain.AddFeaturesAsync(new Context(host, services, user), ct);

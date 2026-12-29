@@ -145,9 +145,10 @@ and optional conditions `Link`) built by the `ISkiResortFeatureContext` chain, w
 it. The `TayOs.Mountains` owner link adds the user's store as `user.SavedSkiResorts` and `IUserSkiResorts`, read as
 `user.SkiResorts`. Like weather places, resorts load on the first `ListAsync` or `GetAsync`. Unlike weather places, a
 change rebuilds only the resort that changed: the store publishes `ISkiResorts.Resort(id)` when a resort is added,
-renamed or removed, the next read compares the saved rows with the built hosts, replaces a changed resort with
-`SetKeyedAsync` and removes a deleted one with `RemoveKeyedAsync`. Each resort's `ChangeToken` fires only for its own
-change.
+renamed or removed, and the owner link watches `ISkiResorts.Changed`, so the user's change token fires. The next read
+compares the saved rows with the built hosts, replaces a changed resort with `SetKeyedAsync` and removes a deleted one
+with `RemoveKeyedAsync`. A resort's `ChangeToken` fires only when that read replaces or removes it; owner-change watches
+also expire on a poll without a write, so they stay internal to the reread check.
 
 No provider binds resort features yet. The Ski pane renders a capability on a resort's card through an
 `ISkiResortCardRegion` that the capability's owner registers; regions apply only to resorts with their feature.

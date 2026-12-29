@@ -27,6 +27,7 @@ internal sealed class SkiResortUserLink : IFeatureProvider<IUserFeatureContext>
     public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {
         var user = context.Host;
+        context.Watch(ISkiResorts.Changed);
         user.Features.Set<ISkiResorts>(ActivatorUtilities.CreateInstance<SkiResortStore>(context.Services, user));
         user.Features.Set<IUserSkiResorts>(new UserSkiResorts(user, context.Services));
         return next();
