@@ -291,8 +291,8 @@ public sealed class AgentTreeTests
     {
         var ui = new BunitContext();
         module = ui.JSInterop.SetupModule(Module);
-        module.SetupVoid("connect", _ => true);
-        module.SetupVoid("focusActive", _ => true);
+        module.SetupVoid("connect", _ => true).SetVoidResult();
+        module.SetupVoid("focusActive", _ => true).SetVoidResult();
         return ui;
     }
 
