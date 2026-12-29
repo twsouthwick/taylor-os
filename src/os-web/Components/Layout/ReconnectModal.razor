@@ -1,6 +1,6 @@
 ﻿<script type="module" src="@Assets["Components/Layout/ReconnectModal.razor.js"]"></script>
 
-<dialog id="components-reconnect-modal" data-nosnippet>
+<dialog id="components-reconnect-modal" aria-label="Dashboard connection" data-nosnippet>
     <div class="components-reconnect-container">
         <div class="components-rejoining-animation" aria-hidden="true">
             <div></div>
@@ -13,7 +13,10 @@
             Rejoin failed... trying again in <span id="components-seconds-to-next-attempt"></span> seconds.
         </p>
         <p class="components-reconnect-failed-visible">
-            Failed to rejoin.<br />Please retry or reload the page.
+            The dashboard is disconnected. While this tab is visible, it will try again automatically.
+        </p>
+        <p class="components-reconnect-failed-visible">
+            If the session has ended, this page will reload when the server is ready. You may need to sign in again, and unsaved changes may be lost.
         </p>
         <button id="components-reconnect-button" class="components-reconnect-failed-visible">
             Retry
@@ -22,7 +25,7 @@
             The session has been paused by the server.
         </p>
         <p class="components-resume-failed-visible">
-            Failed to resume the session.<br />Please retry or reload the page.
+            Failed to resume the session. Try again when the server is available.
         </p>
         <button id="components-resume-button" class="components-pause-visible components-resume-failed-visible">
             Resume
