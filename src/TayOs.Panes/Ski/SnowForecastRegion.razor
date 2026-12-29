@@ -5,6 +5,8 @@
 @inherits SkiResortRegionComponent<ISnowForecastFeature>
 @implements IDisposable
 @inject ILogger<SnowForecastRegion> Logger
+@inject TimeProvider Clock
+@inject IPaneFailures Failures
 
 <h4 class="snow-title">Forecast snowfall</h4>
 @if (_loading)
@@ -28,7 +30,7 @@ else
         @foreach (var day in forecast.Days)
         {
             <div @key="day.Date">
-                <dt><time datetime="@day.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)">@(day.Date == forecast.Days[0].Date ? "Rest of today" : day.Date.ToString("ddd", CultureInfo.CurrentCulture))</time></dt>
+                <dt><time datetime="@day.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)">@day.Date.ToString("ddd d", CultureInfo.CurrentCulture)</time></dt>
                 <dd>@Snow(day.Centimetres)</dd>
             </div>
         }
@@ -41,6 +43,8 @@ else
 
 @code {
     private const string Unavailable = "Unavailable";
+    private static readonly TimeSpan RefreshInterval = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan RetryInterval = TimeSpan.FromMinutes(1);
     private ISnowForecastFeature? _loadedFeature;
     private CancellationTokenSource? _read;
     private SnowForecast? _forecast;
@@ -57,27 +61,74 @@ else
         _loadedFeature = Feature;
         _forecast = null;
         _loading = true;
+        var feature = Feature;
+        var initialized = false;
         try
         {
-            var forecast = await Feature.ReadAsync(read.Token);
-            if (!read.IsCancellationRequested)
-                _forecast = forecast;
+            await ReadAsync(feature, read.Token);
+            initialized = true;
         }
-        catch (OperationCanceledException) when (read.IsCancellationRequested) { }
+        finally
+        {
+            if (ReferenceEquals(_read, read))
+                _loading = false;
+            if (!initialized)
+                Release(read);
+        }
+        _ = RefreshAsync(feature, read);
+    }
+
+    private async Task RefreshAsync(ISnowForecastFeature feature, CancellationTokenSource read)
+    {
+        var ct = read.Token;
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                await Task.Delay(_forecast is null ? RetryInterval : RefreshInterval, Clock, ct);
+                await ReadAsync(feature, ct);
+                if (!ct.IsCancellationRequested)
+                    await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            await DispatchExceptionAsync(ex);
+        }
+        finally
+        {
+            Release(read);
+        }
+    }
+
+    private void Release(CancellationTokenSource read)
+    {
+        if (ReferenceEquals(_read, read))
+            _read = null;
+        read.Dispose();
+    }
+
+    private async Task ReadAsync(ISnowForecastFeature feature, CancellationToken ct)
+    {
+        SnowForecast? forecast = null;
+        try
+        {
+            forecast = await feature.ReadAsync(ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (ProviderDisabledException) { }
         catch (SnowForecastUnavailableException)
         {
             Logger.LogDebug("The resort snow forecast is temporarily unavailable.");
         }
-        finally
+        catch (Exception ex) when (Failures.IsTransient(ex) || Failures.IsSavedDataUnavailable(ex))
         {
-            if (ReferenceEquals(_read, read))
-            {
-                _read = null;
-                _loading = false;
-            }
-            read.Dispose();
+            Logger.LogWarning("Cannot read the resort snow forecast ({FailureType}).", ex.GetType().Name);
         }
+
+        if (!ct.IsCancellationRequested)
+            _forecast = forecast;
     }
 
     private string Snow(double? centimetres) => centimetres is not { } amount ? Unavailable

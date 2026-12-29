@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Primitives;
+using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Ski;
@@ -125,6 +126,43 @@ public sealed class SkiTabTests
     }
 
     [Fact]
+    public async Task ATransientForecastFailureStaysInsideTheCardAndRetriesWithoutRebinding()
+    {
+        var inputs = new SkiInputsFake { Unit = SkiElevationUnit.Metres };
+        var resort = Resort(1, "Stevens Pass", 1241, new("https://resort.example.test/"));
+        var now = new DateTimeOffset(2026, 12, 29, 0, 0, 0, TimeSpan.Zero);
+        var forecast = new SnowForecast(now, now, now.AddDays(5), 10, 25, [], 1200);
+        var feature = Substitute.For<ISnowForecastFeature>();
+        feature.Credit.Returns(new SnowForecastCredit("Weather Service", new("https://weather.example.test/")));
+        var failure = new TimeoutException();
+        CancellationToken refreshToken = default;
+        feature.ReadAsync(Arg.Any<CancellationToken>()).Returns(_ => Task.FromException<SnowForecast?>(failure),
+            _ => Task.FromResult<SnowForecast?>(forecast),
+            call =>
+            {
+                refreshToken = call.Arg<CancellationToken>();
+                return Task.FromResult<SnowForecast?>(forecast with { Next24Hours = 14 });
+            });
+        resort.Features.Set(feature);
+        inputs.Resorts.Add(resort);
+        await using var context = CreateContext(inputs, new SkiResortCardRegion<ISnowForecastFeature, SnowForecastRegion>("snow"));
+        context.Services.GetRequiredService<IPaneFailures>().IsTransient(failure).Returns(true);
+        var clock = Assert.IsType<FakeTimeProvider>(context.Services.GetRequiredService<TimeProvider>());
+
+        var tab = context.Render<SkiTab>();
+        Assert.Contains("Snow forecast unavailable.", tab.Find("[data-region=snow]").TextContent);
+        Assert.Equal("Stevens Pass", tab.Find(".ski-resort h3").TextContent.Trim());
+        Assert.Equal("https://resort.example.test/", tab.Find(".ski-resort__link").GetAttribute("href"));
+
+        await tab.InvokeAsync(() => clock.Advance(TimeSpan.FromMinutes(1)));
+        tab.WaitForAssertion(() => Assert.Equal("10 cm", tab.Find(".snow-totals dd").TextContent));
+        await tab.InvokeAsync(() => clock.Advance(TimeSpan.FromMinutes(5)));
+        tab.WaitForAssertion(() => Assert.Equal("14 cm", tab.Find(".snow-totals dd").TextContent));
+        await context.DisposeComponentsAsync();
+        Assert.True(refreshToken.IsCancellationRequested);
+    }
+
+    [Fact]
     public async Task TheCardsReloadWhenTheOwnersResortsChange()
     {
         var inputs = new SkiInputsFake();
@@ -150,6 +188,7 @@ public sealed class SkiTabTests
         var changes = new FakeOwnerChanges(OwnerId);
         context.Services.AddLogging().AddSingleton<ISkiPaneInputs>(inputs)
             .AddSingleton(failures)
+            .AddSingleton<TimeProvider>(new FakeTimeProvider())
             .AddSingleton(new PaneRoutes([new SettingsPaneView([new SkiResortsSection()])]))
             .AddSingleton(changes)
             .AddSingleton<IOwnerChanges>(changes);

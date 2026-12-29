@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Primitives;
 using Microsoft.Playwright;
+using NSubstitute;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Ski;
 using TayOs.Mountains;
@@ -26,7 +27,7 @@ public sealed class SkiSnowForecastLayoutTests
     public async Task TheSnowForecastFitsItsResortCard(string design, int width)
     {
         await using var ui = new BunitContext();
-        ui.Services.AddLogging();
+        ui.Services.AddLogging().AddSingleton(TimeProvider.System).AddSingleton(Substitute.For<IPaneFailures>());
         var resort = new FixtureResort();
         resort.Features.Set<ISnowForecastFeature>(new FixtureForecast());
         var card = ui.Render<SkiResortCard>(parameters => parameters

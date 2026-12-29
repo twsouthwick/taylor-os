@@ -158,6 +158,8 @@ level when the source provides it. Today's amount covers only the rest of the da
 a window boundary are prorated; gaps are unavailable, not zero. Each read checks the owner's provider choice
 before looking up the forecast. Forecasts are cached for 15 minutes by NWS gridpoint or Open-Meteo coordinates
 and elevation. NWS point-to-grid mappings are cached for 24 hours.
+While a resort card is open, it refreshes its rolling windows every five minutes and retries failed
+reads after one minute. Closing the pane cancels pending reads.
 
 The NWS provider prefers its forecast over Open-Meteo within a conservative offline footprint. The bundled
 geometry comes from the public-domain [NWS Public Forecast Zones](https://www.weather.gov/gis/publiczones)
