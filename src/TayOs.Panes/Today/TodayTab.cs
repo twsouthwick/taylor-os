@@ -456,7 +456,7 @@ public abstract class TodayPagePane : PageLayoutPane
         var open = item.View is { } view
             ? new PaneButton(view.Label, Bind(new PaneDestination(view.PaneId, view.Section, ItemId: view.ItemId), NavigateAsync))
             {
-                AccessibleLabel = $"Open {item.Title} in {view.Place}",
+                AccessibleLabel = $"{view.Label} {item.Title} in {view.Place}",
                 Kind = PaneActionKind.Primary,
             }
             : new PaneButton("View job", Bind(PaneDestination.WorkstreamJob(item.Id), NavigateAsync))

@@ -189,7 +189,7 @@ public sealed partial class TodayTabTests
 
         const string attention = "section[aria-labelledby=today-job-attention-heading]";
         Assert.Equal(["View run", "Retry", "View job"], tab.FindAll($"{attention} li button").Select(button => button.TextContent.Trim()));
-        await tab.InvokeAsync(() => Button(tab, "Open Build daily brief in Agents").Click());
+        await tab.InvokeAsync(() => Button(tab, "View run Build daily brief in Agents").Click());
         Assert.Equal(new PaneDestination("owner-pane", "runs", ItemId: "run-1"), destination);
         await tab.InvokeAsync(() => Button(tab, "View Sync status in Queue").Click());
         Assert.Equal(PaneDestination.WorkstreamJob("sync-1"), destination);
