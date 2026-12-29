@@ -8,7 +8,11 @@ using TayOs.Models;
 
 namespace TayOs.Agents;
 
-internal sealed record PrivateAgentTool(string Id, bool Required, AgentRunTarget? Target);
+internal sealed record PrivateAgentTool(string Id, bool Required, AgentRunTarget? Target)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AllowImages { get; init; }
+}
 
 internal sealed record PrivateAgentConfiguration(string Title, string Instructions, PrivateAgentTool[] Tools)
 {
@@ -24,7 +28,7 @@ internal sealed record SavedPrivateAgent(Guid Id, int Revision, bool Archived, P
 
     public AgentDefinitionSnapshot Snapshot() => new(Key,
         Revision.ToString(CultureInfo.InvariantCulture), Configuration.Instructions,
-        [.. Configuration.Tools.Where(tool => tool.Target is not null).Select(tool => new AgentRunToolSelection(tool.Id, tool.Target!))])
+        [.. Configuration.Tools.Where(tool => tool.Target is not null).Select(tool => new AgentRunToolSelection(tool.Id, tool.Target!) { AllowImages = tool.AllowImages })])
     {
         PrivateTitle = Configuration.Title,
         CardOutput = Configuration.CardOutput

@@ -62,6 +62,31 @@ public sealed class CopilotSessionRecordingTests
     }
 
     [Fact]
+    public async Task ToolImagesAreNeverJournaled()
+    {
+        await using var test = new Harness();
+        var job = test.Job();
+        byte[] image = [0xFF, 0xD8, 0xFF, .. "SyntheticImageBytes"u8.ToArray()];
+        using (test.Journal.Begin(job.OwnerId, job.Id, job.Attempts))
+        {
+            var tool = AIFunctionFactory.Create((string sender) =>
+                (AIContent[])[new TextContent($$"""{"status":"available","credential":"{{Secret}}"}"""),
+                    new DataContent(image, "image/jpeg")], "read_camera");
+            var agent = await test.Agents.CreateAsync(job.OwnerId,
+                new AgentRequest("synthetic-agent", "Be brief.") { Tools = [tool] }, default);
+            await agent.RunAsync("Read the camera.", await agent.CreateSessionAsync());
+        }
+
+        var result = test.Store.Events.Single(e => e.Type == CopilotSessionEventType.ToolResult).Payload["result"]!;
+        Assert.Equal("""{"omitted":"binary"}""", result[1]!.ToJsonString());
+        Assert.Contains("available", (string?)result[0]);
+        var journal = string.Join('\n', test.Store.Events.Select(e => e.Payload.ToJsonString()));
+        Assert.DoesNotContain(Convert.ToBase64String(image), journal, StringComparison.Ordinal);
+        Assert.DoesNotContain("data:image", journal, StringComparison.Ordinal);
+        Assert.DoesNotContain(Secret, journal, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task AgentsOutsideAJobAreNotJournaledAndAnotherOwnerFailsClosed()
     {
         await using var test = new Harness();

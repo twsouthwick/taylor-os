@@ -16,6 +16,7 @@ public static class TestAgentTools
     public const string Feed = "test.feed";
     public const string Mail = "test.account";
     public const string Named = "test.named";
+    public const string FeedImage = "test.feed-image";
 
     extension(ITayOsBuilder builder)
     {
@@ -28,6 +29,14 @@ public static class TestAgentTools
             return listPluginSources ? builder.AddFeatureProvider<IUserFeatureContext, ListedScopes>()
                 : builder.AddFeatureProvider<IUserFeatureContext, NamedScopes>();
         }
+    }
+
+    extension(ITayOsBuilder builder)
+    {
+        /// <summary>Adds a feed tool that can also return a fixed synthetic JPEG. Call after <c>AddTestAgentTools</c>.</summary>
+        public ITayOsBuilder AddTestAgentImageTool() =>
+            builder.AddAgentImageTool<ReadFeedImage, AgentFeedResource, Arguments, Result>(FeedImage, "Read a synthetic camera feed.",
+                "Let this agent view synthetic images", Valid, Valid);
     }
 
     private static bool Valid(Arguments args) => args.Limit is >= 1 and <= 3;
@@ -114,5 +123,15 @@ public static class TestAgentTools
     {
         public async Task<Result> ReadAsync(AgentToolContext<NamedResource> context, Arguments args, CancellationToken ct) =>
             new(await source.ReadAsync(context.OwnerId, context.Resource, ct));
+    }
+
+    private sealed class ReadFeedImage(ITestAgentReadSource source) : IAgentToolImageHandler<AgentFeedResource, Arguments, Result>
+    {
+        public async Task<Result> ReadAsync(AgentToolContext<AgentFeedResource> context, Arguments args, CancellationToken ct) =>
+            new(await source.ReadAsync(context.OwnerId, context.Resource, ct));
+
+        public async Task<AgentToolReply<Result>> ReadWithImageAsync(AgentToolContext<AgentFeedResource> context, Arguments args,
+            CancellationToken ct) => new(await ReadAsync(context, args, ct),
+            new(new byte[] { 0xFF, 0xD8, 0xFF, 0xE0 }, "image/jpeg", "Synthetic camera image. Conditions are interpreted from the image."));
     }
 }

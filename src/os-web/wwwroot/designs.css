@@ -32,6 +32,8 @@
     --font-body: system-ui, sans-serif;
     --font-heading: var(--font-body);
     --font-mono: ui-monospace, monospace;
+    /* Editorial type for the Newspaper page: a local serif stack. */
+    --font-editorial: Charter, "Bitstream Charter", "Sitka Text", Cambria, Georgia, serif;
     --heading-weight: 650;
     --subheading-weight: 700;
 
@@ -98,6 +100,7 @@
 
     /* Typography: regular headlines and medium titles. */
     --font-body: Roboto, system-ui, sans-serif;
+    --font-editorial: "Roboto Serif", "Noto Serif", Georgia, serif;
     --heading-weight: 400;
     --subheading-weight: 500;
 
@@ -134,6 +137,7 @@
     --elevation-sheet: 0 -4px 8px var(--shadow), 0 0 2px var(--shadow);
 
     --font-body: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+    --font-editorial: "Sitka Text", Cambria, Georgia, serif;
     --heading-weight: 600;
     --subheading-weight: 600;
 
@@ -175,6 +179,7 @@
     --elevation-sheet: 0 -2px 8px var(--shadow);
 
     --font-body: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    --font-editorial: "New York", ui-serif, "Iowan Old Style", Georgia, serif;
     --heading-weight: 700;
     --subheading-weight: 600;
 
