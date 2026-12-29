@@ -1,0 +1,51 @@
+.activity-summary {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+    gap: 0.5rem;
+    align-items: stretch;
+}
+
+.activity-tile {
+    display: grid;
+    gap: 0.125rem;
+    min-block-size: var(--touch-target);
+    padding: 0.6rem 0.75rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    color: inherit;
+    text-align: start;
+    font-weight: 400;
+}
+
+.activity-tile:hover {
+    border-color: var(--accent);
+}
+
+.activity-tile[aria-pressed="true"] {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    box-shadow: inset var(--selected-indicator-width) 0 0 var(--accent);
+}
+
+.activity-tile__count {
+    font-size: 1.375rem;
+    font-weight: 700;
+    line-height: 1.2;
+}
+
+.activity-tile[data-attention="true"] .activity-tile__count {
+    color: var(--danger);
+}
+
+.activity-tile__label {
+    color: var(--text-muted);
+    font-size: 0.875rem;
+    font-weight: 600;
+}
+
+.activity-summary__clear {
+    justify-self: start;
+    align-self: center;
+    min-block-size: var(--touch-target);
+}
