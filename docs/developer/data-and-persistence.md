@@ -191,8 +191,8 @@ News also registers the `tayos.news` read tool and its feed scope. Feed provider
 foreign key to a News table.
 
 `TayOs.Traffic` owns `traffic.cameras`, with its own `traffic.__ef_migrations_traffic` history. The host adapts
-`user.TrafficCameras` and the registered `ITrafficCameraCatalog` to `/settings/traffic-cameras` in
-`TrafficPaneSource`. The Traffic group in Settings › Providers links to **Traffic cameras** and claims
+`user.TrafficCameras` and the registered `ITrafficCameraCatalog` to the Traffic cameras group in Settings › Connections
+in `TrafficPaneSource`. The Traffic group in Settings › Providers links there and claims
 providers declaring `ITrafficCameraCatalog` in their capabilities or setup capabilities. The catalog is read when the
 owner searches, browses, maps, or saves a camera there, or has saved places for nearby results. When the provider
 supports browsing, **Browse by route** lists its groups and counts from the same cached catalog as search. A selected
@@ -230,7 +230,7 @@ every saved place's forecast, alerts and radar. The module's `LatestWeatherLink`
 place's features to record the latest successful read or failure per owner and place in memory, and
 binds `ILatestWeatherFeature`. The job publishes `WeatherChangeTopics.Readings` after each place, and
 the pane and the Today card read those readings through `ReadLatestAsync` before any live read.
-Settings → Weather places offers search only when an owner has enabled a registered place-search
+Settings › Connections › Weather places offers search only when an owner has enabled a registered place-search
 provider. A save sets the new place as the default if there is no default, in the same owner-locked
 write. It requests the same refresh job, which coalesces with any active refresh. The job checks once
 for places saved during its initial pass and reads those too. Until readings
