@@ -10,7 +10,11 @@ internal sealed class NewsPaperContributor(ITransientFailureDetector transient, 
 {
     public PaperSectionDescriptor Section => new("news", "News", 30, PaperSectionPresentation.Reports,
         Display: new("Worth reading", "From your feeds", "News", "No saved stories match your News preferences.",
-            "Copilot didn't choose any feed stories for this edition.", "news", "Open News"));
+            "Copilot didn't choose any feed stories for this edition.", "news", "Open News")
+        {
+            PrintStorySingular = "feed story",
+            PrintStoryPlural = "feed stories",
+        });
 
     public int? LeadRank(PaperStory story, PaperReadContext context) => 2;
 
