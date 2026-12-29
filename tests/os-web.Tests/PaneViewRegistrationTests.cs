@@ -185,8 +185,8 @@ public sealed class PaneViewRegistrationTests
         Assert.Equal(mountains ? ["accounts", "weather", "traffic-cameras", "ski-resorts"] : ["accounts", "weather", "traffic-cameras"],
             scope.ServiceProvider.GetRequiredService<ConnectionGroups>().InOrder.Select(group => group.Id));
         var panes = scope.ServiceProvider.GetServices<IPaneView>().Where(pane => pane.Group == PaneGroup.Main).Select(pane => pane.Id);
-        Assert.Equal(mountains ? ["today", "get-started", "weather", "traffic", "ski"]
-            : new[] { "today", "get-started", "weather", "traffic" }, panes);
+        Assert.Equal(mountains ? ["today", "newspaper", "get-started", "weather", "traffic", "ski"]
+            : new[] { "today", "newspaper", "get-started", "weather", "traffic" }, panes);
         var skiPane = scope.ServiceProvider.GetServices<IPaneView>().SingleOrDefault(pane => pane.Id == SkiPaneView.PaneId);
         Assert.Equal(mountains, skiPane is not null);
         if (skiPane is not null)
