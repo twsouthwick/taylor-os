@@ -38,6 +38,10 @@
     {
         <p class="traffic-camera__missing" data-state="traffic-snapshot-unavailable">Snapshot unavailable</p>
     }
+    @if (snapshot.Caption is { } caption)
+    {
+        <p class="traffic-camera__caption">@caption</p>
+    }
     @if (camera.SourceName is { } sourceName)
     {
         <p class="traffic-camera__credit">
@@ -46,6 +50,16 @@
             {
                 <span aria-hidden="true"> · </span>
                 <a href="@credit.Link.AbsoluteUri" target="_blank" rel="noopener noreferrer">@credit.Text</a>
+                @if (credit.LicenseLink is { } license)
+                {
+                    <span aria-hidden="true"> · </span>
+                    <a href="@license.AbsoluteUri" target="_blank" rel="noopener noreferrer">License</a>
+                }
+            }
+            @if (snapshot.AdditionalCredit is { } additionalCredit)
+            {
+                <span aria-hidden="true"> · </span>
+                <span>@additionalCredit</span>
             }
         </p>
     }
