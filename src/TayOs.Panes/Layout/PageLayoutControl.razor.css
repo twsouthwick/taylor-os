@@ -11,6 +11,13 @@
     align-content: start;
 }
 
+/* Adapted controls can render nothing after a source change; don't reserve tracks for them. */
+.page-layout__column:empty,
+.page-layout__row:not(:has(> .page-layout__column:not(:empty))),
+.page-layout:not(:has(.page-layout__column:not(:empty))) {
+    display: none;
+}
+
 @container page-layout (min-width: 53rem) {
     .page-layout__row {
         grid-auto-flow: column;

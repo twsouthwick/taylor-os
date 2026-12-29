@@ -274,7 +274,7 @@ public sealed class TodaySetupBrowserTests
         await Expect(page.Locator(".now-next__links").GetByRole(AriaRole.Button, new() { Name = "Open Calendar" })).ToBeVisibleAsync();
 
         fixture.Layout = new([new PageRow([
-            new PageColumn(["today-needs-you"]), new PageColumn(["today-now-next"]), new PageColumn(["today-agenda"]),
+            new PageColumn(["today-needs-you"]), new PageColumn(["today-now-next", "today-agenda"]), new PageColumn(["weather-today"]),
         ])]);
         await OpenTodayAsync(page, origin);
         var columns = page.Locator(".page-layout__column");
@@ -296,6 +296,16 @@ public sealed class TodaySetupBrowserTests
             Assert.Equal(first.Y, third.Y);
             Assert.True(first.X < second.X && second.X < third.X);
         }
+
+        fixture.ChangePlaces([]);
+        await Expect(page.Locator(".page-layout #weather-today-title")).ToHaveCountAsync(0);
+        await Expect(page.Locator(".page-layout__column:visible")).ToHaveCountAsync(2);
+        if (width >= 600)
+            Assert.True((await columns.First.BoundingBoxAsync())!.Width > first.Width);
+
+        fixture.ChangePlaces([Place]);
+        await Expect(page.Locator(".page-layout #weather-today-title")).ToBeVisibleAsync();
+        await Expect(page.Locator(".page-layout__column:visible")).ToHaveCountAsync(3);
 
         foreach (var (path, title) in new[] { ("/weather", "Weather"), ("/news", "News"), ("/settings/accounts", "Accounts") })
         {

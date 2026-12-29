@@ -84,6 +84,8 @@ public sealed class TodayTab : TodayPagePane
             yield return new PaneStateControl("time-zone", PaneRegion.Top, PaneStateKind.Notice, zoneNotice, new("Dismiss", Handle(DismissZoneNoticeAsync)));
         if (State.Notice is { } notice)
             yield return new PaneTextControl("today-notice", PaneRegion.Top, notice, "today-notice", Announce: true);
+        if (PageLayoutNotice is { } layoutNotice)
+            yield return layoutNotice;
 
         if (legacy && ResolvePageBlock(TodayBlockInfo.Sources, blocks) is { } sources)
             yield return sources;
@@ -165,7 +167,6 @@ public sealed class TodayTab : TodayPagePane
 public abstract class TodayPagePane : PageLayoutPane
 {
     [Inject] private protected TodayPaneFeatures Features { get; set; } = default!;
-    [Inject] private protected IPaneFailures Failures { get; set; } = default!;
     [Inject] private TimeProvider Clock { get; set; } = default!;
     [Inject] private IJSRuntime JS { get; set; } = default!;
     [Inject] private ILogger<TodayPagePane> Logger { get; set; } = default!;

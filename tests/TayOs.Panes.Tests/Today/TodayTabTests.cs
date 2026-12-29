@@ -401,10 +401,40 @@ public sealed class TodayTabTests
         });
     }
 
+    [Fact]
+    public async Task ALayoutReadFailureKeepsTodayVisibleAndCanBeRetried()
+    {
+        var changes = new FakeOwnerChanges(OwnerId);
+        var layout = new FakeLayouts
+        {
+            Today = new([new PageRow([new PageColumn(["today-needs-you"])])]),
+            ReadFailure = new TimeoutException(),
+        };
+        await using var context = CreateContext(new FakeCalendars(Account(("work", "Work", []))), WithMailbox());
+        context.Services.AddSingleton<IOwnerChanges>(changes);
+        context.Services.AddSingleton<IUserPageLayouts>(layout);
+
+        var tab = Render(context, OwnerContext());
+        Assert.Single(tab.FindAll(".pane-controls__top .now-next__agenda"));
+        Assert.Contains("Showing the default layout.", tab.Find("[data-state=page-layout-unavailable]").TextContent);
+
+        layout.ReadFailure = null;
+        await Button(tab, "Try again").ClickAsync(new());
+        tab.WaitForAssertion(() => Assert.Single(tab.FindAll(".page-layout #today-needs-you-heading")));
+        Assert.Empty(tab.FindAll("[data-state=page-layout-unavailable]"));
+
+        layout.ReadFailure = new TimeoutException();
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, IUserPageLayouts.Changed("today")));
+        tab.WaitForAssertion(() => Assert.Contains("Showing the last loaded layout.", tab.Find("[data-state=page-layout-unavailable]").TextContent));
+        Assert.Single(tab.FindAll(".page-layout #today-needs-you-heading"));
+    }
+
     private sealed class FakeLayouts : IUserPageLayouts
     {
         public PageLayout? Today { get; set; }
-        public Task<PageLayout?> GetAsync(string pageId, CancellationToken ct) => Task.FromResult(pageId == "today" ? Today : null);
+        public Exception? ReadFailure { get; set; }
+        public Task<PageLayout?> GetAsync(string pageId, CancellationToken ct) => ReadFailure is { } failure
+            ? Task.FromException<PageLayout?>(failure) : Task.FromResult(pageId == "today" ? Today : null);
         public Task SaveAsync(string pageId, PageLayout layout, CancellationToken ct) => throw new NotSupportedException();
         public Task ResetAsync(string pageId, CancellationToken ct) => throw new NotSupportedException();
     }
@@ -469,17 +499,21 @@ public sealed class TodayTabTests
         var invalid = new FakeTodayCardContributor("module-invalid", TodayCardPlacement.Side, 1, [],
             _ => Task.FromResult<Card?>(Card.Create().Text("<b>unsafe</b>").Build()),
             "The invalid module card is unavailable.");
+        var timedOut = new FakeTodayCardContributor("module-timeout", TodayCardPlacement.Side, 2, [],
+            _ => Task.FromException<Card?>(new TaskCanceledException()),
+            "The slow module card timed out.");
         var working = new FakeTodayCardContributor("module-working", TodayCardPlacement.Side, 2, [],
             _ => Task.FromResult<Card?>(Card.Create().Text("Working card").Build()));
         await using var context = CreateContext(features: new(Mail: false, Calendar: false));
         context.Services.AddSingleton<ITodayCardContributor>(failed);
         context.Services.AddSingleton<ITodayCardContributor>(invalid);
+        context.Services.AddSingleton<ITodayCardContributor>(timedOut);
         context.Services.AddSingleton<ITodayCardContributor>(working);
         context.AddCurrentUser(OwnerId);
 
         var tab = Render(context, new PaneViewContext([], null, default, default, OwnerId: OwnerId));
 
-        Assert.Equal(["The module card is unavailable.", "The invalid module card is unavailable."],
+        Assert.Equal(["The module card is unavailable.", "The invalid module card is unavailable.", "The slow module card timed out."],
             tab.FindAll(".pane-controls__side .control-text").Select(text => text.TextContent.Trim()));
         Assert.Contains("Working card", tab.Find(".pane-controls__side .adaptive-card").TextContent);
     }

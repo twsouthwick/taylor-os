@@ -12,11 +12,13 @@ public abstract class PageLayoutPane : ControlPane
 {
     [Inject] private PageBlockCatalog Catalog { get; set; } = default!;
     [Inject] private ILogger<PageLayoutPane> Logger { get; set; } = default!;
+    [Inject] protected IPaneFailures Failures { get; private set; } = default!;
 
     private readonly Dictionary<string, CardRead> _cards = new(StringComparer.Ordinal);
     private ITayOsUser? _user;
     private Guid? _owner;
     private int _layoutRead;
+    private bool _layoutUnavailable;
 
     protected abstract string PageId { get; }
     protected abstract PageLayout DefaultLayout { get; }
@@ -33,6 +35,7 @@ public abstract class PageLayoutPane : ControlPane
         _user = user;
         _owner = owner;
         SavedLayout = null;
+        _layoutUnavailable = false;
         _cards.Clear();
         if (user is null || owner is not { } currentOwner || currentOwner != user.Id)
             return Task.CompletedTask;
@@ -49,7 +52,8 @@ public abstract class PageLayoutPane : ControlPane
         if (!IsCurrent(user, owner))
             return;
         var version = ++_layoutRead;
-        PageLayout? layout;
+        var layout = SavedLayout;
+        var unavailable = false;
         try
         {
             layout = await user.PageLayouts.GetAsync(PageId, Lifetime);
@@ -58,10 +62,16 @@ public abstract class PageLayoutPane : ControlPane
         {
             return;
         }
+        catch (Exception ex) when (Failures.IsTransient(ex) || Failures.IsSavedDataUnavailable(ex))
+        {
+            Logger.LogWarning("Could not read the saved layout for {PageId} ({FailureType}).", PageId, ex.GetType().Name);
+            unavailable = true;
+        }
 
         if (version != _layoutRead || !IsCurrent(user, owner))
             return;
         SavedLayout = layout;
+        _layoutUnavailable = unavailable;
         var selected = (SavedLayout ?? DefaultLayout).BlockIds.ToHashSet(StringComparer.Ordinal);
         foreach (var (id, read) in _cards)
         {
@@ -107,7 +117,7 @@ public abstract class PageLayoutPane : ControlPane
                     var card = await entry.Block.GetCardAsync(user, Lifetime);
                     control = card is null ? null : new PaneCardControl(id, PaneRegion.Main, card) { Actions = CardActions };
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (ex is not OperationCanceledException || !Lifetime.IsCancellationRequested)
                 {
                     Logger.LogWarning(ex, "Page block {BlockId} failed to load; showing its fallback text.", id);
                     control = new PaneTextControl(id, PaneRegion.Main, string.IsNullOrWhiteSpace(entry.Block.FallbackText)
@@ -141,6 +151,14 @@ public abstract class PageLayoutPane : ControlPane
         PaneControl.For<PageLayoutControl, PageLayoutControl.Content>("page-layout", PaneRegion.Main,
             new(layout, layout.BlockIds.Select(id => ResolvePageBlock(id, typedBlocks))
                 .OfType<PaneControl>().Where(control => control.Visible).ToDictionary(control => control.Id, StringComparer.Ordinal)));
+
+    protected PaneControl? PageLayoutNotice => !_layoutUnavailable ? null :
+        new PaneStateControl("page-layout-unavailable", PaneRegion.Top, PaneStateKind.Notice,
+            SavedLayout is null ? "The saved layout couldn't be loaded. Showing the default layout."
+                : "The saved layout couldn't be refreshed. Showing the last loaded layout.",
+            new("Try again", Handle(() => _user is { } user && _owner is { } owner
+                ? ReloadLayoutAsync(user, owner)
+                : Task.CompletedTask)));
 
     private sealed class CardRead
     {
