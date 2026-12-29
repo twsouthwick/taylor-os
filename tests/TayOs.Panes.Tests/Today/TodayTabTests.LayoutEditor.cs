@@ -18,6 +18,7 @@ public sealed partial class TodayTabTests
         var (context, layouts, _, focus) = EditorContext();
         await using var _ = context;
         context.Services.AddSingleton<IPageBlock>(new TestPageBlock("generic-card", Card.Create().Text("Contributed content").Build()));
+        context.Services.AddSingleton<IPageBlock>(new TestPageBlock("unavailable-card", null));
         var tab = Render(context, OwnerContext());
         Assert.False(Button(tab, "Edit layout").HasAttribute("disabled"));
 
@@ -32,7 +33,8 @@ public sealed partial class TodayTabTests
 
         await Button(tab, "Remove Jobs need attention").ClickAsync(new());
         Assert.Equal("Jobs need attention removed.", Status(tab));
-        Assert.Contains("Jobs need attention (unavailable)", tab.Find("#layout-editor-add-1-0").TextContent);
+        Assert.Equal(["Choose a block", "Jobs need attention (unavailable)", "generic-card", "unavailable-card (unavailable)"],
+            tab.FindAll("#layout-editor-add-1-0 option").Select(option => option.TextContent));
 
         await Button(tab, "Move Agenda up").ClickAsync(new());
         Assert.Equal("Agenda moved to row 1, column 1, position 3.", Status(tab));
@@ -199,11 +201,55 @@ public sealed partial class TodayTabTests
         Assert.Equal(PageLayout.Empty, Assert.Single(layouts.Writes).Layout);
     }
 
-    private static (BunitContext Context, FakeLayouts Layouts, FakeOwnerChanges Changes, BunitJSModuleInterop Focus) EditorContext()
+    [Fact]
+    public async Task EditingWaitsForTheSavedLayoutAndKeepsRecoveryVisible()
+    {
+        var failed = new FakeInbox(new PaneInboxToday([Gmail with { SyncFailed = true }], new(PaneInboxGroup.NeedsYou, 0, [])));
+        var (context, layouts, _, _) = EditorContext(failed);
+        await using var _ = context;
+        layouts.Today = new([new PageRow([new PageColumn(["today-needs-you"])])]);
+        layouts.PendingRead = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        layouts.ReadFailure = new TimeoutException();
+        var tab = Render(context, OwnerContext());
+        Assert.True(Button(tab, "Edit layout").HasAttribute("disabled"));
+        layouts.PendingRead.SetResult();
+        tab.WaitForAssertion(() => Assert.Single(tab.FindAll("[data-state=page-layout-unavailable]")));
+        Assert.True(Button(tab, "Edit layout").HasAttribute("disabled"));
+        layouts.PendingRead = null;
+
+        layouts.ReadFailure = null;
+        await Button(tab, "Try again").ClickAsync(new());
+        await Button(tab, "Edit layout").ClickAsync(new());
+
+        Assert.Equal(["today-needs-you"], tab.FindAll("[data-block]").Select(block => block.GetAttribute("data-block")));
+        Assert.Contains("An Inbox couldn't be refreshed.", tab.Markup);
+    }
+
+    [Fact]
+    public async Task RemovingTheLastBlockFromAColumnFallsBackToTheColumnWhenNothingCanBeAdded()
+    {
+        var (context, layouts, _, focus) = EditorContext();
+        await using var _ = context;
+        layouts.Today = new([new PageRow([new PageColumn(["missing-card"]), new PageColumn(TodayBlocks)])]);
+        var tab = Render(context, OwnerContext());
+        await Button(tab, "Edit layout").ClickAsync(new());
+
+        await Button(tab, "Remove missing-card").ClickAsync(new());
+
+        Assert.True(tab.Find("#layout-editor-add-0-0").HasAttribute("disabled"));
+        var request = focus.Invocations["focusKey"][^1];
+        Assert.Equal(["add:0:0", "column:0:0"], [request.Arguments[1], request.Arguments[2]]);
+        Assert.Single(tab.FindAll("[data-focus-key='column:0:0']"));
+    }
+
+    private static readonly string[] TodayBlocks =
+        ["today-now-next", "today-needs-you", "today-agenda", "today-recommendations", "today-job-attention", "today-sources"];
+
+    private static (BunitContext Context, FakeLayouts Layouts, FakeOwnerChanges Changes, BunitJSModuleInterop Focus) EditorContext(FakeInbox? inbox = null)
     {
         var changes = new FakeOwnerChanges(OwnerId);
         var layouts = new FakeLayouts();
-        var context = CreateContext(new FakeCalendars(Account(("work", "Work", []))), WithMailbox());
+        var context = CreateContext(new FakeCalendars(Account(("work", "Work", []))), inbox ?? WithMailbox());
         context.Services.AddSingleton<IOwnerChanges>(changes);
         context.Services.AddSingleton<IUserPageLayouts>(layouts);
         var focus = context.JSInterop.SetupModule("./_content/TayOs.Panes/page-layout-editor.js");

@@ -23,7 +23,9 @@ public abstract class PageLayoutPane : ControlPane
     private Guid? _owner;
     private int _layoutRead;
     private bool _layoutUnavailable;
+    private bool _layoutLoaded;
     private PageLayout? _draft;
+    private string? _editFocusFallback;
     private string? _announcement;
     private string? _editFocus;
     private int _editFocusRequest;
@@ -51,6 +53,7 @@ public abstract class PageLayoutPane : ControlPane
         _owner = owner;
         SavedLayout = null;
         _layoutUnavailable = false;
+        _layoutLoaded = false;
         _draft = null;
         _editError = null;
         _commandStatus = null;
@@ -91,15 +94,18 @@ public abstract class PageLayoutPane : ControlPane
             return;
         SavedLayout = layout;
         _layoutUnavailable = unavailable;
+        _layoutLoaded |= !unavailable;
         await LoadSelectedCardsAsync(user, owner);
     }
 
-    // The page's layout and, while editing, the draft decide which card blocks load.
-    private bool IsSelected(string id) => (SavedLayout ?? DefaultLayout).Contains(id) || _draft?.Contains(id) == true;
+    // The page's layout decides which card blocks load. While editing, every catalog card loads so the picker knows
+    // which ones are unavailable.
+    private bool IsSelected(string id) => (SavedLayout ?? DefaultLayout).Contains(id) || _draft is not null;
 
     private async Task LoadSelectedCardsAsync(ITayOsUser user, Guid owner, bool onlyNew = false)
     {
-        var selected = (SavedLayout ?? DefaultLayout).BlockIds.Concat(_draft?.BlockIds ?? [])
+        var selected = (SavedLayout ?? DefaultLayout).BlockIds
+            .Concat(_draft is null ? [] : Catalog.Blocks.OfType<CardPageBlock>().Select(block => block.Info.Id))
             .ToHashSet(StringComparer.Ordinal);
         foreach (var (id, read) in _cards)
         {
@@ -199,7 +205,7 @@ public abstract class PageLayoutPane : ControlPane
     /// </summary>
     protected IEnumerable<PaneControl> DescribeLayoutEditing(IReadOnlyDictionary<string, PaneControl> typedBlocks)
     {
-        var editable = !_layoutUnavailable && _user is { } user && _owner is { } owner && IsCurrent(user, owner);
+        var editable = CanEditLayout;
         yield return PaneControl.For<PageLayoutCommands, PageLayoutCommands.Content>("page-layout-commands", PaneRegion.CommandActions,
             new(Title, _draft is not null, editable, SavedLayout is not null, _saving, _commandStatus, _commandFocusRequest,
                 Handle(StartEditing), Handle(SaveLayoutAsync), Handle(CancelEditing), Handle(ResetLayoutAsync)));
@@ -209,8 +215,12 @@ public abstract class PageLayoutPane : ControlPane
         var blocks = PageBlocks.Select(block => new PageLayoutEditor.Block(block.Info.Id, block.Info.Title,
             IsAvailable(block, typedBlocks))).ToArray();
         yield return PaneControl.For<PageLayoutEditor, PageLayoutEditor.Content>("page-layout-editor", PaneRegion.Main,
-            new(Title, draft, blocks, _announcement, _editFocus, _editFocusRequest, _editError, Handle<PageLayoutEdit>(EditLayoutAsync)));
+            new(Title, draft, blocks, _announcement, _editFocus, _editFocusRequest, _editError, Handle<PageLayoutEdit>(EditLayoutAsync))
+                { FocusFallback = _editFocusFallback });
     }
+
+    // Editing needs the saved layout, so a pending or failed read can't overwrite a customization with the default.
+    private bool CanEditLayout => _layoutLoaded && !_layoutUnavailable && _user is { } user && _owner is { } owner && IsCurrent(user, owner);
 
     private bool IsAvailable(PageBlockEntry block, IReadOnlyDictionary<string, PaneControl> typedBlocks) => block switch
     {
@@ -221,13 +231,14 @@ public abstract class PageLayoutPane : ControlPane
 
     private Task StartEditing()
     {
-        if (_layoutUnavailable || _user is not { } user || _owner is not { } owner || !IsCurrent(user, owner))
+        if (!CanEditLayout || _user is not { } user || _owner is not { } owner)
             return Task.CompletedTask;
         _draft = SavedLayout ?? DefaultLayout;
         _editError = null;
         _commandStatus = null;
         _announcement = $"Editing the {Title} layout.";
         _editFocus = PageLayoutEdits.HeadingFocus;
+        _editFocusFallback = null;
         _editFocusRequest++;
         return LoadSelectedCardsAsync(user, owner, onlyNew: true);
     }
@@ -241,9 +252,10 @@ public abstract class PageLayoutPane : ControlPane
         _draft = result.Layout;
         _announcement = result.Announcement;
         _editFocus = result.Focus;
+        _editFocusFallback = result.FocusFallback;
         _editFocusRequest++;
         _editError = null;
-        return edit.Kind == PageLayoutEditKind.AddBlock ? LoadSelectedCardsAsync(user, owner, onlyNew: true) : Task.CompletedTask;
+        return Task.CompletedTask;
     }
 
     private async Task SaveLayoutAsync()
@@ -283,7 +295,9 @@ public abstract class PageLayoutPane : ControlPane
         if (_draft is null || _saving)
             return Task.CompletedTask;
         FinishEditing("Layout changes discarded.");
-        return Task.CompletedTask;
+        return _user is { } user && _owner is { } owner && IsCurrent(user, owner)
+            ? LoadSelectedCardsAsync(user, owner)
+            : Task.CompletedTask;
     }
 
     private async Task ResetLayoutAsync()

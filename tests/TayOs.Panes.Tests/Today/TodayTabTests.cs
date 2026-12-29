@@ -435,8 +435,13 @@ public sealed partial class TodayTabTests
         public Exception? ReadFailure { get; set; }
         public Exception? WriteFailure { get; set; }
         public List<(string PageId, PageLayout? Layout)> Writes { get; } = [];
-        public Task<PageLayout?> GetAsync(string pageId, CancellationToken ct) => ReadFailure is { } failure
-            ? Task.FromException<PageLayout?>(failure) : Task.FromResult(pageId == "today" ? Today : null);
+        public TaskCompletionSource? PendingRead { get; set; }
+        public async Task<PageLayout?> GetAsync(string pageId, CancellationToken ct)
+        {
+            if (PendingRead is { } pending)
+                await pending.Task;
+            return ReadFailure is { } failure ? throw failure : pageId == "today" ? Today : null;
+        }
 
         public Task SaveAsync(string pageId, PageLayout layout, CancellationToken ct)
         {

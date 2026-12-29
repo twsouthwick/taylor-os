@@ -93,11 +93,16 @@ public sealed class TodayTab : TodayPagePane
         if (legacy && ResolvePageBlock(TodayBlockInfo.Sources, blocks) is { } sources)
             yield return sources;
 
-        if (editing)
-            yield break;
-
         if (!_setup.Welcome && _setup.Loaded && _setup.Choices() is { Count: > 0 } choices)
             yield return PaneControl.For<TodaySetupItem, TodaySetupData>("today-add-sources", PaneRegion.Top, new(false, choices));
+
+        // Setup and recovery stay outside the layout, so they stay visible while editing it.
+        if (editing)
+        {
+            if (DescribeRecovery(work) is { } editingRecovery)
+                yield return editingRecovery;
+            yield break;
+        }
 
         if (!Features.HasSources && !jobs.HasContent && !_setup.Welcome)
             yield return new PaneStateControl("today-empty", PaneRegion.Intro, PaneStateKind.Empty,

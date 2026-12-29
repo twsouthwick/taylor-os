@@ -136,7 +136,11 @@
     /// <param name="Blocks">Every block the page can place, in picker order.</param>
     /// <param name="Focus">The <see cref="PageLayoutEdits"/> focus key to move focus to whenever <paramref name="FocusRequest"/> changes.</param>
     public sealed record Content(string PageTitle, PageLayout Draft, IReadOnlyList<Block> Blocks, string? Announcement,
-        string? Focus, int FocusRequest, string? Error, EventCallback<PageLayoutEdit> Edit);
+        string? Focus, int FocusRequest, string? Error, EventCallback<PageLayoutEdit> Edit)
+    {
+        /// <summary>Takes focus instead of <see cref="Focus"/> when that element is disabled.</summary>
+        public string? FocusFallback { get; init; }
+    }
 
     /// <summary>A block the editor can show or offer. An unavailable block is hidden on the page but keeps its placement.</summary>
     public sealed record Block(string Id, string Title, bool Available);
@@ -179,7 +183,7 @@
                 await _module.DisposeAsync();
                 return;
             }
-            await _module.InvokeVoidAsync("focusKey", _root, focus);
+            await _module.InvokeVoidAsync("focusKey", _root, focus, Model.FocusFallback);
         }
         catch (JSDisconnectedException)
         {

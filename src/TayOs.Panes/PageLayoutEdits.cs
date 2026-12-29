@@ -23,8 +23,11 @@ public enum PageLayoutEditKind
 /// <summary>One change to a draft layout. Rows and columns are zero-based positions in the draft.</summary>
 public sealed record PageLayoutEdit(PageLayoutEditKind Kind, int Row = 0, int Column = 0, string? BlockId = null);
 
-/// <summary>The draft after an edit, what to announce, and the editor element that should receive focus.</summary>
-public sealed record PageLayoutEditResult(PageLayout Layout, string Announcement, string Focus);
+/// <summary>
+/// The draft after an edit, what to announce, and the editor element that should receive focus, or
+/// <paramref name="FocusFallback"/> when that element is disabled.
+/// </summary>
+public sealed record PageLayoutEditResult(PageLayout Layout, string Announcement, string Focus, string? FocusFallback = null);
 
 /// <summary>
 /// Applies editor changes to a draft while keeping the layout rules: 1 to <see cref="PageLayout.MaxColumns"/> columns
@@ -129,8 +132,10 @@ public static class PageLayoutEdits
             case PageLayoutEditKind.RemoveBlock when edit.BlockId is { } removed && Find(layout, removed) is var (row, column, index):
                 var blocks = rows[row][column];
                 blocks.RemoveAt(index);
-                return Result($"{title(removed)} removed.", blocks.Count > index ? BlockFocus(blocks[index])
-                    : index > 0 ? BlockFocus(blocks[index - 1]) : PickerFocus(row, column));
+                return blocks.Count > index ? Result($"{title(removed)} removed.", BlockFocus(blocks[index]))
+                    : index > 0 ? Result($"{title(removed)} removed.", BlockFocus(blocks[index - 1]))
+                    // The picker is disabled when every block is placed, so fall back to the column.
+                    : Result($"{title(removed)} removed.", PickerFocus(row, column)) with { FocusFallback = ColumnFocus(row, column) };
 
             case PageLayoutEditKind.MoveBlockUp or PageLayoutEditKind.MoveBlockDown or PageLayoutEditKind.MoveBlockLeft
                 or PageLayoutEditKind.MoveBlockRight when edit.BlockId is { } moved && CanMove(layout, moved, edit.Kind):
