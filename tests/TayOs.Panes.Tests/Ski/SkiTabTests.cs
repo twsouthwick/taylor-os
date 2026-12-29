@@ -101,7 +101,7 @@ public sealed class SkiTabTests
         depth.ReadSnowDepthAsync(Arg.Any<CancellationToken>()).Returns(Task.FromException<SnowDepthReport>(new ProviderDisabledException("Station")));
         resort.Features.Set(depth);
         var roads = Substitute.For<IPassConditionsFeature>();
-        roads.ReadAsync(Arg.Any<CancellationToken>()).Returns(new PassConditionsReport([], NeedsSetup: true));
+        roads.ReadAsync(Arg.Any<CancellationToken>()).Returns(new PassConditionsReport([]) { SetupServiceIds = ["fixture-pass-conditions"] });
         resort.Features.Set(roads);
         AddTodayTrigger(resort, "avalanche");
         resort.Features.AddKeyed<IAvalancheDangerFeature>("high", TodayDanger(AvalancheDangerLevel.High));
