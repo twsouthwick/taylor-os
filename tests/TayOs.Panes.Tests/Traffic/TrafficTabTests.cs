@@ -69,6 +69,7 @@ public sealed class TrafficTabTests
         var cards = tab.FindAll(".traffic-camera");
         Assert.Equal("Camera image provided by WSDOT", cards[0].QuerySelector(".traffic-camera__credit a")!.TextContent.Trim());
         Assert.Equal("https://fixture.example/cameras", cards[1].QuerySelector(".traffic-camera__credit a")!.GetAttribute("href"));
+        Assert.Equal("Fixture cams", cards[1].QuerySelector(".traffic-camera__source")!.TextContent);
         Assert.Contains("No longer listed by Fixture cams.", cards[1].TextContent);
         Assert.Null(cards[2].QuerySelector(".traffic-camera__credit"));
         Assert.Contains("This camera's source is no longer available.", cards[2].QuerySelector("[data-state=traffic-snapshot-no-source]")!.TextContent);

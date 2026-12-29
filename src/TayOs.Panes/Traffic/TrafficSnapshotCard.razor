@@ -38,10 +38,15 @@
     {
         <p class="traffic-camera__missing" data-state="traffic-snapshot-unavailable">Snapshot unavailable</p>
     }
-    @if (camera.Credit is { } credit)
+    @if (camera.SourceName is { } sourceName)
     {
         <p class="traffic-camera__credit">
-            <a href="@credit.Link.AbsoluteUri" target="_blank" rel="noopener noreferrer">@credit.Text</a>
+            <span class="traffic-camera__source">@sourceName</span>
+            @if (camera.Credit is { } credit)
+            {
+                <span aria-hidden="true"> · </span>
+                <a href="@credit.Link.AbsoluteUri" target="_blank" rel="noopener noreferrer">@credit.Text</a>
+            }
         </p>
     }
 </PaneCard>

@@ -69,8 +69,22 @@ public sealed record TrafficCameraRow(long Id, string Source, string CameraId, s
 /// <summary>Keys that identify a camera across sources.</summary>
 public static class TrafficCameraKeys
 {
-    public static string Of(string source, string cameraId) => $"{source}:{cameraId}";
+    private const char Separator = ':';
+
+    public static string Of(string source, string cameraId) => $"{source}{Separator}{cameraId}";
     public static string Of(TrafficCameraListing camera) => Of(camera.Source, camera.CameraId);
+
+    /// <summary>
+    /// Splits a source-scoped key, such as a combined group ID. Provider IDs never contain the separator, so the first one
+    /// ends the source.
+    /// </summary>
+    public static bool TrySplit(string key, out string source, out string id)
+    {
+        var separator = key.IndexOf(Separator);
+        source = separator > 0 ? key[..separator] : "";
+        id = separator > 0 ? key[(separator + 1)..] : "";
+        return separator > 0;
+    }
 }
 
 /// <summary><paramref name="Sources"/> names the enabled sources the search reads.</summary>

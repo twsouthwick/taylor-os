@@ -38,8 +38,6 @@ internal static class TrafficPaneInputs
 internal sealed class TrafficPaneSource(ITayOsUser owner, IReadOnlyList<ITrafficCameraCatalog> catalogs,
     IReadOnlyList<ITrafficSnapshotReader> readers) : ITrafficSettingsInputs, ITrafficPaneInputs
 {
-    private const char GroupSeparator = ':';
-
     internal static void Attach(ITayOsUser user, IServiceProvider services)
     {
         if (user.Features.Get<ITrafficCameras>() is null)
@@ -113,16 +111,14 @@ internal sealed class TrafficPaneSource(ITayOsUser owner, IReadOnlyList<ITraffic
     public Task<TrafficResults<TrafficCameraGroup>> ListGroupsAsync(CancellationToken ct) =>
         CombineAsync<TrafficCameraGroup>(async (catalog, token) => catalog.SupportsBrowsing
             ? [.. (await catalog.ListGroupsAsync(owner, token)).Select(group =>
-                group with { Id = $"{catalog.Provider.Id}{GroupSeparator}{group.Id}" })]
+                group with { Id = TrafficCameraKeys.Of(catalog.Provider.Id, group.Id) })]
             : [], ct, label: (catalog, group) => group with { Name = $"{group.Name} · {catalog.Provider.DisplayName}" });
 
     public async Task<IReadOnlyList<TrafficCameraListing>> ListGroupAsync(string groupId, CancellationToken ct)
     {
-        // Provider IDs never contain the separator, so the first one ends the source.
-        var separator = groupId.IndexOf(GroupSeparator);
-        if (separator <= 0 || Catalog(groupId[..separator]) is not { } catalog)
+        if (!TrafficCameraKeys.TrySplit(groupId, out var source, out var id) || Catalog(source) is not { } catalog)
             return [];
-        return Tag(catalog, await catalog.ListGroupAsync(owner, groupId[(separator + 1)..], ct));
+        return Tag(catalog, await catalog.ListGroupAsync(owner, id, ct));
     }
 
     public Task<TrafficResults<TrafficCameraListing>> ListLocatedAsync(CancellationToken ct) =>
