@@ -70,6 +70,74 @@ public sealed partial class TodayTabTests
         Assert.DoesNotContain(tab.FindAll("button"), button => button.TextContent.Contains("Edit layout"));
     }
 
+    [Fact]
+    public async Task APageWhoseLastBlockStopsRenderingShowsTheEmptyStateUntilItReturns()
+    {
+        var (context, layouts, changes, _) = EditorContext();
+        await using var _ = context;
+        var source = new PresenceSource();
+        context.Services.AddSingleton(source).AddPaneView<PresenceTestPaneView>();
+        var layout = new PageLayout([new PageRow([new PageColumn([PresenceTestPaneView.BlockId])])]);
+        AddPages(context, new CustomPage("p1", "Weather", "page", "grid", 0, false, layout));
+        layouts.Saved["p1"] = layout;
+
+        var tab = RenderPage(context, "p1");
+        tab.WaitForAssertion(() => Assert.Single(tab.FindAll(".page-layout:not([hidden]) .presence-test")));
+        Assert.Empty(tab.FindAll("[data-state=custom-page-empty]"));
+
+        source.Empty = true;
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, PresenceSource.Topic));
+        tab.WaitForAssertion(() => Assert.Contains("Nothing on this page is available",
+            tab.Find("[data-state=custom-page-empty]").TextContent));
+        Assert.Equal("Edit", tab.Find("[data-state=custom-page-empty] button").TextContent.Trim());
+        Assert.True(tab.Find(".page-layout").HasAttribute("hidden"));
+
+        source.Empty = false;
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, PresenceSource.Topic));
+        tab.WaitForAssertion(() => Assert.Empty(tab.FindAll("[data-state=custom-page-empty]")));
+        Assert.Single(tab.FindAll(".page-layout:not([hidden]) .presence-test"));
+    }
+
+    private sealed class PresenceSource
+    {
+        public static readonly TayOs.Models.ChangeTopic Topic = new("test.presence");
+        public bool Empty { get; set; }
+    }
+
+    // Like Weather's Today card without a saved place, it renders nothing once it knows there's nothing to show.
+    private sealed class PresenceTestPaneView : ControlPaneView<PresenceTestPane>, IPaneView
+    {
+        public const string BlockId = "presence-test";
+        public override string Id => "presence";
+        public override string Title => "Presence";
+        public override string Icon => "○";
+        public IEnumerable<PaneControl> TodayControls => [PaneControl.For<PresenceTestCard>(BlockId, PaneRegion.Side)];
+    }
+
+    private sealed class PresenceTestPane : ControlPane
+    {
+        protected override IEnumerable<PaneControl> DescribeControls() => [];
+    }
+
+    private sealed class PresenceTestCard : PaneControlComponent
+    {
+        [Inject] private PresenceSource Source { get; set; } = default!;
+
+        protected override bool RendersNothing => Source.Empty;
+
+        protected override void OnInitialized() => Watch(PresenceSource.Topic, () => Task.CompletedTask);
+
+        protected override void BuildRenderTree(Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder builder)
+        {
+            if (RendersNothing)
+                return;
+            builder.OpenElement(0, "p");
+            builder.AddAttribute(1, "class", "presence-test");
+            builder.AddContent(2, "Here");
+            builder.CloseElement();
+        }
+    }
+
     private static FakePages AddPages(BunitContext context, params CustomPage[] pages)
     {
         var fake = new FakePages([.. pages]);

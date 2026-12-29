@@ -19,6 +19,7 @@ public abstract class PageLayoutPane : ControlPane
     [Inject] protected IPaneFailures Failures { get; private set; } = default!;
 
     private readonly Dictionary<string, CardRead> _cards = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, PageBlockPresence> _presence = new(StringComparer.Ordinal);
     private ITayOsUser? _user;
     private Guid? _owner;
     private int _layoutRead;
@@ -59,6 +60,7 @@ public abstract class PageLayoutPane : ControlPane
         _commandStatus = null;
         _saving = false;
         _cards.Clear();
+        _presence.Clear();
         if (user is null || owner is not { } currentOwner || currentOwner != user.Id)
             return Task.CompletedTask;
 
@@ -196,10 +198,21 @@ public abstract class PageLayoutPane : ControlPane
             _ => null,
         };
 
+    /// <param name="hidden">Keeps the blocks mounted but not shown, such as behind an empty state, so they can come back.</param>
     protected PaneControl RenderPageLayout(PageLayout layout, IReadOnlyDictionary<string, PaneControl> typedBlocks,
-        PageLayoutStyle? style = null) =>
+        PageLayoutStyle? style = null, bool hidden = false) =>
         PaneControl.For<PageLayoutControl, PageLayoutControl.Content>("page-layout", PaneRegion.Main,
-            new(layout, ResolvedBlocks(layout, typedBlocks)) { Style = style });
+            new(layout, ResolvedBlocks(layout, typedBlocks)) { Style = style, Hidden = hidden, Presence = Presence });
+
+    // Blocks report whether they render anything after loading; a change re-renders the page.
+    private PageBlockPresence Presence(string id)
+    {
+        if (!_presence.TryGetValue(id, out var presence))
+            _presence.Add(id, presence = new(() => _ = InvokeAsync(StateHasChanged)));
+        return presence;
+    }
+
+    private bool IsAbsent(string id) => _presence.GetValueOrDefault(id)?.IsAbsent == true;
 
     private Dictionary<string, PaneControl> ResolvedBlocks(PageLayout layout, IReadOnlyDictionary<string, PaneControl> typedBlocks) =>
         layout.BlockIds.Select(id => ResolvePageBlock(id, typedBlocks))
@@ -210,7 +223,7 @@ public abstract class PageLayoutPane : ControlPane
     /// card still loading. It's false until the saved layout first loads.
     /// </summary>
     protected bool ShowsNoBlocks(PageLayout layout, IReadOnlyDictionary<string, PaneControl> typedBlocks) =>
-        _layoutLoaded && ResolvedBlocks(layout, typedBlocks).Count == 0
+        _layoutLoaded && ResolvedBlocks(layout, typedBlocks).Keys.All(IsAbsent)
         && !layout.BlockIds.Any(id => Catalog.Find(id) is CardPageBlock && _cards.GetValueOrDefault(id) is not { Loaded: true });
 
     /// <summary>Opens the layout editor, or null while the saved layout can't be edited.</summary>
@@ -251,7 +264,7 @@ public abstract class PageLayoutPane : ControlPane
     {
         // A card that hasn't loaded yet counts as available until it reports otherwise.
         CardPageBlock => _cards.GetValueOrDefault(block.Info.Id) is not { Loaded: true, Control: null },
-        _ => ResolvePageBlock(block.Info.Id, typedBlocks) is { Visible: true },
+        _ => ResolvePageBlock(block.Info.Id, typedBlocks) is { Visible: true } && !IsAbsent(block.Info.Id),
     };
 
     private Task StartEditing()

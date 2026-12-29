@@ -11,7 +11,7 @@
 @inject PaneRoutes PaneRoutes
 
 @* Without a Tasks source or an access gap to fix, Today offers account setup instead of this card. *@
-@if (!_loading && !_failed && _data is { Sources.Count: 0, MissingAccess.Count: 0 })
+@if (RendersNothing)
 {
     return;
 }
@@ -139,6 +139,8 @@
         Watch([TaskChangeTopics.Sources(), IUserProviders.Changed], LoadAsync);
         return LoadAsync();
     }
+
+    protected override bool RendersNothing => !_loading && !_failed && _data is { Sources.Count: 0, MissingAccess.Count: 0 };
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {

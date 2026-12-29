@@ -3,7 +3,7 @@
 
 @if (Model.Blocks.Count > 0)
 {
-    <div class="page-layout @Model.Style?.CssClass">
+    <div class="page-layout @Model.Style?.CssClass" hidden="@Model.Hidden">
         @foreach (var row in Model.Layout.Rows)
         {
             var columns = row.Columns.Select(column => column.Blocks
@@ -18,7 +18,16 @@
                         <div class="page-layout__column">
                             @foreach (var block in column)
                             {
-                                <PaneControlSlot @key="block.Id" Control="block" Context="Context" />
+                                @if (Model.Presence?.Invoke(block.Id) is { } presence)
+                                {
+                                    <CascadingValue @key="block.Id" Value="presence" IsFixed="true">
+                                        <PaneControlSlot Control="block" Context="Context" />
+                                    </CascadingValue>
+                                }
+                                else
+                                {
+                                    <PaneControlSlot @key="block.Id" Control="block" Context="Context" />
+                                }
                             }
                         </div>
                     }
@@ -32,5 +41,11 @@
     public sealed record Content(PageLayout Layout, IReadOnlyDictionary<string, PaneControl> Blocks)
     {
         public PageLayoutStyle? Style { get; init; }
+
+        /// <summary>Keeps the blocks mounted but not shown, so they can report becoming available again.</summary>
+        public bool Hidden { get; init; }
+
+        /// <summary>The presence each placed block reports through, or null when the page doesn't track it.</summary>
+        public Func<string, PageBlockPresence>? Presence { get; init; }
     }
 }

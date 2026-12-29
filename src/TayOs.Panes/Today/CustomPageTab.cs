@@ -122,16 +122,16 @@ public sealed class CustomPageTab : TodayPagePane
             yield break;
 
         var layout = SavedLayout ?? DefaultLayout;
-        if (ShowsNoBlocks(layout, blocks))
-        {
+        var empty = ShowsNoBlocks(layout, blocks);
+        if (empty)
             yield return new PaneStateControl("custom-page-empty", PaneRegion.Main, PaneStateKind.Empty,
                 layout.BlockIds.Any() ? "Nothing on this page is available right now. Edit the page to change its blocks."
                     : "This page is empty. Edit the page to add blocks.",
                 EditLayoutAction);
-            yield break;
-        }
 
-        yield return RenderPageLayout(layout, blocks, PageLayoutStyles.Find(page.LayoutStyleId) ?? PageLayoutStyles.Default);
+        // An empty page keeps its blocks mounted, so one that becomes available again replaces the empty state.
+        yield return RenderPageLayout(layout, blocks, PageLayoutStyles.Find(page.LayoutStyleId) ?? PageLayoutStyles.Default,
+            hidden: empty);
     }
 
     private Task RetryPageAsync() =>
