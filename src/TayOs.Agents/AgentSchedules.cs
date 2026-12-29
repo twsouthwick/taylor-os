@@ -24,7 +24,7 @@ internal sealed record SavedAgentSchedule(Guid Id, int Revision, string AgentId,
 /// New and edited schedules are paused until the owner approves and enables them.
 /// </summary>
 internal sealed class AgentScheduleStore(ITayOsUser user, IDataProtectionProvider protection,
-    IOwnerChangePublisher changes, TimeProvider time, ILogger<AgentScheduleStore> logger)
+    IOwnerChangePublisher changes, TimeProvider time, ILogger<AgentScheduleStore> logger, BuiltInAgentCatalog builtIns)
 {
     internal const string ChangedCode = "agent_schedule_changed";
     internal const string HandledCode = "agent_schedule_handled";
@@ -90,10 +90,14 @@ internal sealed class AgentScheduleStore(ITayOsUser user, IDataProtectionProvide
     {
         await using var locked = await user.Data.CreateOwnerLockedAsync(ct);
         var schedule = await FindLockedAsync(locked.Db, id, expectedRevision, ct);
-        if (schedule.AgentId.StartsWith(SavedPrivateAgent.IdPrefix, StringComparison.Ordinal)
-            && !await PrivateAgentStore.IsActiveAsync(locked.Db, schedule.AgentId, ct))
+        if (schedule.AgentId != run.Definition.Id || (schedule.AgentVersion is { } version && version != run.Definition.Revision))
         {
-            throw new JobFailedException("agent_definition_unavailable", "This private agent is unavailable or archived.");
+            throw AgentRunToolBindings.NotAuthorized();
+        }
+        if (schedule.AgentId.StartsWith(SavedPrivateAgent.IdPrefix, StringComparison.Ordinal))
+        {
+            await PrivateAgentStore.RequireAvailableAsync(run.Definition, locked.Db, builtIns, ct);
+            AgentSubagents.RequireExecutionAvailable(run.Definition);
         }
         var cron = Parse(schedule);
         var sources = Read(schedule).Sources;
@@ -235,18 +239,28 @@ internal sealed class AgentScheduleStore(ITayOsUser user, IDataProtectionProvide
     }
 
     /// <summary>Pauses an archived agent's schedules in the archive's owner transaction.</summary>
-    internal static async Task<bool> DisableForAgentAsync(TayOsDbContextBase db, string agentId, CancellationToken ct)
+    internal async Task<bool> DisableForAgentAsync(TayOsDbContextBase db, string agentId,
+        IReadOnlySet<string> referencingAgents, CancellationToken ct)
     {
-        var schedules = await db.AgentSchedules.Where(row => row.AgentId == agentId && row.Enabled).ToListAsync(ct);
+        var schedules = await db.AgentSchedules.Where(row => row.Enabled && row.AgentVersion == null).ToListAsync(ct);
+        var paused = false;
         foreach (var schedule in schedules)
         {
+            var directlyArchived = schedule.AgentId == agentId;
+            if (!directlyArchived && !referencingAgents.Contains(schedule.AgentId)
+                && TryRead(schedule)?.Run?.Definition.Descendants().Any(node => node.Definition.Id == agentId) != true)
+            {
+                continue;
+            }
             schedule.Enabled = false;
             schedule.NextDueUtc = null;
             schedule.Revision++;
-            schedule.LastErrorCode = "agent_definition_unavailable";
-            schedule.LastError = "Paused because the agent was archived.";
+            schedule.LastErrorCode = directlyArchived ? "agent_definition_unavailable" : AgentSubagents.UnavailableCode;
+            schedule.LastError = directlyArchived ? "Paused because the agent was archived."
+                : "Paused because a pinned subagent was archived. Remove or replace its reference before enabling this schedule again.";
+            paused = true;
         }
-        return schedules.Count > 0;
+        return paused;
     }
 
     private void Pause(AgentSchedule schedule, AgentRunToolSelection[] sources, string? code, string? message)

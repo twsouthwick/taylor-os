@@ -2,7 +2,6 @@
 @using Microsoft.JSInterop
 @inject IJSRuntime JS
 
-<TodayOverviewLayout />
 <PaneCard Title="Now / Next" HeadingId="today-now-next-heading" Class="today-highlights today-overview">
     <div class="now-next-body">
         <div class="now-next-day">
@@ -40,10 +39,13 @@
                     </div>
                 </div>
             }
-            <section class="now-next__agenda" aria-label="Today’s agenda">
-                <TodayDayAgenda Agenda="Model.Agenda" Now="Model.Now" Placeholder="@Model.Placeholder" Warning="@Model.Warning"
-                                Time="Model.Time" Loading="Model.Loading" MissingAccess="Model.MissingAccess" ShowEmpty />
-            </section>
+            @if (Model.ShowAgenda)
+            {
+                <section class="now-next__agenda" aria-label="Today’s agenda">
+                    <TodayDayAgenda Agenda="Model.Agenda" Now="Model.Now" Placeholder="@Model.Placeholder" Warning="@Model.Warning"
+                                    Time="Model.Time" Loading="Model.Loading" MissingAccess="Model.MissingAccess" ShowEmpty />
+                </section>
+            }
         </div>
     </div>
     <nav class="now-next__links" aria-label="Today shortcuts">
