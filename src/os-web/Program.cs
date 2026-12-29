@@ -3,7 +3,7 @@ using TayOs.Components;
 using TayOs.Data;
 using TayOs.Provider.CalDav;
 using TayOs.Provider.Google;
-using TayOs.Provider.Idaho511;
+using TayOs.Provider.Ibi511;
 using TayOs.Provider.Ics;
 using TayOs.Models;
 using TayOs.Provider.Rss;
@@ -19,7 +19,6 @@ using TayOs.Weather;
 using TayOs.Provider.Noaa;
 using TayOs.Provider.OpenMeteo;
 using TayOs.Provider.Test;
-using TayOs.Provider.Udot;
 using TayOs.Provider.Wsdot;
 
 namespace TayOs;
@@ -44,8 +43,7 @@ internal static class DashboardHost
             .AddOpenMeteo()
             .AddNoaa()
             .AddWsdot()
-            .AddIdaho511()
-            .AddUdot()
+            .AddIbi511()
             .AddTestProvider();
 
         builder.TayOs.AddNews().AddCalendar().AddMail().AddWeather().AddTraffic().AddMountains().AddTasks().AddToday().AddAgents();

@@ -10,8 +10,7 @@ using Microsoft.Extensions.Primitives;
 using Microsoft.Extensions.Time.Testing;
 using OpenTelemetry;
 using TayOs.Plugins;
-using TayOs.Provider.Idaho511;
-using TayOs.Provider.Udot;
+using TayOs.Provider.Ibi511;
 using TayOs.Services;
 using Xunit;
 
@@ -259,7 +258,7 @@ public sealed class Ibi511Tests
         });
         builder.Services.AddSingleton(clock ?? new FakeTimeProvider());
         builder.Services.AddSingleton<IHttpClientFactory>(upstream);
-        builder.TayOs.AddIdaho511().AddUdot().AddIdaho511().AddUdot();
+        builder.TayOs.AddIbi511().AddIbi511();
         return builder.Services.BuildServiceProvider();
     }
 

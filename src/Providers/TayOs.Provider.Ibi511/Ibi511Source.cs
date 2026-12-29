@@ -10,7 +10,7 @@ using TayOs.Traffic;
 
 namespace TayOs.Provider.Ibi511;
 
-/// <summary>A keyed camera catalog and snapshot reader for an IBI Group 511 site, shared by its per-agency providers.</summary>
+/// <summary>A keyed camera catalog and snapshot reader for one IBI Group 511 site.</summary>
 internal abstract class Ibi511Source(
     IntegrationProvider provider, Uri origin, string agency, ProviderHostKey key, IHttpClientFactory clients,
     TimeProvider clock, ILogger logger) : ITrafficCameraCatalog, ITrafficSnapshotReader, ICachedImageReader, IDisposable
