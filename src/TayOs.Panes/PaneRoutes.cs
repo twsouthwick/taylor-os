@@ -166,8 +166,12 @@ public sealed class PaneRoutes
 
     public PaneDestination? Match(string relativeUri) => Match(relativeUri, defaultPaneConfirmed: true);
 
-    /// <summary>Matches the path after checking default-pane availability. Null means that check is pending.</summary>
-    public PaneDestination? Match(string relativeUri, bool? defaultPaneConfirmed)
+    /// <summary>
+    /// Matches the path after checking default-pane availability. Null means that check is pending. While the setup landing
+    /// is hidden, the root path and the landing's own path open the default pane when it's confirmed, or the landing's
+    /// <see cref="IPaneView.SetupDestination"/> otherwise.
+    /// </summary>
+    public PaneDestination? Match(string relativeUri, bool? defaultPaneConfirmed, bool setupLandingHidden = false)
     {
         var end = relativeUri.AsSpan().IndexOfAny('?', '#');
         var path = end >= 0 ? relativeUri[..end] : relativeUri;
@@ -175,6 +179,7 @@ public sealed class PaneRoutes
             return defaultPaneConfirmed switch
             {
                 true when _default is not null => new(_default.Id),
+                false when setupLandingHidden => _setup?.SetupDestination,
                 false => _setup?.LandingDestination,
                 _ => null,
             };
@@ -184,6 +189,13 @@ public sealed class PaneRoutes
             return null;
 
         var destination = new PaneDestination(pane.Id);
+        if (segments.Length == 1 && setupLandingHidden && pane == _setup)
+            return defaultPaneConfirmed switch
+            {
+                true when _default is not null => new(_default.Id),
+                false => pane.SetupDestination,
+                _ => null,
+            };
         if (segments.Length == 1)
             return pane.HasRootRoute ? destination : null;
         foreach (var detail in pane.DetailRoutes)
@@ -197,13 +209,25 @@ public sealed class PaneRoutes
     public string? DefaultPaneId => _default?.Id;
     public string? DefaultPaneTitle => _default?.Title;
 
-    /// <summary>A registered pane's title and setup link, shown at its route while it's hidden for the owner.</summary>
-    public PaneUnavailable? Unavailable(string paneId) =>
-        _byId.TryGetValue(paneId, out var pane)
-            ? pane.SetupDestination is { } setup
-                ? new(pane.Title, Href(setup), $"Set up {pane.Title} in Settings") { Icon = pane.Icon }
-                : new(pane.Title, _setup is null ? null : Href(_setup.LandingDestination), _setup?.Title) { Icon = pane.Icon }
-            : null;
+    /// <summary>The setup landing's ID, or null when none is registered.</summary>
+    public string? SetupLandingId => _setup?.Id;
+
+    /// <summary>
+    /// A registered pane's title and setup link, shown at its route while it's hidden for the owner. While the setup landing
+    /// is also hidden, the link goes to the landing's own setup destination, or is omitted when the default pane is confirmed.
+    /// </summary>
+    public PaneUnavailable? Unavailable(string paneId, bool setupLandingHidden = false, bool defaultPaneConfirmed = false)
+    {
+        if (!_byId.TryGetValue(paneId, out var pane))
+            return null;
+        if (pane.SetupDestination is { } setup)
+            return new(pane.Title, Href(setup), $"Set up {pane.Title} in Settings") { Icon = pane.Icon };
+        if (_setup is null || !setupLandingHidden)
+            return new(pane.Title, _setup is null ? null : Href(_setup.LandingDestination), _setup?.Title) { Icon = pane.Icon };
+        return !defaultPaneConfirmed && _setup.SetupDestination is { } fallback && _byId.TryGetValue(fallback.PaneId, out var target)
+            ? new(pane.Title, Href(fallback), target.Title) { Icon = pane.Icon }
+            : new(pane.Title, null, null) { Icon = pane.Icon };
+    }
 
     public AccountSetupIntent? FindAccountSetupIntent(string? key) =>
         key is not null && _byId.TryGetValue(key, out var pane) ? pane.AccountSetup : null;

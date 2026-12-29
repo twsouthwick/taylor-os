@@ -10,8 +10,7 @@ public sealed class TrafficPaneView : ControlPaneView<TrafficTab>, IPaneView
     public override string Title => "Traffic";
     public override string Icon => "▣";
 
-    public PaneVisibility Visibility { get; } = new(UserFeatureRequirement.Any(
-        [async (user, ct) => user.Features.Get<ITrafficCameras>() is { } cameras && (await cameras.ListAsync(ct)).Count > 0]));
+    public PaneVisibility Visibility { get; } = new(TrafficCamerasSection.HasCameras);
 
     public PaneDestination? SetupDestination => TrafficCamerasSection.Destination();
 }

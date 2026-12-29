@@ -27,8 +27,10 @@ public sealed class TrafficCamerasSection : SettingsSectionView<TrafficCamerasSe
     public override string Summary => "Choose cameras to follow";
     public override string Icon => "◉";
 
-    public override UserFeatureRequirement ConfiguredWhen { get; } = UserFeatureRequirement.Any(
-        [async (user, ct) => user.Features.Get<ITrafficCameras>() is { } cameras && (await cameras.ListAsync(ct)).Count > 0]);
+    internal static UserFeatureRequirement HasCameras { get; } =
+        UserFeatureRequirement.Any<OwnerTrafficCameras>(static (user, ct) => user.ReadPresenceAsync<OwnerTrafficCameras>(ct));
+
+    public override UserFeatureRequirement ConfiguredWhen => HasCameras;
 
     /// <summary>Choosing cameras in Connections.</summary>
     internal static PaneDestination Destination() => ConnectionRoutes.Add(SectionId);
