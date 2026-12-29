@@ -3,10 +3,18 @@
 <fieldset class="traffic-browse">
     <legend>Find cameras</legend>
     <div class="traffic-modes">
-        <button type="button" aria-pressed="@(!Model.Browsing ? "true" : "false")"
+        <button type="button" aria-pressed="@(!Model.Browsing && !Model.Mapping ? "true" : "false")"
                 @onclick="() => Model.ModeChanged.InvokeAsync(false)">Search by name</button>
-        <button type="button" aria-pressed="@(Model.Browsing ? "true" : "false")"
-                @onclick="() => Model.ModeChanged.InvokeAsync(true)">Browse by route</button>
+        @if (Model.SupportsBrowsing)
+        {
+            <button type="button" aria-pressed="@(Model.Browsing ? "true" : "false")"
+                    @onclick="() => Model.ModeChanged.InvokeAsync(true)">Browse by route</button>
+        }
+        @if (Model.ShowMap.HasDelegate)
+        {
+            <button type="button" aria-pressed="@(Model.Mapping ? "true" : "false")"
+                    @onclick="() => Model.ShowMap.InvokeAsync()">Map</button>
+        }
     </div>
     @if (Model.Browsing && Model.Groups is { Count: > 0 } groups)
     {

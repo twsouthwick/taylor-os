@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Http.Features;
+using TayOs.Models;
 using TayOs.Services;
 using TayOs.Services.Weather;
 
@@ -66,6 +67,9 @@ public interface IWeatherPlaceSearch
 /// </summary>
 public interface IUserWeatherPlaces
 {
+    /// <summary>Published after an owner changes their saved places.</summary>
+    static ChangeTopic Changed { get; } = new("weather.places");
+
     /// <summary>The saved places, the default first, then by label or city.</summary>
     Task<IReadOnlyList<IWeatherPlace>> ListAsync(CancellationToken ct);
 

@@ -1,0 +1,80 @@
+@inherits PaneControlComponent<TrafficMapControl>
+
+<PaneCard Title="Camera map" HeadingId="traffic-map-title">
+    <div class="traffic-map-toolbar">
+        <span tabindex="-1" @ref="_level" role="status">@Model.LevelLabel</span>
+        @if (Model.Back.HasDelegate)
+        {
+            <button type="button" aria-label="@(Model.Selection is null ? "Back to the previous map level" : "Back to map pins")"
+                    @onclick="() => NavigateAsync(Model.Back.InvokeAsync)">
+                Back
+            </button>
+        }
+    </div>
+    <p id="traffic-map-help" class="traffic-map-help">
+        Select a cluster to zoom in or a pin to view cameras. <span class="traffic-map-key">&#10003; Saved</span>
+    </p>
+    <div class="traffic-map" role="group" aria-label="Map pins" aria-describedby="traffic-map-help">
+        @foreach (var outline in Model.Outlines)
+        {
+            <img class="traffic-map-outline" src="@Assets["_content/TayOs.Panes/weather/world-outline.svg"]" alt=""
+                 style="@FormattableString.Invariant($"left:{outline.X:F4}%;top:{outline.Y:F4}%;width:{outline.Width:F4}%")" />
+        }
+        @foreach (var marker in Model.Markers)
+        {
+            var saved = marker.Cameras.Count(camera => Model.Saved.Contains(camera.CameraId));
+            var label = Label(marker, saved);
+            var selected = marker.Id == Model.SelectedId;
+            <button @key="marker.Id" type="button" class="traffic-map-pin" aria-label="@label" title="@label"
+                    data-saved="@(saved > 0 ? "true" : null)"
+                    aria-expanded="@(marker.CanZoom ? null : selected ? "true" : "false")"
+                    aria-controls="@(selected ? "traffic-map-selection" : null)"
+                    style="@FormattableString.Invariant($"left:{marker.X:F4}%;top:{marker.Y:F4}%")"
+                    @onclick="() => SelectAsync(marker.Id)">
+                <span aria-hidden="true">@(marker.Cameras.Count == 1 ? "" : marker.Cameras.Count.ToString())</span>
+                @if (saved > 0)
+                {
+                    <span class="traffic-map-saved" aria-hidden="true">&#10003;</span>
+                }
+            </button>
+        }
+    </div>
+</PaneCard>
+@if (Model.Selection is { } selection)
+{
+    <div id="traffic-map-selection" class="traffic-map-selection" tabindex="-1" role="region"
+         aria-labelledby="@selection.HeadingId" @ref="_selection">
+        <PaneControlContent Control="selection" Context="Context" />
+    </div>
+}
+
+@code {
+    private ElementReference _level, _selection;
+    private bool _moveFocus;
+
+    private Task NavigateAsync(Func<Task> action)
+    {
+        _moveFocus = true;
+        return action();
+    }
+
+    private Task SelectAsync(string id) => NavigateAsync(() => Model.Select.InvokeAsync(id));
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_moveFocus) return;
+        _moveFocus = false;
+        if (Model.Selection is null)
+            await _level.FocusAsync(preventScroll: true);
+        else
+            await _selection.FocusAsync();
+    }
+
+    private static string Label(TrafficMapMarker marker, int saved)
+    {
+        var name = marker.Cameras[0].Name;
+        var description = marker.CanZoom ? $"{marker.Cameras.Count} cameras near {name}, zoom in"
+            : marker.Cameras.Count == 1 ? $"{name}, view camera" : $"{marker.Cameras.Count} cameras near {name}, view cameras";
+        return description + (saved == 0 ? "" : $", {saved} saved");
+    }
+}
