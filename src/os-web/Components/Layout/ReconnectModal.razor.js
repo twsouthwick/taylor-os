@@ -1,63 +1,137 @@
-// Set up event handlers
 const reconnectModal = document.getElementById("components-reconnect-modal");
-reconnectModal.addEventListener("components-reconnect-state-changed", handleReconnectStateChanged);
-
 const retryButton = document.getElementById("components-reconnect-button");
-retryButton.addEventListener("click", retry);
-
 const resumeButton = document.getElementById("components-resume-button");
-resumeButton.addEventListener("click", resume);
+const recoveryInterval = 10_000;
+const healthUrl = new URL("health", document.baseURI);
 
-function handleReconnectStateChanged(event) {
-    if (event.detail.state === "show") {
-        reconnectModal.showModal();
-    } else if (event.detail.state === "hide") {
-        reconnectModal.close();
-    } else if (event.detail.state === "failed") {
-        document.addEventListener("visibilitychange", retryWhenDocumentBecomesVisible);
-    } else if (event.detail.state === "rejected") {
-        location.reload();
+let recovery;
+let timer;
+let busy = false;
+let reloading = false;
+
+reconnectModal.addEventListener("components-reconnect-state-changed", ({ detail: { state } }) => {
+    switch (state) {
+        case "show":
+            stopRecovery();
+            if (!reconnectModal.open) {
+                reconnectModal.showModal();
+            }
+            break;
+        case "hide":
+            stopRecovery();
+            reconnectModal.close();
+            break;
+        case "failed":
+        case "rejected":
+            recovery = { reloadOnly: state === "rejected" };
+            void recover();
+            break;
+        case "paused":
+        case "resume-failed":
+            stopRecovery();
+            break;
+    }
+});
+
+retryButton.addEventListener("click", recover);
+resumeButton.addEventListener("click", resume);
+document.addEventListener("visibilitychange", () => {
+    clearTimeout(timer);
+    if (document.visibilityState === "visible") {
+        void recover();
+    }
+});
+
+Blazor.start({ circuit: { reconnectionOptions: { maxRetries: 3, retryIntervalMilliseconds: 3000 } } })
+    .catch(error => console.error("Could not start the dashboard.", error));
+
+function stopRecovery() {
+    recovery = undefined;
+    clearTimeout(timer);
+}
+
+function scheduleRecovery() {
+    if (recovery && !reloading && document.visibilityState === "visible") {
+        timer = setTimeout(recover, recoveryInterval);
     }
 }
 
-async function retry() {
-    document.removeEventListener("visibilitychange", retryWhenDocumentBecomesVisible);
-
+async function isServerReady() {
     try {
-        // Reconnect will asynchronously return:
-        // - true to mean success
-        // - false to mean we reached the server, but it rejected the connection (e.g., unknown circuit ID)
-        // - exception to mean we didn't reach the server (this can be sync or async)
-        const successful = await Blazor.reconnect();
-        if (!successful) {
-            // We have been able to reach the server, but the circuit is no longer available.
-            // We'll reload the page so the user can continue using the app as quickly as possible.
-            const resumeSuccessful = await Blazor.resumeCircuit();
-            if (!resumeSuccessful) {
-                location.reload();
-            } else {
-                reconnectModal.close();
+        const response = await fetch(healthUrl, {
+            cache: "no-store",
+            credentials: "omit",
+            mode: "same-origin",
+            redirect: "error",
+            signal: AbortSignal.timeout(5000),
+        });
+        return response.status === 200 && await response.text() === "Healthy";
+    } catch {
+        return false;
+    }
+}
+
+async function recover() {
+    if (!recovery || busy || reloading || document.visibilityState !== "visible") {
+        return;
+    }
+
+    clearTimeout(timer);
+    const attempt = recovery;
+    busy = retryButton.disabled = true;
+    try {
+        if (!await isServerReady() || recovery !== attempt || document.visibilityState !== "visible") {
+            return;
+        }
+
+        if (!attempt.reloadOnly) {
+            try {
+                if (await Blazor.reconnect() || await Blazor.resumeCircuit()) {
+                    stopRecovery();
+                    reconnectModal.close();
+                    return;
+                }
+                attempt.reloadOnly = true;
+            } catch (error) {
+                // A stale sign-in can fail negotiation rather than reject the circuit explicitly.
+                console.warn("Could not recover the dashboard circuit.", error);
+            }
+
+            // Readiness may have changed during negotiation. Don't navigate into an outage.
+            if (recovery !== attempt || !await isServerReady()) {
+                return;
             }
         }
-    } catch (err) {
-        // We got an exception, server is currently unavailable
-        document.addEventListener("visibilitychange", retryWhenDocumentBecomesVisible);
+
+        if (recovery === attempt && document.visibilityState === "visible") {
+            reloading = true;
+            location.reload();
+        }
+    } finally {
+        busy = retryButton.disabled = false;
+        scheduleRecovery();
     }
 }
 
 async function resume() {
-    try {
-        const successful = await Blazor.resumeCircuit();
-        if (!successful) {
-            location.reload();
-        }
-    } catch {
-        reconnectModal.classList.replace("components-reconnect-paused", "components-reconnect-resume-failed");
+    if (busy || reloading) {
+        return;
     }
-}
 
-async function retryWhenDocumentBecomesVisible() {
-    if (document.visibilityState === "visible") {
-        await retry();
+    busy = resumeButton.disabled = true;
+    try {
+        if (await Blazor.resumeCircuit()) {
+            reconnectModal.close();
+        } else {
+            reconnectModal.classList.remove("components-reconnect-paused", "components-reconnect-resume-failed");
+            reconnectModal.classList.add("components-reconnect-rejected");
+            recovery = { reloadOnly: true };
+        }
+    } catch (error) {
+        console.warn("Could not resume the dashboard circuit.", error);
+        reconnectModal.classList.replace("components-reconnect-paused", "components-reconnect-resume-failed");
+    } finally {
+        busy = resumeButton.disabled = false;
+        void recover();
     }
 }
