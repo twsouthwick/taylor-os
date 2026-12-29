@@ -1,6 +1,6 @@
 ---
 name: issue-delivery
-description: Run or join agentic delivery for this repo. Use whenever someone asks for new work to be built, issues to be delivered, PRs to be shepherded, or delivery status. Keeps issue design separate, routes ready tracking issues to the single main orchestrator, and keeps the delivery board current.
+description: Run or join agentic delivery for this repo. Use whenever someone asks for new work to be built, issues to be delivered, PRs to be shepherded, or delivery status. Keeps issue design separate, hands ready tracking issues to the single "Delivery Orchestrator" session, which takes over delivery and archives finished filing sessions, and keeps the delivery board current.
 ---
 
 # Issue delivery
@@ -9,7 +9,7 @@ Agentic delivery here has one **main orchestrator** session per repository. The 
 
 ## 1. Design the issue outside orchestration
 
-Do scoping, stories, mockups, acceptance criteria and design decisions in a separate issue-design session, not in the orchestrator. Keep design requests in that session; don't relay them to the orchestrator. If a design request arrives there, hand it off to a separate session instead of doing the design there.
+Do scoping, stories, mockups, acceptance criteria and design decisions in a separate issue-design session, not in the orchestrator. Keep design requests in that session; don't relay them to the orchestrator. If a design request arrives at the orchestrator, start the design session with `create_session` (`coordinate_with_creator: false`) instead of doing the design there, so the orchestrator can archive it after handoff.
 
 Before handing work off for delivery, the issue-design session:
 
@@ -17,17 +17,26 @@ Before handing work off for delivery, the issue-design session:
 2. Aligns a matching issue with the request, or files one with `create_issue` if none matches. Reopen an issue only if its scope is unfinished. If only part of the request matches, track the rest separately.
 3. Records agreed scope, acceptance criteria, constraints, decisions and dependencies on the issue. Hand it off only when it's ready to build.
 
+The issue is the whole handoff. Everything delivery needs goes on the issue, not in the routing message. Once the orchestrator accepts it, the design session's job is done: it doesn't coordinate, follow up or receive delivery questions. Filing a draft, or a request only to create an issue, doesn't start delivery.
+
 ## 2. Route delivery of a ready issue
 
-For delivery, call `delivery_board_status` first. Confirm the tracking issue is ready to build; if not, send it back to issue design rather than refining it in the orchestrator. No delivery starts without a ready tracking issue.
+For delivery, call `delivery_board_status` first. Confirm the tracking issue is ready to build; if not, finish it in issue design rather than refining it in the orchestrator. No delivery starts without a ready tracking issue.
 
-- **No orchestrator:** this chat becomes it. Call `delivery_board_orchestrator` with `action: "claim"` and a short `name`.
+- **No orchestrator:** this chat becomes it. Call `delivery_board_orchestrator` with `action: "claim"` and `name: "Delivery Orchestrator"`, then `rename_session` with `title: "Delivery Orchestrator"` and `force: true`. The orchestrator session is always titled "Delivery Orchestrator", including after a forced takeover.
 - **This session is the orchestrator:** continue to the queue check below.
-- **Another session is the orchestrator:** use `get_session` to confirm it is still available. If it is, route the ready issue there. For a direct delivery request, use `relay_user_message` with the verified message ID and include the issue number in `note`. Link the orchestrator using the `sessionUrl` from the status. If it is archived or gone, claim the role with `force: true` and note the takeover.
+- **Another session is the orchestrator:** use `get_session` to confirm it is still available. If it is, route the ready issue there. For a direct delivery request, use `relay_user_message` with the verified message ID; otherwise use `send_session_message`. Include the issue number and this session's ID in `note` or the message, and state that the orchestrator owns delivery from here. Then tell the user the orchestrator has taken over, link it using the `sessionUrl` from the status, and stop: don't wait for replies or relay delivery updates. If it is archived or gone, claim the role with `force: true` and note the takeover.
 
 Never run two orchestrators. Never take over a live orchestrator unless the user asks.
 
-Check `backlog`, `issuesInFlight` and the recorded workstreams before creating another workstream. For a new one, use `delivery_board_record` with a stable `id`, `title`, `issues` (required), `status: "queued"` and `next`. Arrival doesn't change priority; compare it with the rest of the work at the next check-in.
+### Take over a routed issue
+
+When an issue arrives from another session, the orchestrator takes over all of its delivery:
+
+1. Re-read the issue on GitHub and confirm it's ready to build. If not, comment on the issue with what's missing and tell the user; don't send it back to the filing session.
+2. Record intake: check `backlog`, `issuesInFlight` and the recorded workstreams before creating another workstream. For a new one, use `delivery_board_record` with a stable `id`, `title`, `issues` (required), `status: "queued"` and `next`. Log the handoff with `note`. Arrival doesn't change priority; compare it with the rest of the work at the next check-in.
+3. Don't message the filing session again. Take delivery questions to the user in the orchestrator chat, and record decisions on the issue.
+4. Archive the filing session with `archive_session` if it has no open PR, uncommitted or unpushed work, running work, pending question or plan, or session automation. `archive_session` only works for sessions the orchestrator created or coordinates. If the filing session isn't one of them, or has remaining work, leave it open. Tell the user once that it's safe to archive, and give the reason if it isn't.
 
 Every PR must reference its issue (`Closes #N`, or `Part of #N` for partial work). The board
 discovers closing references automatically. For a non-closing reference, also record the PR number
@@ -51,7 +60,7 @@ Attach a session automation to the orchestrator with `save_session_automation`, 
 2. Re-evaluate what to advance, keep running, pause or leave queued using user priorities, dependencies, blockers, readiness and available capacity. Don't give an item precedence because it was just filed or routed, or because a dependency just cleared. Use the same comparison for an intake-triggered check-in.
 3. Act on the resulting priorities:
    - Answer questions you can answer as the user; relay the rest with `relay_session_input`.
-   - Approve plans that match the issue. Send new scope or design decisions back to issue design.
+   - Approve plans that match the issue. Take new scope or design decisions to the user, record them on the issue, and start a new issue-design session with `create_session` if design work is needed.
    - Nudge idle sessions that should be progressing and reassign prioritized work whose session was archived. Start the highest-priority ready work that fits available capacity.
 4. Update changed workstreams (`status`, `next`, `prs`) and log milestones with `note`. If a PR closed the issue's full scope, set the workstream to `done` and make sure the issue closed. If it was `Part of` the issue, keep the issue open with the remaining work noted on it, and keep the workstream active with an updated `next`. Reconsider newly unblocked work alongside other ready work.
 
