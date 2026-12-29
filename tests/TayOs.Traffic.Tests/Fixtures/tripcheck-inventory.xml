@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<CCTVInventoryMsg>
+  <organization-information>
+    <organization-id>ODOT</organization-id>
+    <organization-name>Oregon Department of Transportation</organization-name>
+    <last-update-time>2026-01-01T00:00:00Z</last-update-time>
+  </organization-information>
+  <CCTVInventoryRequest>
+    <CCTVInventoryItem>
+      <device-id>100</device-id>
+      <device-name>  Coastal Junction  </device-name>
+      <latitude>44.61</latitude>
+      <longitude>-124.05</longitude>
+      <hwy-id>009</hwy-id>
+      <route-id> US101 </route-id>
+      <milepoint>144.5</milepoint>
+      <cctv-url>https://tripcheck.com/RoadCams/cams/coast.jpg</cctv-url>
+      <cctv-other />
+    </CCTVInventoryItem>
+    <CCTVInventoryItem>
+      <device-id>101</device-id>
+      <device-name>Valley Junction</device-name>
+      <latitude>43.25</latitude>
+      <longitude>-123.35</longitude>
+      <hwy-id>001</hwy-id>
+      <route-id>I-5</route-id>
+      <cctv-url>https://tripcheck.com/RoadCams/cams/valley.jpg</cctv-url>
+      <cctv-other />
+    </CCTVInventoryItem>
+    <CCTVInventoryItem>
+      <device-id>102</device-id>
+      <device-name>Partner Junction</device-name>
+      <latitude>43.25</latitude>
+      <longitude>-123.35</longitude>
+      <hwy-id>001</hwy-id>
+      <route-id>I-5</route-id>
+      <cctv-url>https://cameras.partner.example/junction.jpg</cctv-url>
+      <cctv-other />
+    </CCTVInventoryItem>
+  </CCTVInventoryRequest>
+</CCTVInventoryMsg>

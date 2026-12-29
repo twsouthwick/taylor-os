@@ -19,6 +19,7 @@ using TayOs.Provider.Noaa;
 using TayOs.Provider.OpenMeteo;
 using TayOs.Provider.Test;
 using TayOs.Provider.Wsdot;
+using TayOs.Provider.TripCheck;
 
 namespace TayOs;
 
@@ -42,6 +43,7 @@ internal static class DashboardHost
             .AddOpenMeteo()
             .AddNoaa()
             .AddWsdot()
+            .AddTripCheck()
             .AddTestProvider();
 
         builder.TayOs.AddNews().AddCalendar().AddMail().AddWeather().AddTraffic().AddMountains().AddTasks().AddToday().AddAgents();
