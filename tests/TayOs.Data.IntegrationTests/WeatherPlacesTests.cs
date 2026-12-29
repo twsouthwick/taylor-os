@@ -28,6 +28,8 @@ public sealed class WeatherPlacesTests(PostgresFixture postgres)
         await using var aliceUser = await OpenAsync(services, alice);
         await using var bobUser = await OpenAsync(services, bob);
         IWeatherPlaces Store(Guid owner) => (owner == alice ? aliceUser : bobUser).SavedWeatherPlaces;
+        async Task<SavedWeatherPlace[]> ListAsync(Guid owner) =>
+            [.. (await Store(owner).ListAsync(default)).Select(place => place with { Revision = Guid.Empty })];
 
         var oregon = new WeatherLocation(1, "Portland", "Oregon", "United States", 45.52, -122.68);
         var maine = new WeatherLocation(2, "Portland", "Maine", "United States", 43.66, -70.26);
@@ -47,14 +49,22 @@ public sealed class WeatherPlacesTests(PostgresFixture postgres)
         Assert.True(await Store(alice).SetDefaultAsync(maine.Id, default));
         Assert.Equal(
             [new SavedWeatherPlace(maine, null, true), new SavedWeatherPlace(oregon, "Home", false)],
-            await Store(alice).ListAsync(default));
-        Assert.Equal(new SavedWeatherPlace(oregon, null, true), Assert.Single(await Store(bob).ListAsync(default)));
+            await ListAsync(alice));
+        Assert.Equal(new SavedWeatherPlace(oregon, null, true), Assert.Single(await ListAsync(bob)));
+        var revisions = (await Store(alice).ListAsync(default)).Select(place => place.Revision)
+            .Concat((await Store(bob).ListAsync(default)).Select(place => place.Revision)).ToArray();
+        Assert.DoesNotContain(Guid.Empty, revisions);
+        Assert.Equal(revisions.Length, revisions.Distinct().Count());
+        var maineRevision = Assert.Single(await Store(alice).ListAsync(default), place => place.Location == maine).Revision;
 
         Assert.True(await Store(alice).RemoveAsync(maine.Id, default));
-        Assert.Equal(new SavedWeatherPlace(oregon, "Home", false), Assert.Single(await Store(alice).ListAsync(default)));
+        Assert.Equal(new SavedWeatherPlace(oregon, "Home", false), Assert.Single(await ListAsync(alice)));
         Assert.True(Assert.Single(await Store(bob).ListAsync(default)).IsDefault);
         Assert.Equal(SaveWeatherPlaceResult.SavedAsDefault, await Store(alice).SaveAsync(maine, default));
-        Assert.Equal(maine, Assert.Single(await Store(alice).ListAsync(default), place => place.IsDefault).Location);
+        var resaved = Assert.Single(await Store(alice).ListAsync(default), place => place.IsDefault);
+        Assert.Equal(maine, resaved.Location);
+        // Saving the same location again is a new source for agent approvals.
+        Assert.NotEqual(maineRevision, resaved.Revision);
         Assert.Equal([alice, alice, bob, bob, alice, alice, alice, alice, alice], published.Owners);
     }
 

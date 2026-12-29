@@ -23,7 +23,7 @@ public static class WeatherModule
                 Enabled = (builder.Builder.Configuration["Weather:AllowNonCommercialOpenMeteo"] is { } configured
                     && bool.Parse(configured)) || builder.Builder.Environment.IsDevelopment()
             });
-            return builder.AddWeatherModel().AddWeatherReadings()
+            return builder.AddWeatherModel().AddWeatherReadings().AddWeatherAgentTools()
                 .AddTodaySourceRequirement<WeatherTodaySource>()
                 .AddFeatureProvider<IUserFeatureContext, WeatherPlaceUserLink>();
         }

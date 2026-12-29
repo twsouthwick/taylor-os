@@ -258,12 +258,15 @@ internal sealed class WeatherRequestBudget(TimeProvider clock)
     }
 }
 
-/// <summary>Binds Open-Meteo's forecast to every place.</summary>
-internal sealed class OpenMeteoForecastLink(OpenMeteoProvider provider) : IFeatureProvider<IWeatherPlaceFeatureContext>
+/// <summary>Binds Open-Meteo's forecast to every place, unless this server doesn't allow Open-Meteo.</summary>
+internal sealed class OpenMeteoForecastLink(OpenMeteoProvider provider, OpenMeteoAvailability availability)
+    : IFeatureProvider<IWeatherPlaceFeatureContext>
 {
     public ValueTask AddFeaturesAsync(IWeatherPlaceFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {
-        context.Host.Features.Set<IForecastFeature>(new Forecast(provider, context.User.Providers, context.Host.Latitude, context.Host.Longitude));
+        // Every read would fail, so don't advertise a forecast that can't be served.
+        if (availability.Enabled)
+            context.Host.Features.Set<IForecastFeature>(new Forecast(provider, context.User.Providers, context.Host.Latitude, context.Host.Longitude));
         return next();
     }
 
@@ -287,7 +290,8 @@ public static class OpenMeteoExtensions
     {
         /// <summary>
         /// Adds Open-Meteo place search as the <see cref="IWeatherPlaceSearch"/>, and a link that gives every saved place an
-        /// <see cref="IForecastFeature"/> carrying Open-Meteo's credit, since its forecasts cover the whole globe.
+        /// <see cref="IForecastFeature"/> carrying Open-Meteo's credit, since its forecasts cover the whole globe. When this
+        /// server doesn't allow Open-Meteo, places get no forecast feature.
         /// </summary>
         public ITayOsBuilder AddOpenMeteo()
         {
