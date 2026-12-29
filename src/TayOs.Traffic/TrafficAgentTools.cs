@@ -15,7 +15,7 @@ internal sealed record TrafficCameraSource(long CameraId) : AgentToolResource;
 
 /// <summary>
 /// Lists the owner's saved cameras and resolves only the selected one for the user this scope was bound to. A camera is
-/// selectable while it is saved and resumed, a registered snapshot reader serves its source and that provider is set up.
+/// selectable while it is saved, a registered snapshot reader serves its source and that provider is set up.
 /// Saved camera IDs are never reused, so the grant revision derives from the saved camera; removing and adding a camera
 /// again creates a new source. Turning the provider off fails resolution closed; turning it back on doesn't change the revision.
 /// </summary>
@@ -24,7 +24,7 @@ internal sealed class TrafficCameraScope(ITayOsUser user, IReadOnlyList<ITraffic
 {
     public override string ToolLabel => "Traffic camera";
     public override string ScopeLabel => "Saved traffic camera";
-    public override string Missing => "Save a camera in Settings under Traffic cameras, or resume it, then choose it here.";
+    public override string Missing => "Save a camera in Settings under Traffic cameras, then choose it here.";
 
     public override async Task<IReadOnlyList<AgentToolScopeOption>> ListAsync(CancellationToken ct)
     {
@@ -49,7 +49,7 @@ internal sealed class TrafficCameraScope(ITayOsUser user, IReadOnlyList<ITraffic
         readers.FirstOrDefault(reader => string.Equals(reader.Provider.Id, camera.Source, StringComparison.Ordinal));
 
     private async Task<bool> AvailableAsync(SavedTrafficCamera camera, CancellationToken ct) =>
-        !camera.ResumeRequired && Reader(readers, camera) is { } reader && await user.Providers.IsEnabledAsync(reader.Provider.Id, ct);
+        Reader(readers, camera) is { } reader && await user.Providers.IsEnabledAsync(reader.Provider.Id, ct);
 
     private static Guid Revision(Guid owner, SavedTrafficCamera camera)
     {
@@ -183,7 +183,7 @@ internal sealed class ReadTrafficSnapshot(IEnumerable<ITrafficSnapshotReader> re
     {
         var camera = (await context.User.TrafficCameras.ListAsync(ct))
             .SingleOrDefault(camera => camera.Id == context.Resource.CameraId);
-        return camera is null || camera.ResumeRequired || TrafficCameraScope.Reader(readers, camera) is not { } reader
+        return camera is null || TrafficCameraScope.Reader(readers, camera) is not { } reader
             ? throw new AgentToolAccessException()
             : (camera, reader);
     }

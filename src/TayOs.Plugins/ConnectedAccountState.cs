@@ -30,7 +30,7 @@ public interface IConnectedAccountState
 public sealed record ProviderAccountStateQuery(Func<TayOsDbContextBase, IQueryable<ConnectedAccountState>> Query)
 {
     internal static ProviderAccountStateQuery For<TRow>(string provider) where TRow : ProviderAccountRow =>
-        new(db => db.Set<TRow>().Where(account => !account.Connection.ResumeRequired).Select(account => new ConnectedAccountState
+        new(db => db.Set<TRow>().Select(account => new ConnectedAccountState
         {
             OwnerId = account.OwnerId,
             Alias = account.Alias,

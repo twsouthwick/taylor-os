@@ -27,7 +27,7 @@ public sealed class TrafficAgentToolTests
 
         Assert.True(traffic.Registration.HasBriefingReader);
         Assert.Equal("Traffic camera", scope.ToolLabel);
-        Assert.Equal(new AgentToolScopeOption[] { new("1", "Summit"), new("2", "Paused", Disabled: true), new("3", "Elsewhere", Disabled: true) },
+        Assert.Equal(new AgentToolScopeOption[] { new("1", "Summit"), new("3", "Elsewhere", Disabled: true) },
             await scope.ListAsync(default));
         Assert.NotNull(await scope.ResolveResourceAsync(traffic.User.Id, "1", default));
         Assert.Null(await scope.ResolveResourceAsync(traffic.User.Id, "2", default));
@@ -160,7 +160,6 @@ public sealed class TrafficAgentToolTests
 
     [Theory]
     [InlineData("removed")]
-    [InlineData("paused")]
     [InlineData("provider-off")]
     public async Task ImageReadFailsClosedWhenTheCameraOrProviderChangesBeforeTheImageIsSent(string change)
     {
@@ -172,7 +171,6 @@ public sealed class TrafficAgentToolTests
         images.OnRead = () =>
         {
             if (change == "removed") traffic.Cameras.Saved = [.. traffic.Cameras.Saved.Skip(1)];
-            if (change == "paused") traffic.Cameras.Saved = [traffic.Cameras.Saved[0] with { ResumeRequired = true }];
             if (change == "provider-off") traffic.Providers.Enabled = false;
         };
 
@@ -283,7 +281,6 @@ public sealed class TrafficAgentToolTests
         public IReadOnlyList<SavedTrafficCamera> Saved { get; set; } =
         [
             new(1, Cameras.Id, "cam-summit", "Summit"),
-            new(2, Cameras.Id, "cam-paused", "Paused") { ResumeRequired = true },
             new(3, "other", "cam-elsewhere", "Elsewhere"),
         ];
 
@@ -291,7 +288,6 @@ public sealed class TrafficAgentToolTests
         public Task<(AddTrafficCameraResult Outcome, long? Id)> AddAsync(string source, TrafficCameraListing camera, CancellationToken ct) =>
             throw new NotSupportedException();
         public Task<bool> RemoveAsync(long id, CancellationToken ct) => throw new NotSupportedException();
-        public Task<bool> ResumeAsync(long id, CancellationToken ct) => throw new NotSupportedException();
     }
 
     private sealed class Choices : IUserProviders

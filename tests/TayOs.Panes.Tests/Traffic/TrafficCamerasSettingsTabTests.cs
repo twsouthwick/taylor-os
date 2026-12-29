@@ -436,7 +436,7 @@ public sealed class TrafficCamerasSettingsTabTests
         var inputs = new TrafficInputsFake();
         inputs.OtherSources.Add(new("off", "Paused cams", false));
         inputs.Saved.AddRange([Row(1, Summit.CameraId, Summit.Name, false),
-            new(2, "off", "7", "Paused camera", false) { ResumeRequired = true, SourceName = "Paused cams" }]);
+            new(2, "off", "7", "Offline camera", false) { SourceName = "Paused cams" }]);
         await using var context = CreateContext(inputs);
 
         var tab = context.Render<TrafficCamerasSettingsTab>(parameters => parameters
@@ -445,7 +445,7 @@ public sealed class TrafficCamerasSettingsTabTests
         Assert.Contains("The Paused cams camera catalog isn't available.",
             tab.Find("[data-state=traffic-source-off-off]").TextContent);
         Assert.NotNull(tab.Find("[data-state=traffic-source-off-off] a"));
-        Assert.Empty(tab.FindAll("button[aria-label='Resume Paused camera']"));
+        Assert.Single(tab.FindAll("button[aria-label='Remove Offline camera']"));
     }
 
     [Fact]
@@ -598,12 +598,5 @@ public sealed class TrafficCamerasSettingsTabTests
             return Task.CompletedTask;
         }
 
-        public Task<bool> ResumeAsync(long id, CancellationToken ct)
-        {
-            var index = Saved.FindIndex(camera => camera.Id == id && camera.ResumeRequired);
-            if (index < 0) return Task.FromResult(false);
-            Saved[index] = Saved[index] with { ResumeRequired = false };
-            return Task.FromResult(true);
-        }
     }
 }

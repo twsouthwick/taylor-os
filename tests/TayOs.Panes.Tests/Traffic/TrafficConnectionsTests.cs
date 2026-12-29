@@ -40,7 +40,7 @@ public sealed class TrafficConnectionsTests
     }
 
     [Fact]
-    public async Task UsesSavedCameraOrderAndFlagsPausedOrUnlistedCamerasWithoutSearching()
+    public async Task UsesSavedCameraOrderAndFlagsUnlistedOrUnavailableCamerasWithoutSearching()
     {
         using var services = new ServiceCollection().BuildServiceProvider();
         var user = new TestCurrentUser(Guid.NewGuid(), services);
@@ -48,7 +48,7 @@ public sealed class TrafficConnectionsTests
         user.Features.Set(settings);
         settings.ReadAsync(CancellationToken.None).Returns(new TrafficSettingsData(Sources,
         [
-            Row(15, "vendor-1", "At the bridge", false) with { ResumeRequired = true },
+            Row(15, "vendor-1", "At the bridge", false),
             Row(2, "vendor-2", "At the junction", true),
             Row(7, "vendor-3", "At the tunnel", false),
             new(9, "retired", "vendor-4", "At the pass", false),
@@ -59,7 +59,7 @@ public sealed class TrafficConnectionsTests
         Assert.Equal(["15", "2", "7", "9"], rows.Select(row => row.Id));
         Assert.Equal("At the bridge", rows[0].Title);
         Assert.Equal("Fixture catalog", rows[0].Subtitle);
-        Assert.Equal("Paused", rows[0].Attention?.Label);
+        Assert.Null(rows[0].Attention);
         Assert.Equal("No longer listed by Fixture catalog", rows[1].Attention?.Label);
         Assert.Null(rows[2].Attention);
         Assert.Equal(("Saved camera", "Source unavailable"), (rows[3].Subtitle, rows[3].Attention?.Label));

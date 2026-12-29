@@ -73,9 +73,9 @@ internal sealed class LatestWeatherLink(WeatherReadingStore store) : IFeaturePro
         public LatestWeather Read() => store.Read(owner, place);
 
         public async Task<T> ReadCurrentAsync<T>(Func<CancellationToken, Task<T>> read, Func<Exception> unavailable,
-            CancellationToken ct, bool forecast = false)
+            CancellationToken ct)
         {
-            if (fence is not null && !await fence.CanReadAsync(forecast, ct))
+            if (fence is not null && !await fence.CanReadAsync(ct))
                 throw unavailable();
             return await read(ct);
         }
@@ -110,7 +110,7 @@ internal sealed class LatestWeatherLink(WeatherReadingStore store) : IFeaturePro
 
         public Task<WeatherReport> ReadWeatherAsync(CancellationToken ct) =>
             reading.RecordAsync<WeatherReport, WeatherUnavailableException>(
-                () => reading.ReadCurrentAsync(inner.ReadWeatherAsync, static () => new WeatherUnavailableException(), ct, forecast: true),
+                () => reading.ReadCurrentAsync(inner.ReadWeatherAsync, static () => new WeatherUnavailableException(), ct),
                 (latest, report) => latest with { Weather = report, WeatherFailed = false },
                 latest => latest with { WeatherFailed = true });
     }

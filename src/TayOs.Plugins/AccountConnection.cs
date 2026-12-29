@@ -18,6 +18,4 @@ public sealed class AccountConnection : IOwnedEntity
     public DateTimeOffset CreatedAtUtc { get; set; }
 
     public DateTimeOffset? LastUsedAtUtc { get; set; }
-
-    public bool ResumeRequired { get; set; }
 }

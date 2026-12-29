@@ -59,7 +59,7 @@ internal sealed class TrafficPaneSource(ITayOsUser owner, IReadOnlyList<ITraffic
         if (enabled.Count == 0)
             return new(sources, []);
 
-        var cameras = await Task.WhenAll(saved.Where(camera => !camera.ResumeRequired)
+        var cameras = await Task.WhenAll(saved
             .Select(camera => (Camera: camera, Reader: Reader(camera.Source)))
             .Where(entry => entry.Reader is null || enabled.Contains(entry.Reader.Provider.Id))
             .Select(async entry => entry.Reader is { } reader
@@ -92,8 +92,8 @@ internal sealed class TrafficPaneSource(ITayOsUser owner, IReadOnlyList<ITraffic
         {
             var source = sources.FirstOrDefault(source => source.Id == camera.Source);
             return new TrafficCameraRow(camera.Id, camera.Source, camera.CameraId, camera.Name,
-                source is { Enabled: true } && !camera.ResumeRequired && Catalog(camera.Source)!.IsListedInCache(camera.CameraId) == false)
-                { ResumeRequired = camera.ResumeRequired, SourceName = source?.Name };
+                source is { Enabled: true } && Catalog(camera.Source)!.IsListedInCache(camera.CameraId) == false)
+                { SourceName = source?.Name };
         })]) { NearbyResortCameras = nearbyResorts };
     }
 
@@ -208,8 +208,6 @@ internal sealed class TrafficPaneSource(ITayOsUser owner, IReadOnlyList<ITraffic
             camera with { Source = "" }, ct);
 
     public Task<bool> RemoveAsync(long id, CancellationToken ct) => owner.TrafficCameras.RemoveAsync(id, ct);
-
-    public Task<bool> ResumeAsync(long id, CancellationToken ct) => owner.TrafficCameras.ResumeAsync(id, ct);
 
     public Task SetNearbyResortCamerasAsync(bool show, CancellationToken ct) =>
         owner.TrafficPreferences.SetNearbyResortCamerasAsync(show, ct);

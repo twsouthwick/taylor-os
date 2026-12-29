@@ -34,8 +34,7 @@ internal sealed class WeatherPaneSource(Module.IWeatherPlaceSearch? search, ITay
     Task<IReadOnlyList<SavedWeatherPlace>> IWeatherSettingsInputs.ListAsync(CancellationToken ct) => ListSavedAsync(ct);
 
     private async Task<IReadOnlyList<SavedWeatherPlace>> ListSavedAsync(CancellationToken ct) =>
-        (await places.ListAsync(ct)).Select(place => new SavedWeatherPlace(ToPane(place.Location), place.Label, place.IsDefault)
-            { ResumeRequired = place.ResumeRequired })
+        (await places.ListAsync(ct)).Select(place => new SavedWeatherPlace(ToPane(place.Location), place.Label, place.IsDefault))
             .ToList();
 
     public async Task<IReadOnlyList<SavedWeatherPlace>> ListAsync(CancellationToken ct)
@@ -173,8 +172,6 @@ internal sealed class WeatherPaneSource(Module.IWeatherPlaceSearch? search, ITay
     public Task<bool> RemoveAsync(long id, CancellationToken ct) => NotifyAsync(() => places.RemoveAsync(id, ct));
 
     public Task<bool> SetDefaultAsync(long id, CancellationToken ct) => NotifyAsync(() => places.SetDefaultAsync(id, ct));
-
-    public Task<bool> ResumeAsync(long id, CancellationToken ct) => NotifyAsync(() => places.ResumeAsync(id, ct));
 
     private async Task<bool> NotifyAsync(Func<Task<bool>> update)
     {

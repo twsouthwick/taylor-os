@@ -43,7 +43,7 @@ public sealed class AccountsSection(AccountPaneProviders providers) : SettingsSe
 
         var accounts = await user.ReadAccountsAsync(ct);
         var recovery = AccountConnectionGroup.Unavailable(user).Select(account => new OnboardingCard($"recover-{account.Alias}",
-            account.DisplayName, AccountConnectionGroup.Attention(account).Reason, Manage(account.Alias))).ToArray();
+            account.DisplayName, AccountConnectionGroup.UnavailableAttention.Reason, Manage(account.Alias))).ToArray();
         var connected = accounts.Select(account => AccountConnectionGroup.Recovery(account, providers))
             .OfType<AccountConnectionGroup.AccountRecovery>().ToArray();
         return new(accounts.Count + recovery.Length, setup, jobs => recovery.Concat(

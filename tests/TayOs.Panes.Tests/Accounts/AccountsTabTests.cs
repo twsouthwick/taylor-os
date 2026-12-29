@@ -238,20 +238,19 @@ public sealed class AccountsTabTests
     {
         var gmail = Gmail with { ProviderId = "google" };
         var outlook = Outlook with { ProviderId = "graph" };
-        var paused = new PaneAccount("paused", "Paused inbox", "Gmail", null, "/fake/remove/paused",
+        var saved = new PaneAccount("saved", "Saved inbox", "Gmail", null, "/fake/remove/saved",
             ConnectedAccountAccess.MailRead)
         {
-            ProviderId = gmail.ProviderId, ResumeRequired = true, ResumeAction = "/fake/resume/paused"
+            ProviderId = gmail.ProviderId,
         };
         var other = new PaneAccount("other", "Other inbox", "Outlook", "/fake/reconnect/other", "/fake/remove/other",
             ConnectedAccountAccess.MailRead, outlook) { ProviderId = outlook.ProviderId };
-        await using var context = CreateContext(new FakeAccounts([outlook, gmail], [paused, other]));
+        await using var context = CreateContext(new FakeAccounts([outlook, gmail], [saved, other]));
 
         var tab = Render(context, setup: AccountSetupContext.Read(Routes, null, null), setupProvider: gmail.ProviderId);
 
         AssertPost(tab, gmail.ConnectAction, "Continue to Google sign-in");
-        AssertPost(tab, "/fake/resume/paused", "Resume account");
-        Assert.Contains("Paused inbox", tab.Markup);
+        Assert.Contains("Saved inbox", tab.Markup);
         Assert.DoesNotContain("Other inbox", tab.Markup);
         Assert.Empty(tab.FindAll($"form[action='{outlook.ConnectAction}']"));
     }

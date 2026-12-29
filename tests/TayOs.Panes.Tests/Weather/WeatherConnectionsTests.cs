@@ -11,7 +11,7 @@ namespace TayOs.Panes.Tests.Weather;
 public sealed class WeatherConnectionsTests
 {
     [Fact]
-    public async Task UsesOwnerPlaceOrderAndFlagsOnlyPausedForecasts()
+    public async Task UsesOwnerPlaceOrderAndShowsTheDefaultPlace()
     {
         using var services = new ServiceCollection().BuildServiceProvider();
         var user = new TestCurrentUser(Guid.NewGuid(), services);
@@ -28,7 +28,7 @@ public sealed class WeatherConnectionsTests
         places.ListAsync(CancellationToken.None).Returns([first, second]);
         settings.ListAsync(CancellationToken.None).Returns([
             new(new(4, "Bellevue", "WA", null, 47.6, -122.2), "Office", false),
-            new(new(12, "Seattle", "WA", null, 47.6, -122.3), "Home", true) { ResumeRequired = true },
+            new(new(12, "Seattle", "WA", null, 47.6, -122.3), "Home", true),
         ]);
 
         var rows = (await new WeatherConnections().ReadAsync(user, new([], null, default, default), CancellationToken.None)).Rows;
@@ -39,7 +39,7 @@ public sealed class WeatherConnectionsTests
                 Assert.Equal("12", row.Id);
                 Assert.Equal("Home", row.Title);
                 Assert.Contains("Default", row.Subtitle);
-                Assert.Equal("Forecast paused", row.Attention?.Label);
+                Assert.Null(row.Attention);
             },
             row =>
             {

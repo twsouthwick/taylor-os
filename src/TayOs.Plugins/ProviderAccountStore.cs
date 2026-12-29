@@ -8,10 +8,7 @@ using TayOs.Models;
 
 namespace TayOs.Services;
 
-public sealed record ReconnectTarget(string Id, Guid Revision)
-{
-    public bool ResumeRequired { get; init; }
-}
+public sealed record ReconnectTarget(string Id, Guid Revision);
 
 /// <summary>The outcome of saving a grant, and the saved grant's revision when one was saved.</summary>
 public sealed record ConnectedAccountSave(string Outcome, Guid? Revision = null)
@@ -64,7 +61,7 @@ public sealed class ProviderAccountStore<TRow>(string provider,
     {
         await using var db = await user.Data.CreateDbContextAsync(ct);
         return await db.Set<TRow>().Where(a => a.Alias == id)
-            .Select(a => new ReconnectTarget(a.Alias, a.Revision) { ResumeRequired = a.Connection.ResumeRequired })
+            .Select(a => new ReconnectTarget(a.Alias, a.Revision))
             .SingleOrDefaultAsync(ct);
     }
 
@@ -138,7 +135,6 @@ public sealed class ProviderAccountStore<TRow>(string provider,
             account.Access = access.IncludingReads();
             await ConnectedAccountCacheGeneration.BumpAsync(db, account.Alias, ct);
             account.Connection.DisplayName = profile.DisplayName;
-            account.Connection.ResumeRequired = false;
 
             // Confirmation and retry share this owner lock with the job queue. Work that must not outlive the old grant
             // is dropped; a running job stops before its next write because the grant revision changed.
@@ -252,14 +248,14 @@ public sealed class ProviderAccountStore<TRow>(string provider,
                     ?? throw new JsonException("The stored grant has no credential.");
                 return new AccountGrant(account.Alias, provider, account.ProviderAccountId, account.Revision, account.Access,
                     account.Connection.DisplayName, credential, credentialRow.CredentialRejected)
-                    { ProviderRow = account, ResumeRequired = account.Connection.ResumeRequired };
+                    { ProviderRow = account };
             }
             var tokens = JsonSerializer.Deserialize<DelegatedTokens>(
                 Protector(TokenPurpose, user.Id, account.ProviderAccountId).Unprotect(account.ProtectedTokens))
                 ?? throw new JsonException("The stored grant has no tokens.");
             return new AccountGrant(account.Alias, provider, account.ProviderAccountId, account.Revision, tokens,
                 account.ProtectedTokens, account.Access, account.Connection.DisplayName)
-                { ProviderRow = account, ResumeRequired = account.Connection.ResumeRequired };
+                { ProviderRow = account };
         }
         catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or JsonException)
         {

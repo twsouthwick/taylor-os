@@ -31,11 +31,7 @@
         }
         else
         {
-            @if (feed.ListResumeRequired)
-            {
-                <p>Resume the followed list to refresh its feeds.</p>
-            }
-            else if (feed.IsPaused && Model.OnResume.HasDelegate)
+            @if (feed.IsPaused && Model.OnResume.HasDelegate)
             {
                 <PaneControlButton Button="@(new("Resume feed", Model.OnResume) { Disabled = Model.Busy })" />
             }
