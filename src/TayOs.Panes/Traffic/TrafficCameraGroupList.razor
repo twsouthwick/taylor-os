@@ -1,0 +1,22 @@
+@using Microsoft.AspNetCore.Components.Web.Virtualization
+@using TayOs.Traffic
+@inherits PaneControlComponent<TrafficGroupControl>
+
+<PaneCard Title="@Model.Group.Name" HeadingId="traffic-group-title">
+    @if (Model.Cameras.Count == 0)
+    {
+        <p>No cameras are currently listed in this group.</p>
+    }
+    else
+    {
+        <ul class="traffic-group-list" aria-labelledby="traffic-group-title" tabindex="0" @key="Model.Group.Id">
+            <Virtualize TItem="TrafficCameraListing" Items="@(Model.Cameras as ICollection<TrafficCameraListing> ?? Model.Cameras.ToArray())"
+                        ItemSize="64" SpacerElement="li" Context="camera">
+                <li class="traffic-group-row" @key="camera.CameraId">
+                    <strong title="@camera.Name">@camera.Name</strong>
+                    <PaneControlButton Button="@Model.AddAction(camera)" />
+                </li>
+            </Virtualize>
+        </ul>
+    }
+</PaneCard>

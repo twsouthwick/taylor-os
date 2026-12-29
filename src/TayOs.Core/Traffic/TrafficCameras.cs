@@ -14,6 +14,9 @@ public sealed record TrafficCameraListing(string CameraId, string Name)
         && !string.IsNullOrWhiteSpace(Name) && Name.Length <= MaxNameLength;
 }
 
+/// <summary>A catalog-defined group. Its ID is opaque to callers.</summary>
+public sealed record TrafficCameraGroup(string Id, string Name, int Count);
+
 /// <summary>
 /// A camera the owner saved. <paramref name="Source"/> is the catalog provider's ID and <paramref name="Name"/> is the
 /// camera's name when it was saved.
@@ -51,15 +54,14 @@ public interface ITrafficCameras
 }
 
 /// <summary>
-/// A shared traffic camera catalog, implemented by a provider such as <c>TayOs.Provider.Wsdot</c>. Both reads check the
-/// owner's opt-in for <see cref="Provider"/> before reading the catalog.
+/// A shared traffic camera catalog. Reads check the owner's provider access before dispatch.
 /// </summary>
 public interface ITrafficCameraCatalog
 {
     const int MaxResults = 25;
     const int MaxQueryLength = 100;
 
-    /// <summary>The provider the owner opts in to. Its ID is the <see cref="SavedTrafficCamera.Source"/> of the cameras it lists.</summary>
+    /// <summary>The provider whose ID identifies the <see cref="SavedTrafficCamera.Source"/> of the cameras it lists.</summary>
     IntegrationProvider Provider { get; }
 
     /// <summary>
@@ -74,6 +76,21 @@ public interface ITrafficCameraCatalog
     /// <exception cref="ProviderDisabledException">The owner hasn't enabled <see cref="Provider"/>.</exception>
     /// <exception cref="TrafficCatalogUnavailableException">The catalog can't be read.</exception>
     Task<TrafficCameraListing?> FindAsync(ITayOsUser user, string cameraId, CancellationToken ct);
+
+    /// <summary>Whether the catalog can be browsed, without reading the provider.</summary>
+    bool SupportsBrowsing => false;
+
+    /// <summary>Nonempty groups in provider-defined order, or no groups if browsing isn't supported.</summary>
+    /// <exception cref="ProviderDisabledException">The provider isn't available to this owner.</exception>
+    /// <exception cref="TrafficCatalogUnavailableException">The catalog can't be read.</exception>
+    Task<IReadOnlyList<TrafficCameraGroup>> ListGroupsAsync(ITayOsUser user, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<TrafficCameraGroup>>([]);
+
+    /// <summary>All cameras in the requested group in catalog order, or no cameras for an unknown group.</summary>
+    /// <exception cref="ProviderDisabledException">The provider isn't available to this owner.</exception>
+    /// <exception cref="TrafficCatalogUnavailableException">The catalog can't be read.</exception>
+    Task<IReadOnlyList<TrafficCameraListing>> ListGroupAsync(ITayOsUser user, string groupId, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<TrafficCameraListing>>([]);
 
     /// <summary>Reports known catalog membership without reading the provider, or null if it isn't known.</summary>
     bool? IsListedInCache(string cameraId) => null;

@@ -28,7 +28,7 @@ internal static class TrafficPaneInputs
 
 /// <summary>
 /// Adapts the user's saved cameras, the registered camera catalog and snapshot reader to the Settings tab and the Traffic
-/// pane. Settings reads saved cameras and cached catalog status; searching and current snapshots use the registered provider.
+/// pane. Settings reads saved cameras and cached catalog status; searching, browsing and current snapshots use the provider.
 /// </summary>
 internal sealed class TrafficPaneSource(ITayOsUser owner, ITrafficCameraCatalog? catalog, ITrafficSnapshotReader? snapshots)
     : ITrafficSettingsInputs, ITrafficPaneInputs
@@ -78,11 +78,17 @@ internal sealed class TrafficPaneSource(ITayOsUser owner, ITrafficCameraCatalog?
             return new TrafficCameraRow(camera.Id, fromCatalog ? camera.CameraId : null, camera.Name,
                 enabled && fromCatalog && !camera.ResumeRequired && catalog!.IsListedInCache(camera.CameraId) == false)
                 { ResumeRequired = camera.ResumeRequired };
-        })]);
+        })]) { SupportsBrowsing = catalog?.SupportsBrowsing == true };
     }
 
     public Task<IReadOnlyList<TrafficCameraListing>> SearchAsync(string query, CancellationToken ct) =>
         (catalog ?? throw new TrafficCatalogUnavailableException()).SearchAsync(owner, query, ct);
+
+    public Task<IReadOnlyList<TrafficCameraGroup>> ListGroupsAsync(CancellationToken ct) =>
+        (catalog ?? throw new TrafficCatalogUnavailableException()).ListGroupsAsync(owner, ct);
+
+    public Task<IReadOnlyList<TrafficCameraListing>> ListGroupAsync(string groupId, CancellationToken ct) =>
+        (catalog ?? throw new TrafficCatalogUnavailableException()).ListGroupAsync(owner, groupId, ct);
 
     public Task<AddTrafficCameraResult> AddAsync(TrafficCameraListing camera, CancellationToken ct) =>
         owner.TrafficCameras.AddAsync((catalog ?? throw new TrafficCatalogUnavailableException()).Provider.Id, camera, ct);

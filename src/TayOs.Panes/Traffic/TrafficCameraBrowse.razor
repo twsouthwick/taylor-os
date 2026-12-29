@@ -1,0 +1,23 @@
+@inherits PaneControlComponent<TrafficBrowseControl>
+
+<fieldset class="traffic-browse">
+    <legend>Find cameras</legend>
+    <div class="traffic-modes">
+        <button type="button" aria-pressed="@(!Model.Browsing ? "true" : "false")"
+                @onclick="() => Model.ModeChanged.InvokeAsync(false)">Search by name</button>
+        <button type="button" aria-pressed="@(Model.Browsing ? "true" : "false")"
+                @onclick="() => Model.ModeChanged.InvokeAsync(true)">Browse by route</button>
+    </div>
+    @if (Model.Browsing && Model.Groups is { Count: > 0 } groups)
+    {
+        <label for="traffic-camera-group">Camera group</label>
+        <select id="traffic-camera-group" value="@Model.GroupId" disabled="@Model.Busy"
+                @onchange="e => Model.GroupChanged.InvokeAsync(e.Value?.ToString() ?? string.Empty)">
+            <option value="">Choose a group</option>
+            @foreach (var group in groups)
+            {
+                <option value="@group.Id">@group.Name (@group.Count)</option>
+            }
+        </select>
+    }
+</fieldset>

@@ -6,7 +6,7 @@ using TayOs.Traffic;
 
 namespace TayOs.Components.Panes.Traffic;
 
-/// <summary>Searches the traffic camera catalog and adds or removes the owner's saved cameras.</summary>
+/// <summary>Searches and browses the traffic camera catalog and manages the owner's saved cameras.</summary>
 public sealed class TrafficCamerasSettingsTab : ControlPane
 {
     private ITrafficSettingsInputs Inputs => RequireUserFeature<ITrafficSettingsInputs>();
@@ -15,8 +15,13 @@ public sealed class TrafficCamerasSettingsTab : ControlPane
 
     private TrafficSettingsData? _data;
     private IReadOnlyList<TrafficCameraListing>? _results;
+    private IReadOnlyList<TrafficCameraGroup>? _groups;
+    private TrafficCameraGroup? _group;
+    private IReadOnlyList<TrafficCameraListing>? _groupCameras;
     private int _loadVersion;
+    private int _browseVersion;
     private bool _loadFailed, _searching, _searchFailed, _writing;
+    private bool _browsing, _browseBusy, _browseFailed;
     private string _query = "", _searched = "";
     private string? _searchNotice, _writeError, _notice;
 
@@ -31,7 +36,7 @@ public sealed class TrafficCamerasSettingsTab : ControlPane
     protected override IEnumerable<PaneControl> DescribeControls()
     {
         yield return new PaneTextControl("traffic-help", PaneRegion.Intro,
-            $"Save up to {ITrafficCameras.MaxCameras} traffic cameras to follow. Searching doesn't follow a camera or show images.");
+            $"Save up to {ITrafficCameras.MaxCameras} traffic cameras to follow. The catalog doesn't show camera images.");
         if (_writeError is { } error)
             yield return new PaneStateControl("traffic-write-error", PaneRegion.Top, PaneStateKind.Error, error);
         if (_notice is { } notice)
@@ -73,7 +78,16 @@ public sealed class TrafficCamerasSettingsTab : ControlPane
         if (AtLimit)
             yield return new PaneStateControl("traffic-limit", PaneRegion.Main, PaneStateKind.Notice,
                 $"You've saved {ITrafficCameras.MaxCameras} cameras, the most you can keep. Remove one to add another.");
-        foreach (var control in SearchControls(data.ProviderName!))
+        var saved = data.Cameras.Select(camera => camera.CatalogId).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        PaneButton AddAction(TrafficCameraListing camera) => CameraAddAction(camera, saved);
+
+        if (data.SupportsBrowsing)
+            yield return PaneControl.For<TrafficCameraBrowse, TrafficBrowseControl>("traffic-browse-picker", PaneRegion.Main,
+                new(_browsing, _browseBusy, _groups, _group?.Id, Handle<bool>(SetBrowseModeAsync), Handle<string>(SelectGroupAsync)));
+        var controls = _browsing && data.SupportsBrowsing
+            ? BrowseControls(data.ProviderName!, AddAction)
+            : SearchControls(data.ProviderName!, AddAction);
+        foreach (var control in controls)
             yield return control;
     }
 
@@ -92,7 +106,17 @@ public sealed class TrafficCamerasSettingsTab : ControlPane
         return buttons;
     }
 
-    private IEnumerable<PaneControl> SearchControls(string provider)
+    private PaneButton CameraAddAction(TrafficCameraListing camera, HashSet<string> saved)
+    {
+        var isSaved = saved.Contains(camera.CameraId);
+        return new(isSaved ? "Saved" : "Add", Bind(camera, AddAsync))
+        {
+            AccessibleLabel = isSaved ? $"{camera.Name} is saved" : $"Add {camera.Name}",
+            Disabled = _writing || isSaved || AtLimit,
+        };
+    }
+
+    private IEnumerable<PaneControl> SearchControls(string provider, Func<TrafficCameraListing, PaneButton> addAction)
     {
         yield return PaneControl.For<TrafficCameraSearch, TrafficSearchControl>("traffic-search", PaneRegion.Main,
             new(_query, _searching, provider, Handle<string>(query => { _query = query; return Task.CompletedTask; }),
@@ -100,8 +124,7 @@ public sealed class TrafficCamerasSettingsTab : ControlPane
         if (_searchNotice is { } notice)
             yield return new PaneStateControl("traffic-search-notice", PaneRegion.Main, PaneStateKind.Notice, notice);
         else if (_searchFailed)
-            yield return new PaneStateControl("traffic-search-error", PaneRegion.Main, PaneStateKind.Error,
-                $"{provider}'s camera list is temporarily unavailable. Try again shortly.");
+            yield return CatalogError("traffic-search-error", provider);
         else if (_searching)
             yield return new PaneStateControl("traffic-searching", PaneRegion.Main, PaneStateKind.Loading, "Searching cameras…");
         else if (_results is { Count: 0 })
@@ -109,22 +132,92 @@ public sealed class TrafficCamerasSettingsTab : ControlPane
                 $"No cameras match “{_searched}”. Try a route such as I-90 or part of a place name.");
         else if (_results is { Count: > 0 } results)
         {
-            var saved = _data!.Cameras.Select(camera => camera.CatalogId).OfType<string>().ToHashSet(StringComparer.Ordinal);
             yield return new PaneListControl("traffic-search-results", PaneRegion.Main, "Matching cameras", "traffic-results-title",
-                [.. results.Select(camera =>
-                {
-                    var isSaved = saved.Contains(camera.CameraId);
-                    return new PaneListRow(camera.CameraId, camera.Name, Actions:
-                        [new(isSaved ? "Saved" : "Add", Bind(camera, AddAsync))
-                        {
-                            AccessibleLabel = isSaved ? $"{camera.Name} is saved" : $"Add {camera.Name}",
-                            Disabled = _writing || isSaved || AtLimit,
-                        }]);
-                })]);
+                [.. results.Select(camera => new PaneListRow(camera.CameraId, camera.Name, Actions: [addAction(camera)]))]);
             if (results.Count >= ITrafficCameraCatalog.MaxResults)
                 yield return new PaneTextControl("traffic-results-limit", PaneRegion.Main,
                     $"Showing the first {ITrafficCameraCatalog.MaxResults} matches. Add more words to narrow the search.");
         }
+    }
+
+    private IEnumerable<PaneControl> BrowseControls(string provider, Func<TrafficCameraListing, PaneButton> addAction)
+    {
+        if (_browseFailed)
+            yield return CatalogError("traffic-browse-error", provider) with
+            {
+                Action = new("Try again", Handle(() => _group is { } selected ? SelectGroupAsync(selected.Id) : LoadGroupsAsync())),
+            };
+        else if (_browseBusy)
+            yield return new PaneStateControl("traffic-browse-loading", PaneRegion.Main, PaneStateKind.Loading, "Loading camera catalog…");
+        else if (_groups is { Count: 0 })
+            yield return new PaneStateControl("traffic-groups-empty", PaneRegion.Main, PaneStateKind.Empty, "No camera groups are listed.");
+        else if (_group is { } group && _groupCameras is { } cameras)
+            yield return PaneControl.For<TrafficCameraGroupList, TrafficGroupControl>("traffic-group-cameras", PaneRegion.Main,
+                new(group, cameras, addAction));
+    }
+
+    private static PaneStateControl CatalogError(string id, string provider) =>
+        new(id, PaneRegion.Main, PaneStateKind.Error, $"{provider}'s camera list is temporarily unavailable. Try again shortly.");
+
+    private Task SetBrowseModeAsync(bool browsing)
+    {
+        if (_browsing == browsing) return Task.CompletedTask;
+        ResetBrowse();
+        _browsing = browsing;
+        return browsing ? LoadGroupsAsync() : Task.CompletedTask;
+    }
+
+    private Task LoadGroupsAsync() => ReadBrowseAsync(() => Inputs.ListGroupsAsync(Lifetime), groups => _groups = groups);
+
+    private Task SelectGroupAsync(string groupId)
+    {
+        _group = _groups?.FirstOrDefault(group => group.Id == groupId);
+        _groupCameras = null;
+        _browseFailed = false;
+        return _group is { } selected
+            ? ReadBrowseAsync(() => Inputs.ListGroupAsync(selected.Id, Lifetime), cameras => _groupCameras = cameras)
+            : Task.CompletedTask;
+    }
+
+    private async Task ReadBrowseAsync<T>(Func<Task<T>> read, Action<T> apply)
+    {
+        var version = ++_browseVersion;
+        _browseBusy = true;
+        _browseFailed = false;
+        try
+        {
+            var result = await read();
+            if (IsCurrent()) apply(result);
+        }
+        catch (OperationCanceledException) when (Lifetime.IsCancellationRequested) { }
+        catch (ProviderDisabledException)
+        {
+            if (IsCurrent()) await LoadAsync();
+        }
+        catch (TrafficCatalogUnavailableException)
+        {
+            if (IsCurrent()) _browseFailed = true;
+        }
+        catch (Exception ex) when (IsStoreFailure(ex))
+        {
+            Logger.LogWarning("Cannot browse the traffic camera catalog ({FailureType}).", ex.GetType().Name);
+            if (IsCurrent()) _browseFailed = true;
+        }
+        finally
+        {
+            if (IsCurrent()) _browseBusy = false;
+        }
+
+        bool IsCurrent() => !Lifetime.IsCancellationRequested && version == _browseVersion;
+    }
+
+    private void ResetBrowse()
+    {
+        _browseVersion++;
+        _browsing = _browseBusy = _browseFailed = false;
+        _groups = null;
+        _group = null;
+        _groupCameras = null;
     }
 
     private async Task LoadAsync()
@@ -136,6 +229,8 @@ public sealed class TrafficCamerasSettingsTab : ControlPane
             if (Lifetime.IsCancellationRequested || version != _loadVersion) return;
             _data = data;
             _loadFailed = false;
+            if (!data.Enabled || !data.SupportsBrowsing)
+                ResetBrowse();
             if (!data.Enabled)
             {
                 _results = null;

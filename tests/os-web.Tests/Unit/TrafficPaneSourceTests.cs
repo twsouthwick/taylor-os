@@ -25,7 +25,9 @@ public sealed class TrafficPaneSourceTests
         Assert.Equal(new TrafficSettingsData("Camera catalog", false, data.Cameras), data);
         Assert.Equal(new TrafficCameraRow(1, "8205", "Summit", false), Assert.Single(data.Cameras));
         await choices.Received(1).IsEnabledAsync(Provider.Id, Arg.Any<CancellationToken>());
-        Assert.DoesNotContain(catalog.ReceivedCalls(), call => call.GetMethodInfo().Name is "SearchAsync" or "FindAsync");
+        Assert.DoesNotContain(catalog.ReceivedCalls(), call => call.GetMethodInfo().Name is
+            nameof(ITrafficCameraCatalog.SearchAsync) or nameof(ITrafficCameraCatalog.FindAsync)
+            or nameof(ITrafficCameraCatalog.ListGroupsAsync) or nameof(ITrafficCameraCatalog.ListGroupAsync));
     }
 
     [Fact]
