@@ -71,7 +71,7 @@ public sealed partial class AgentReadToolTests
         Assert.Equal("Root result.", Assert.Single(outcome.Result.Summaries).Value);
         Assert.Equal([(test.Owner, test.Resource), (test.Owner, test.OtherResource)], test.Reads);
         var steps = outcome.Result.GetSection<AgentRunStep[]>(AgentRunTurns.StepsSection)!;
-        Assert.Equal(Enumerable.Range(1, 5).Select(level => "root" + string.Concat(Enumerable.Repeat("/delegate_task", level))),
+        Assert.Equal(Enumerable.Range(0, 6).Select(level => "root" + string.Concat(Enumerable.Repeat("/delegate_task", level))),
             steps.Select(step => step.Progress.Path));
         Assert.All(steps, step =>
         {
@@ -87,14 +87,18 @@ public sealed partial class AgentReadToolTests
         var combined = outcome.Result.GetSection<AgentRunSource[]>(AgentRunJobHandler.SourcesSection)!;
         Assert.Equal(2, combined.Length);
         Assert.Contains(leafSource, combined);
-        Assert.Equal(10, test.Checkpoints.Count);
+        Assert.Equal(13, test.Checkpoints.Count);
         var first = Assert.Single(test.Checkpoints[0].GetSection<AgentRunStepProgress[]>(AgentRunTurns.ProgressSection)!);
+        Assert.Equal("root", first.Path);
         Assert.Equal(AgentRunStepStatus.Running, first.Status);
+        Assert.Contains(test.Checkpoints, saved => saved.GetSection<AgentRunStepProgress[]>(AgentRunTurns.ProgressSection)!
+            .Any(step => step.Path == leafStep.Progress.Path && step.Status == AgentRunStepStatus.Running && step.SourcesRead == 1));
         Assert.All(test.Checkpoints, saved =>
         {
             Assert.Empty(saved.Summaries);
             Assert.Empty(saved.Recommendations);
-            var json = Assert.Single(saved.Sections!).Value.GetRawText();
+            Assert.Equal(2, saved.Sections!.Count);
+            var json = saved.Sections[AgentRunTurns.ProgressSection].GetRawText();
             Assert.DoesNotContain("Synthetic private", json);
             Assert.DoesNotContain("Untrusted synthetic excerpt.", json);
             Assert.DoesNotContain(leafSource.Label, json);
@@ -127,7 +131,8 @@ public sealed partial class AgentReadToolTests
 
         var outcome = await test.ExecuteAsync(root, chat);
 
-        var step = Assert.Single(outcome.Result.GetSection<AgentRunStep[]>(AgentRunTurns.StepsSection)!);
+        var step = Assert.Single(outcome.Result.GetSection<AgentRunStep[]>(AgentRunTurns.StepsSection)!,
+            step => step.Progress.Path == "root/digest");
         Assert.Equal(1, step.Progress.ToolCalls);
         Assert.Equal(1, step.Progress.SourcesRead);
         Assert.Equal("https://feed.example.test/item", Assert.Single(step.Sources).Url);
@@ -160,7 +165,7 @@ public sealed partial class AgentReadToolTests
         var outcome = await test.ExecuteAsync(root, chat);
 
         Assert.Equal(2, started);
-        Assert.Equal(["root/first", "root/second"], outcome.Result.GetSection<AgentRunStep[]>(AgentRunTurns.StepsSection)!
+        Assert.Equal(["root", "root/first", "root/second"], outcome.Result.GetSection<AgentRunStep[]>(AgentRunTurns.StepsSection)!
             .Select(step => step.Progress.Path));
     }
 
@@ -211,7 +216,7 @@ public sealed partial class AgentReadToolTests
         Assert.Equal("agent_subagent_limit", error.ErrorCode);
         Assert.Contains(wholeTree ? "root/child5" : "root/child", error.Message);
         Assert.Equal(wholeTree ? 16 : 3, turns);
-        Assert.Equal(2 * turns, test.Checkpoints.Count);
+        Assert.Equal(1 + 2 * turns, test.Checkpoints.Count);
     }
 
     [Theory]
@@ -459,7 +464,6 @@ public sealed partial class AgentReadToolTests
     public async Task ADelegateFailureStopsParentInferenceAndReadsEvenWhenTheModelDoesNotExit(bool leaseLost)
     {
         await using var test = await Harness.OpenAsync(TestAgentTools.Feed);
-        test.AcceptCheckpoint = !leaseLost;
         var root = PrivateNode("Root", [test.Selection], Link("child", PrivateNode("Child", [])));
         var clock = new FakeTimeProvider();
         var stop = new TaskCompletionSource<ChatResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -469,6 +473,7 @@ public sealed partial class AgentReadToolTests
             if (options!.Tools!.Count == 0) return Reply("");
             try
             {
+                test.AcceptCheckpoint = !leaseLost;
                 await InvokeAsync(Delegate(options), ct);
             }
             catch (Exception exception) when (exception is OperationCanceledException or JobFailedException)
@@ -493,7 +498,7 @@ public sealed partial class AgentReadToolTests
             if (leaseLost)
             {
                 await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run.WaitAsync(TimeSpan.FromSeconds(10)));
-                Assert.Empty(test.Checkpoints);
+                Assert.Single(test.Checkpoints);
             }
             else
             {
@@ -513,10 +518,10 @@ public sealed partial class AgentReadToolTests
 
     private static AgentRunStepProgress AssertFailedProgress(Harness test)
     {
-        Assert.Equal(2, test.Checkpoints.Count);
         var saved = test.Checkpoints[^1];
         Assert.Null(saved.GetSection<AgentRunStep[]>(AgentRunTurns.StepsSection));
-        var step = Assert.Single(saved.GetSection<AgentRunStepProgress[]>(AgentRunTurns.ProgressSection)!);
+        var step = Assert.Single(saved.GetSection<AgentRunStepProgress[]>(AgentRunTurns.ProgressSection)!,
+            step => step.Path == "root/child");
         Assert.Equal(AgentRunStepStatus.Failed, step.Status);
         return step;
     }
