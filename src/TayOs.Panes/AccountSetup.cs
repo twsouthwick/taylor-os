@@ -9,7 +9,7 @@ public sealed record AccountSetupIntent(ConnectedAccountAccess ReadAccess, strin
 public sealed record AccountSetupContext(string? IntentKey, AccountSetupIntent? Intent, string? ReturnTo, string? FeatureHref)
 {
     public bool Unavailable => IntentKey is not null && Intent is null;
-    public string BackLink => (ReturnTo is { } returnTo ? "./" + returnTo : AccountSetupLinks.AccountsHref) + "#dashboard-heading";
+    public string BackLink => (ReturnTo is { } returnTo ? "./" + returnTo : ConnectionRoutes.Href(ConnectionRoutes.List)) + "#dashboard-heading";
 
     public static AccountSetupContext Read(PaneRoutes routes, string? intent, string? returnTo)
     {

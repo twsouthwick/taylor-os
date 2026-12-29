@@ -106,11 +106,11 @@ public sealed class PaneRoutesTests
     [InlineData("mail/analysis", "./mail/analysis#dashboard-heading")]
     [InlineData("settings", "./settings#dashboard-heading")]
     [InlineData("settings/connections/accounts", "./settings/connections/accounts#dashboard-heading")]
-    [InlineData("settings/connections/accounts/add", "./settings/connections/accounts#dashboard-heading")]
-    [InlineData("settings/accounts", "./settings/connections/accounts#dashboard-heading")]
-    [InlineData("//outside.test", "./settings/connections/accounts#dashboard-heading")]
-    [InlineData("mail/%2f%2foutside.test", "./settings/connections/accounts#dashboard-heading")]
-    [InlineData("mail?returnTo=//outside.test", "./settings/connections/accounts#dashboard-heading")]
+    [InlineData("settings/connections/accounts/add", "./settings/connections#dashboard-heading")]
+    [InlineData("settings/accounts", "./settings/connections#dashboard-heading")]
+    [InlineData("//outside.test", "./settings/connections#dashboard-heading")]
+    [InlineData("mail/%2f%2foutside.test", "./settings/connections#dashboard-heading")]
+    [InlineData("mail?returnTo=//outside.test", "./settings/connections#dashboard-heading")]
     public void AccountSetupIsDistinctFromAccountsAndOnlyReturnsToKnownPanePaths(string returnTo, string back)
     {
         var routes = new PaneRoutes([new TodayPaneView(), new SettingsPaneView([new ConnectionsSection(),

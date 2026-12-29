@@ -84,7 +84,7 @@ public sealed class AccountsTabTests
         AssertPost(tab, Outlook.ConnectAction, "Continue to Microsoft sign-in");
         Assert.Equal(["4", "8"], SelectedChoices(tab, "#add-account"));
 
-        Assert.Equal("./settings/connections/accounts#dashboard-heading", tab.Find("#add-account .connect-account__cancel").GetAttribute("href"));
+        Assert.Equal("./settings/connections#dashboard-heading", tab.Find("#add-account .connect-account__cancel").GetAttribute("href"));
     }
 
     [Theory]
@@ -243,7 +243,7 @@ public sealed class AccountsTabTests
         Assert.Contains(message, tab.Find("#add-account [role=status]").TextContent);
         Assert.Empty(tab.FindAll("#add-account form"));
         Assert.Empty(tab.FindAll(".accounts-outcome"));
-        Assert.Equal("./settings/connections/accounts#dashboard-heading", tab.Find("#add-account .connect-account__cancel").GetAttribute("href"));
+        Assert.Equal("./settings/connections#dashboard-heading", tab.Find("#add-account .connect-account__cancel").GetAttribute("href"));
     }
 
     [Fact]

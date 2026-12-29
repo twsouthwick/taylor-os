@@ -51,7 +51,7 @@ public sealed class AccountSetupBrowserTests
 
         await page.GotoAsync(new Uri(origin, "/").AbsoluteUri);
         await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Get started", Level = 2 })).ToBeVisibleAsync();
-        await EnterSetupAsync(page, "Add account");
+        await EnterSetupAsync(page, "Add account", width);
         await Expect(page.Locator(".account-card")).ToHaveCountAsync(0);
         await CancelAsync(page, origin, "/get-started#dashboard-heading");
 
@@ -59,8 +59,12 @@ public sealed class AccountSetupBrowserTests
         await page.GotoAsync(new Uri(origin, "/settings/connections").AbsoluteUri);
         await Expect(page.Locator(".pane-sidebar").GetByRole(AriaRole.Link, new() { Name = "Accounts", Exact = true, IncludeHidden = true }))
             .ToHaveCountAsync(0);
-        await EnterSetupAsync(page, "Add account");
-        await Expect(page.Locator(".connections-group__rows li")).ToHaveCountAsync(2);
+        await EnterSetupAsync(page, "Connect an account", width);
+        if (width < 1280)
+        {
+            await page.Keyboard.PressAsync("Tab");
+            await Expect(page.GetByRole(AriaRole.Button, new() { Name = "Close", Exact = true })).ToBeFocusedAsync();
+        }
         await page.Keyboard.PressAsync("Tab");
         await Expect(page.GetByRole(AriaRole.Link, new() { Name = "Cancel", Exact = true })).ToBeFocusedAsync();
         await page.Keyboard.PressAsync("Tab");
@@ -68,11 +72,17 @@ public sealed class AccountSetupBrowserTests
         await Expect(page.GetByRole(AriaRole.Button, new() { Name = "Continue to Fixture Calendar sign-in" })).ToBeEnabledAsync();
         Assert.True(await page.EvaluateAsync<bool>("document.documentElement.scrollWidth <= window.innerWidth"));
         Assert.True(await page.Locator("#add-account").EvaluateAsync<bool>(
-            "element => element.getBoundingClientRect().width >= element.parentElement.clientWidth - 1"));
-        await CancelAsync(page, origin, "/settings/connections/accounts#dashboard-heading");
+            """
+            element => {
+                const parent = getComputedStyle(element.parentElement);
+                const content = element.parentElement.clientWidth - parseFloat(parent.paddingLeft) - parseFloat(parent.paddingRight);
+                return element.getBoundingClientRect().width >= content - 1;
+            }
+            """));
+        await CancelAsync(page, origin, "/settings/connections#dashboard-heading");
 
         await page.GotoAsync(new Uri(origin, "/calendar").AbsoluteUri);
-        await EnterSetupAsync(page, "Connect an account");
+        await EnterSetupAsync(page, "Connect an account", width);
         await Expect(page.Locator("#add-account input[name=connect-provider]")).ToHaveCountAsync(1);
         await Expect(page.Locator("#add-account input[name=calendarAccess][value='2']")).ToBeCheckedAsync();
         await Expect(page.Locator("#add-account input[name=calendarAccess][value='8']")).Not.ToBeCheckedAsync();
@@ -82,15 +92,19 @@ public sealed class AccountSetupBrowserTests
         await page.GotoAsync(new Uri(origin, "/settings/connections/accounts/add").AbsoluteUri);
         await Expect(page.Locator("#add-account [role=status]")).ToContainTextAsync("No account providers are configured");
         await Expect(page.Locator("#add-account form")).ToHaveCountAsync(0);
-        await CancelAsync(page, origin, "/settings/connections/accounts#dashboard-heading");
+        await CancelAsync(page, origin, "/settings/connections#dashboard-heading");
     }
 
-    private static async Task EnterSetupAsync(IPage page, string label)
+    private static async Task EnterSetupAsync(IPage page, string label, int width)
     {
         await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
         var launcher = page.GetByRole(AriaRole.Link, new() { Name = label, Exact = true });
         await launcher.PressAsync("Enter");
-        await Expect(page.Locator("#add-account-heading")).ToBeFocusedAsync();
+        // A narrow window opens the add flow as a full-height sheet over Connections, which focuses the sheet's title.
+        // A wide one shows it beside the list and focuses its heading.
+        await Expect(page.Locator("#add-account-heading")).ToBeVisibleAsync();
+        await Expect(width < 1280 ? page.Locator(".pane-layout__detail:popover-open .pane-layout__sheet-title") : page.Locator("#add-account-heading"))
+            .ToBeFocusedAsync();
     }
 
     private static async Task CancelAsync(IPage page, Uri origin, string destination)
