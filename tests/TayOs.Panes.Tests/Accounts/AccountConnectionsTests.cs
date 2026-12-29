@@ -37,7 +37,7 @@ public sealed class AccountConnectionsTests
         AddAccount("healthy", oauth);
         user.Features.SetKeyed("paused", new AccountProviderUnavailable("paused", oauth.Id, "Paused title",
             ConnectedAccountAccess.MailRead) { ResumeRequired = true });
-        var group = new AccountConnections(new(new Dictionary<string, AccountProvider>
+        var group = new AccountConnectionGroup(new(new Dictionary<string, AccountProvider>
         {
             [oauth.Id] = new(oauth.Label, "", [], []),
             [credential.Id] = new(credential.Label, "", [], []) { CredentialFields = [] },

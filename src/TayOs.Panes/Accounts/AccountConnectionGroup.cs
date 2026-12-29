@@ -4,12 +4,12 @@ using TayOs.Services;
 
 namespace TayOs.Components.Panes.Accounts;
 
-public sealed class AccountConnections(AccountPaneProviders providers) : IConnectionGroup
+public sealed class AccountConnectionGroup(AccountPaneProviders providers) : IConnectionGroup
 {
     public string Id => AccountSetupLinks.Section;
     public string Title => "Accounts";
     public string Icon => "◉";
-    public IReadOnlyList<ChangeTopic> ChangeTopics => [ChangeTopic.Account(), ChangeTopic.Jobs];
+    public IReadOnlyList<ChangeTopic> ChangeTopics => [ChangeTopic.Account(), ChangeTopic.Jobs, IUserProviders.Changed];
     public ConnectionDetail AddAction => new("Connect an account",
         [new OwnedConnectionControl<AccountsTab>("connect-account", new(ConnectionDetailKind.Add))]);
     public IReadOnlyList<PaneControl> RowDetail(string itemId) =>

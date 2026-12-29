@@ -55,10 +55,10 @@ public sealed class AccountsSection(AccountPaneProviders providers) : SettingsSe
             choices.Where(choice => providers.ById.ContainsKey(choice.Provider.Id)));
 
         var accounts = await user.ReadAccountsAsync(ct);
-        var recovery = AccountConnections.Unavailable(user).Select(account => new OnboardingCard($"recover-{account.Alias}",
-            account.DisplayName, AccountConnections.Attention(account).Reason, Manage(account.Alias))).ToArray();
-        var connected = accounts.Select(account => AccountConnections.Recovery(account, providers))
-            .OfType<AccountConnections.AccountRecovery>().ToArray();
+        var recovery = AccountConnectionGroup.Unavailable(user).Select(account => new OnboardingCard($"recover-{account.Alias}",
+            account.DisplayName, AccountConnectionGroup.Attention(account).Reason, Manage(account.Alias))).ToArray();
+        var connected = accounts.Select(account => AccountConnectionGroup.Recovery(account, providers))
+            .OfType<AccountConnectionGroup.AccountRecovery>().ToArray();
         return new(accounts.Count + recovery.Length, setup, jobs => recovery.Concat(
             from account in connected
             let attention = account.Attention(jobs)
