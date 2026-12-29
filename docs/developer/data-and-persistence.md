@@ -70,6 +70,10 @@ default local AppHost, stop and restart it to get fresh disposable PostgreSQL. I
 persistent PostgreSQL, stop the app and drop and recreate only its Taylor OS database. See the
 [hosted reset instructions](../../deploy/OPERATIONS.md#upgrades-and-reviewed-ef-migrations).
 
+The [compatibility cleanup (#912)](https://github.com/twsouthwick/taylor-os/issues/912) also requires a
+reset. Applying the setup-flag drops to an existing database without the reset would reactivate rows
+that an earlier migration had paused.
+
 Before making schema changes in a worktree, create the ignored `.tayos-test-db` marker at the
 checkout root for local extension tooling. Use `aspire start --isolated` to verify the app with
 its own PostgreSQL container; never use a shared database to test migrations.

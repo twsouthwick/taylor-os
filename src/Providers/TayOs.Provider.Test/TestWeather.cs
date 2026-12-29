@@ -105,7 +105,7 @@ internal sealed record TestWeatherPlace(IFeatureCollection Features, IChangeToke
     {
         await using var db = await user.Data.CreateDbContextAsync(ct);
         return await db.Set<TestFeatureChoice>().AnyAsync(choice =>
-            choice.FeatureId == TestFeature.Weather.Id && !choice.ResumeRequired, ct);
+            choice.FeatureId == TestFeature.Weather.Id, ct);
     }
 }
 

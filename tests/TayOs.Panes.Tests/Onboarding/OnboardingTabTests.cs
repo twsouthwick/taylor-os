@@ -57,11 +57,11 @@ public sealed class OnboardingTabTests
     }
 
     [Fact]
-    public async Task PausedAndReconnectNeededAccountsOfferItemRecovery()
+    public async Task UnavailableAndReconnectNeededAccountsOfferItemRecovery()
     {
         await using var fixture = new Fixture(new IntegrationProviderChoice(AccountIntegration, false));
         fixture.User.Features.SetKeyed("offline", new AccountProviderUnavailable("offline", AccountIntegration.Id,
-            "Saved account", ConnectedAccountAccess.MailRead) { ResumeRequired = true });
+            "Saved account", ConnectedAccountAccess.MailRead));
         fixture.User.Features.SetKeyed("repair", BoundAccount("repair", "Account needing repair"));
         var reconnect = new WorkItemProgress("sample-job", "fixture", "Sync", WorkItemStatus.Reconnect, 0, "",
             DateTimeOffset.UnixEpoch, [], []) { ConnectionAlias = "repair" };
@@ -70,7 +70,7 @@ public sealed class OnboardingTabTests
 
         Assert.Equal("2 sources added", pane.Find(".onboarding-progress").TextContent.Trim());
         var offline = pane.Find("section[aria-labelledby=onboarding-recover-offline]");
-        Assert.Contains("This saved account is paused", offline.TextContent);
+        Assert.Contains("This saved account's provider is unavailable.", offline.TextContent);
         Assert.Empty(offline.QuerySelectorAll("button"));
         Assert.Equal("./settings/connections/accounts/offline", offline.QuerySelector("a")!.GetAttribute("href"));
         Assert.Equal("./settings/connections/accounts/repair",

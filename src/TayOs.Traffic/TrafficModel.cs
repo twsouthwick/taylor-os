@@ -11,7 +11,6 @@ internal sealed class TrafficCameraRow : IOwnedEntity
     public required string Source { get; init; }
     public required string CameraId { get; init; }
     public required string Name { get; init; }
-    public bool ResumeRequired { get; set; }
 }
 
 internal sealed class TrafficPreferenceRow : IOwnedEntity

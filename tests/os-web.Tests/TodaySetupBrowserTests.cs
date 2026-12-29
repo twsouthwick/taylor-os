@@ -20,6 +20,7 @@ using TayOs.Components.Panes.News;
 using TayOs.Components.Panes.Onboarding;
 using TayOs.Components.Panes.Ski;
 using TayOs.Components.Panes.Today;
+using TayOs.Components.Panes.Traffic;
 using TayOs.Components.Panes.Weather;
 using TayOs.Data;
 using TayOs.Feeds;
@@ -49,6 +50,57 @@ public sealed class TodaySetupBrowserTests
     private static readonly SavedSkiResort Resort = new(1, "Fixture Mountain", 46, -121, null, null);
     private static readonly NewsSubscriptionView Feed = new(Guid.NewGuid(), "https://news.example.test/feed", "Fixture feed", null, null,
         false, null, null, 1);
+
+    [BrowserTheory]
+    [InlineData(390, "material")]
+    [InlineData(1280, "material")]
+    [InlineData(390, "fluent")]
+    [InlineData(1280, "fluent")]
+    [InlineData(390, "cupertino")]
+    [InlineData(1280, "cupertino")]
+    public async Task SavedSourcesExposeTheirManagementActions(int width, string style)
+    {
+        var designs = new FakeDesignStyles();
+        designs.Save(Guid.Parse(FixtureAuthentication.Owner), style);
+        var list = new NewsOpmlListView(Guid.NewGuid(), "https://news.example.test/list.opml", "Fixture list", null, null);
+        var traffic = Substitute.For<ITrafficSettingsInputs>();
+        traffic.ReadAsync(Arg.Any<CancellationToken>()).Returns(new TrafficSettingsData(
+            [new("offline", "Fixture catalog", false)],
+            [new(1, "offline", "7", "Fixture camera", false) { SourceName = "Fixture catalog" }]));
+        await using var app = await StartAsync(new Fixture
+        {
+            Designs = designs,
+            Accounts = { Accounts = [Account] },
+            Places = [Place],
+            Feeds = [Feed with { OpmlListId = list.Id, IsPaused = true }],
+            OpmlLists = [list],
+            Traffic = traffic,
+        });
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
+        var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 850 } });
+        var origin = new Uri(app.Urls.Single());
+
+        async Task OpenAsync(string group)
+        {
+            await page.GotoAsync(new Uri(origin, "/settings/connections/" + group).AbsoluteUri);
+            await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
+            await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
+        }
+
+        await OpenAsync("accounts/fixture");
+        await Expect(page.GetByRole(AriaRole.Button, new() { Name = "Remove account Fixture account" })).ToBeVisibleAsync();
+        await OpenAsync("news");
+        await Expect(page.GetByRole(AriaRole.Button, new() { Name = "Unfollow list" })).ToBeVisibleAsync();
+        await OpenAsync($"news/{Feed.Id:D}");
+        await Expect(page.GetByText("Added by the OPML list", new() { Exact = false })).ToBeVisibleAsync();
+        await Expect(page.GetByRole(AriaRole.Button, new() { Name = "Resume feed" })).ToBeEnabledAsync();
+        await OpenAsync("weather/1");
+        await Expect(page.GetByRole(AriaRole.Button, new() { Name = "Remove place: Portland", Exact = false })).ToBeVisibleAsync();
+        await OpenAsync("traffic-cameras/1");
+        await Expect(page.GetByRole(AriaRole.Button, new() { Name = "Remove Fixture camera" })).ToBeEnabledAsync();
+    }
+
     private static readonly IntegrationProvider[] Providers =
     [
         new("fixture", "Fixture Mail"),
@@ -545,6 +597,8 @@ public sealed class TodaySetupBrowserTests
             builder.Services.AddSingleton(Substitute.For<IDatabaseProvider>());
             builder.Services.AddPaneView<NewspaperPaneView>().AddPaneView<SkiPaneView>().AddSettingsSection<SkiResortsSection>();
         }
+        if (fixture.Traffic is not null)
+            builder.Services.AddSettingsSection<TrafficCamerasSection>().AddSingleton<IConnectionGroup, TrafficConnections>();
         if (fixture.ShowProviderSettings)
         {
             var schedule = Substitute.For<ITodayPaperSchedule>();
@@ -568,7 +622,7 @@ public sealed class TodaySetupBrowserTests
         var subscriptions = Substitute.For<INewsSubscriptionStore>();
         subscriptions.ListAsync(Arg.Any<CancellationToken>()).Returns(_ => (IReadOnlyList<NewsSubscriptionView>)fixture.Feeds);
         subscriptions.HasSourcesAsync(Arg.Any<CancellationToken>()).Returns(_ => fixture.Feeds.Length > 0);
-        subscriptions.ListOpmlAsync(Arg.Any<CancellationToken>()).Returns([]);
+        subscriptions.ListOpmlAsync(Arg.Any<CancellationToken>()).Returns(fixture.OpmlLists);
         subscriptions.ReadDigestAsync(Arg.Any<CancellationToken>()).Returns([]);
         var news = Substitute.For<IUserNews>();
         news.Subscriptions.Returns(subscriptions);
@@ -590,6 +644,8 @@ public sealed class TodaySetupBrowserTests
             user.Features.Set(weatherSettings);
             user.Features.Set<IAccountsPaneSource>(fixture.Accounts);
             user.Features.Set(news);
+            if (fixture.Traffic is { } traffic)
+                user.Features.Set(traffic);
             user.Features.Set(digest);
             user.Features.Set(jobs);
             user.Features.Set(logs);
@@ -648,6 +704,8 @@ public sealed class TodaySetupBrowserTests
         public PaneInboxToday Inbox { get; set; } = new([], new(PaneInboxGroup.NeedsYou, 0, []));
         public SavedWeatherPlace[] Places { get; set; } = [];
         public NewsSubscriptionView[] Feeds { get; set; } = [];
+        public NewsOpmlListView[] OpmlLists { get; init; } = [];
+        public ITrafficSettingsInputs? Traffic { get; init; }
         public Gate CircuitOpening { get; } = new();
 
         private CustomPage TodayPage() => new("today", "Today", "clock", "grid", 0, false, Layout ?? PageLayout.Empty)

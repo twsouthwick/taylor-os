@@ -41,10 +41,7 @@ public sealed record IntegrationProviderChoice(IntegrationProvider Provider, boo
 /// </summary>
 public sealed record IntegrationProviderHostSetting(string ProviderId, bool Configured);
 
-public sealed record IntegrationFeatureChoice(string Id, string DisplayName, bool Enabled)
-{
-    public bool ResumeRequired { get; init; }
-}
+public sealed record IntegrationFeatureChoice(string Id, string DisplayName, bool Enabled);
 
 /// <summary>Optional settings supplied by an integration provider as a user feature keyed by provider ID.</summary>
 public interface IIntegrationProviderFeatures

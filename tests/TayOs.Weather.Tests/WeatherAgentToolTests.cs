@@ -171,15 +171,6 @@ public sealed class WeatherAgentToolTests
         Assert.Null(await forecast.ResolveResourceAsync(weather.User.Id, "1", default));
         Assert.Null(await alerts.ResolveResourceAsync(weather.User.Id, "1", default));
         Assert.All(await forecast.ListAsync(default), option => Assert.True(option.Disabled));
-        weather.Providers.Enabled = true;
-
-        // A place awaiting resume has no forecast, and resuming it changes its revision.
-        weather.Places.Places = [weather.Places.Places[0] with { ResumeRequired = true }, weather.Places.Places[1]];
-        weather.Owner.PlacesChanged();
-        Assert.Null(await forecast.ResolveResourceAsync(weather.User.Id, "1", default));
-        weather.Places.Places = [weather.Places.Places[0] with { ResumeRequired = false, Revision = Guid.NewGuid() }, weather.Places.Places[1]];
-        weather.Owner.PlacesChanged();
-        Assert.NotEqual(revision, (await forecast.ResolveResourceAsync(weather.User.Id, "1", default))?.Revision);
     }
 
     [Fact]

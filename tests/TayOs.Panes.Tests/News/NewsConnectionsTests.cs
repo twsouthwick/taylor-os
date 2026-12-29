@@ -34,9 +34,8 @@ public sealed class NewsConnectionsTests
         }
 
         var privateFeed = AddFeed("Private feed", signIn: true);
-        var pausedListFeed = AddFeed("From a list") with { ListResumeRequired = true };
         var publicFeed = AddFeed("Public feed");
-        subscriptions.ListAsync(CancellationToken.None).Returns([privateFeed, pausedListFeed, publicFeed]);
+        subscriptions.ListAsync(CancellationToken.None).Returns([privateFeed, publicFeed]);
 
         var rows = (await new NewsConnections().ReadAsync(user, new([], null, default, default), CancellationToken.None))
             .Rows.ToDictionary(row => row.Id);
@@ -44,7 +43,6 @@ public sealed class NewsConnectionsTests
         Assert.Equal("Private feed", rows[privateFeed.Id.ToString("D")].Title);
         Assert.Equal("feeds.example.org", rows[privateFeed.Id.ToString("D")].Subtitle);
         Assert.Equal("Sign-in required", rows[privateFeed.Id.ToString("D")].Attention?.Label);
-        Assert.Equal("List paused", rows[pausedListFeed.Id.ToString("D")].Attention?.Label);
         Assert.Null(rows[publicFeed.Id.ToString("D")].Attention);
     }
 }

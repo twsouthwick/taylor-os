@@ -16,7 +16,7 @@ partial class TrafficMigrationsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261229103620_AddTrafficPreferences";
+    public override string LastMigrationId => "20261229213950_DropSetupResumeFlags";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -49,9 +49,6 @@ partial class TrafficMigrationsDbContextModelSnapshot : ModelSnapshot
                     .IsRequired()
                     .HasColumnType("text");
 
-                b.Property<bool>("ResumeRequired")
-                    .HasColumnType("boolean");
-
                 b.HasKey("OwnerId", "Alias");
 
                 b.ToTable("account_connections", t =>
@@ -81,9 +78,6 @@ partial class TrafficMigrationsDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<Guid>("OwnerId")
                     .HasColumnType("uuid");
-
-                b.Property<bool>("ResumeRequired")
-                    .HasColumnType("boolean");
 
                 b.Property<string>("Source")
                     .IsRequired()
