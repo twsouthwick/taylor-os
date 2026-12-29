@@ -6,9 +6,11 @@ using Microsoft.Extensions.Hosting;
 using NSubstitute;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Settings;
+using TayOs.Components.Panes.Ski;
 using TayOs.Components.Panes.Traffic;
 using TayOs.Components.Panes.Weather;
 using TayOs.Models;
+using TayOs.Mountains;
 using TayOs.Services;
 using TayOs.Traffic;
 using TayOs.Weather;
@@ -289,6 +291,30 @@ public sealed class ConnectionsTabTests
         }
         else
             Assert.Empty(tab.FindAll(".connections-attention"));
+    }
+
+    [Fact]
+    public async Task SkiServicesOpenInTheirOwnGroup()
+    {
+        var snowDepth = new IntegrationProvider("fixture-snow-depth", "Fixture snow depth")
+        {
+            Capabilities = [typeof(ISnowDepthFeature)], RequiresSetup = true
+        };
+        var choices = Substitute.For<IUserProviders>();
+        choices.ListAsync(Arg.Any<CancellationToken>()).Returns([new(snowDepth, false)]);
+        var ski = Substitute.For<ISkiSettingsInputs>();
+        ski.ListAsync(Arg.Any<CancellationToken>()).Returns([]);
+        await using var ui = CreateContext([new SkiConnections()], user =>
+        {
+            user.Features.Set(choices);
+            user.Features.Set(ski);
+        });
+
+        var tab = Render(ui, ConnectionRoutes.Service("ski-resorts", snowDepth.Id));
+
+        Assert.Equal("Ski resorts", tab.Find(".connection-detail-head__group").TextContent);
+        Assert.Equal("Fixture snow depth", tab.Find(".pane-layout__detail").GetAttribute("aria-label"));
+        Assert.Single(tab.FindAll(".pane-layout__detail [role=switch]"));
     }
 
     [Fact]

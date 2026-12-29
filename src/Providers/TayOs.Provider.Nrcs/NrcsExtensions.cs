@@ -20,7 +20,7 @@ public static class NrcsExtensions
     {
         /// <summary>
         /// Adds a link that gives saved ski resorts with an active USDA NRCS SNOTEL station within 30 km an
-        /// <see cref="ISnowDepthFeature"/> from the keyless AWDB REST API. Owners turn it on in Settings › Providers; until
+        /// <see cref="ISnowDepthFeature"/> from the keyless AWDB REST API. Owners turn it on under Ski resorts in Connections; until
         /// then it makes no requests for them, and resorts inside SNOTEL's area get an <see cref="ISnowDepthSetup"/> instead.
         /// The station list is shared across owners and read at most once a day; each station's measurements are shared and
         /// read at most hourly.
