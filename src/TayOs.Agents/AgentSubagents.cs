@@ -19,7 +19,7 @@ internal sealed record AgentSourceSelectionNode(string Path, string Title, strin
 internal static class AgentSubagents
 {
     internal const int MaxDepth = 5;
-    internal const int MaxDirect = 5;
+    internal const int MaxDirect = PrivateAgentDraft.MaxDirectSubagents;
     internal const int MaxTotal = 16;
     internal const int MaxDescriptionLength = 512;
     internal const string RootPath = "root";
@@ -92,17 +92,26 @@ internal static class AgentSubagents
 
 internal sealed class PrivateAgentTree(BuiltInAgentCatalog builtIns, IReadOnlyDictionary<(Guid, int), SavedPrivateAgent> pins)
 {
-    internal AgentDefinitionSnapshot Resolve(SavedPrivateAgent root)
+    internal AgentDefinitionSnapshot Resolve(SavedPrivateAgent root, bool saving = false)
     {
         var path = new HashSet<string>(StringComparer.Ordinal) { root.Key };
         var count = 0;
-        return ResolveNode(root, 0);
+        var rootIndex = 0;
+        try
+        {
+            return ResolveNode(root, 0);
+        }
+        catch (JobFailedException error) when (saving && rootIndex < root.Configuration.Subagents.Length)
+        {
+            throw new PrivateAgentException(error.UserMessage ?? "This subagent couldn't be saved.") { SubagentIndex = rootIndex };
+        }
 
         AgentDefinitionSnapshot ResolveNode(SavedPrivateAgent agent, int depth)
         {
             var snapshot = agent.Snapshot();
             if (agent.Configuration.Subagents.Length > AgentSubagents.MaxDirect)
             {
+                if (depth == 0) rootIndex = AgentSubagents.MaxDirect;
                 throw AgentSubagents.Invalid($"An agent can have at most {AgentSubagents.MaxDirect} direct subagents.");
             }
             var nodes = new List<AgentSubagentSnapshot>();
@@ -133,6 +142,7 @@ internal sealed class PrivateAgentTree(BuiltInAgentCatalog builtIns, IReadOnlyDi
                     : builtIns.ResolvePin(pin);
                 nodes.Add(new(pin.FunctionName, pin.Description, definition));
                 path.Remove(pin.AgentId);
+                if (depth == 0) rootIndex++;
             }
             return snapshot with { Subagents = [.. nodes] };
         }

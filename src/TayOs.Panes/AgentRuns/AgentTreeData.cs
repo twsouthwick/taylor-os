@@ -92,7 +92,9 @@ public static class AgentTrees
         }
         else if (state.Status == AgentSubagentStatus.UpdateAvailable)
         {
-            reasons.Add("A newer revision of this agent is saved. Runs keep using the pinned revision until you update it.");
+            reasons.Add(builtIn
+                ? "A newer version of this agent is installed. Runs keep using the pinned version until you update it."
+                : "A newer revision of this agent is saved. Runs keep using the pinned revision until you update it.");
         }
         if (NeedsReview(state.Subagents) is { } nested)
         {

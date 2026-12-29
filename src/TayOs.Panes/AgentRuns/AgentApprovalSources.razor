@@ -1,0 +1,33 @@
+@if (Nodes.Count > 0)
+{
+    <p>Agents and sources included in this approval:</p>
+    <ul class="agent-approval-sources" aria-label="Agents and sources">
+        @foreach (var node in Nodes)
+        {
+            <li @key="node.Path">
+                <strong>@node.Title</strong> (@node.Revision)
+                @if (node.Path.Contains('/'))
+                {
+                    <span class="agent-hint">— @(node.Path[(node.Path.IndexOf('/') + 1)..])</span>
+                }
+                @if (node.Sources.Count == 0)
+                {
+                    <div class="agent-hint">No sources</div>
+                }
+                else
+                {
+                    <ul>
+                        @foreach (var source in node.Sources)
+                        {
+                            <li>@source.ToolLabel: @source.Label</li>
+                        }
+                    </ul>
+                }
+            </li>
+        }
+    </ul>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<AgentApprovalNode> Nodes { get; set; } = [];
+}
