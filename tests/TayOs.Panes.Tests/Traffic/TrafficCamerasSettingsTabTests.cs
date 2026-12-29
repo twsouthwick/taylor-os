@@ -6,6 +6,7 @@ using TayOs.Components.Panes.Providers;
 using TayOs.Components.Panes.Traffic;
 using TayOs.Services;
 using TayOs.Traffic;
+using TayOs.Weather;
 using Xunit;
 
 namespace TayOs.Panes.Tests.Traffic;
@@ -33,6 +34,9 @@ public sealed class TrafficCamerasSettingsTabTests
         Assert.Equal("./settings/providers#provider-goal-traffic", link.GetAttribute("href"));
         Assert.Empty(tab.FindAll("#traffic-query"));
         Assert.DoesNotContain("Browse by route", tab.Markup);
+        Assert.DoesNotContain(">Map<", tab.Markup);
+        Assert.DoesNotContain("Near my saved places", tab.Markup);
+        Assert.Equal((0, 0), (inputs.LocationReads, inputs.NearbyReads));
         Assert.Contains(Summit.Name, tab.Find("[aria-labelledby=traffic-saved-title]").TextContent);
         Assert.Empty(inputs.Queries);
         Assert.Equal(0, inputs.GroupReads);
@@ -135,6 +139,106 @@ public sealed class TrafficCamerasSettingsTabTests
     }
 
     [Fact]
+    public async Task MapZoomsToAClusterThenListsStackedCamerasWithTheSharedSavedActions()
+    {
+        var inputs = new TrafficInputsFake { SupportsBrowsing = true };
+        var summit = Summit with { Location = new(35, -106) };
+        var east = EastSummit with { Location = summit.Location };
+        var nearby = new TrafficCameraListing("near", "Nearby crossing") { Location = new(35, -105.9) };
+        var distant = new TrafficCameraListing("far", "Distant crossing") { Location = new(35, -99) };
+        inputs.Catalog.AddRange([summit, east, nearby, distant, new("none", "Not geocoded")]);
+        inputs.Saved.Add(new(1, summit.CameraId, summit.Name, false));
+        for (var index = 2; index < ITrafficCameras.MaxCameras; index++)
+            inputs.Saved.Add(new(index, index.ToString(), $"Camera {index}", false));
+        await using var context = CreateContext(inputs);
+        var tab = context.Render<TrafficCamerasSettingsTab>();
+
+        Assert.Equal(0, inputs.LocationReads);
+        await Button("Map").ClickAsync(new());
+        Assert.Equal("true", Button("Map").GetAttribute("aria-pressed"));
+        Assert.Equal(2, tab.FindAll(".traffic-map-pin").Count);
+        Assert.DoesNotContain("Not geocoded", tab.Markup);
+        Assert.All(tab.FindAll("img"), image => Assert.EndsWith("world-outline.svg", image.GetAttribute("src")));
+        var cluster = tab.Find($"button[aria-label='3 cameras near {summit.Name}, zoom in, 1 saved']");
+        Assert.Equal("true", cluster.GetAttribute("data-saved"));
+        await cluster.ClickAsync(new());
+
+        Assert.Equal(2, tab.FindAll(".traffic-map-pin").Count);
+        Assert.DoesNotContain(distant.Name, tab.Find(".traffic-map").TextContent);
+        Assert.Empty(tab.FindAll($"button[aria-label='{distant.Name}, view camera']"));
+        var stack = tab.Find($"button[aria-label='2 cameras near {summit.Name}, view cameras, 1 saved']");
+        await stack.ClickAsync(new());
+        Assert.Equal("true", stack.GetAttribute("aria-expanded"));
+        var rows = tab.FindAll(".traffic-map-selection li strong");
+        Assert.Equal([summit.Name, east.Name], rows.Select(row => row.TextContent));
+        Assert.True(tab.Find($"button[aria-label='{summit.Name} is saved']").HasAttribute("disabled"));
+        await tab.Find($"button[aria-label='Add {east.Name}']").ClickAsync(new());
+        Assert.True(tab.Find($"button[aria-label='{east.Name} is saved']").HasAttribute("disabled"));
+
+        await CloseSelection().ClickAsync(new());
+        Assert.Empty(tab.FindAll(".traffic-map-selection"));
+        await tab.Find($"button[aria-label='{nearby.Name}, view camera']").ClickAsync(new());
+        Assert.True(tab.Find($"button[aria-label='Add {nearby.Name}']").HasAttribute("disabled"));
+        await CloseSelection().ClickAsync(new());
+        await Back().ClickAsync(new());
+        Assert.Contains("All located cameras", tab.Markup);
+        Assert.Single(tab.FindAll($"button[aria-label='{distant.Name}, view camera']"));
+        Assert.Equal(1, inputs.LocationReads);
+
+        AngleSharp.Dom.IElement Button(string text) => tab.FindAll("button").Single(button => button.TextContent.Trim() == text);
+        AngleSharp.Dom.IElement Back() => tab.Find("button[aria-label='Back to the previous map level']");
+        AngleSharp.Dom.IElement CloseSelection() => tab.Find("button[aria-label='Back to map pins']");
+    }
+
+    [Fact]
+    public async Task WithoutLocationsTheMapExplainsWhyAndSearchStillWorks()
+    {
+        var inputs = new TrafficInputsFake();
+        inputs.Catalog.Add(Summit);
+        await using var context = CreateContext(inputs);
+        var tab = context.Render<TrafficCamerasSettingsTab>();
+
+        await tab.FindAll("button").Single(button => button.TextContent.Trim() == "Map").ClickAsync(new());
+
+        Assert.Contains("Camera locations are unavailable.", tab.Find("[data-state=traffic-map-unavailable]").TextContent);
+        Assert.DoesNotContain("Near my saved places", tab.Markup);
+        await tab.FindAll("button").Single(button => button.TextContent.Trim() == "Search by name").ClickAsync(new());
+        await tab.Find("#traffic-query").InputAsync("snoqualmie");
+        await tab.Find("form").SubmitAsync();
+        Assert.NotNull(tab.Find($"button[aria-label='Add {Summit.Name}']"));
+    }
+
+    [Fact]
+    public async Task NearbyCamerasShowDistancesSharedAddActionsAndPlacesWithoutMatches()
+    {
+        var inputs = new TrafficInputsFake
+        {
+            Nearby = [new(1, "Home", [new(Summit, 1.2), new(EastSummit, 4.5)]), new(2, "Away", [])],
+        };
+        inputs.Saved.Add(new(1, Summit.CameraId, Summit.Name, false));
+        await using var context = CreateContext(inputs);
+        var tab = context.Render<TrafficCamerasSettingsTab>();
+
+        Assert.Contains("Near my saved places", tab.Markup);
+        var home = tab.Find("[aria-labelledby=traffic-nearby-title-1]");
+        Assert.Contains("Home", home.TextContent);
+        Assert.Equal(["1.2 km", "4.5 km"], home.QuerySelectorAll(".control-list__text").Select(distance => distance.TextContent));
+        Assert.True(home.QuerySelector($"button[aria-label='{Summit.Name} is saved']")!.HasAttribute("disabled"));
+        Assert.Contains("No cameras within 25 km", tab.Find("[aria-labelledby=traffic-nearby-title-2]").TextContent);
+
+        await tab.Find($"button[aria-label='Add {EastSummit.Name}']").ClickAsync(new());
+
+        Assert.True(tab.Find($"button[aria-label='{EastSummit.Name} is saved']").HasAttribute("disabled"));
+        Assert.Single(inputs.Saved, row => row.CatalogId == EastSummit.CameraId);
+        Assert.Equal(0, inputs.LocationReads);
+
+        inputs.Nearby = [];
+        var changes = Assert.IsType<FakeOwnerChanges>(context.Services.GetRequiredService<IOwnerChanges>());
+        changes.Publish(OwnerId, IUserWeatherPlaces.Changed);
+        tab.WaitForAssertion(() => Assert.DoesNotContain("Near my saved places", tab.Markup));
+    }
+
+    [Fact]
     public async Task EmptyQueriesNoMatchesAndAnUnavailableCatalogEachExplainThemselves()
     {
         var inputs = new TrafficInputsFake();
@@ -233,6 +337,9 @@ public sealed class TrafficCamerasSettingsTabTests
         public bool Enabled { get; init; } = true;
         public bool SupportsBrowsing { get; init; }
         public int GroupReads { get; private set; }
+        public int LocationReads { get; private set; }
+        public int NearbyReads { get; private set; }
+        public IReadOnlyList<TrafficNearbyPlace> Nearby { get; set; } = [];
         public bool CatalogUnavailable { get; set; }
         public Exception? SearchFailure { get; set; }
         public bool ForceLimit { get; set; }
@@ -254,6 +361,18 @@ public sealed class TrafficCamerasSettingsTabTests
 
         public Task<IReadOnlyList<TrafficCameraListing>> ListGroupAsync(string groupId, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<TrafficCameraListing>>(groupId == "fixture-route" ? Catalog : []);
+
+        public Task<IReadOnlyList<TrafficCameraListing>> ListLocatedAsync(CancellationToken ct)
+        {
+            LocationReads++;
+            return Task.FromResult<IReadOnlyList<TrafficCameraListing>>(Catalog);
+        }
+
+        public Task<IReadOnlyList<TrafficNearbyPlace>> ListNearbyAsync(CancellationToken ct)
+        {
+            NearbyReads++;
+            return Task.FromResult(Nearby);
+        }
 
         public Task<IReadOnlyList<TrafficCameraListing>> SearchAsync(string query, CancellationToken ct)
         {

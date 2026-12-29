@@ -1,6 +1,8 @@
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TayOs.Services;
 using TayOs.Traffic;
+using TayOs.Weather;
 
 namespace TayOs.Components.Panes.Traffic;
 
@@ -89,6 +91,40 @@ internal sealed class TrafficPaneSource(ITayOsUser owner, ITrafficCameraCatalog?
 
     public Task<IReadOnlyList<TrafficCameraListing>> ListGroupAsync(string groupId, CancellationToken ct) =>
         (catalog ?? throw new TrafficCatalogUnavailableException()).ListGroupAsync(owner, groupId, ct);
+
+    public async Task<IReadOnlyList<TrafficCameraListing>> ListLocatedAsync(CancellationToken ct) =>
+        await (await RequireEnabledCatalogAsync(ct)).ListLocatedAsync(owner, ct);
+
+    public async Task<IReadOnlyList<TrafficNearbyPlace>> ListNearbyAsync(CancellationToken ct)
+    {
+        var enabledCatalog = await RequireEnabledCatalogAsync(ct);
+        if (owner.Features.Get<IUserWeatherPlaces>() is null)
+            return [];
+
+        var places = (await owner.WeatherPlaces.ListAsync(ct))
+            .Select(place => (Place: place, Location: new TrafficCameraLocation(place.Latitude, place.Longitude)))
+            .Where(entry => entry.Location.IsValid)
+            .ToArray();
+        if (places.Length == 0)
+            return [];
+
+        var located = (await enabledCatalog.ListLocatedAsync(owner, ct))
+            .Where(camera => camera.Location is { IsValid: true })
+            .Select(camera => (Camera: camera, Location: camera.Location.GetValueOrDefault()))
+            .ToArray();
+        return [.. places.Select(entry => new TrafficNearbyPlace(entry.Place.Id, entry.Place.Name,
+            [.. located.Select(camera => new TrafficNearbyCamera(camera.Camera, entry.Location.DistanceInKilometers(camera.Location)))
+                .Where(camera => camera.DistanceKm <= TrafficNearbyPlace.RadiusKm)
+                .OrderBy(camera => camera.DistanceKm)
+                .Take(TrafficNearbyPlace.MaxCameras)]))];
+    }
+
+    private async Task<ITrafficCameraCatalog> RequireEnabledCatalogAsync(CancellationToken ct)
+    {
+        var registered = catalog ?? throw new TrafficCatalogUnavailableException();
+        await owner.Providers.RequireEnabledAsync(registered.Provider, ct);
+        return registered;
+    }
 
     public Task<AddTrafficCameraResult> AddAsync(TrafficCameraListing camera, CancellationToken ct) =>
         owner.TrafficCameras.AddAsync((catalog ?? throw new TrafficCatalogUnavailableException()).Provider.Id, camera, ct);

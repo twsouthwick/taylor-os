@@ -30,7 +30,7 @@ public static class WsdotExtensions
                 {
                     client.Timeout = WsdotCameraCatalog.FetchTimeout;
                     client.MaxResponseContentBufferSize = WsdotCameraCatalog.MaxFeedBytes;
-                    client.DefaultRequestHeaders.Accept.ParseAdd("application/rss+xml, application/xml;q=0.9, text/xml;q=0.8");
+                    client.DefaultRequestHeaders.Accept.ParseAdd("application/rss+xml, application/vnd.google-earth.kml+xml, application/xml;q=0.9, text/xml;q=0.8");
                 })
                 .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
                 {

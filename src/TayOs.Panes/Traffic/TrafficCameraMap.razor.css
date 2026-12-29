@@ -1,0 +1,87 @@
+.traffic-map-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.traffic-map-help {
+    margin-block: 0.45rem;
+    color: var(--text-muted);
+}
+
+.traffic-map-key {
+    white-space: nowrap;
+}
+
+.traffic-map {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    inline-size: 100%;
+    max-inline-size: 48rem;
+    margin-inline: auto;
+    aspect-ratio: 2;
+    border-radius: var(--radius-small);
+    background-color: color-mix(in srgb, var(--accent) 10%, var(--surface));
+    background-image: linear-gradient(to right, var(--line) 1px, transparent 1px),
+                      linear-gradient(to bottom, var(--line) 1px, transparent 1px);
+    background-size: 12.5% 25%;
+}
+
+.traffic-map-outline {
+    position: absolute;
+    height: auto;
+    max-width: none;
+    opacity: 0.66;
+    pointer-events: none;
+    user-select: none;
+}
+
+button.traffic-map-pin {
+    position: absolute;
+    display: grid;
+    place-items: center;
+    transform: translate(-50%, -50%);
+    inline-size: 2rem;
+    block-size: 2rem;
+    min-block-size: 0;
+    min-inline-size: 0;
+    padding: 0;
+    border: 2px solid var(--surface);
+    border-radius: 50%;
+    background: var(--accent);
+    color: var(--surface);
+    box-shadow: 0 0 0 1px var(--text-muted);
+    font-size: 0.7rem;
+    font-weight: 800;
+}
+
+.traffic-map-pin:is(:hover, :focus-visible, [aria-expanded="true"]) {
+    z-index: 1;
+}
+
+.traffic-map-pin[aria-expanded="true"] {
+    outline: 2px solid var(--text);
+    outline-offset: 2px;
+}
+
+.traffic-map-saved {
+    position: absolute;
+    inset: auto -0.25rem -0.25rem auto;
+    display: grid;
+    place-items: center;
+    inline-size: 1rem;
+    block-size: 1rem;
+    border-radius: 50%;
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: 0 0 0 1px var(--text-muted);
+}
+
+.traffic-map-selection {
+    margin-block-start: 0.75rem;
+}
