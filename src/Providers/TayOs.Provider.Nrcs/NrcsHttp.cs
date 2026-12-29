@@ -4,7 +4,7 @@ using TayOs.Services;
 
 namespace TayOs.Provider.Nrcs;
 
-/// <summary>Reads the AWDB REST API with one deadline over the headers and the body, so a stalled response can't hold a gate.</summary>
+/// <summary>Reads the AWDB REST API with one deadline over the headers and the body, so a stalled response can't hold a fetch.</summary>
 internal static class NrcsHttp
 {
     internal const string Client = "nrcs-awdb";
@@ -12,67 +12,66 @@ internal static class NrcsHttp
     internal static readonly TimeSpan FetchTimeout = TimeSpan.FromSeconds(30);
 
     public static async Task<T> GetAsync<T>(IHttpClientFactory clients, TimeProvider clock, Uri url, long maxBytes,
-        Func<byte[], T> parse, CancellationToken ct)
+        Func<byte[], T> parse)
     {
         using var deadline = new CancellationTokenSource(FetchTimeout, clock);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
         var client = clients.CreateClient(Client);
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linked.Token);
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
         if (!response.IsSuccessStatusCode)
             throw new HttpRequestException($"The NRCS AWDB API returned {(int)response.StatusCode}.");
-        var body = await BoundedContent.ReadAsync(response.Content, maxBytes, linked.Token)
+        var body = await BoundedContent.ReadAsync(response.Content, maxBytes, deadline.Token)
             ?? throw new InvalidDataException("The NRCS AWDB response is too large.");
         return parse(body);
     }
 }
 
 /// <summary>
-/// One shared value that is refetched after <c>refresh</c>. A failed fetch keeps the last good value and isn't retried for
-/// <c>retry</c>, so an outage doesn't send a request per read.
+/// One shared value that is fetched at most once per <c>interval</c>, whether the fetch succeeds or fails. A failure keeps the
+/// last good value. Concurrent readers share one fetch, which runs under its own deadline, so a reader that stops waiting
+/// doesn't cancel it for the others.
 /// </summary>
-internal sealed class KeepLastGood<T>(TimeProvider clock, TimeSpan refresh, TimeSpan retry) where T : class
+internal sealed class KeepLastGood<T>(TimeProvider clock, TimeSpan interval) where T : class
 {
-    private readonly SemaphoreSlim _gate = new(1, 1);
-    private Entry? _current;
-    private DateTimeOffset? _failedAt;
+    private readonly Lock _lock = new();
+    private T? _current;
+    private DateTimeOffset? _attemptedAt;
+    private Task<T?>? _fetch;
 
-    private T? Fresh => Volatile.Read(ref _current) is { } entry && clock.GetUtcNow() - entry.FetchedAt < refresh ? entry.Value : null;
-
-    /// <summary>The fresh value, a newly fetched one, or the last good one after a failure; null when none was ever read.</summary>
-    public async Task<T?> ReadAsync(Func<CancellationToken, Task<T>> fetch, ILogger logger, string what, CancellationToken ct)
+    /// <summary>The current value, newly fetched when it's due; null when none has ever been read.</summary>
+    public Task<T?> ReadAsync(Func<Task<T>> fetch, ILogger logger, string what, CancellationToken ct)
     {
-        if (Fresh is { } current)
-            return current;
-
-        await _gate.WaitAsync(ct);
-        try
+        Task<T?> pending;
+        lock (_lock)
         {
-            if (Fresh is { } fresh)
-                return fresh;
-            if (_failedAt is { } failed && clock.GetUtcNow() - failed < retry)
-                return _current?.Value;
-
-            try
+            if (_fetch is { IsCompleted: false } running)
+                pending = running;
+            else if (_attemptedAt is { } attempted && clock.GetUtcNow() - attempted < interval)
+                return Task.FromResult(_current);
+            else
             {
-                var value = await fetch(ct);
-                _failedAt = null;
-                Volatile.Write(ref _current, new Entry(value, clock.GetUtcNow()));
-                return value;
-            }
-            catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or IOException
-                or InvalidDataException or JsonException or OperationCanceledException)
-            {
-                logger.LogWarning("Cannot refresh the SNOTEL {What} ({FailureType}).", what, ex.GetType().Name);
-                _failedAt = clock.GetUtcNow();
-                return _current?.Value;
+                _attemptedAt = clock.GetUtcNow();
+                pending = _fetch = FetchAsync(fetch, logger, what);
             }
         }
-        finally
-        {
-            _gate.Release();
-        }
+        return pending.WaitAsync(ct);
     }
 
-    private sealed record Entry(T Value, DateTimeOffset FetchedAt);
+    private async Task<T?> FetchAsync(Func<Task<T>> fetch, ILogger logger, string what)
+    {
+        try
+        {
+            var value = await fetch();
+            lock (_lock)
+                _current = value;
+            return value;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or JsonException
+            or OperationCanceledException)
+        {
+            logger.LogWarning("Cannot refresh the SNOTEL {What} ({FailureType}).", what, ex.GetType().Name);
+            lock (_lock)
+                return _current;
+        }
+    }
 }

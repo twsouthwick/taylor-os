@@ -98,11 +98,30 @@ public sealed class SnotelSnowDepthTests
     }
 
     [Fact]
-    public async Task OwnersWhoTurnedTheProviderOffGetNoFeatureAndMakeNoRequests()
+    public async Task ResortsInSnotelsAreaOfferToTurnItOnWithoutAnyRequestUntilTheOwnerDoes()
     {
         await using var test = new Test();
+        var crystal = Crystal(1341);
+        var whistler = Resort(50.11, -122.95, 1100);
+        var owner = new TestUser(enabled: false);
 
-        Assert.Null(await test.BindAsync(Crystal(1341), new TestUser(enabled: false)));
+        Assert.Null(await test.BindAsync(crystal, owner));
+        Assert.Null(await test.BindAsync(whistler, owner));
+
+        Assert.Equal("USDA NRCS SNOTEL", crystal.Features.Get<ISnowDepthSetup>()?.ProviderName);
+        Assert.Null(whistler.Features.Get<ISnowDepthSetup>());
+        Assert.Empty(test.Http.Requests);
+    }
+
+    [Fact]
+    public async Task ResortsOutsideSnotelsAreaGetNothingAndMakeNoRequests()
+    {
+        await using var test = new Test();
+        var whistler = Resort(50.11, -122.95, 1100);
+
+        Assert.Null(await test.BindAsync(whistler));
+
+        Assert.Null(whistler.Features.Get<ISnowDepthSetup>());
         Assert.Empty(test.Http.Requests);
     }
 
@@ -120,7 +139,7 @@ public sealed class SnotelSnowDepthTests
     }
 
     [Fact]
-    public async Task TheStationListIsSharedAcrossOwnersForADayAndKeepsTheLastGoodCopy()
+    public async Task TheStationListIsRequestedAtMostDailyAcrossOwnersEvenAfterAFailureAndKeepsTheLastGoodCopy()
     {
         await using var test = new Test();
 
@@ -135,10 +154,32 @@ public sealed class SnotelSnowDepthTests
         Assert.Equal("Morse Lake", (await test.BindAsync(Crystal(1341)))?.Station.Name);
         Assert.Equal(2, test.Http.StationRequests);
 
-        // A failure backs off rather than retrying on every resort that's built.
-        test.Clock.Advance(TimeSpan.FromMinutes(10));
+        // A failure waits the full day rather than retrying on every resort that's built.
+        test.Clock.Advance(TimeSpan.FromHours(23));
         Assert.NotNull(await test.BindAsync(Crystal(1341)));
         Assert.Equal(2, test.Http.StationRequests);
+        test.Clock.Advance(TimeSpan.FromHours(2));
+        test.Http.StationsStatus = HttpStatusCode.OK;
+        Assert.NotNull(await test.BindAsync(Crystal(1341)));
+        Assert.Equal(3, test.Http.StationRequests);
+    }
+
+    [Fact]
+    public async Task ReadersShareOneFetchThatContinuesWhenTheFirstReaderStopsWaiting()
+    {
+        await using var test = new Test();
+        var gate = test.Http.Hold();
+        using var leaving = new CancellationTokenSource();
+
+        var first = test.BindAsync(Crystal(1341), new TestUser(), leaving.Token);
+        var second = test.BindAsync(Crystal(1341), new TestUser());
+        await gate.Requested.Task;
+        await leaving.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+        gate.Release.SetResult();
+
+        Assert.Equal("Morse Lake", (await second)?.Station.Name);
+        Assert.Equal(1, test.Http.StationRequests);
     }
 
     [Fact]
@@ -242,12 +283,35 @@ public sealed class SnotelSnowDepthTests
         test.Http.DataStatus = HttpStatusCode.Forbidden;
         Assert.Equal(report, await first.ReadSnowDepthAsync(default));
         Assert.Equal(2, test.Http.DataRequests);
+
+        // A failure also waits the full hour before the station is requested again.
+        test.Clock.Advance(TimeSpan.FromMinutes(59));
+        Assert.Equal(report, await second.ReadSnowDepthAsync(default));
+        Assert.Equal(2, test.Http.DataRequests);
+        test.Clock.Advance(TimeSpan.FromMinutes(2));
+        await second.ReadSnowDepthAsync(default);
+        Assert.Equal(3, test.Http.DataRequests);
+    }
+
+    [Fact]
+    public async Task AResponseWithoutTheStationKeepsItsLastGoodReport()
+    {
+        await using var test = new Test();
+        var feature = (await test.BindAsync(Crystal(1341)))!;
+        var report = await feature.ReadSnowDepthAsync(default);
+
+        test.Clock.Advance(TimeSpan.FromHours(2));
+        test.Http.DataBody = Data.Replace("642:WA:SNTL", "1085:WA:SNTL", StringComparison.Ordinal);
+
+        Assert.Equal(report, await feature.ReadSnowDepthAsync(default));
+        Assert.Equal(2, test.Http.DataRequests);
     }
 
     [Theory]
     [InlineData(HttpStatusCode.ServiceUnavailable, "")]
     [InlineData(HttpStatusCode.OK, "{}")]
     [InlineData(HttpStatusCode.OK, "not json")]
+    [InlineData(HttpStatusCode.OK, """[{"stationTriplet":"1085:WA:SNTL","data":[]}]""")]
     public async Task AStationThatHasNeverBeenReadIsUnavailableWhenItsDataCantBeRead(HttpStatusCode status, string body)
     {
         await using var test = new Test { Http = { DataStatus = status, DataBody = body } };
@@ -285,10 +349,10 @@ public sealed class SnotelSnowDepthTests
         public FakeAwdb Http { get; } = new();
         public FakeTimeProvider Clock { get; } = new(new DateTimeOffset(2026, 12, 29, 10, 0, 0, TimeSpan.Zero));
 
-        public async Task<ISnowDepthFeature?> BindAsync(TestResort resort, TestUser? owner = null)
+        public async Task<ISnowDepthFeature?> BindAsync(TestResort resort, TestUser? owner = null, CancellationToken ct = default)
         {
             var chain = _services.GetRequiredService<IFeatureChain<ISkiResortFeatureContext>>();
-            await chain.AddFeaturesAsync(new Context(resort, _services, owner ?? new TestUser()), default);
+            await chain.AddFeaturesAsync(new Context(resort, _services, owner ?? new TestUser()), ct);
             return resort.Features.Get<ISnowDepthFeature>();
         }
 
@@ -306,18 +370,34 @@ public sealed class SnotelSnowDepthTests
         public int StationRequests => Requests.Count(url => url.Contains("/stations?", StringComparison.Ordinal));
         public int DataRequests => Requests.Count(url => url.Contains("/data?", StringComparison.Ordinal));
 
+        private Gate? _gate;
+
         public HttpClient CreateClient(string name) => new(new Handler(this));
+
+        /// <summary>Holds the next response until the test releases it.</summary>
+        public Gate Hold() => _gate = new();
+
+        public sealed class Gate
+        {
+            public TaskCompletionSource Requested { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
 
         private sealed class Handler(FakeAwdb awdb) : HttpMessageHandler
         {
-            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
             {
                 var url = request.RequestUri!.OriginalString;
                 awdb.Requests.Add(url);
+                if (Interlocked.Exchange(ref awdb._gate, null) is { } gate)
+                {
+                    gate.Requested.SetResult();
+                    await gate.Release.Task.WaitAsync(ct);
+                }
                 var (status, body) = url.Contains("/stations?", StringComparison.Ordinal)
                     ? (awdb.StationsStatus, awdb.StationsBody + new string(' ', awdb.StationsPadding))
                     : (awdb.DataStatus, awdb.DataBody);
-                return Task.FromResult(new HttpResponseMessage(status) { Content = new ByteArrayContent(Encoding.UTF8.GetBytes(body)) });
+                return new HttpResponseMessage(status) { Content = new ByteArrayContent(Encoding.UTF8.GetBytes(body)) };
             }
         }
     }

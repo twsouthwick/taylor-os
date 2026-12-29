@@ -17,6 +17,7 @@ internal static class SkiPaneInputs
             return services;
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IConnectionGroup, SkiConnections>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISkiResortCardRegion, SkiSnowDepthCardRegion>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<ISkiResortCardRegion, SkiSnowDepthSetupCardRegion>());
         return services.AddSettingsSection<SkiResortsSection>().AddPaneView<SkiPaneView>();
     }
 
@@ -47,7 +48,10 @@ internal sealed class SkiPaneSource(ITayOsUser owner, Module.IWeatherPlaceSearch
 
     private Module.IWeatherPlaces? WeatherPreferences => owner.Features.Get<Module.IWeatherPlaces>();
 
-    public IReadOnlyList<ChangeTopic> ReloadTopics => WeatherPreferences is null ? [] : [WeatherPaneView.PreferencesChanged];
+    // Resort features follow the owner's provider choices, such as turning on a snow depth provider.
+    public IReadOnlyList<ChangeTopic> ReloadTopics => WeatherPreferences is null
+        ? [IUserProviders.Changed]
+        : [IUserProviders.Changed, WeatherPaneView.PreferencesChanged];
 
     Task<IReadOnlyList<SavedSkiResort>> ISkiSettingsInputs.ListAsync(CancellationToken ct) => owner.SavedSkiResorts.ListAsync(ct);
 

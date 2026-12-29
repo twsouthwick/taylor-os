@@ -17,8 +17,8 @@ internal sealed record SnotelStation(string Triplet, string Id, string Name, dou
 internal sealed record SnotelMatch(SnotelStation Station, double Distance);
 
 /// <summary>
-/// The list of active SNOTEL stations, read with one network-wide request and shared across owners. It is refreshed at most
-/// once every <see cref="RefreshInterval"/> and keeps the last good list on failure.
+/// The list of active SNOTEL stations, read with one network-wide request and shared across owners. It is requested at most
+/// once every <see cref="RefreshInterval"/>, including after a failure, and keeps the last good list.
 /// </summary>
 internal sealed class SnotelStations(IHttpClientFactory clients, TimeProvider clock, ILogger<SnotelStations> logger)
 {
@@ -27,16 +27,27 @@ internal sealed class SnotelStations(IHttpClientFactory clients, TimeProvider cl
     internal const double MaxDistance = 30_000;
     internal const double PreferredElevationRange = 600;
     internal static readonly TimeSpan RefreshInterval = TimeSpan.FromHours(24);
-    internal static readonly TimeSpan RetryInterval = TimeSpan.FromMinutes(15);
     internal static readonly Uri CatalogUrl = new(NrcsHttp.BaseUrl,
         "stations?stationTriplets=*:*:SNTL&activeOnly=true&returnForecastPointMetadata=false&returnReservoirMetadata=false&returnStationElements=false");
 
     private const double FeetToMetres = 0.3048;
-    private readonly KeepLastGood<IReadOnlyList<SnotelStation>> _catalog = new(clock, RefreshInterval, RetryInterval);
+    private readonly KeepLastGood<IReadOnlyList<SnotelStation>> _catalog = new(clock, RefreshInterval);
 
     /// <summary>The station list, or null when it has never been read.</summary>
     public Task<IReadOnlyList<SnotelStation>?> ReadAsync(CancellationToken ct) =>
-        _catalog.ReadAsync(token => NrcsHttp.GetAsync(clients, clock, CatalogUrl, MaxCatalogBytes, Parse, token), logger, "station list", ct);
+        _catalog.ReadAsync(() => NrcsHttp.GetAsync(clients, clock, CatalogUrl, MaxCatalogBytes, Parse), logger, "station list", ct);
+
+    // Generous boxes around where SNOTEL has stations (the western states, the Black Hills and Alaska), checked without a
+    // network call before the owner turns the provider on.
+    private static readonly (double South, double North, double West, double East)[] Areas =
+    [
+        (31, 49.5, -125, -102),
+        (51, 72, -180, -129),
+    ];
+
+    /// <summary>Whether a resort might have a station in range, without reading the station list.</summary>
+    public static bool MightCover(double latitude, double longitude) => Areas.Any(area =>
+        latitude >= area.South && latitude <= area.North && longitude >= area.West && longitude <= area.East);
 
     /// <summary>
     /// The nearest station within <see cref="MaxDistance"/>, preferring the nearest one within

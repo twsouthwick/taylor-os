@@ -33,3 +33,13 @@ public sealed record SnowDepthReport(DateOnly? ObservedOn, double? Depth, double
     double? DepthChange7Days);
 
 public sealed class SnowDepthUnavailableException() : Exception("Snow depth is temporarily unavailable.");
+
+/// <summary>
+/// Added instead of <see cref="ISnowDepthFeature"/> to a resort the provider might cover when the owner hasn't turned the
+/// provider on. The provider makes no requests for the owner until they do; the Ski pane offers a link to turn it on.
+/// </summary>
+public interface ISnowDepthSetup
+{
+    /// <summary>The provider's display name, as Settings › Providers lists it.</summary>
+    string ProviderName { get; }
+}

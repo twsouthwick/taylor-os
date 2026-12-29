@@ -13,15 +13,17 @@ public static class NrcsExtensions
     {
         Description = "Measured snow depth near saved ski resorts",
         Capabilities = [typeof(ISnowDepthFeature)],
+        RequiresSetup = true,
     };
 
     extension(ITayOsBuilder builder)
     {
         /// <summary>
         /// Adds a link that gives saved ski resorts with an active USDA NRCS SNOTEL station within 30 km an
-        /// <see cref="ISnowDepthFeature"/> from the keyless AWDB REST API, an opt-in provider. The station list is shared
-        /// across owners and refreshed at most once a day; each station's measurements are shared and read at most hourly.
-        /// Owners who turn the provider off get no feature and make no requests.
+        /// <see cref="ISnowDepthFeature"/> from the keyless AWDB REST API. Owners turn it on in Settings › Providers; until
+        /// then it makes no requests for them, and resorts inside SNOTEL's area get an <see cref="ISnowDepthSetup"/> instead.
+        /// The station list is shared across owners and read at most once a day; each station's measurements are shared and
+        /// read at most hourly.
         /// </summary>
         public ITayOsBuilder AddNrcs()
         {

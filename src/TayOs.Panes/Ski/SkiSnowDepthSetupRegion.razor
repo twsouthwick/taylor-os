@@ -1,0 +1,14 @@
+@using System.Globalization
+@inherits SkiResortRegionComponent<ISnowDepthSetup>
+
+<section class="ski-snow-setup" aria-labelledby="@HeadingId" data-state="snow-depth-off">
+    <h4 id="@HeadingId" class="ski-snow-setup__title">Snow depth</h4>
+    <p class="ski-snow-setup__text">Turn on @Feature.ProviderName to see measured snow depth near this resort.</p>
+    <a class="ski-snow-setup__link" href="@SettingsPaneView.SectionHref(SettingsPaneView.ProvidersSection)">
+        Turn on in Settings<span class="visually-hidden"> › Providers</span>
+    </a>
+</section>
+
+@code {
+    private string HeadingId => $"ski-resort-{Context.Resort.Id.ToString(CultureInfo.InvariantCulture)}-snow-depth-setup";
+}

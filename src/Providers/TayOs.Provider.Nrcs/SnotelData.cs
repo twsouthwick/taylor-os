@@ -8,14 +8,13 @@ namespace TayOs.Provider.Nrcs;
 
 /// <summary>
 /// Each station's daily snow depth (<c>SNWD</c>) and snow water equivalent (<c>WTEQ</c>), shared across owners and read at
-/// most once every <see cref="RefreshInterval"/> per station. A failed read keeps the station's last good report. Stations
-/// come only from the station list, which bounds the cache.
+/// most once every <see cref="RefreshInterval"/> per station, including after a failure, which keeps the station's last good
+/// report. Stations come only from the station list, which bounds the cache.
 /// </summary>
 internal sealed class SnotelData(IHttpClientFactory clients, TimeProvider clock, ILogger<SnotelData> logger)
 {
     internal const int MaxDataBytes = 512 * 1024;
     internal static readonly TimeSpan RefreshInterval = TimeSpan.FromHours(1);
-    internal static readonly TimeSpan RetryInterval = TimeSpan.FromMinutes(5);
 
     // Readings with these quality-control flags passed NRCS checks (V) or were corrected by NRCS staff (E). Any other flag,
     // such as suspect or estimated, or a reading without a flag, shows as unavailable.
@@ -29,14 +28,14 @@ internal sealed class SnotelData(IHttpClientFactory clients, TimeProvider clock,
     /// <exception cref="SnowDepthUnavailableException">The station can't be read and has no cached report.</exception>
     public async Task<SnowDepthReport> ReadAsync(SnotelStation station, CancellationToken ct)
     {
-        var cache = _stations.GetOrAdd(station.Triplet, _ => new(clock, RefreshInterval, RetryInterval));
-        return await cache.ReadAsync(token =>
+        var cache = _stations.GetOrAdd(station.Triplet, _ => new(clock, RefreshInterval));
+        return await cache.ReadAsync(() =>
         {
             // The station's local day: a daily value is reported for the day it ends.
             var today = DateOnly.FromDateTime(clock.GetUtcNow().ToOffset(station.UtcOffset).DateTime);
             var url = new Uri(NrcsHttp.BaseUrl, $"data?stationTriplets={station.Triplet}&elements=SNWD,WTEQ&duration=DAILY"
                 + $"&beginDate={Format(today.AddDays(-(ChangeDays + 1)))}&endDate={Format(today)}&returnFlags=true");
-            return NrcsHttp.GetAsync(clients, clock, url, MaxDataBytes, body => Parse(body, station.Triplet), token);
+            return NrcsHttp.GetAsync(clients, clock, url, MaxDataBytes, body => Parse(body, station.Triplet));
         }, logger, "station data", ct) ?? throw new SnowDepthUnavailableException();
     }
 
@@ -44,7 +43,7 @@ internal sealed class SnotelData(IHttpClientFactory clients, TimeProvider clock,
     /// Reads the latest day's depth and water equivalent and the depth changes. Values that are missing, flagged, out of range
     /// or in an unexpected unit are null.
     /// </summary>
-    /// <exception cref="InvalidDataException">The response isn't station data.</exception>
+    /// <exception cref="InvalidDataException">The response isn't station data, or lists other stations but not this one.</exception>
     internal static SnowDepthReport Parse(byte[] body, string triplet)
     {
         using var document = JsonDocument.Parse(body);
@@ -55,7 +54,9 @@ internal sealed class SnotelData(IHttpClientFactory clients, TimeProvider clock,
             && item.TryGetProperty("stationTriplet", out var value) && value.ValueKind == JsonValueKind.String
             && value.GetString() == triplet);
         if (station.ValueKind != JsonValueKind.Object)
-            return new(null, null, null, null, null);
+            return document.RootElement.GetArrayLength() == 0
+                ? new(null, null, null, null, null)
+                : throw new InvalidDataException("The SNOTEL station data doesn't include the requested station.");
         if (!station.TryGetProperty("data", out var elements) || elements.ValueKind != JsonValueKind.Array)
             throw new InvalidDataException("The SNOTEL station data has no elements.");
 

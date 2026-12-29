@@ -148,12 +148,16 @@ change rebuilds only the resort that changed: the store publishes `ISkiResorts.R
 renamed or removed, and the owner link watches `ISkiResorts.Changed`, so the user's change token fires. The next read
 compares the saved rows with the built hosts, replaces a changed resort with `SetKeyedAsync` and removes a deleted one
 with `RemoveKeyedAsync`. A resort's `ChangeToken` fires only when that read replaces or removes it; owner-change watches
-also expire on a poll without a write, so they stay internal to the reread check.
+also expire on a poll without a write, so they stay internal to the reread check. Because providers bind by the
+owner's provider choices, the owner link also watches `IUserProviders.Changed`, and a read after the set of enabled
+providers changes rebuilds every resort.
 
 `TayOs.Provider.Nrcs` binds `ISnowDepthFeature` to resorts with an active USDA NRCS SNOTEL station within 30 km,
-preferring one within 600 m of the resort's elevation. It chooses the station from a station list that is shared across
-owners, read at most daily and only for owners who haven't turned the provider off; if the list has never been read, the
-resort is built without the feature. The Ski pane renders a capability on a resort's card through an
+preferring one within 600 m of the resort's elevation. It's off until the owner turns it on in Settings › Providers
+(`RequiresSetup`). Until then it makes no requests for them, and resorts inside a coarse offline box around SNOTEL's
+area get an `ISnowDepthSetup` marker whose card region links to turn it on. Once it's on, the link chooses the station
+from a station list that is shared across owners and requested at most daily, even after a failure; if the list has
+never been read, the resort is built without the feature. The Ski pane renders a capability on a resort's card through an
 `ISkiResortCardRegion` registered from the host's Ski pane inputs; regions apply only to resorts with their feature.
 
 ### Worked examples

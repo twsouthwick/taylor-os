@@ -152,6 +152,33 @@ public sealed class SkiTabTests
             tab.Find("[data-state=snow-depth-unavailable]").TextContent);
     }
 
+    [Fact]
+    public async Task AResortWhoseSnowDepthProviderIsOffLinksToTurnItOn()
+    {
+        var inputs = new SkiInputsFake();
+        var crystal = Resort(1, "Crystal Mountain", 1341, null);
+        crystal.Features.Set<ISnowDepthSetup>(new SnowDepthSetupFake());
+        inputs.Resorts.AddRange([crystal, Resort(2, "Whistler", null, null)]);
+        await using var context = CreateContext(inputs, new SkiSnowDepthCardRegion(), new SkiSnowDepthSetupCardRegion());
+
+        var tab = context.Render<SkiTab>();
+
+        var cards = tab.FindAll(".ski-resort");
+        var region = Assert.Single(cards[0].QuerySelectorAll(".ski-resort__region"));
+        Assert.Equal("snow-depth-setup", region.GetAttribute("data-region"));
+        Assert.Equal("Turn on USDA NRCS SNOTEL to see measured snow depth near this resort.",
+            region.QuerySelector(".ski-snow-setup__text")!.TextContent);
+        var link = region.QuerySelector("a")!;
+        Assert.Equal("./settings/providers", link.GetAttribute("href"));
+        Assert.Equal("Turn on in Settings › Providers", Normalize(link.TextContent));
+        Assert.Empty(cards[1].QuerySelectorAll(".ski-resort__region"));
+    }
+
+    private sealed class SnowDepthSetupFake : ISnowDepthSetup
+    {
+        public string ProviderName => "USDA NRCS SNOTEL";
+    }
+
     private static async Task<IRenderedComponent<SkiTab>> RenderSnowDepthAsync(SnowDepthFake feature, SkiElevationUnit unit)
     {
         var inputs = new SkiInputsFake { Unit = unit };
