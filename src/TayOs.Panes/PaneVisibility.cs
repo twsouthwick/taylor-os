@@ -39,11 +39,12 @@ public sealed class UserFeatureRequirement
         });
     }
 
+    /// <summary>True if either confirms a match, unknown if neither does and either could not be read.</summary>
     public UserFeatureRequirement Or(UserFeatureRequirement other) =>
         new(async (user, failures, logger, ct) =>
         {
-            var result = await _read(user, failures, logger, ct);
-            return result is true ? true : result | await other._read(user, failures, logger, ct);
+            var result = await ReadAsync(user, failures, logger, ct);
+            return result is true ? true : result | await other.ReadAsync(user, failures, logger, ct);
         });
 
     public async Task<bool?> ReadAsync(ITayOsUser user, IPaneFailures failures, ILogger logger, CancellationToken ct)

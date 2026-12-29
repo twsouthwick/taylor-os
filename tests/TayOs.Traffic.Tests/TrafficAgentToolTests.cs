@@ -92,6 +92,15 @@ public sealed class TrafficAgentToolTests
         Assert.Empty(reader.Reads);
     }
 
+    [Fact]
+    public async Task UserChainWatchesCameraChangesAndContributesCameraPresence()
+    {
+        var traffic = await TrafficAsync(new FakeReader());
+
+        Assert.Contains(ITrafficCameras.Changed, traffic.Watched);
+        Assert.NotNull(traffic.User.Features.Get<IUserPresence<OwnerTrafficCameras>>());
+    }
+
     private static async Task<AgentToolResource> AgentResource(TestTraffic traffic, string value, bool enabled)
     {
         traffic.Providers.Enabled = enabled;
@@ -107,15 +116,17 @@ public sealed class TrafficAgentToolTests
         var root = builder.Services.BuildServiceProvider();
         var services = root.CreateScope().ServiceProvider;
         var user = new TestUser();
-        await services.GetRequiredService<IFeatureChain<IUserFeatureContext>>().AddFeaturesAsync(new Context(user, services), default);
+        var context = new Context(user, services);
+        await services.GetRequiredService<IFeatureChain<IUserFeatureContext>>().AddFeaturesAsync(context, default);
         var cameras = new SavedCameras();
         var providers = new Choices();
         user.Features.Set<ITrafficCameras>(cameras);
         user.Features.Set<IUserProviders>(providers);
-        return new(services, user, cameras, providers);
+        return new(services, user, cameras, providers, context.Watched);
     }
 
-    private sealed record TestTraffic(IServiceProvider Services, TestUser User, SavedCameras Cameras, Choices Providers)
+    private sealed record TestTraffic(IServiceProvider Services, TestUser User, SavedCameras Cameras, Choices Providers,
+        IReadOnlyList<ChangeTopic> Watched)
     {
         public AgentToolRegistration Registration => Services.GetRequiredKeyedService<AgentToolRegistration>(Tool);
 
@@ -179,6 +190,7 @@ public sealed class TrafficAgentToolTests
 
     private sealed record Context(ITayOsUser Host, IServiceProvider Services) : IUserFeatureContext
     {
-        public void Watch(ChangeTopic topic) { }
+        public List<ChangeTopic> Watched { get; } = [];
+        public void Watch(ChangeTopic topic) => Watched.Add(topic);
     }
 }

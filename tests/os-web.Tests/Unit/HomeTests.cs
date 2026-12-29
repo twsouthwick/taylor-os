@@ -206,6 +206,29 @@ public sealed class HomeTests
         home.WaitForAssertion(() => Assert.Empty(home.FindAll(getStarted)));
         Assert.Equal("settings", home.FindComponent<OwnerPane>().Instance.Id);
         Assert.EndsWith("/settings", navigation.Uri);
+
+        // A stale Get started URL that fell back keeps its link working once Get started returns.
+        await home.InvokeAsync(() => navigation.NavigateTo("./get-started"));
+        Assert.Equal("settings", home.FindComponent<OwnerPane>().Instance.Id);
+        configured = false;
+        changes.Publish(owner, ChangeTopic.Account("fixture"));
+        home.WaitForAssertion(() => Assert.Single(home.FindAll(getStarted)));
+        await home.Find(getStarted).ClickAsync(new());
+        home.WaitForAssertion(() => Assert.Single(home.FindComponents<OnboardingTab>()));
+        Assert.EndsWith("/get-started", navigation.Uri);
+    }
+
+    [Fact]
+    public async Task GetStartedLeavesWhenALaterSectionConfirmsASourceAfterAnEarlierReadFails()
+    {
+        var view = new OnboardingPaneView([
+            new SourceSection(() => Task.FromException<bool>(new InvalidOperationException("Unreadable fixture"))),
+            new SourceSection(() => Task.FromResult(true))]);
+
+        var visibility = await new PaneViewManager([view]).ReadVisibilityAsync(TestUsers.Features(Guid.NewGuid()),
+            Substitute.For<IPaneFailures>(), NullLogger.Instance, null, default);
+
+        Assert.Contains("get-started", visibility.HiddenPanes);
     }
 
     [Fact]

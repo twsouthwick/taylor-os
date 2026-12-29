@@ -73,8 +73,9 @@ A destination without a natural source feature gets a marker from its owning mod
 `HasAsync` query, and register it with `AddUserPresence<TMarker, TLink>()` from the module's `Add<Area>()`.
 Binding only watches the topics; the marker is read on the first `user.ReadPresenceAsync<TMarker>(ct)`
 and again after a topic changes, and a failed read keeps the previous marker. Queue uses `OwnerJobs`
-(Jobs), Copilot sessions `OwnerCopilotSessions` (AI), and Agent runs `OwnerAgentWork` (Agents) or
-any configured Settings section, so an owner with sources can start a first agent.
+(Jobs), Copilot sessions `OwnerCopilotSessions` (AI), Traffic and its cameras section `OwnerTrafficCameras`
+(Traffic), and Agent runs `OwnerAgentWork` (Agents) or any configured Settings section, so an owner with sources
+can start a first agent.
 
 At a hidden pane's route, the shell shows a labeled unavailable state. It links to the pane's
 `IPaneView.SetupDestination`, or to Get started when the pane has none, and back to the default pane
