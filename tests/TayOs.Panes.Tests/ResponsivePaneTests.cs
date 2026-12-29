@@ -247,6 +247,27 @@ public sealed class ResponsivePaneTests
     }
 
     [Fact]
+    public async Task OpeningTheDetailSheetClosesAnOpenRailSheetFirst()
+    {
+        await using var ui = new BunitContext();
+        var module = ui.JSInterop.SetupModule(Module);
+        module.Setup<bool>("openRailSheet", _ => true).SetResult(true);
+        module.SetupVoid("closeRailSheet", _ => true).SetVoidResult();
+        module.Setup<bool>("openDetailSheet", _ => true).SetResult(true);
+        module.Setup<bool>("hasSelection", _ => true).SetResult(true);
+        var pane = Render(ui, presentation: PaneDetailPresentation.Sheet);
+        await pane.Find(".pane-layout__rail-toggle").ClickAsync(new());
+
+        // For example, browser Forward selects an item while filters are open.
+        await pane.Find("button[aria-label='Open Second item']").ClickAsync(new());
+
+        pane.WaitForAssertion(() => Assert.Single(module.Invocations, invocation => invocation.Identifier == "openDetailSheet"));
+        var calls = module.Invocations.Select(invocation => invocation.Identifier).ToList();
+        Assert.True(calls.IndexOf("closeRailSheet") is >= 0 and var closed && closed < calls.IndexOf("openDetailSheet"));
+        Assert.Equal("false", pane.Find(".pane-layout__rail-toggle").GetAttribute("aria-expanded"));
+    }
+
+    [Fact]
     public async Task WidePaneKeepsASheetPresentedDetailBesideTheList()
     {
         await using var ui = new BunitContext();

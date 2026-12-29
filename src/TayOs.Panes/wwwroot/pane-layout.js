@@ -104,12 +104,13 @@ function focusable(container) {
         .filter(element => !element.disabled && element.getClientRects().length > 0);
 }
 
-const sheetAttributes = ["popover", "role", "aria-modal", "aria-label", "aria-labelledby", "tabindex"];
+const sheetAttributes = ["popover", "role", "aria-modal", "tabindex"];
 
 // Shows content in the top layer as a modal bottom sheet over a stacked pane's list, which keeps its place underneath.
 // Escape and a tap outside dismiss it; a pane that widens past the stacked layout closes it without dismissing.
 function showSheet(store, layout, content, labels, focusTarget, onClose, restoreFocus) {
-    const saved = Object.fromEntries(sheetAttributes.map(name => [name, content.getAttribute(name)]));
+    // Only attributes the sheet sets are restored, so labels Blazor updates while it's open stay current.
+    const saved = Object.fromEntries([...sheetAttributes, ...Object.keys(labels)].map(name => [name, content.getAttribute(name)]));
     content.setAttribute("popover", "manual");
     content.setAttribute("role", "dialog");
     content.setAttribute("aria-modal", "true");

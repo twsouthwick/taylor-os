@@ -116,6 +116,11 @@
         display: none;
     }
 
+    /* A sheet-presented detail shows only as its sheet, never inline below the list. */
+    .pane-layout__detail[data-sheet]:not(:popover-open) {
+        display: none;
+    }
+
     /* Nothing to read until an item is chosen; the list says how to choose one. */
     .pane-layout__detail:has([data-state="no-selection"]) {
         display: none;

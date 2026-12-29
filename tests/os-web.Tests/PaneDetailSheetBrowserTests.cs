@@ -71,9 +71,17 @@ public sealed class PaneDetailSheetBrowserTests
 
         // The close button and browser Back close the sheet from .NET, which needs no callback.
         Assert.True(await page.Page.EvaluateAsync<bool>("() => window.openSheet()"));
+        // Blazor can rename the region while the sheet is open; closing keeps the new name.
+        await page.Page.EvaluateAsync("() => document.querySelector('.pane-layout__detail').setAttribute('aria-label', 'First item details')");
         await page.Page.EvaluateAsync("() => window.paneLayout.closeDetailSheet(document.querySelector('.pane-layout'))");
 
         Assert.False((await SheetAsync(page.Page)).Open);
+        Assert.Equal("First item details", await page.Page.EvaluateAsync<string>(
+            "() => document.querySelector('.pane-layout__detail').getAttribute('aria-label')"));
+        // A closed sheet's detail never shows inline below the list, even once the pane stops requesting it.
+        await page.Page.EvaluateAsync("() => document.querySelector('.pane-layout__grid').removeAttribute('data-list-detail')");
+        Assert.Equal(0, await page.Page.EvaluateAsync<int>(
+            "() => document.querySelector('.pane-layout__detail').getClientRects().length"));
         Assert.Equal("second", await page.Page.EvaluateAsync<string>("() => document.activeElement.dataset.row"));
         Assert.Equal(2, await page.Page.EvaluateAsync<int>("() => window.sheetCalls.length"));
     }

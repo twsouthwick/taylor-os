@@ -292,6 +292,13 @@
                 // Only a stacked (narrow) pane raises the sheet; the script moves focus to its title.
                 if (!_detailSheet)
                 {
+                    if (_railSheet)
+                    {
+                        // Only one modal sheet can hold focus, so the rail's sheet closes first.
+                        _railSheet = false;
+                        await module.InvokeVoidAsync("closeRailSheet", _section);
+                        StateHasChanged();
+                    }
                     _detailSheet = await module.InvokeAsync<bool>("openDetailSheet", _section,
                         _self ??= DotNetObjectReference.Create(this), _detailTitleId);
                 }
