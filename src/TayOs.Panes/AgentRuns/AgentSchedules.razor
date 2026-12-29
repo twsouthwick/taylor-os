@@ -71,6 +71,10 @@
                                            @onchange="args => Model.OnApprove.InvokeAsync(args.Value is true)" />
                                     <span>At each scheduled time, send this agent's instructions and the selected source data to hosted GitHub Copilot.</span>
                                 </label>
+                                @if (page.Agents.FirstOrDefault(agent => agent.Key == schedule.Draft.AgentKey) is { ViewsImages: true })
+                                {
+                                    <p class="agent-hint" data-image-notice>This agent can view images. Each image it views is sent to hosted GitHub Copilot with the run.</p>
+                                }
                                 <div class="agent-actions">
                                     <button type="button" class="button-primary" disabled="@(Model.Busy || !Model.Approved || page.RunBlocked is not null)"
                                             @onclick="() => Model.OnEnable.InvokeAsync(schedule.Draft)">Enable schedule</button>

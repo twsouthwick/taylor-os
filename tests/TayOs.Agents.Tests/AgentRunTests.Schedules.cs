@@ -14,6 +14,79 @@ public sealed partial class AgentRunTests
     private const string Pacific = "America/Los_Angeles";
 
     [PostgresFact]
+    public async Task ASchedulesApprovalMustCoverTheReviewedImageAccessOfItsPrivateAgent()
+    {
+        await using var database = await postgres.CreateAgentsMigratedAsync();
+        var factory = database.CreateAgentsContextFactory();
+        var users = new AppUserStore(factory, TimeProvider.System);
+        var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
+        var access = new ToolAccess(alice, new AgentFeedTarget(Guid.NewGuid()));
+        await using var services = BuildServices(factory, new FakeAgent(), access,
+            configure: builder => builder.TayOs.AddTestAgentImageTool());
+        await using var aliceUser = await services.OpenUserAsync(alice);
+        var agents = aliceUser.Agents.PrivateAgents;
+        var schedules = aliceUser.Agents.Schedules;
+
+        var tool = (await agents.LoadAsync(default)).Tools.Single(choice => choice.Id == TestAgentTools.FeedImage);
+        Assert.Equal("Let this agent view synthetic images", tool.ImageOptIn);
+        var source = Assert.Single(tool.Options).Value;
+        await agents.SaveAsync(new(null, null, "Camera check", "Describe the camera.",
+            [new(TestAgentTools.FeedImage, true, source)]), default);
+        var saved = Assert.Single((await agents.LoadAsync(default)).Agents).Draft;
+        var choice = Assert.Single((await schedules.LoadAsync(default)).Agents);
+        Assert.Equal((false, "1"), (choice.ViewsImages, choice.Revision));
+        await schedules.SaveAsync(new(null, null, choice.Key, "0 9 * * *", "UTC", new Dictionary<string, string>()), default);
+        var schedule = Assert.Single((await schedules.LoadAsync(default)).Schedules).Draft;
+
+        // The owner reviewed revision 1, which can't view images; turning images on afterwards needs a fresh review.
+        await agents.SaveAsync(saved with { Tools = [saved.Tools[0] with { AllowImages = true }] }, default);
+        choice = Assert.Single((await schedules.LoadAsync(default)).Agents);
+        Assert.Equal((true, "2"), (choice.ViewsImages, choice.Revision));
+        await Assert.ThrowsAsync<AgentScheduleException>(() =>
+            schedules.EnableAsync(schedule.Id!.Value, schedule.Revision!.Value, true, default, "1"));
+        await Assert.ThrowsAsync<AgentScheduleException>(() =>
+            schedules.EnableAsync(schedule.Id!.Value, schedule.Revision!.Value, true, default));
+        await schedules.EnableAsync(schedule.Id!.Value, schedule.Revision!.Value, true, default, "2");
+        Assert.True(Assert.Single((await schedules.LoadAsync(default)).Schedules).Enabled);
+    }
+
+    [PostgresFact]
+    public async Task APinnedSubagentsImageAccessCountsForItsParentsReviewAndSchedule()
+    {
+        await using var database = await postgres.CreateAgentsMigratedAsync();
+        var factory = database.CreateAgentsContextFactory();
+        var users = new AppUserStore(factory, TimeProvider.System);
+        var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
+        var access = new ToolAccess(alice, new AgentFeedTarget(Guid.NewGuid()));
+        await using var services = BuildServices(factory, new FakeAgent(), access,
+            configure: builder => builder.TayOs.AddTestAgentImageTool());
+        await using var aliceUser = await services.OpenUserAsync(alice);
+        var agents = aliceUser.Agents.PrivateAgents;
+        var schedules = aliceUser.Agents.Schedules;
+
+        var source = Assert.Single((await agents.LoadAsync(default)).Tools.Single(choice => choice.Id == TestAgentTools.FeedImage).Options).Value;
+        await agents.SaveAsync(new(null, null, "Camera check", "Describe the camera.",
+            [new(TestAgentTools.FeedImage, true, source) { AllowImages = true }]), default);
+        var child = Assert.Single((await agents.LoadAsync(default)).Agents).Draft;
+        await agents.SaveAsync(new(null, null, "Commute", "Ask the camera agent.", [])
+        {
+            Subagents = [new("camera_check", "Describes the camera.", SavedPrivateAgent.IdPrefix + child.Id!.Value.ToString("N"), "1")]
+        }, default);
+
+        var parent = (await agents.LoadAsync(default)).Agents.Single(card => card.Draft.Title == "Commute");
+        Assert.Empty(parent.Draft.Tools);
+        Assert.True(parent.ViewsImages);
+        var choice = (await schedules.LoadAsync(default)).Agents.Single(agent => agent.Title == "Commute");
+        Assert.True(choice.ViewsImages);
+        await schedules.SaveAsync(new(null, null, choice.Key, "0 9 * * *", "UTC", new Dictionary<string, string>()), default);
+        var schedule = Assert.Single((await schedules.LoadAsync(default)).Schedules).Draft;
+        await Assert.ThrowsAsync<AgentScheduleException>(() =>
+            schedules.EnableAsync(schedule.Id!.Value, schedule.Revision!.Value, true, default));
+        await schedules.EnableAsync(schedule.Id!.Value, schedule.Revision!.Value, true, default, choice.Revision);
+        Assert.True(Assert.Single((await schedules.LoadAsync(default)).Schedules).Enabled);
+    }
+
+    [PostgresFact]
     public async Task SchedulesDispatchEachDueTickOnceAcrossSchedulersAndStopAfterEditsPausesAndRevokedAccess()
     {
         await using var database = await postgres.CreateAgentsMigratedAsync();

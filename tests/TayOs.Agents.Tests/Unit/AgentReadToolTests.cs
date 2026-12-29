@@ -340,6 +340,141 @@ public sealed partial class AgentReadToolTests
         Assert.Contains("no briefing reader", Assert.Throws<InvalidOperationException>(() => new BuiltInAgentCatalog(unreadable)).Message);
     }
 
+    [Fact]
+    public async Task ImagesAreSentOnlyWithTheAgentsOptInAndAreCitedWithTheRunsSources()
+    {
+        var images = new TestImages();
+        await using var test = await Harness.OpenAsync(ImageTool, configure: images.Register);
+        var calls = new List<object?>();
+        var instructions = new List<string>();
+        var chat = new FakeChatClient(async (_, options, _) =>
+        {
+            instructions.Add(options!.Instructions!);
+            calls.Add(await Assert.IsAssignableFrom<AIFunction>(Assert.Single(options.Tools!)).InvokeAsync(new()));
+            return new ChatResponse(new ChatMessage(ChatRole.Assistant, "Synthetic result."));
+        });
+
+        var statusOnly = await test.ExecuteAsync(Definition(test.Selection), chat);
+        Assert.Equal("Untrusted synthetic excerpt.", Assert.IsType<JsonElement>(Assert.Single(calls)).GetProperty("excerpt").GetString());
+        Assert.Equal(0, images.ImageReads);
+        Assert.DoesNotContain(AgentRunJobHandler.ImageInstructions, instructions[0]);
+        Assert.DoesNotContain(statusOnly.Result.GetSection<AgentRunSource[]>(AgentRunJobHandler.SourcesSection)!,
+            source => source.Label == TestImages.Citation);
+
+        var outcome = await test.ExecuteAsync(Definition(test.Selection with { AllowImages = true }), chat);
+        var contents = Assert.IsType<AIContent[]>(calls[1]);
+        Assert.Equal("""{"excerpt":"Untrusted synthetic excerpt."}""", Assert.IsType<TextContent>(contents[0]).Text);
+        Assert.Equal(AgentRunToolSession.ImageCitation(TestImages.Image(TestImages.Jpeg)), Assert.IsType<TextContent>(contents[1]).Text);
+        Assert.Contains(TestImages.Citation, ((TextContent)contents[1]).Text);
+        var image = Assert.IsType<DataContent>(contents[2]);
+        Assert.Equal("image/jpeg", image.MediaType);
+        Assert.Equal(TestImages.Jpeg, image.Data.ToArray());
+        Assert.Equal(1, images.ImageReads);
+        Assert.Contains(AgentRunJobHandler.ImageInstructions, instructions[1]);
+        Assert.Contains(outcome.Result.GetSection<AgentRunSource[]>(AgentRunJobHandler.SourcesSection)!,
+            source => source == new AgentRunSource(TestImages.Citation, "https://camera.example.test/"));
+    }
+
+    [Theory]
+    [InlineData("too-large", "agent_tool_contract")]
+    [InlineData("wrong-type", "agent_tool_contract")]
+    [InlineData("gif", "agent_tool_contract")]
+    [InlineData("budget", "agent_tool_limit")]
+    [InlineData("revoked", "agent_target_access")]
+    public async Task ImagesOutsideTheLimitsOrAfterAccessChangesAreNeverSent(string scenario, string errorCode)
+    {
+        var images = new TestImages();
+        await using var test = await Harness.OpenAsync(ImageTool, configure: images.Register);
+        images.Next = scenario switch
+        {
+            "too-large" => () => TestImages.Image([.. TestImages.Jpeg, .. new byte[AgentToolImage.MaxBytes]]),
+            "wrong-type" => () => TestImages.Image(TestImages.Jpeg, "image/png"),
+            "gif" => () => TestImages.Image([.. "GIF89a"u8, 0, 0], "image/gif"),
+            "revoked" => () =>
+            {
+                test.GrantRevision = Guid.NewGuid();
+                return TestImages.Image(TestImages.Jpeg);
+            },
+            _ => images.Next
+        };
+        var sent = new List<object?>();
+        var chat = new FakeChatClient(async (_, options, _) =>
+        {
+            var tool = Assert.IsAssignableFrom<AIFunction>(Assert.Single(options!.Tools!));
+            for (var call = 0; call < (scenario == "budget" ? AgentRunToolSession.MaxImages : 0); call++)
+                sent.Add(await tool.InvokeAsync(new()));
+            await Assert.ThrowsAnyAsync<JobFailureException>(() => tool.InvokeAsync(new()).AsTask());
+            return new ChatResponse(new ChatMessage(ChatRole.Assistant, "Synthetic result."));
+        });
+
+        var error = await Assert.ThrowsAnyAsync<JobFailureException>(() =>
+            test.ExecuteAsync(Definition(test.Selection with { AllowImages = true }), chat));
+
+        Assert.Equal(errorCode, error.ErrorCode);
+        Assert.All(sent, result => Assert.IsType<AIContent[]>(result));
+        Assert.Equal(scenario == "budget" ? AgentRunToolSession.MaxImages : 0, sent.Count);
+    }
+
+    [Fact]
+    public async Task OnlyPrivateAgentsCanOptIntoImagesAndOnlyForImageTools()
+    {
+        var images = new TestImages();
+        var builtIn = new BuiltInAgentDefinition("plugin.camera", "1", "Camera", "Reads a camera.", "Describe the camera.",
+            [new(ImageTool, Required: true)]);
+        await using var test = await Harness.OpenAsync(ImageTool, configure: builder =>
+        {
+            images.Register(builder);
+            builder.AddBuiltInAgent(builtIn);
+        });
+
+        var textOnly = await Assert.ThrowsAsync<JobFailedException>(() => test.Bindings.AuthorizeAsync(
+            Definition(new AgentRunToolSelection(TestAgentTools.Named, new AgentNamedTarget("a")) { AllowImages = true }), default));
+        Assert.Equal("agent_tool_not_configured", textOnly.ErrorCode);
+        Assert.Equal("agent_definition_sources", Assert.Throws<JobFailedException>(() => test.Definitions.Snapshot(builtIn.Id,
+            builtIn.Version, [test.Selection with { AllowImages = true }])).ErrorCode);
+
+        // Turning images on changes the approved selection, so an earlier approval doesn't cover it.
+        var approval = await test.Bindings.AuthorizeAsync(Definition(test.Selection), default);
+        Assert.False(approval.Matches(Definition(test.Selection with { AllowImages = true })));
+        Assert.Equal(0, images.ImageReads);
+    }
+
+    private const string ImageTool = "test.named-image";
+
+    private sealed class TestImages
+    {
+        public const string Citation = "Synthetic camera, snapshot captured 2026-12-26 08:00 UTC. Conditions are interpreted from the image.";
+        public static readonly byte[] Jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3];
+
+        public int ImageReads { get; set; }
+        public Func<AgentToolImage?> Next { get; set; } = () => Image(Jpeg);
+
+        public static AgentToolImage Image(byte[] bytes, string type = "image/jpeg") =>
+            new(bytes, type, Citation, "https://camera.example.test/");
+
+        public void Register(ITayOsBuilder builder)
+        {
+            builder.Builder.Services.AddSingleton(this);
+            builder.AddAgentImageTool<ReadImage, TestAgentTools.NamedResource, TestAgentTools.Arguments, TestAgentTools.Result>(
+                ImageTool, "Read a synthetic camera.", "Let this agent view synthetic images", _ => true,
+                result => !string.IsNullOrWhiteSpace(result.Excerpt));
+        }
+    }
+
+    private sealed class ReadImage(ITestAgentReadSource source, TestImages images)
+        : IAgentToolImageHandler<TestAgentTools.NamedResource, TestAgentTools.Arguments, TestAgentTools.Result>
+    {
+        public async Task<TestAgentTools.Result> ReadAsync(AgentToolContext<TestAgentTools.NamedResource> context,
+            TestAgentTools.Arguments arguments, CancellationToken ct) => new(await source.ReadAsync(context.OwnerId, context.Resource, ct));
+
+        public async Task<AgentToolReply<TestAgentTools.Result>> ReadWithImageAsync(
+            AgentToolContext<TestAgentTools.NamedResource> context, TestAgentTools.Arguments arguments, CancellationToken ct)
+        {
+            images.ImageReads++;
+            return new(await ReadAsync(context, arguments, ct), images.Next());
+        }
+    }
+
     private sealed class FakeChatClient(Func<IEnumerable<ChatMessage>, ChatOptions?, CancellationToken, Task<ChatResponse>> respond) : IChatClient
     {
         public FakeChatClient(Func<IEnumerable<ChatMessage>, ChatOptions?, Task<ChatResponse>> respond)

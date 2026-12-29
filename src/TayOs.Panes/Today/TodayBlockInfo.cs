@@ -10,6 +10,7 @@ internal static class TodayBlockInfo
     public const string Recommendations = "today-recommendations";
     public const string Jobs = "today-job-attention";
     public const string Sources = "today-sources";
+    public const string Edition = "today-paper-edition";
 
     public static IReadOnlyList<PageBlockInfo> All { get; } =
     [
@@ -19,5 +20,6 @@ internal static class TodayBlockInfo
         new(Recommendations, "Recommended actions"),
         new(Jobs, "Jobs need attention"),
         new(Sources, "Sources"),
+        new(Edition, "The Today Paper"),
     ];
 }

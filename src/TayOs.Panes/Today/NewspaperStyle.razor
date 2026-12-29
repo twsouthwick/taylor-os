@@ -1,0 +1,50 @@
+@inherits PaneControlComponent
+
+@* The shared shell owns the pane's elements, so the Newspaper page's editorial look is mounted with the page. It uses
+   only design tokens, so each design style sets its own editorial type. *@
+<style class="newspaper-style">
+    .pane-layout:has(style.newspaper-style) .pane-command-bar__title h2 {
+        font-family: var(--font-editorial);
+        font-size: clamp(1.75rem, 5vw, 2.5rem);
+        line-height: 1.1;
+    }
+
+    .pane-controls:has(style.newspaper-style) .page-layout .pane-card {
+        border-block-start: calc(var(--control-border-width) * 3) double var(--text);
+    }
+
+    .pane-controls:has(style.newspaper-style) .page-layout .pane-card h3 {
+        font-family: var(--font-editorial);
+        font-size: 1.375rem;
+    }
+
+    .pane-controls:has(style.newspaper-style) .page-layout .today-edition h3 {
+        font-size: clamp(1.5rem, 4cqi, 2rem);
+        text-align: center;
+    }
+
+    .pane-controls:has(style.newspaper-style) .today-edition__dateline {
+        justify-content: center;
+        text-align: center;
+    }
+
+    .pane-controls:has(style.newspaper-style) .today-edition__lead h4 {
+        font-size: clamp(1.5rem, 4cqi, 2.25rem);
+    }
+
+    @@container page-layout (min-width: 53rem) {
+        .pane-controls:has(style.newspaper-style) .page-layout__row {
+            column-gap: var(--space-5);
+        }
+
+        .pane-controls:has(style.newspaper-style) .page-layout__column + .page-layout__column {
+            padding-inline-start: var(--space-5);
+            border-inline-start: var(--control-border-width) solid var(--line);
+        }
+
+        .pane-controls:has(style.newspaper-style) .today-edition__section ul {
+            columns: 2;
+            column-gap: var(--space-5);
+        }
+    }
+</style>

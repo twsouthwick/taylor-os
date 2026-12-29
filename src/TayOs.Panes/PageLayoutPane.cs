@@ -130,8 +130,18 @@ public abstract class PageLayoutPane : ControlPane
             if (read.Control is null && !(onlyNew && read.Loaded))
                 loads.Add(ReadCardAsync(user, owner, entry, read));
         }
+        loads.Add(OnPageBlocksSelectedAsync());
         await Task.WhenAll(loads);
     }
+
+    /// <summary>
+    /// Runs after the page's layout or edit mode changes which blocks are selected, so a page can load its own typed blocks
+    /// only once <see cref="IsPageBlockSelected"/> reports them placed.
+    /// </summary>
+    protected virtual Task OnPageBlocksSelectedAsync() => Task.CompletedTask;
+
+    /// <summary>Whether the page's layout places <paramref name="id"/>. While editing, every block counts as selected.</summary>
+    protected bool IsPageBlockSelected(string id) => IsSelected(id);
 
     private async Task ReadCardAsync(ITayOsUser user, Guid owner, CardPageBlock entry, CardRead read)
     {

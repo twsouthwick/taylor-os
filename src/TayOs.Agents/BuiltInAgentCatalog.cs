@@ -116,6 +116,10 @@ internal sealed class BuiltInAgentCatalog
             throw new JobFailedException("agent_definition_changed",
                 "This built-in agent changed without a new version. Ask the operator to publish a new version.");
         }
+        if (snapshot.Tools.Any(selected => selected.AllowImages))
+        {
+            throw new JobFailedException("agent_definition_sources", "Built-in agents can't view images. Copy the agent to allow them.");
+        }
         if (snapshot.Tools.Any(selected => !definition.Tools.Any(tool => tool.Id == selected.Id))
             || definition.Tools.Any(tool => tool.Required && !snapshot.Tools.Any(selected => selected.Id == tool.Id)))
         {
