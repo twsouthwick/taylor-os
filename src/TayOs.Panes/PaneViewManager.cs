@@ -1,6 +1,8 @@
+using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
 using TayOs.Models;
+using TayOs.Pages;
 using TayOs.Services;
 
 namespace TayOs.Components.Panes;
@@ -22,6 +24,21 @@ public sealed record PaneEntry(string Id, string Title, string Icon, PaneDestina
 {
     /// <summary>Whether navigation lists the entry. An unlisted entry stays reachable at its route.</summary>
     public bool InNavigation { get; init; } = true;
+
+    /// <summary>What the entry renders, such as a page made from a template; null renders through the supplying pane.</summary>
+    public RenderFragment<PaneViewContext>? Content { get; init; }
+
+    /// <summary>A registered pane whose availability the entry follows: while it's hidden for the owner, navigation doesn't list the entry.</summary>
+    public string? RequiresPane { get; init; }
+}
+
+/// <summary>
+/// A pane that renders the owner's pages made from its <see cref="Template"/> at <c>/p/{id}</c>, and its starter page at
+/// its own route. Navigation lists those pages only while the pane is available for the owner.
+/// </summary>
+public interface IPageTemplateView : IPaneView
+{
+    PageTemplate Template { get; }
 }
 
 /// <summary>A pane that adds the owner's own entries to navigation.</summary>
@@ -53,7 +70,7 @@ public sealed class PaneViewManager(IEnumerable<IPaneView> panes)
                 InNavigation = entry.InNavigation,
                 ShowsWorkQueue = host.ShowsWorkQueue,
                 KeysContentByItem = host.KeysContentByItem,
-                ControlPage = new(host.Content, context)
+                ControlPage = new(entry.Content ?? host.Content, context)
             };
         });
         return entryTabs.Concat(visible.Select(pane => new DashboardTab
@@ -102,7 +119,11 @@ public sealed class PaneViewManager(IEnumerable<IPaneView> panes)
             if (pane is IPaneEntrySource source)
                 entries.AddRange(await ReadEntriesAsync(pane.Id, source, user, failures, logger, previous, ct));
         }
-        return new(hidden, defaultConfirmed) { Entries = entries };
+        return new(hidden, defaultConfirmed)
+        {
+            Entries = [.. entries.Select(entry => entry.RequiresPane is { } required && hidden.Contains(required)
+                ? entry with { InNavigation = false } : entry)]
+        };
     }
 
     private static async Task<IEnumerable<PaneEntry>> ReadEntriesAsync(string paneId, IPaneEntrySource source, ITayOsUser user,
