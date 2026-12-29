@@ -23,7 +23,7 @@ public sealed class DashboardShellLayoutTests
     [InlineData("fluent", 1280)]
     [InlineData("cupertino", 320)]
     [InlineData("cupertino", 1280)]
-    public async Task SignedOutFooterShowsTheFullRevisionWithoutOverflow(string design, int width)
+    public async Task SignedOutFooterSitsAtTheBottomWithoutOverlappingContent(string design, int width)
     {
         await using var ui = new BunitContext();
         ui.AddDashboardShell(narrow: width < 1280);
@@ -45,32 +45,69 @@ public sealed class DashboardShellLayoutTests
 
         var footer = page.GetByRole(AriaRole.Contentinfo);
         await Assertions.Expect(footer).ToBeVisibleAsync();
+        await AssertAtViewportBottomAsync(footer, 780);
         await Assertions.Expect(footer.Locator("code")).ToHaveTextAsync(revision);
         await Assertions.Expect(footer.Locator("code")).ToHaveCSSAsync("user-select", "text");
         Assert.True(await footer.EvaluateAsync<bool>("footer => footer.scrollWidth <= footer.clientWidth"));
         Assert.Equal(width, await page.EvaluateAsync<int>("document.documentElement.scrollWidth"));
         if (width == 320)
             Assert.True(await footer.EvaluateAsync<bool>("footer => footer.clientHeight > parseFloat(getComputedStyle(footer).paddingBottom) + parseFloat(getComputedStyle(footer).lineHeight)"));
+
+        var main = page.GetByRole(AriaRole.Main);
+        await main.EvaluateAsync("main => { main.style.minHeight = '150vh'; }");
+        var longPageFooter = (await footer.BoundingBoxAsync())!;
+        var longPageContent = (await main.BoundingBoxAsync())!;
+        Assert.True(longPageFooter.Y >= longPageContent.Y + longPageContent.Height);
+        Assert.True(longPageFooter.Y > 780);
+        await page.EvaluateAsync("window.scrollTo(0, document.documentElement.scrollHeight)");
+        await AssertAtViewportBottomAsync(footer, 780);
     }
 
     [BrowserTheory]
-    [InlineData(360, 780)]
-    [InlineData(390, 844)]
-    [InlineData(1280, 900)]
-    public async Task DashboardChromeFitsTheViewportAndIndicatesKeyboardFocus(int width, int height)
+    [InlineData("material", 360, 780)]
+    [InlineData("taylor", 390, 844)]
+    [InlineData("material", 1280, 900)]
+    [InlineData("fluent", 360, 780)]
+    [InlineData("fluent", 1280, 900)]
+    [InlineData("cupertino", 360, 780)]
+    [InlineData("cupertino", 1280, 900)]
+    public async Task DashboardChromeFitsTheViewportAndIndicatesKeyboardFocus(string design, int width, int height)
     {
         using var playwright = await Playwright.CreateAsync();
         await using var browser = await playwright.Chromium.LaunchAsync(
             new() { ExecutablePath = BrowserTheoryAttribute.Executable, Headless = true });
         var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = height } });
         var narrow = width < 1280;
-        var html = await RenderAsync(narrow);
+        var html = await RenderAsync(narrow, design);
         await page.RouteAsync("https://shell.test/**", route => PaneLayoutPage.Serve(route, html));
         await page.GotoAsync("https://shell.test/");
 
         var heading = page.GetByRole(AriaRole.Heading, new() { Level = 1, Name = "Dashboard: Today" });
         var content = (await page.Locator("main h2").BoundingBoxAsync())!;
-        var sidebar = (await page.Locator(".pane-sidebar").BoundingBoxAsync())!;
+        var bar = page.Locator(".pane-sidebar");
+        var sidebar = (await bar.BoundingBoxAsync())!;
+        var shell = page.Locator(".app-shell");
+        var footer = page.GetByRole(AriaRole.Contentinfo);
+        await Assertions.Expect(footer).ToBeVisibleAsync();
+        await AssertAtViewportBottomAsync(footer, height);
+        var toasts = page.GetByRole(AriaRole.List, new() { Name = "Notifications" });
+        var toastBox = (await toasts.BoundingBoxAsync())!;
+        var shellBox = (await shell.BoundingBoxAsync())!;
+        Assert.InRange(toastBox.Y - (shellBox.Y + shellBox.Height), 0, 1);
+        Assert.InRange((await footer.BoundingBoxAsync())!.Y - (toastBox.Y + toastBox.Height), 0, 1);
+        await toasts.EvaluateAsync("toasts => toasts.remove()");
+        await AssertAtViewportBottomAsync(footer, height);
+        shellBox = (await shell.BoundingBoxAsync())!;
+        Assert.InRange((await footer.BoundingBoxAsync())!.Y - (shellBox.Y + shellBox.Height), 0, 1);
+        Assert.Equal(width, await page.EvaluateAsync<int>("document.documentElement.scrollWidth"));
+
+        Assert.True(await shell.EvaluateAsync<double>("shell => { shell.scrollTop = 300; return shell.scrollTop; }") > 0);
+        await AssertAtViewportBottomAsync(footer, height);
+        await Assertions.Expect(bar).ToHaveCSSAsync("position", "sticky");
+        var stickyTop = narrow ? 0 : 16;
+        Assert.InRange((await bar.BoundingBoxAsync())!.Y, stickyTop, stickyTop + 1);
+        await shell.EvaluateAsync("shell => { shell.scrollTop = 0; }");
+
         if (!narrow)
         {
             Assert.True((await heading.BoundingBoxAsync())!.Height > 1);
@@ -80,7 +117,7 @@ public sealed class DashboardShellLayoutTests
             return;
         }
 
-        Assert.InRange(content.Y, sidebar.Y + sidebar.Height, 140);
+        Assert.InRange(content.Y - (sidebar.Y + sidebar.Height), 0, 24);
         await Assertions.Expect(page.Locator(".dashboard-header")).ToHaveCSSAsync("clip-path", "inset(50%)");
         var chip = page.GetByRole(AriaRole.Button, new() { Name = "Today Switch pane" });
         await Assertions.Expect(chip).ToBeVisibleAsync();
@@ -101,15 +138,17 @@ public sealed class DashboardShellLayoutTests
         await heading.FocusAsync();
         await Assertions.Expect(picker).ToHaveCSSAsync("outline-style", "solid");
 
-        var bar = page.Locator(".pane-sidebar");
-        await page.Locator(".app-shell").EvaluateAsync("shell => { shell.scrollTop = 300; }");
-        await Assertions.Expect(bar).ToHaveCSSAsync("position", "sticky");
-        Assert.InRange((await bar.BoundingBoxAsync())!.Y, 0, 1);
         await Assertions.Expect(bar).ToHaveCSSAsync("background-color",
             await page.Locator("body").EvaluateAsync<string>("body => getComputedStyle(body).backgroundColor"));
     }
 
-    private static async Task<string> RenderAsync(bool narrow)
+    private static async Task AssertAtViewportBottomAsync(ILocator footer, int height)
+    {
+        var box = (await footer.BoundingBoxAsync())!;
+        Assert.InRange(box.Y + box.Height, height - 1, height + 1);
+    }
+
+    private static async Task<string> RenderAsync(bool narrow, string design)
     {
         await using var ui = new BunitContext();
         ui.AddDashboardShell(narrow: narrow);
@@ -133,6 +172,7 @@ public sealed class DashboardShellLayoutTests
             });
             builder.CloseComponent();
         }));
-        return PaneLayoutPage.Html(layout.Markup, includeHostStyles: true);
+        await ui.Services.GetRequiredService<PaneNotifications>().ShowAsync(new("Test warning", NotificationSeverity.Warning));
+        return PaneLayoutPage.Html(layout.Markup, includeHostStyles: true, design: design);
     }
 }

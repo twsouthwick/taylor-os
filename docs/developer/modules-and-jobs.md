@@ -31,7 +31,7 @@ require a provider change, and a module never assumes that a provider is configu
    features and verify it also starts without a provider.
 5. To contribute a Today card, implement Core's scoped `ITodayCardContributor` and register it
    with `builder.TayOs.AddTodayCardContributor<T>()`. Give it a stable, app-unique ID, a
-   `TodayCardPlacement`, an order, the change topics that refresh it and plain-text fallback.
+   `Title` for the page builder's block picker, a `TodayCardPlacement`, an order, the change topics that refresh it and plain-text fallback.
    Build a `Card` with `Card.Create()` in `GetCardAsync` and pass the fallback to `Build`; the
    host renders it with the shared `PaneCardControl`, without a module-specific pane or Razor
    component. The contributor runs in the signed-in user's scope and receives no caller-supplied

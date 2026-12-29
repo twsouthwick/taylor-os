@@ -1,7 +1,3 @@
-.app-shell {
-    min-height: 100vh;
-}
-
 .masthead {
     background: var(--surface);
     border-bottom: 1px solid var(--line);

@@ -12,9 +12,14 @@ body {
 }
 
 @media screen {
-    body:has(> .app-shell .dashboard-shell) {
+    body:has(> .app-shell) {
         display: grid;
-        grid-template-rows: minmax(0, 1fr) auto;
+        grid-template-rows: 1fr auto;
+        min-block-size: 100dvh;
+    }
+
+    body:has(> .app-shell .dashboard-shell) {
+        grid-template-rows: minmax(0, 1fr) auto auto;
         block-size: 100dvh;
     }
 
