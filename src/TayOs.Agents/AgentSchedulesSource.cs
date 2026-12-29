@@ -22,13 +22,15 @@ internal sealed class AgentSchedules(AgentScheduleStore schedules, BuiltInAgentC
             agents.Add(new(BuiltInKey(definition.Id, definition.Version), $"{definition.Title} (version {definition.Version})", sources));
         }
         var titles = agents.ToDictionary(agent => agent.Key, agent => agent.Title, StringComparer.Ordinal);
-        foreach (var agent in await privateAgents.ListAsync(ct))
+        var privateSources = new Dictionary<string, AgentSourceSelectionNode[]>(StringComparer.Ordinal);
+        foreach (var (agent, _, nodes) in await privateAgents.ListWithSubagentsAsync(ct))
         {
-            var key = SavedPrivateAgent.IdPrefix + agent.Id.ToString("N");
+            var key = agent.Key;
             titles[key] = agent.Configuration.Title + (agent.Archived ? " (archived)" : "");
             if (!agent.Archived)
             {
                 agents.Add(new(key, agent.Configuration.Title, []));
+                privateSources.Add(key, nodes);
             }
         }
 
@@ -40,11 +42,17 @@ internal sealed class AgentSchedules(AgentScheduleStore schedules, BuiltInAgentC
             var cron = CronSchedule.TryParse(schedule.CronExpression, schedule.TimeZoneId, out var parsed, out _) ? parsed : null;
             var upcoming = cron is null ? [] : cron.Upcoming(schedule.Enabled && schedule.NextDueUtc is { } next ? next.AddTicks(-1) : now,
                 UpcomingCount).Select(CronSchedule.Format).ToArray();
+            AgentSourceSelectionNode[] sourceNodes = schedule.AgentVersion is { } builtInVersion && titles.TryGetValue(key, out var title)
+                ? [new AgentSourceSelectionNode(AgentSubagents.RootPath, title, builtInVersion, schedule.Sources)]
+                : privateSources.GetValueOrDefault(key) ?? [];
             cards.Add(new(new(schedule.Id, schedule.Revision, key, schedule.CronExpression, schedule.TimeZoneId,
                     schedule.Sources.ToDictionary(source => source.Id, source => AgentTargetValues.Value(source.Target))),
                 titles.GetValueOrDefault(key) ?? "Unavailable agent", schedule.Enabled, upcoming,
                 schedule.LastDispatchedDueUtc is { } last && cron is not null ? CronSchedule.Format(cron.ToLocal(last)) : null,
-                schedule.LastJobId, schedule.LastError));
+                schedule.LastJobId, schedule.LastError)
+            {
+                ApprovalNodes = await choices.DescribeNodesAsync(sourceNodes, catalog, available, ct)
+            });
         }
         var zones = TimeZoneInfo.GetSystemTimeZones().Select(zone => zone.Id).Order(StringComparer.Ordinal).ToArray();
         return new AgentSchedulesPage(cards, agents, zones, await choices.BlockerAsync(ct));
@@ -119,6 +127,7 @@ internal sealed class AgentSchedules(AgentScheduleStore schedules, BuiltInAgentC
                 && Guid.TryParseExact(schedule.AgentId.AsSpan(SavedPrivateAgent.IdPrefix.Length), "N", out var privateId)
                 ? await privateAgents.ReadForStartAsync(privateId, ct)
                 : throw Invalid("This schedule's agent is no longer available.");
+        AgentSubagents.RequireExecutionAvailable(snapshot);
         await schedules.EnableAsync(id, revision, new(snapshot, await runs.AuthorizeAsync(snapshot, ct)), ct);
         return true;
     });

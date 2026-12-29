@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using TayOs.Data;
 using TayOs.Models;
@@ -53,6 +54,10 @@ public sealed partial class AgentRunTests
         Assert.Equal(["read_child", "shared"], loaded.Draft.Subagents.Select(reference => reference.FunctionName));
         Assert.Equal([AgentSubagentStatus.UpdateAvailable, AgentSubagentStatus.Current], loaded.Subagents.Select(node => node.Status));
         Assert.Equal("Child", loaded.Subagents[0].Title);
+        Assert.Equal([("root", "Root", "1"), ("root/read_child", "Child", "1"), ("root/shared", "Built-in", "v1")],
+            loaded.ApprovalNodes.Select(node => (node.Path, node.Title, node.Revision)));
+        Assert.Equal(new AgentSelectedSource(TestAgentTools.Feed, TestAgentTools.Feed, "Synthetic source"),
+            Assert.Single(loaded.ApprovalNodes[2].Sources));
 
         var snapshot = await stores.PrivateStore.ReadForStartAsync(root.Id!.Value, default);
         Assert.Equal("1", snapshot.Subagents[0].Definition.Revision);
@@ -69,6 +74,8 @@ public sealed partial class AgentRunTests
         var schedules = scope.Agents.Schedules;
         await schedules.SaveAsync(new(null, null, snapshot.Id, "* * * * *", "UTC", new Dictionary<string, string>()), default);
         var schedule = Assert.Single((await schedules.LoadAsync(default)).Schedules);
+        Assert.Equal(loaded.ApprovalNodes.Select(node => node.Path), schedule.ApprovalNodes.Select(node => node.Path));
+        Assert.Equal(Assert.Single(loaded.ApprovalNodes[2].Sources), Assert.Single(schedule.ApprovalNodes[2].Sources));
         var enableBlocked = await Assert.ThrowsAsync<AgentScheduleException>(() =>
             schedules.EnableAsync(schedule.Draft.Id!.Value, schedule.Draft.Revision!.Value, true, default));
         Assert.Contains("Runs with subagents aren't supported yet.", enableBlocked.Message);
@@ -85,6 +92,44 @@ public sealed partial class AgentRunTests
             snapshot, db, services.GetRequiredService<BuiltInAgentCatalog>(), default));
         Assert.Equal("agent_subagent_unavailable", retryUnavailable.ErrorCode);
         Assert.Empty(await db.Jobs.ToListAsync());
+        Assert.Empty(fake.Requests);
+    }
+
+    [PostgresFact]
+    public async Task AddingAPinnedChildInvalidatesAnEnabledSchedulesSavedApproval()
+    {
+        await using var database = await postgres.CreateAgentsMigratedAsync();
+        var factory = database.CreateAgentsContextFactory();
+        var owner = await new AppUserStore(factory, TimeProvider.System).ResolveAsync("https://login.example.test", "owner", null, default);
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 21, 17, 0, 0, TimeSpan.Zero));
+        var fake = new FakeAgent();
+        await using var services = BuildServices(factory, fake, new(owner),
+            configure: builder => builder.Services.AddSingleton<TimeProvider>(clock));
+        await using var scope = await services.OpenUserAsync(owner);
+        var agents = scope.Agents.PrivateAgents;
+        var child = await SavePrivateAsync(agents, "Child", "Delegate.");
+        var root = await SavePrivateAsync(agents, "Root", "Do a task.");
+        var schedules = scope.Agents.Schedules;
+        await schedules.SaveAsync(new(null, null, $"private:{root.Id!.Value:N}", "* * * * *", "UTC",
+            new Dictionary<string, string>()), default);
+        var draft = Assert.Single((await schedules.LoadAsync(default)).Schedules).Draft;
+        var scheduleId = draft.Id!.Value;
+        await schedules.EnableAsync(scheduleId, draft.Revision!.Value, true, default);
+        var stores = UserAgents.Of(scope);
+        var saved = Assert.IsType<AgentScheduleRun>((await stores.ScheduleStore.FindAsync(scheduleId, default))!.Run);
+        Assert.Equal("root", Assert.Single(saved.Authorization.Nodes).Path);
+
+        await agents.SaveAsync(root with { Subagents = [Pin("child", child)] }, default);
+        var current = await stores.PrivateStore.ReadForStartAsync(root.Id.Value, default);
+        Assert.False(saved.Authorization.Matches(current));
+        clock.Advance(TimeSpan.FromMinutes(1));
+
+        Assert.Equal(0, await ActivatorUtilities.CreateInstance<AgentScheduleScheduler>(services).DispatchDueAsync(default));
+        var paused = Assert.Single((await schedules.LoadAsync(default)).Schedules);
+        Assert.False(paused.Enabled);
+        Assert.Contains("Paused because the agent changed.", paused.Error);
+        Assert.Equal(["root", "root/child"], paused.ApprovalNodes.Select(node => node.Path));
+        Assert.Empty((await scope.Agents.History.ListAsync(null, default)).Runs);
         Assert.Empty(fake.Requests);
     }
 
