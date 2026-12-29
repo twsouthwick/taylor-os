@@ -23,7 +23,9 @@ internal sealed record AgentReviewInput(Guid ReviewId, string PromptVersion, Pri
     internal bool IsValid => ReviewId != Guid.Empty && PromptVersion == AgentDefinitionReviewer.PromptVersion
         && Draft is not null && Text is not null && AgentDefinitionReviewer.IsValid(Text)
         && Draft.Title == Text.Title && Draft.Instructions == Text.Instructions && Draft.CardOutput == Text.CardOutput
-        && Draft.Tools is { Count: <= AgentDefinitionReviewer.MaxTools } && Draft.Tools.Count == Text.Tools.Length;
+        && Draft.Tools is { Count: <= AgentDefinitionReviewer.MaxTools } && Draft.Tools.Count == Text.Tools.Length
+        && (Draft.Subagents ?? []).Select(subagent => (subagent.FunctionName, subagent.Description))
+            .SequenceEqual(Text.Subagents.Select(subagent => (subagent.Name, subagent.Description)));
 }
 
 internal sealed record AgentReviewPayload(Guid ReviewId);
@@ -48,10 +50,10 @@ internal static class AgentDefinitionReviewer
     internal const int MaxNoteLength = 300;
     internal const int MaxTitleLength = 160;
     internal const int MaxInstructionsLength = 16_000;
-    internal const int MaxSubagentDescriptionLength = 1_000;
+    internal const int MaxSubagentDescriptionLength = AgentSubagents.MaxDescriptionLength;
     internal const int MaxTools = 16;
     internal const int MaxToolLabelLength = 400;
-    internal const int MaxSubagents = 16;
+    internal const int MaxSubagents = AgentSubagents.MaxTotal;
     internal const int MaxReplyLength = 64_000;
 
     internal const string Title = "title";
@@ -264,7 +266,16 @@ internal sealed class AgentDefinitionReviews(ITayOsUser user, IAgentOrchestrator
             throw Invalid("Choose up to 16 different tools before requesting a review.");
         }
 
-        var text = new AgentReviewText(draft.Title, draft.Instructions, draft.CardOutput, [.. await LabelsAsync(draft, ct)], []);
+        var subagents = draft.Subagents ?? [];
+        if (subagents.Count > AgentDefinitionReviewer.MaxSubagents
+            || subagents.Any(subagent => subagent is null || string.IsNullOrEmpty(subagent.FunctionName)
+                || subagent.Description is null || subagent.Description.Length > AgentDefinitionReviewer.MaxSubagentDescriptionLength)
+            || subagents.Select(subagent => subagent.FunctionName).Distinct(StringComparer.Ordinal).Count() != subagents.Count)
+        {
+            throw Invalid("Give each subagent a different name and a description of at most 512 characters before requesting a review.");
+        }
+        var text = new AgentReviewText(draft.Title, draft.Instructions, draft.CardOutput, [.. await LabelsAsync(draft, ct)],
+            [.. subagents.Select(subagent => new AgentReviewSubagent(subagent.FunctionName, subagent.Description))]);
         var input = new AgentReviewInput(Guid.NewGuid(), AgentDefinitionReviewer.PromptVersion, draft, text, approved);
         if (!input.IsValid)
         {

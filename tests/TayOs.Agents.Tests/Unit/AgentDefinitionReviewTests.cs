@@ -30,6 +30,10 @@ public sealed class AgentDefinitionReviewTests
         {
             Draft = input.Draft with { Instructions = "Something the owner didn't approve." }
         })));
+        Assert.Throws<ArgumentException>(() => AgentDefinitionReviewAdmission.Read(Request(input with
+        {
+            Draft = input.Draft with { Subagents = [new("Mail triage", "Sends mail.", "private:0123", "2")] }
+        })));
         Assert.Throws<ArgumentException>(() => AgentDefinitionReviewAdmission.Read(Request(input with { PromptVersion = "agent-definition-review/0" })));
         Assert.Throws<ArgumentException>(() => AgentDefinitionReviewAdmission.Read(Request(input with
         {
@@ -151,7 +155,10 @@ public sealed class AgentDefinitionReviewTests
     }
 
     private static AgentReviewInput Input() => new(Guid.NewGuid(), AgentDefinitionReviewer.PromptVersion,
-        new(null, null, Text.Title, Text.Instructions, [new("plugin.feed", true, "feed-1")]), Text, true);
+        new(null, null, Text.Title, Text.Instructions, [new("plugin.feed", true, "feed-1")])
+        {
+            Subagents = [new("Mail triage", "Sorts mail.", "private:0123", "2")]
+        }, Text, true);
 
     private static TabWorkRequest Request(AgentReviewInput input) =>
         new("request", "agents", "Review agent definition", Detail: JsonSerializer.Serialize(input), Kind: AgentJobKinds.ReviewDefinition);

@@ -226,20 +226,35 @@ internal sealed class PrivateAgentsState(IPrivateAgents agents, IPaneFailures fa
     {
         PrivateAgentReviewField.Title => draft.Title,
         PrivateAgentReviewField.Instructions => draft.Instructions,
+        PrivateAgentReviewField.SubagentDescription =>
+            draft.Subagents.SingleOrDefault(subagent => subagent.FunctionName == proposal.Subagent)?.Description,
         _ => null
     };
 
-    // Proposals change only text. Subagent descriptions apply once drafts carry subagents.
+    // Proposals change only text; a subagent keeps its pinned agent, revision and sources.
     private static PrivateAgentDraft? Apply(PrivateAgentDraft draft, PrivateAgentProposal proposal) => proposal.Field switch
     {
         PrivateAgentReviewField.Title => draft with { Title = proposal.After },
         PrivateAgentReviewField.Instructions => draft with { Instructions = proposal.After },
+        PrivateAgentReviewField.SubagentDescription when draft.Subagents.Any(subagent => subagent.FunctionName == proposal.Subagent) =>
+            draft with
+            {
+                Subagents = [.. draft.Subagents.Select(subagent => subagent.FunctionName == proposal.Subagent
+                    ? subagent with { Description = proposal.After } : subagent)]
+            },
         _ => null
     };
 
     private static bool SameText(PrivateAgentDraft draft, PrivateAgentDraft reviewed) =>
         draft.Title == reviewed.Title && draft.Instructions == reviewed.Instructions && draft.CardOutput == reviewed.CardOutput
-        && draft.Tools.SequenceEqual(reviewed.Tools);
+        && draft.Tools.SequenceEqual(reviewed.Tools)
+        && draft.Subagents.Count == reviewed.Subagents.Count && draft.Subagents.Zip(reviewed.Subagents).All(pair => SameSubagent(pair.First, pair.Second));
+
+    // A reviewed draft is read back from JSON, so its source selections are compared by value.
+    private static bool SameSubagent(AgentSubagentDraft draft, AgentSubagentDraft reviewed) =>
+        draft with { Sources = reviewed.Sources } == reviewed
+        && draft.Sources.Count == reviewed.Sources.Count
+        && draft.Sources.All(source => reviewed.Sources.TryGetValue(source.Key, out var value) && value == source.Value);
 
     public void StartArchive(bool confirm) => ConfirmArchive = confirm;
 

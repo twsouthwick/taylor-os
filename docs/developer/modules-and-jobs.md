@@ -305,7 +305,7 @@ Copying preserves the declarative definition, not any built-in entry point or it
 
 The editor's **Review** action queues an owner-scoped `ReviewAgentDefinition` job through `IAgentOrchestratorService`
 (`AgentDefinitionReviews` in `TayOs.Agents`). It sends only the draft's text: its name, instructions, card-output choice,
-tool and source labels and, once drafts have them, subagent names and descriptions. Source keys, source data, tool results
+tool and source labels, and its subagents' function names and descriptions. Source keys, source data, tool results
 and run history aren't sent. A review needs the same explicit hosted inference approval as a run, and
 `AgentRuns:AllowHostedInference` must be on when it's queued and when it runs. The draft is stored only in the job's
 protected input; the payload holds the review's ID. The reviewer is a fixed, versioned prompt
@@ -313,7 +313,8 @@ protected input; the payload holds the review's ID. The reviewer is a fixed, ver
 proposals, one per field, that name the title, the instructions or a listed subagent's description and fit that field's
 limits, plus at most five short notes, and discards everything else. A reply that isn't the expected JSON object fails the
 job. Saved results are validated again when read. Proposals never change tools, sources or subagents, and a review never
-saves or approves anything; the editor applies an accepted proposal to the unsaved draft only.
+saves or approves anything; the editor applies an accepted proposal to the unsaved draft only, and an accepted subagent
+description keeps that subagent's pinned agent, revision and sources.
 
 Saving appends an encrypted, owner-scoped revision. Starts verify the current active revision under the
 same owner lock as edits and archives, then queue an encrypted snapshot. Archiving blocks new starts

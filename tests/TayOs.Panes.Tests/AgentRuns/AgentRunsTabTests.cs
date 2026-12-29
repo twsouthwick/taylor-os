@@ -724,6 +724,48 @@ public sealed class AgentRunsTabTests
         }
     }
 
+    [Fact]
+    public async Task AcceptingASubagentDescriptionKeepsItsPinnedAgent()
+    {
+        var owner = Guid.NewGuid();
+        var history = Substitute.For<IAgentRunHistory>();
+        history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
+        var subagent = new AgentSubagentDraft("mail_triage", "Sorts mail.", "private:0123", "2")
+        {
+            Sources = new Dictionary<string, string> { ["plugin.feed"] = "feed-1" }
+        };
+        var saved = new PrivateAgentDraft(Guid.NewGuid(), 3, "Weekly review", "Review my week.", []) { Subagents = [subagent] };
+        var agents = Substitute.For<IPrivateAgents>();
+        agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(new PrivateAgentsPage([new(saved, false, [])], [], null));
+        var id = Guid.NewGuid();
+        // The reviewed draft is read back from JSON, so its sources are an equal copy rather than the same dictionary.
+        var reviewed = saved with { Subagents = [subagent with { Sources = new Dictionary<string, string>(subagent.Sources) }] };
+        agents.ReviewAsync(Arg.Any<PrivateAgentDraft>(), true, Arg.Any<CancellationToken>())
+            .Returns(new PrivateAgentReview(id, reviewed, Progress(id, WorkItemStatus.Completed)));
+        agents.ReadReviewAsync(id, Arg.Any<CancellationToken>()).Returns(new PrivateAgentReview(id, reviewed, Progress(id, WorkItemStatus.Completed))
+        {
+            Proposals = [new(PrivateAgentReviewField.SubagentDescription, "mail_triage", "Be specific.", "Sorts mail.", "Sorts unread Inbox mail by urgency.")]
+        });
+        await using var ui = CreateContext(history, owner, out _, agents: agents);
+        var tab = Render(ui, owner);
+        var section = () => tab.Find("section[aria-label='My agents']");
+
+        Show(tab, "My agents");
+        tab.Find("ul[aria-label='Private definitions'] button").Click();
+        Button(section(), "Edit").Click();
+        section().QuerySelector(".agent-review input[type=checkbox]")!.Change(true);
+        Button(section(), "Review draft").Click();
+        tab.WaitForAssertion(() => Assert.Contains("Description of mail_triage", section().QuerySelector(".agent-proposal h5")!.TextContent));
+        Assert.Null(section().QuerySelector("[data-state='review-outdated']"));
+        Button(section().QuerySelector(".agent-proposal")!, "Accept").Click();
+        Assert.Null(section().QuerySelector("[data-state='review-outdated']"));
+        Button(section(), "Save revision").Click();
+
+        await agents.Received(1).SaveAsync(Arg.Is<PrivateAgentDraft>(draft => draft.Subagents.Count == 1
+            && draft.Subagents[0].Description == "Sorts unread Inbox mail by urgency." && draft.Subagents[0].AgentId == "private:0123"
+            && draft.Subagents[0].Revision == "2" && draft.Subagents[0].Sources["plugin.feed"] == "feed-1"), Arg.Any<CancellationToken>());
+    }
+
     private static WorkItemProgress Progress(Guid id, WorkItemStatus status) =>
         new(id.ToString(), "agents", "Review agent definition", status, 0, status.ToString(), Now, [], [],
             AgentJobKinds.ReviewDefinition);
