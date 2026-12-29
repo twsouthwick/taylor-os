@@ -56,11 +56,11 @@ public sealed class AccountSetupBrowserTests
         await CancelAsync(page, origin, "/get-started#dashboard-heading");
 
         accounts.Accounts = [Saved("first", Other), Saved("second", Source)];
-        await page.GotoAsync(new Uri(origin, "/settings/accounts").AbsoluteUri);
+        await page.GotoAsync(new Uri(origin, "/settings/connections").AbsoluteUri);
         await Expect(page.Locator(".pane-sidebar").GetByRole(AriaRole.Link, new() { Name = "Accounts", Exact = true, IncludeHidden = true }))
             .ToHaveCountAsync(0);
         await EnterSetupAsync(page, "Add account");
-        await Expect(page.Locator(".account-card")).ToHaveCountAsync(2);
+        await Expect(page.Locator(".connections-group__rows li")).ToHaveCountAsync(2);
         await page.Keyboard.PressAsync("Tab");
         await Expect(page.GetByRole(AriaRole.Link, new() { Name = "Cancel", Exact = true })).ToBeFocusedAsync();
         await page.Keyboard.PressAsync("Tab");
@@ -69,7 +69,7 @@ public sealed class AccountSetupBrowserTests
         Assert.True(await page.EvaluateAsync<bool>("document.documentElement.scrollWidth <= window.innerWidth"));
         Assert.True(await page.Locator("#add-account").EvaluateAsync<bool>(
             "element => element.getBoundingClientRect().width >= element.parentElement.clientWidth - 1"));
-        await CancelAsync(page, origin, "/settings/accounts#dashboard-heading");
+        await CancelAsync(page, origin, "/settings/connections/accounts#dashboard-heading");
 
         await page.GotoAsync(new Uri(origin, "/calendar").AbsoluteUri);
         await EnterSetupAsync(page, "Connect an account");
@@ -79,10 +79,10 @@ public sealed class AccountSetupBrowserTests
         await CancelAsync(page, origin, "/calendar#dashboard-heading");
 
         accounts.Providers = [];
-        await page.GotoAsync(new Uri(origin, "/settings/accounts/add").AbsoluteUri);
+        await page.GotoAsync(new Uri(origin, "/settings/connections/accounts/add").AbsoluteUri);
         await Expect(page.Locator("#add-account [role=status]")).ToContainTextAsync("No account providers are configured");
         await Expect(page.Locator("#add-account form")).ToHaveCountAsync(0);
-        await CancelAsync(page, origin, "/settings/accounts#dashboard-heading");
+        await CancelAsync(page, origin, "/settings/connections/accounts#dashboard-heading");
     }
 
     private static async Task EnterSetupAsync(IPage page, string label)
@@ -121,7 +121,8 @@ public sealed class AccountSetupBrowserTests
         builder.Services.AddAntiforgery();
         builder.Services.AddPaneNotifications()
             .AddPaneView<TodayPaneView>().AddPaneView<OnboardingPaneView>().AddPaneView<FixtureCalendarView>().AddPaneView<SettingsPaneView>()
-            .AddSettingsSection<TayOs.Components.Panes.Settings.ConnectionsSection>().AddSettingsSection<AccountsSection>();
+            .AddSettingsSection<TayOs.Components.Panes.Settings.ConnectionsSection>().AddSettingsSection<AccountsSection>()
+            .AddScoped<ConnectionGroups>().AddSingleton<IConnectionGroup, AccountConnectionGroup>();
         var calendars = Substitute.For<ICalendarPaneSource>();
         calendars.ReadAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<CalendarAccount>());
         var changes = Substitute.For<IOwnerChanges>();
