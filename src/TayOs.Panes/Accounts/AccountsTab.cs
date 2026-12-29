@@ -103,24 +103,24 @@ public sealed class AccountsTab : ControlPane
 
     protected override IEnumerable<PaneControl> DescribeConnectionControls(ConnectionSelection selection)
     {
-        if (selection.Kind == ConnectionDetailKind.Add)
+        var controls = DescribeControls().ToArray();
+        var outcome = controls.Where(control => control.Id == "account-outcome");
+        var calendars = controls.Where(control => control.Id == "calendars-unavailable");
+        switch (selection.Kind)
         {
-            var providers = Connections.EnabledProviders;
-            if (Context.AccountSetupProvider is { } providerId)
-                providers = providers.Where(provider => provider.ProviderId == providerId).ToArray();
-            yield return ConnectControls(providers, Context.AccountSetup ?? new(null, null, null, null), []);
-            yield break;
+            case ConnectionDetailKind.Add:
+                // The add route reads the setup query, so its outcome and the provider choices come from the list's own controls.
+                return controls.Where(control => control.Id is "account-outcome" or "connect-providers");
+            case ConnectionDetailKind.Group:
+                return [.. outcome, .. calendars, .. controls.Where(control => control.Id == "about-connections")];
         }
 
-        var controls = DescribeControls();
-        if (_loading || _unavailable)
-            yield return controls.Single(control => control.Id is "loading-accounts" or "unavailable");
-        else if (_accounts.FirstOrDefault(account => account.Alias == selection.ItemId) is { } account)
-            yield return AccountControls([account], null, null);
-        else
-            yield return new PaneStateControl("account-missing", PaneRegion.Detail, PaneStateKind.Notice, "This account is no longer available.");
-        foreach (var control in controls.Where(control => control.Id == "calendars-unavailable"))
-            yield return control;
+        PaneControl state = _loading || _unavailable
+            ? controls.Single(control => control.Id is "loading-accounts" or "unavailable")
+            : _accounts.FirstOrDefault(account => account.Alias == selection.ItemId) is { } account
+                ? AccountControls([account], null, null)
+                : new PaneStateControl("account-missing", PaneRegion.Detail, PaneStateKind.Notice, "This account is no longer available.");
+        return [.. outcome, state, .. calendars];
     }
 
     private static PaneControl ConnectControls(IReadOnlyList<AccountProvider> providers, AccountSetupContext setup, PaneAccount[] candidates)

@@ -9,7 +9,7 @@ public sealed record AccountSetupIntent(ConnectedAccountAccess ReadAccess, strin
 public sealed record AccountSetupContext(string? IntentKey, AccountSetupIntent? Intent, string? ReturnTo, string? FeatureHref)
 {
     public bool Unavailable => IntentKey is not null && Intent is null;
-    public string BackLink => "./" + (ReturnTo ?? AccountSetupLinks.AccountsPath) + "#dashboard-heading";
+    public string BackLink => (ReturnTo is { } returnTo ? "./" + returnTo : AccountSetupLinks.AccountsHref) + "#dashboard-heading";
 
     public static AccountSetupContext Read(PaneRoutes routes, string? intent, string? returnTo)
     {
@@ -29,16 +29,29 @@ public sealed record AccountSetupContext(string? IntentKey, AccountSetupIntent? 
 
 public static class AccountSetupLinks
 {
+    /// <summary>The Accounts group's ID in Settings › Connections.</summary>
     public const string Section = "accounts";
-    public const string AccountsPath = SettingsPaneView.PaneId + "/" + Section;
-    public const string AddSection = "add";
-    public const string AddPath = AccountsPath + "/" + AddSection;
-    public static PaneDestination AccountsDestination { get; } = SettingsPaneView.Destination(Section);
-    public static PaneDestination Destination { get; } = SettingsPaneView.Destination(Section, AddSection);
+
+    /// <summary>The Accounts group in Connections, where account outcomes without a selected account appear.</summary>
+    public static PaneDestination AccountsDestination { get; } = ConnectionRoutes.Group(Section);
+
+    /// <summary>The add-account flow in Connections.</summary>
+    public static PaneDestination Destination { get; } = ConnectionRoutes.Add(Section);
+
+    public static PaneDestination Account(string alias) => ConnectionRoutes.Item(Section, alias);
+
+    public static string AccountsHref => ConnectionRoutes.Href(AccountsDestination);
+
+    /// <summary>The add-account flow's path relative to the app base, without the leading <c>./</c>.</summary>
+    public static string AddPath => ConnectionRoutes.Href(Destination)[2..];
+
+    /// <summary>One account's detail in Connections.</summary>
+    public static string AccountHref(string alias) => ConnectionRoutes.Href(Account(alias));
+
     public static string AccountAnchor(string alias) => $"account-{alias}";
 
     public static string Open(string? intent = null, string? returnTo = null, string? account = null) =>
-        QueryHelpers.AddQueryString("./" + AddPath, new Dictionary<string, string?>
+        QueryHelpers.AddQueryString(ConnectionRoutes.Href(Destination), new Dictionary<string, string?>
         {
             ["intent"] = intent,
             ["returnTo"] = returnTo,
@@ -46,7 +59,7 @@ public static class AccountSetupLinks
         });
 
     public static string ForProvider(string providerId) =>
-        QueryHelpers.AddQueryString("./" + AddPath, "provider", providerId);
+        QueryHelpers.AddQueryString(ConnectionRoutes.Href(Destination), "provider", providerId);
 
     public static PaneButton Action(string intent, string? returnTo = null) =>
         new("Connect an account", default) { Href = Open(intent, returnTo ?? intent), SameTab = true };

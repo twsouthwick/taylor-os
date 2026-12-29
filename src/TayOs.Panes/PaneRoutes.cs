@@ -7,14 +7,18 @@ namespace TayOs.Components.Panes;
 public sealed class PaneRouteParameter
 {
     private PaneRouteParameter(string name, Func<string, PaneDestination, PaneDestination?> bind,
-        Func<PaneDestination, string?> format)
+        Func<PaneDestination, string?> format, IReadOnlySet<string>? reserved = null)
     {
         Name = name;
         Bind = bind;
         Format = format;
+        Reserved = reserved ?? new HashSet<string>();
     }
 
     internal string Name { get; }
+
+    /// <summary>Literal segments the parameter never binds, so a sibling route can use them.</summary>
+    internal IReadOnlySet<string> Reserved { get; }
     internal Func<string, PaneDestination, PaneDestination?> Bind { get; }
     internal Func<PaneDestination, string?> Format { get; }
 
@@ -26,25 +30,30 @@ public sealed class PaneRouteParameter
 
     /// <summary>
     /// Free text, such as an account alias. A value that is already a safe segment is written as-is; any other value,
-    /// or one starting with <c>~</c>, is written as <c>~</c> and its UTF-8 bytes in unpadded base64url.
+    /// one starting with <c>~</c>, or one of <paramref name="reserved"/>, is written as <c>~</c> and its UTF-8 bytes in
+    /// unpadded base64url. Reserved values are compared case-insensitively, as route literals are, and are left for a sibling
+    /// route's literal segment.
     /// </summary>
     public static PaneRouteParameter Text(string name, Func<PaneDestination, string, PaneDestination> bind,
-        Func<PaneDestination, string?> format) =>
-        new(name, (segment, destination) => TryDecodeText(segment, out var value) ? bind(destination, value) : null,
-            destination => format(destination) is { Length: > 0 } value ? EncodeText(value) : null);
+        Func<PaneDestination, string?> format, params string[] reserved)
+    {
+        var literals = reserved.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return new(name, (segment, destination) => TryDecodeText(segment, literals, out var value) ? bind(destination, value) : null,
+            destination => format(destination) is { Length: > 0 } value ? EncodeText(value, literals) : null, literals);
+    }
 
     private const char EncodedTextPrefix = '~';
     private static readonly UTF8Encoding StrictUtf8 = new(false, throwOnInvalidBytes: true);
 
-    private static string EncodeText(string value) =>
-        PaneRoutes.IsSafeSegment(value) && value[0] != EncodedTextPrefix
+    private static string EncodeText(string value, IReadOnlySet<string> reserved) =>
+        PaneRoutes.IsSafeSegment(value) && value[0] != EncodedTextPrefix && !reserved.Contains(value)
             ? value
             : EncodedTextPrefix + Base64Url.EncodeToString(Encoding.UTF8.GetBytes(value));
 
-    private static bool TryDecodeText(string segment, out string value)
+    private static bool TryDecodeText(string segment, IReadOnlySet<string> reserved, out string value)
     {
         value = segment;
-        if (segment.Length == 0)
+        if (segment.Length == 0 || reserved.Contains(segment))
             return false;
         if (segment[0] != EncodedTextPrefix)
             return true;
@@ -65,7 +74,7 @@ public sealed class PaneRouteParameter
             return false;
         }
         // Only the canonical form matches, so each value has one path.
-        return EncodeText(value) == segment;
+        return EncodeText(value, reserved) == segment;
     }
 }
 
@@ -243,7 +252,13 @@ public sealed class PaneRoutes
 
     private static bool Overlaps(PaneDetailRoute left, PaneDetailRoute right) =>
         left.Segments.Length == right.Segments.Length && left.Segments.Zip(right.Segments).All(pair =>
-            pair.First.Parameter is not null || pair.Second.Parameter is not null || SameSegment(pair.First.Literal, pair.Second.Literal));
+            (pair.First.Parameter, pair.Second.Parameter) switch
+            {
+                (null, null) => SameSegment(pair.First.Literal, pair.Second.Literal),
+                ({ } parameter, null) => !parameter.Reserved.Contains(pair.Second.Literal),
+                (null, { } parameter) => !parameter.Reserved.Contains(pair.First.Literal),
+                _ => true,
+            });
 
     private static PaneDestination? Bind(PaneDetailRoute route, ReadOnlySpan<string?> segments, PaneDestination destination)
     {

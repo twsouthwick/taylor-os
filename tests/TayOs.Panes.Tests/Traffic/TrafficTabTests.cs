@@ -126,7 +126,7 @@ public sealed class TrafficTabTests
         var tab = context.Render<TrafficTab>();
 
         var empty = tab.Find("[data-state=traffic-empty]");
-        Assert.Equal("./settings/traffic-cameras", empty.QuerySelector("a")!.GetAttribute("href"));
+        Assert.Equal("./settings/connections/traffic-cameras/add", empty.QuerySelector("a")!.GetAttribute("href"));
         Assert.Empty(tab.FindAll("img"));
         Assert.Empty(tab.FindAll("button[aria-label='Refresh camera snapshots']"));
     }
@@ -142,7 +142,7 @@ public sealed class TrafficTabTests
 
         var off = tab.Find("[data-state=traffic-provider-off]");
         Assert.Contains(message, off.TextContent);
-        Assert.Equal("./settings/traffic-cameras", off.QuerySelector("a")!.GetAttribute("href"));
+        Assert.Equal("./settings/connections/traffic-cameras/add", off.QuerySelector("a")!.GetAttribute("href"));
         Assert.Empty(tab.FindAll("img"));
     }
 
@@ -194,7 +194,7 @@ public sealed class TrafficTabTests
         context.Services.AddLogging().AddSingleton<ITrafficPaneInputs>(inputs)
             .AddSingleton(Failures())
             .AddSingleton(clock ?? new FakeTimeProvider(Now))
-            .AddSingleton(new PaneRoutes([new SettingsPaneView([new TrafficCamerasSection(), new ProvidersSection()])]))
+            .AddSingleton(new PaneRoutes([new SettingsPaneView([new TayOs.Components.Panes.Settings.ConnectionsSection(), new TrafficCamerasSection(), new ProvidersSection()])]))
             .AddSingleton(changes)
             .AddSingleton<IOwnerChanges>(changes);
         context.AddCurrentUser(OwnerId);

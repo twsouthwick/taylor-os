@@ -451,7 +451,7 @@ public sealed class TodaySetupBrowserTests
         builder.Services.AddPaneNotifications()
             .AddPaneView<TodayPaneView>().AddPaneView<OnboardingPaneView>().AddPaneView<WeatherPaneView>()
             .AddPaneView<NewsPaneView>().AddPaneView<SettingsPaneView>()
-            .AddSettingsSection<AccountsSection>().AddSettingsSection<WeatherPlacesSection>()
+            .AddSettingsSection<TayOs.Components.Panes.Settings.ConnectionsSection>().AddSettingsSection<AccountsSection>().AddSettingsSection<WeatherPlacesSection>()
             .AddSettingsSection<NewsSourcesSection>().AddSettingsSection<AppearanceSection>();
         if (fixture.ShowProviderSettings)
         {

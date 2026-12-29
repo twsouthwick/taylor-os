@@ -212,7 +212,7 @@ public sealed class TrafficCamerasSettingsTabTests
         context.JSInterop.Mode = JSRuntimeMode.Loose;
         context.Services.AddLogging().AddSingleton<ITrafficSettingsInputs>(inputs)
             .AddSingleton(Failures())
-            .AddSingleton(new PaneRoutes([new SettingsPaneView([new TrafficCamerasSection(), new ProvidersSection()])]))
+            .AddSingleton(new PaneRoutes([new SettingsPaneView([new TayOs.Components.Panes.Settings.ConnectionsSection(), new TrafficCamerasSection(), new ProvidersSection()])]))
             .AddSingleton<IOwnerChanges>(new FakeOwnerChanges(OwnerId));
         context.AddCurrentUser(OwnerId);
         return context;

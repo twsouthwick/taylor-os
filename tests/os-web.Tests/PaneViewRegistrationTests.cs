@@ -131,8 +131,8 @@ public sealed class PaneViewRegistrationTests
         await using var scope = app.Services.CreateAsyncScope();
         var sections = scope.ServiceProvider.GetServices<ISettingsSection>().Select(section => section.Id).ToArray();
 
-        Assert.Equal(traffic ? ["accounts", "providers", "weather", "traffic-cameras", "appearance"]
-            : ["accounts", "providers", "weather", "appearance"], sections);
+        Assert.Equal(traffic ? ["connections", "accounts", "providers", "weather", "traffic-cameras", "appearance"]
+            : ["connections", "accounts", "providers", "weather", "appearance"], sections);
         Assert.Equal(traffic ? ["accounts", "weather", "traffic-cameras"] : ["accounts", "weather"],
             scope.ServiceProvider.GetRequiredService<ConnectionGroups>().InOrder.Select(group => group.Id));
         var groups = scope.ServiceProvider.GetServices<IProviderGroup>().Select(group => group.Title);
@@ -143,7 +143,7 @@ public sealed class PaneViewRegistrationTests
         var trafficPane = scope.ServiceProvider.GetServices<IPaneView>().SingleOrDefault(pane => pane.Id == TrafficPaneView.PaneId);
         Assert.Equal(traffic, trafficPane is not null);
         if (trafficPane is not null)
-            Assert.Equal(SettingsPaneView.Destination(TrafficCamerasSection.SectionId), trafficPane.SetupDestination);
+            Assert.Equal(ConnectionRoutes.Add(TrafficCamerasSection.SectionId), trafficPane.SetupDestination);
     }
 
     [Fact]
@@ -245,7 +245,7 @@ public sealed class PaneViewRegistrationTests
         if (mail) expectedToday.Add(("inbox-digest", PaneRegion.Side));
         Assert.Equal(expectedToday, manager.TodayControls().Select(item => (item.Id, item.Region)));
 
-        List<Type> expectedSetup = [typeof(AccountsSection), typeof(ProvidersSection)];
+        List<Type> expectedSetup = [typeof(TayOs.Components.Panes.Settings.ConnectionsSection), typeof(AccountsSection), typeof(ProvidersSection)];
         if (weather) expectedSetup.Add(typeof(WeatherPlacesSection));
         if (news) expectedSetup.Add(typeof(NewsSourcesSection));
         expectedSetup.Add(typeof(AppearanceSection));

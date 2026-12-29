@@ -47,38 +47,36 @@ public sealed class SettingsTabTests
     }
 
     [Fact]
-    public void SectionInARegisteredProviderGroupLeavesTheIndexButAnUnknownGroupKeepsItTopLevel()
+    public void SectionShownInConnectionsHasNoIndexEntryOrRouteAndAnUnlistedSectionKeepsItsRoute()
     {
-        ISettingsSection[] sections = [new ProvidersFixture(), new FirstSection { Group = "places" }, new SecondSection { Group = "missing" }];
+        ISettingsSection[] sections = [new ConnectionsFixture(), new FirstSection { Group = "places" }, new SecondSection { Unlisted = true }];
         using var ui = CreateContext(sections);
-        ui.Services.AddSingleton<IProviderGroup>(new PlacesGroup());
         var tab = Render(ui, new("settings"), sections);
+        var routes = ui.Services.GetRequiredService<PaneRoutes>();
 
-        Assert.Equal(["./settings/providers", "./settings/second"],
+        Assert.Equal(["./settings/connections"],
             tab.FindAll("nav[aria-label='Settings sections'] a").Select(link => link.GetAttribute("href")));
+        Assert.Null(routes.Match("settings/first"));
+        Assert.Null(routes.Match("settings/first/edit"));
+        Assert.Equal(new PaneDestination("settings", "second"), routes.Match("settings/second"));
     }
 
     [Fact]
-    public void NestedPageGoesBackToItsGroupOnProvidersAndMarksProvidersCurrent()
+    public void UnlistedPageGoesBackToConnectionsAndMarksItCurrent()
     {
-        ISettingsSection[] sections = [new ProvidersFixture(), new FirstSection { Group = "places" }];
+        ISettingsSection[] sections = [new ConnectionsFixture(), new SecondSection { Unlisted = true }];
         using var ui = CreateContext(sections);
-        ui.Services.AddSingleton<IProviderGroup>(new PlacesGroup());
-        var tab = Render(ui, new("settings", "first", ItemId: "edit"), sections);
+        var tab = Render(ui, new("settings", "second"), sections);
 
         var current = Assert.Single(tab.FindAll("nav[aria-label='Settings sections'] a[aria-current]"));
-        Assert.Equal("./settings/providers", current.GetAttribute("href"));
+        Assert.Equal("./settings/connections", current.GetAttribute("href"));
         Assert.Equal("true", current.GetAttribute("aria-current"));
         var back = tab.Find(".settings-page > a:first-child");
-        Assert.Equal("./settings/providers#provider-goal-places", back.GetAttribute("href"));
-        Assert.Equal("‹ Providers", back.TextContent.Trim());
+        Assert.Equal("./settings/connections", back.GetAttribute("href"));
+        Assert.Equal("‹ Connections", back.TextContent.Trim());
         var breadcrumb = tab.Find(".settings-page nav[aria-label='Breadcrumb']");
-        Assert.Equal("Settings › Providers › First", string.Join(" ", breadcrumb.TextContent.Split(default(char[]),
+        Assert.Equal("Settings › Connections › Second", string.Join(" ", breadcrumb.TextContent.Split(default(char[]),
             StringSplitOptions.RemoveEmptyEntries)));
-        Assert.Equal(["./settings", "./settings/providers#provider-goal-places"],
-            breadcrumb.QuerySelectorAll("a").Select(link => link.GetAttribute("href")));
-        Assert.Equal("First", breadcrumb.QuerySelector("[aria-current=page]")!.TextContent);
-        Assert.Equal("Selected detail: edit", tab.Find("[aria-label='Main content']").TextContent);
     }
 
     private static BunitContext CreateContext(ISettingsSection[]? sections = null)
@@ -96,19 +94,11 @@ public sealed class SettingsTabTests
                 .Add(component => component.Context, new([], null, default, default))
                 .Add(component => component.Sections, sections ?? Sections)));
 
-    private sealed class PlacesGroup : IProviderGroup
+    private sealed class ConnectionsFixture : SettingsSectionView<FixtureTab>
     {
-        public string Id => "places";
-        public string Title => "Places";
-        public string Description => "";
-        public bool Claims(TayOs.Services.IntegrationProvider provider) => false;
-    }
-
-    private sealed class ProvidersFixture : SettingsSectionView<FixtureTab>
-    {
-        public override string Id => SettingsPaneView.ProvidersSection;
-        public override string Title => "Providers";
-        public override string Icon => "P";
+        public override string Id => ConnectionRoutes.SectionId;
+        public override string Title => "Connections";
+        public override string Icon => "C";
         public override UserFeatureRequirement ConfiguredWhen => UserFeatureRequirement.Never;
     }
 
@@ -118,7 +108,7 @@ public sealed class SettingsTabTests
         public override string Title => "First";
         public override string Icon => "1";
         public string? Group { get; init; }
-        public override string? ProviderGroup => Group;
+        public override string? ConnectionGroup => Group;
         public override IReadOnlyList<PaneDetailRoute> DetailRoutes => [PaneDetailRoute.ForSection("edit")];
         public override UserFeatureRequirement ConfiguredWhen => UserFeatureRequirement.Never;
     }
@@ -129,8 +119,8 @@ public sealed class SettingsTabTests
         public override string Title => "Second";
         public override string Icon => "2";
         public override string Summary => "Manage your sample data";
-        public string? Group { get; init; }
-        public override string? ProviderGroup => Group;
+        public bool Unlisted { get; init; }
+        public override bool Listed => !Unlisted;
         public override UserFeatureRequirement ConfiguredWhen => UserFeatureRequirement.Never;
     }
 

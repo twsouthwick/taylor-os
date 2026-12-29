@@ -65,7 +65,7 @@ public sealed class AccountsTabTests
             return;
         }
 
-        Assert.Equal("./settings/accounts/add", tab.Find(".pane-command-bar a[data-action=primary]").GetAttribute("href"));
+        Assert.Equal("./settings/connections/accounts/add", tab.Find(".pane-command-bar a[data-action=primary]").GetAttribute("href"));
         tab = Render(component, setup: AccountSetupContext.Read(Routes, null, null));
         component.JSInterop.VerifyFocusAsyncInvoke();
         Assert.Equal(count, tab.FindAll("#add-account input[name=connect-provider]").Count);
@@ -84,7 +84,7 @@ public sealed class AccountsTabTests
         AssertPost(tab, Outlook.ConnectAction, "Continue to Microsoft sign-in");
         Assert.Equal(["4", "8"], SelectedChoices(tab, "#add-account"));
 
-        Assert.Equal("./settings/accounts#dashboard-heading", tab.Find("#add-account .connect-account__cancel").GetAttribute("href"));
+        Assert.Equal("./settings/connections/accounts#dashboard-heading", tab.Find("#add-account .connect-account__cancel").GetAttribute("href"));
     }
 
     [Theory]
@@ -197,7 +197,7 @@ public sealed class AccountsTabTests
         Assert.Equal(["0", "2"], SelectedChoices(tab, "#add-account"));
         AssertPost(tab, Outlook.ConnectAction, "Continue to Microsoft sign-in");
         Assert.Equal("./calendar#dashboard-heading", tab.Find("#add-account .connect-account__cancel").GetAttribute("href"));
-        Assert.Equal("./settings/accounts/add?intent=calendar&returnTo=calendar&account=work", tab.Find(".connect-account__existing a").GetAttribute("href"));
+        Assert.Equal("./settings/connections/accounts/add?intent=calendar&returnTo=calendar&account=work", tab.Find(".connect-account__existing a").GetAttribute("href"));
         Assert.Empty(tab.FindAll("[data-section=access] .account-section__body:not([hidden])"));
 
         var change = Render(component, changeAlias: "work", setup: setup);
@@ -243,7 +243,7 @@ public sealed class AccountsTabTests
         Assert.Contains(message, tab.Find("#add-account [role=status]").TextContent);
         Assert.Empty(tab.FindAll("#add-account form"));
         Assert.Empty(tab.FindAll(".accounts-outcome"));
-        Assert.Equal("./settings/accounts#dashboard-heading", tab.Find("#add-account .connect-account__cancel").GetAttribute("href"));
+        Assert.Equal("./settings/connections/accounts#dashboard-heading", tab.Find("#add-account .connect-account__cancel").GetAttribute("href"));
     }
 
     [Fact]

@@ -188,8 +188,8 @@ public sealed class TodayTabTests
 
         var setup = tab.Find("section[aria-labelledby=today-setup-heading]");
         Assert.Equal("Get started", setup.QuerySelector("h3")!.TextContent);
-        Assert.Equal([("Connect an account", "./settings/accounts/add?returnTo=", "primary"), ("Add a weather place", "./settings/weather", "secondary"),
-                ("Follow a feed", "./settings/news", "secondary")],
+        Assert.Equal([("Connect an account", "./settings/connections/accounts/add?returnTo=", "primary"), ("Add a weather place", "./settings/connections/weather/add", "secondary"),
+                ("Follow a feed", "./settings/connections/news/add", "secondary")],
             setup.QuerySelectorAll("a").Select(link => (link.TextContent, link.GetAttribute("href"), link.GetAttribute("data-action"))));
         Assert.Empty(tab.FindAll("a[href='today/paper'], .today-sources-toggle, .now-next__links, .today-add-sources, "
             + "#today-now-next-heading, #today-needs-you-heading, #today-agenda-heading, #today-week-heading, #inbox-digest-title, "
@@ -274,9 +274,9 @@ public sealed class TodayTabTests
         await using var context = CreateContext(calendars, inbox, orchestrator);
         var tab = Render(context);
 
-        Assert.Equal("./settings/accounts?accounts=change&account=mail-only&addAccess=2",
+        Assert.Equal("./settings/connections/accounts/mail-only?accounts=change&account=mail-only&addAccess=2",
             tab.FindAll("a").Single(link => link.TextContent == "Add read calendar access").GetAttribute("href"));
-        Assert.Equal("./settings/accounts?accounts=change&account=gmail-1&addAccess=1",
+        Assert.Equal("./settings/connections/accounts/gmail-1?accounts=change&account=gmail-1&addAccess=1",
             tab.FindAll("a").Single(link => link.TextContent == "Add read mail access").GetAttribute("href"));
         await ToggleSources(tab);
         Assert.Empty(tab.FindAll("#today-sources .today-refresh, #today-sources .pane-refresh"));
@@ -1067,12 +1067,12 @@ public sealed class TodayTabTests
             user.Features.AddKeyed("work", new AccountSource());
         context.Services.AddSingleton<IOwnerChanges>(changes).AddCascadingValue<ITayOsUser>(services => user.AddPaneFeatures(services));
         var account = new FakeSetupSection<AccountSource>("accounts", provider
-            ? new("Connect an account", default) { Href = "./settings/accounts/add?returnTo=", SameTab = true, Kind = PaneActionKind.Primary }
+            ? new("Connect an account", default) { Href = "./settings/connections/accounts/add?returnTo=", SameTab = true, Kind = PaneActionKind.Primary }
             : null);
         var weather = new FakeSetupSection<WeatherSource>("weather", new("Add a weather place", default)
-            { Href = "./settings/weather", SameTab = true });
+            { Href = "./settings/connections/weather/add", SameTab = true });
         var news = new FakeSetupSection<FeedSource>("news", new("Follow a feed", default)
-            { Href = "./settings/news", SameTab = true });
+            { Href = "./settings/connections/news/add", SameTab = true });
         context.Services.AddSingleton<ISettingsSection>(weather).AddSingleton<ISettingsSection>(news).AddSingleton<ISettingsSection>(account);
         return (context, changes, user, weather, news);
     }

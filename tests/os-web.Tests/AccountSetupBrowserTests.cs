@@ -121,7 +121,7 @@ public sealed class AccountSetupBrowserTests
         builder.Services.AddAntiforgery();
         builder.Services.AddPaneNotifications()
             .AddPaneView<TodayPaneView>().AddPaneView<OnboardingPaneView>().AddPaneView<FixtureCalendarView>().AddPaneView<SettingsPaneView>()
-            .AddSettingsSection<AccountsSection>();
+            .AddSettingsSection<TayOs.Components.Panes.Settings.ConnectionsSection>().AddSettingsSection<AccountsSection>();
         var calendars = Substitute.For<ICalendarPaneSource>();
         calendars.ReadAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<CalendarAccount>());
         var changes = Substitute.For<IOwnerChanges>();

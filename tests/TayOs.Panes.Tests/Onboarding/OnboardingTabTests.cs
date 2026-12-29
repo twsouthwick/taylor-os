@@ -36,7 +36,7 @@ public sealed class OnboardingTabTests
             pane.FindAll("h2, h3").Select(heading => heading.TextContent.Trim()));
         Assert.Equal("0 sources added", pane.Find(".onboarding-progress").TextContent.Trim());
         Assert.Equal("Add account", pane.Find("a[data-action=primary]").TextContent.Trim());
-        Assert.Equal(["./settings/accounts/add?returnTo=get-started", "./settings/news", "./settings/weather"],
+        Assert.Equal(["./settings/connections/accounts/add?returnTo=get-started", "./settings/connections/news/add", "./settings/connections/weather/add"],
             pane.FindAll(".onboarding-cards a").Select(link => link.GetAttribute("href")));
         Assert.Empty(pane.FindAll(".onboarding-welcome a"));
     }
@@ -48,7 +48,7 @@ public sealed class OnboardingTabTests
         var pane = fixture.Render();
         var card = pane.Find(".onboarding-cards section");
 
-        Assert.Equal("./settings/news", card.QuerySelector("a")!.GetAttribute("href"));
+        Assert.Equal("./settings/connections/news/add", card.QuerySelector("a")!.GetAttribute("href"));
         Assert.Single(pane.FindAll(".onboarding-cards section"));
         Assert.DoesNotContain("Unrelated", pane.Markup);
 
@@ -72,8 +72,8 @@ public sealed class OnboardingTabTests
         var offline = pane.Find("section[aria-labelledby=onboarding-recover-offline]");
         Assert.Contains("This saved account is paused", offline.TextContent);
         Assert.Empty(offline.QuerySelectorAll("button"));
-        Assert.Equal("./settings/accounts#account-offline", offline.QuerySelector("a")!.GetAttribute("href"));
-        Assert.Equal("./settings/accounts#account-repair",
+        Assert.Equal("./settings/connections/accounts/offline", offline.QuerySelector("a")!.GetAttribute("href"));
+        Assert.Equal("./settings/connections/accounts/repair",
             pane.Find("section[aria-labelledby=onboarding-recover-repair] a").GetAttribute("href"));
 
         await pane.InvokeAsync(() =>
