@@ -15,7 +15,7 @@ using Xunit;
 namespace TayOs.Panes.Tests.Agents;
 
 [Trait("Category", "Unit")]
-public sealed class AgentsTabTests
+public sealed partial class AgentsTabTests
 {
     [Theory]
     [InlineData(false, false, false, false)]
@@ -612,7 +612,7 @@ public sealed class AgentsTabTests
         AssertView(tab, "My agents");
         ui.JSInterop.VerifyFocusAsyncInvoke();
         var section = () => tab.Find("section[aria-label='My agents']");
-        Assert.Contains("Feed reader (Public feed)", section().TextContent);
+        Assert.Contains("Feed reader source (Public feed)", section().TextContent);
         Assert.Equal("Brief", section().QuerySelector("input[maxlength='160']")!.GetAttribute("value"));
         section().QuerySelector("input[maxlength='160']")!.Change("Private brief");
         section().QuerySelector("textarea")!.Change("Use my instructions.");
@@ -631,7 +631,7 @@ public sealed class AgentsTabTests
         Assert.Equal("Use my instructions.", section().QuerySelector("textarea")!.GetAttribute("value"));
         await agents.Received(1).PrepareCopyAsync(Arg.Any<BuiltInAgentCopy>(), Arg.Any<CancellationToken>());
 
-        Button(section(), "Save revision").Click();
+        Button(section(), "Save agent").Click();
 
         await agents.Received(1).SaveAsync(Arg.Is<PrivateAgentDraft>(draft =>
             draft.Id == null && draft.Revision == null && draft.Title == "Private brief" && draft.Instructions == "Use my instructions."
@@ -667,12 +667,12 @@ public sealed class AgentsTabTests
         Assert.False(optIn.HasAttribute("checked"));
         Assert.Contains("Let this agent view camera images", tab.Markup);
         Assert.Contains("sent to the hosted AI service", optIn.ParentElement!.NextElementSibling!.TextContent);
-        tab.FindAll(".private-tool input[type='checkbox']")
-            .Single(input => input.ParentElement!.TextContent.Contains("Feed reader")).Change(true);
+        tab.Find(".agent-tool-picker select").Change("plugin.feed");
+        Button(tab.Find("section[aria-label='My agents']"), "Add tool").Click();
         Assert.Single(tab.FindAll("input[data-image-opt-in]"));
 
         tab.Find("input[data-image-opt-in='plugin.camera']").Change(true);
-        Button(tab.Find("section[aria-label='My agents']"), "Save revision").Click();
+        Button(tab.Find("section[aria-label='My agents']"), "Save agent").Click();
 
         await agents.Received(1).SaveAsync(Arg.Is<PrivateAgentDraft>(draft => draft.Tools.Count == 2
             && draft.Tools[0] == new PrivateAgentToolDraft("plugin.camera", true, "cam-1") { AllowImages = true }
@@ -884,7 +884,7 @@ public sealed class AgentsTabTests
         Assert.Contains("Choose an agent", Tree().TextContent);
         tab.Find("button[aria-label='Remove subagent 3']").Click();
         Assert.DoesNotContain("Choose an agent", Tree().TextContent);
-        Button(tab.Find("section[aria-label='My agents']"), "Save revision").Click();
+        Button(tab.Find("section[aria-label='My agents']"), "Save agent").Click();
         await fixture.Agents.Received(1).SaveAsync(Arg.Is<PrivateAgentDraft>(draft =>
             draft.Subagents.Count == 2 && draft.Subagents[0].AgentId == "plugin.brief"
             && draft.Subagents[0].Revision == "v2" && draft.Subagents[0].BuiltInFingerprint == "fingerprint-v2"
@@ -922,7 +922,7 @@ public sealed class AgentsTabTests
         Assert.Equal("feed-1", Row(1).QuerySelectorAll("select")[1].GetAttribute("value"));
         Assert.Contains("Another reader (required)", Row(1).TextContent);
         Row(1).QuerySelector("input[maxlength='64']")!.Change("helper");
-        Button(section(), "Save revision").Click();
+        Button(section(), "Save agent").Click();
 
         Assert.Null(Row(0).QuerySelector("[role=alert]"));
         Assert.Contains("This function name is already used.", Row(1).QuerySelector("[role=alert]")!.TextContent);
@@ -969,7 +969,7 @@ public sealed class AgentsTabTests
         var tab = Render(ui, fixture.Owner);
         Show(tab, "My agents");
         var section = () => tab.Find("section[aria-label='My agents']");
-        Button(section(), "New private agent").Click();
+        Button(section(), "New agent").Click();
         Button(section(), "Add subagent").Click();
         var row = () => tab.Find(".private-subagent");
         row().QuerySelector("select")!.Change(Option(row(), "Fixture helper (private, revision 1)"));
@@ -1123,7 +1123,7 @@ public sealed class AgentsTabTests
         var section = () => tab.Find("section[aria-label='My agents']");
 
         Show(tab, "My agents");
-        Button(section(), "New private agent").Click();
+        Button(section(), "New agent").Click();
         section().QuerySelector("input[maxlength='160']")!.Change("Brief");
         section().QuerySelector("textarea")!.Change("Summarize.");
         Assert.True(Button(section(), "Review draft").HasAttribute("disabled"));
@@ -1152,7 +1152,7 @@ public sealed class AgentsTabTests
         Assert.Equal("Summarize.", section().QuerySelector("textarea")!.GetAttribute("value"));
         await agents.DidNotReceive().SaveAsync(Arg.Any<PrivateAgentDraft>(), Arg.Any<CancellationToken>());
 
-        Button(section(), "Save revision").Click();
+        Button(section(), "Save agent").Click();
         await agents.Received(1).SaveAsync(Arg.Is<PrivateAgentDraft>(draft => draft.Title == "Morning brief" && draft.Instructions == "Summarize."),
             Arg.Any<CancellationToken>());
     }
@@ -1189,7 +1189,7 @@ public sealed class AgentsTabTests
         var section = () => tab.Find("section[aria-label='My agents']");
 
         Show(tab, "My agents");
-        Button(section(), "New private agent").Click();
+        Button(section(), "New agent").Click();
         section().QuerySelector("input[maxlength='160']")!.Change("Brief");
         section().QuerySelector("textarea")!.Change("Summarize.");
         RequestReview();
@@ -1264,11 +1264,11 @@ public sealed class AgentsTabTests
         Assert.Null(section().QuerySelector("[data-state='review-outdated']"));
 
         // Reopening the saved agent restores its saved description, so the proposal can be accepted again.
-        Button(section(), "Cancel editing").Click();
+        Button(section(), "Cancel").Click();
         Button(section(), "Edit").Click();
         Assert.Equal("pending", section().QuerySelector(".agent-proposal")!.GetAttribute("data-proposal-state"));
         Button(section().QuerySelector(".agent-proposal")!, "Accept").Click();
-        Button(section(), "Save revision").Click();
+        Button(section(), "Save agent").Click();
 
         await agents.Received(1).SaveAsync(Arg.Is<PrivateAgentDraft>(draft => draft.Subagents.Count == 1
             && draft.Subagents[0].Description == "Sorts unread Inbox mail by urgency." && draft.Subagents[0].AgentId == "private:0123"

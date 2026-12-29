@@ -69,6 +69,10 @@ public sealed record PrivateAgentsData(PrivateAgentsPage? Page, PrivateAgentDraf
     /// <summary>Focuses the editor's agent name when the editor opens from elsewhere, such as the agent tree.</summary>
     public FocusRequest? EditorFocus { get; init; }
     public PrivateAgentException? SubagentError { get; init; }
+    /// <summary>The open draft's invalid fields, shown once the owner has tried to save it.</summary>
+    public IReadOnlyList<AgentEditorError> Errors { get; init; } = [];
+    /// <summary>Focuses the first invalid field after a save is refused.</summary>
+    public FocusRequest? ErrorFocus { get; init; }
     public AgentTreeData? DraftTree { get; init; }
     /// <summary>The title of another agent whose editor would discard this draft's unsaved changes, awaiting confirmation.</summary>
     public string? PendingEditor { get; init; }

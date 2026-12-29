@@ -287,6 +287,13 @@ public sealed partial class AgentsTab : ControlPane
         }
     }
 
+    // The button that opened the editor is replaced by it, so focus moves to the agent name.
+    private void OpenDraft(Action open)
+    {
+        open();
+        _privateEditorFocus = new();
+    }
+
     private IEnumerable<PaneControl> PrivateControls(PrivateAgentsState state)
     {
         if (state.Busy)
@@ -312,6 +319,8 @@ public sealed partial class AgentsTab : ControlPane
             {
                 EditorFocus = _privateEditorFocus,
                 SubagentError = state.SubagentError,
+                Errors = state.Errors,
+                ErrorFocus = state.ErrorFocus,
                 DraftTree = draftTree,
                 PendingEditor = state.PendingEditor?.Draft.Title,
                 OnConfirmEditor = Handle<bool>(discard =>
@@ -319,15 +328,15 @@ public sealed partial class AgentsTab : ControlPane
                     if (state.ConfirmOpenEditor(discard)) _privateEditorFocus = new();
                     return Task.CompletedTask;
                 }),
-                OnCreate = Handle(() => Run(state.Create)),
+                OnCreate = Handle(() => Run(() => OpenDraft(state.Create))),
                 OnRefresh = Handle(async () =>
                 {
                     await state.LoadAsync();
                     await state.RefreshReviewAsync();
                 }),
                 OnSelect = Handle<Guid>(id => Run(() => state.Select(id))),
-                OnDuplicate = Handle<PrivateAgentDraft>(draft => Run(() => state.Duplicate(draft))),
-                OnEdit = Handle<PrivateAgentDraft>(draft => Run(() => state.Edit(draft))),
+                OnDuplicate = Handle<PrivateAgentDraft>(draft => Run(() => OpenDraft(() => state.Duplicate(draft)))),
+                OnEdit = Handle<PrivateAgentDraft>(draft => Run(() => OpenDraft(() => state.Edit(draft)))),
                 OnDraftChanged = Handle<Func<PrivateAgentDraft, PrivateAgentDraft>>(change => Run(() => state.Update(change))),
                 OnSave = Handle(state.SaveAsync),
                 OnCancelEdit = Handle(() => Run(state.CancelEdit)),
