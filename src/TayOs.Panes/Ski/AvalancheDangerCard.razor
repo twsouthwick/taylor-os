@@ -1,0 +1,131 @@
+@using Microsoft.Extensions.Logging
+@implements IDisposable
+@inject TimeProvider Clock
+@inject ILogger<AvalancheDangerCard> Logger
+
+@if (_reports.Count > 0 || _unavailable)
+{
+    var now = Clock.GetUtcNow();
+    <div class="avalanche-danger">
+        <h4>Backcountry avalanche danger</h4>
+        @foreach (var report in _reports)
+        {
+            var stale = report.IsStale(now);
+            var current = report.IsCurrent(now);
+            var (label, color) = report.Scale;
+            <div class="avalanche-danger__forecast">
+                <p>
+                    @if (current || report.Level == AvalancheDangerLevel.NoRating)
+                    {
+                        <span class="avalanche-danger__swatch" style="--avalanche-color: @color" aria-hidden="true"></span>
+                        <strong>@label</strong>
+                    }
+                    else
+                    {
+                        <strong>@(stale ? $"Last rating: {label}" : "No current rating")</strong>
+                    }
+                    @if (stale)
+                    {
+                        <span> · Stale forecast</span>
+                    }
+                    @if (report.HasWarning && current)
+                    {
+                        <span> · Avalanche warning</span>
+                    }
+                </p>
+                <p>@report.Zone · @report.Center</p>
+                @if (report.ValidTo is { } end)
+                {
+                    <p class="avalanche-danger__validity">
+                        @if (report.ValidFrom is { } start)
+                        {
+                            <span>Valid <time datetime="@start.ToString("O")">@Format(start)</time> to</span>
+                        }
+                        else
+                        {
+                            <span>Valid until</span>
+                        }
+                        <time datetime="@end.ToString("O")">@Format(end)</time>
+                    </p>
+                }
+                <p><a href="@report.Forecast.AbsoluteUri" target="_blank" rel="noopener noreferrer"
+                      aria-label="@($"Full forecast for {report.Zone}")">Full forecast</a>
+                    <span> · Source: <a href="@report.Credit.Link.AbsoluteUri" target="_blank" rel="noopener noreferrer">@report.Credit.Text</a></span></p>
+            </div>
+        }
+        @if (_unavailable)
+        {
+            <p>Avalanche forecast data is temporarily unavailable.</p>
+        }
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<IAvalancheDangerFeature> Features { get; set; } = [];
+
+    private CancellationTokenSource? _load;
+    private IReadOnlyList<AvalancheDanger> _reports = [];
+    private bool _unavailable;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        CancelLoad();
+        _load = new();
+        var ct = _load.Token;
+        try
+        {
+            var readings = await Task.WhenAll(Features.Select(feature => ReadAsync(feature, ct)));
+            if (ct.IsCancellationRequested)
+                return;
+            _reports = [.. readings.OfType<IReadOnlyList<AvalancheDanger>>().SelectMany(report => report)];
+            _unavailable = readings.Any(report => report is null);
+            _ = UpdateValidityAsync(ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+    }
+
+    private async Task<IReadOnlyList<AvalancheDanger>?> ReadAsync(IAvalancheDangerFeature feature, CancellationToken ct)
+    {
+        try
+        {
+            return await feature.ReadAsync(ct);
+        }
+        catch (AvalancheDangerUnavailableException)
+        {
+            return null;
+        }
+    }
+
+    private async Task UpdateValidityAsync(CancellationToken ct)
+    {
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                var now = Clock.GetUtcNow();
+                var next = _reports.SelectMany(report => new[] { report.ValidFrom, report.ValidTo })
+                    .Where(time => time > now).Min();
+                if (next is not { } transition)
+                    return;
+                var delay = transition - now;
+                await Task.Delay(delay <= TimeSpan.FromDays(1) ? delay : TimeSpan.FromDays(1), Clock, ct);
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is InvalidOperationException)
+        {
+            Logger.LogWarning(ex, "Cannot update the avalanche forecast validity.");
+        }
+    }
+
+    private static string Format(DateTimeOffset time) => time.ToString("MMM d, yyyy HH:mm zzz");
+
+    private void CancelLoad()
+    {
+        _load?.Cancel();
+        _load?.Dispose();
+    }
+
+    public void Dispose() => CancelLoad();
+}

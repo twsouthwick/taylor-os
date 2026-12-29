@@ -227,7 +227,7 @@ public sealed class PaneViewRegistrationTests
         var inputs = user.Features.Get<ISkiPaneInputs>()!;
 
         Assert.Equal(expected, await inputs.ReadUnitAsync(default));
-        Assert.Equal([WeatherPaneView.PreferencesChanged], inputs.ReloadTopics);
+        Assert.Equal([IUserProviders.Changed, WeatherPaneView.PreferencesChanged], inputs.ReloadTopics);
     }
 
     [Fact]
@@ -242,7 +242,7 @@ public sealed class PaneViewRegistrationTests
 
         Assert.Equal(SkiPlaceSearchStatus.Unregistered, await inputs.ReadSearchAsync(default));
         await Assert.ThrowsAsync<SkiPlaceSearchUnavailableException>(() => inputs.SearchAsync("Stevens", default));
-        Assert.Empty(user.Features.Get<ISkiPaneInputs>()!.ReloadTopics);
+        Assert.Equal([IUserProviders.Changed], user.Features.Get<ISkiPaneInputs>()!.ReloadTopics);
     }
 
     [Fact]

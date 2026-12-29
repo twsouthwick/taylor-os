@@ -150,8 +150,11 @@ compares the saved rows with the built hosts, replaces a changed resort with `Se
 with `RemoveKeyedAsync`. A resort's `ChangeToken` fires only when that read replaces or removes it; owner-change watches
 also expire on a poll without a write, so they stay internal to the reread check.
 
-No provider binds resort features yet. The Ski pane renders a capability on a resort's card through an
-`ISkiResortCardRegion` that the capability's owner registers; regions apply only to resorts with their feature.
+The Ski pane renders a capability on a resort's card through an `ISkiResortCardRegion`; regions apply only to resorts
+with their feature. Avalanche providers key `IAvalancheDangerFeature` by provider ID, so neither overwrites evidence
+from another center at a shared boundary. The owner must enable a source in Settings before it fetches anything.
+Public zone catalogs use bounded, shared 30-minute refreshes with last-good fallback. The Ski pane labels expired
+ratings as stale and always links a displayed zone to the authoritative forecast.
 
 ### Worked examples
 

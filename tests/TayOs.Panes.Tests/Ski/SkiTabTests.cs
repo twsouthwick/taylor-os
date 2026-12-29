@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Primitives;
+using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Ski;
@@ -101,6 +102,42 @@ public sealed class SkiTabTests
         tab.WaitForAssertion(() => Assert.Equal("Stevens Pass", tab.Find(".ski-resort h3").TextContent.Trim()));
     }
 
+    [Fact]
+    public async Task AvalancheRatingExpiresWhileThePaneIsOpenAndKeepsTheAuthoritativeLink()
+    {
+        var inputs = new SkiInputsFake();
+        var resort = Resort(1, "Stevens Pass", null, null);
+        var now = new DateTimeOffset(2026, 12, 29, 20, 0, 0, TimeSpan.Zero);
+        var forecast = new Uri("https://center.example/forecasts/#/summit");
+        resort.Features.AddKeyed<IAvalancheDangerFeature>("fixture", new Danger(new("Summit Zone", "Fixture Center",
+            AvalancheDangerLevel.Considerable, now.AddHours(-2), now.AddMinutes(1), true,
+            forecast, new("Fixture Service", new("https://source.example/")))));
+        inputs.Resorts.Add(resort);
+        var clock = new FakeTimeProvider(now);
+        await using var context = CreateContext(inputs, new AvalancheDangerRegion());
+        context.Services.AddSingleton<TimeProvider>(clock);
+
+        var tab = context.Render<SkiTab>();
+        var region = tab.Find("[data-region=avalanche-danger]");
+        Assert.Contains("3 - Considerable", region.TextContent);
+        Assert.Contains("Summit Zone · Fixture Center", region.TextContent);
+        Assert.Contains("Avalanche warning", region.TextContent);
+        Assert.Equal(2, region.QuerySelectorAll("time").Length);
+        Assert.NotNull(region.QuerySelector(".avalanche-danger__swatch"));
+
+        clock.Advance(TimeSpan.FromMinutes(1));
+
+        tab.WaitForAssertion(() =>
+        {
+            var expired = tab.Find("[data-region=avalanche-danger]");
+            Assert.Contains("Last rating: 3 - Considerable", expired.TextContent);
+            Assert.Contains("Stale forecast", expired.TextContent);
+            Assert.Null(expired.QuerySelector(".avalanche-danger__swatch"));
+            Assert.Equal(forecast.AbsoluteUri, expired.QuerySelector("a")!.GetAttribute("href"));
+            Assert.Contains("Fixture Service", expired.TextContent);
+        });
+    }
+
     private static TestResort Resort(long id, string name, double? elevation, Uri? link) =>
         new(id, name, 47, -121, elevation, link, new FeatureCollection(), NullChangeToken.Singleton);
 
@@ -125,6 +162,12 @@ public sealed class SkiTabTests
         IFeatureCollection Features, IChangeToken ChangeToken) : ISkiResort;
 
     private sealed record SnowFeature(int Centimetres);
+
+    private sealed record Danger(AvalancheDanger Forecast) : IAvalancheDangerFeature
+    {
+        public Task<IReadOnlyList<AvalancheDanger>> ReadAsync(CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<AvalancheDanger>>([Forecast]);
+    }
 
     private sealed class SnowRegion : SkiResortRegionComponent<SnowFeature>
     {
