@@ -235,7 +235,7 @@ internal static class ConnectedAccountOAuth
                 FromChooser = form[ConnectionRoutes.FromChooserQuery] == "true",
             };
             if (setup.Unavailable || form.ContainsKey(ReturnToKey) && setup.ReturnTo is null
-                || setup.Intent is { } intent && !scopes.Supported(provider).Contains(intent.ReadAccess))
+                || setup.Intent is { } intent && !scopes.SupportedForSetup(provider).Contains(intent.ReadAccess))
             {
                 return false;
             }
@@ -340,6 +340,49 @@ internal static class CredentialAccountEndpoints
             ConnectedAccountSettings settings, ConnectedAccountScopes scopes, CredentialAccountHttp http, OwnerSessions sessions,
             CredentialConfirmations confirmations, CredentialAccountConfirmation confirmation) =>
             SaveAsync(provider, id, context, antiforgery, settings, scopes, http, sessions, confirmations, confirmation));
+        routes.MapPost("/check/{id:guid}", CheckSavedAsync);
+    }
+
+    private static async Task<IResult> CheckSavedAsync(Guid id, HttpContext context, IAntiforgery antiforgery, OwnerSessions sessions)
+    {
+        if (OwnerSessions.GetSessionId(context.User) is not { } sessionId || !sessions.IsActive(sessionId))
+            return Results.Forbid();
+        ConnectedAccountOAuth.SetResponseHeaders(context);
+        if (!await HasValidFormAsync(context, antiforgery))
+            return Results.BadRequest();
+
+        var ct = context.RequestAborted;
+        var alias = id.ToString("N");
+        var account = await context.GetTayOsUser().ReadAccountAsync(alias, ct);
+        if (account?.Features.Get<ICredentialConnectionCheck>() is not { } check)
+            return Results.NotFound();
+
+        string outcome;
+        try
+        {
+            outcome = await check.CheckAsync(ct) ? "credential-check-ok" : "credential-check-failed";
+        }
+        catch (ProviderDisabledException)
+        {
+            outcome = "provider-disabled";
+        }
+        catch (DestinationBlockedException)
+        {
+            outcome = "credential-invalid";
+        }
+        catch (AccountProviderException ex)
+        {
+            outcome = ex.Failure switch
+            {
+                AccountProviderFailure.ReconnectRequired => "credential-check-rejected",
+                AccountProviderFailure.Transient => "credential-unavailable",
+                AccountProviderFailure.NotFound or AccountProviderFailure.ConnectionChanged => "connection-changed",
+                _ => "credential-check-failed",
+            };
+        }
+
+        return Results.LocalRedirect(QueryHelpers.AddQueryString(
+            $"{context.Request.PathBase}/{AccountSetupLinks.AccountHref(alias)[2..]}", "accounts", outcome));
     }
 
     private static async Task<IResult> SaveAsync(string providerId, Guid? id, HttpContext context, IAntiforgery antiforgery,
@@ -353,11 +396,7 @@ internal static class CredentialAccountEndpoints
             return Results.Forbid();
 
         ConnectedAccountOAuth.SetResponseHeaders(context);
-        if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit
-            && (limit.MaxRequestBodySize is null || limit.MaxRequestBodySize > MaxFormBytes))
-            limit.MaxRequestBodySize = MaxFormBytes;
-        if (!context.Request.HasFormContentType || context.Request.ContentLength > MaxFormBytes
-            || !await antiforgery.IsRequestValidAsync(context))
+        if (!await HasValidFormAsync(context, antiforgery))
             return Results.BadRequest();
 
         var ct = context.RequestAborted;
@@ -464,9 +503,9 @@ internal static class CredentialAccountEndpoints
             {
                 return Outcome("credential-invalid");
             }
-            catch (Exception ex) when (ex is SocketException || ex is OperationCanceledException && !ct.IsCancellationRequested)
+            catch (Exception ex) when (!ct.IsCancellationRequested && ex is SocketException or OperationCanceledException)
             {
-                return Outcome("credential-verification-failed");
+                return Outcome("credential-unavailable");
             }
         }
 
@@ -480,8 +519,17 @@ internal static class CredentialAccountEndpoints
         {
             return Outcome("provider-disabled");
         }
-        catch (Exception ex) when (ex is AccountProviderException or HttpRequestException or FormatException
+        catch (DestinationBlockedException)
+        {
+            return Outcome("credential-invalid");
+        }
+        catch (Exception ex) when (ex is AccountProviderException { Failure: AccountProviderFailure.Transient }
+            || ex is HttpRequestException request && (request.StatusCode is null || (int)request.StatusCode >= 500)
             || ex is OperationCanceledException && !ct.IsCancellationRequested)
+        {
+            return Outcome("credential-unavailable");
+        }
+        catch (Exception ex) when (ex is AccountProviderException or HttpRequestException or FormatException)
         {
             return Outcome("credential-verification-failed");
         }
@@ -533,9 +581,19 @@ internal static class CredentialAccountEndpoints
                 "already-connected" => "credential-already-connected",
                 "account-mismatch" => "credential-account-mismatch",
                 "reconnected" => "credential-updated",
+                "connected" when (values.Access & scopes.SupportedForSetup(providerId)).IsEmpty => "credential-connected",
                 _ => saved.Outcome,
             });
         }
+    }
+
+    private static async Task<bool> HasValidFormAsync(HttpContext context, IAntiforgery antiforgery)
+    {
+        if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit
+            && (limit.MaxRequestBodySize is null || limit.MaxRequestBodySize > MaxFormBytes))
+            limit.MaxRequestBodySize = MaxFormBytes;
+        return context.Request.HasFormContentType && !(context.Request.ContentLength > MaxFormBytes)
+            && await antiforgery.IsRequestValidAsync(context);
     }
 
     private static IResult ShowDecision(HttpContext context, string title, string message, string back,

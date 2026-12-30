@@ -26,12 +26,15 @@ internal sealed class CalendarAgenda(ICalendarStore store, CalendarAgendaCache c
         {
             var (connection, displayName, _, excluded, _, syncedAt) = settings[i];
             var snapshot = await cache.ReadAsync(connection.Alias, connection.Generation, ct);
+            var account = await user.ReadAccountAsync(connection.Alias, ct);
+            var canRefresh = account?.Features.Get<ICalendarReadFeature>() is not null;
             var now = clock.GetUtcNow();
-            var due = syncedAt is { } synced && (snapshot is null || now - synced >= CalendarAgendaCache.RefreshInterval);
+            var due = canRefresh && syncedAt is { } synced && (snapshot is null || now - synced >= CalendarAgendaCache.RefreshInterval);
             accounts[i] = new(connection.Alias, displayName, snapshot, [.. excluded], syncedAt)
             {
+                CanRefresh = canRefresh,
                 RefreshKey = due ? CalendarAgendaCache.RefreshKey(connection.Alias, connection.Generation, now) : null,
-                SupportsChanges = (await user.ReadAccountAsync(connection.Alias, ct))?.Features.Get<ICalendarWriteFeature>() is not null
+                SupportsChanges = account?.Features.Get<ICalendarWriteFeature>() is not null
             };
         }
         return accounts;
