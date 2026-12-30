@@ -11,25 +11,49 @@ namespace TayOs.Tests;
 public sealed class CardImageOptionsTests
 {
     [Fact]
-    public void BindsTheImagePolicyFromConfigurationAndBlocksEverythingByDefault()
+    public void AnUnconfiguredImagePolicyBlocksEveryImage()
     {
-        Assert.Null(Policy([]).Resolve(new Uri("https://images.example.com/a.png")));
+        // Arrange
+        var policy = Policy([]);
 
+        // Act
+        var resolved = policy.Resolve(new Uri("https://images.example.com/a.png"));
+
+        // Assert
+        Assert.Null(resolved);
+    }
+
+    [Fact]
+    public void AConfiguredImagePolicyProxiesOnlyItsAllowedHosts()
+    {
+        // Arrange
         var policy = Policy(new()
         {
             ["Cards:Images:AllowedHosts:0"] = "images.example.com",
             ["Cards:Images:ProxyUrl"] = "https://proxy.example.com/img",
         });
-        Assert.StartsWith("https://proxy.example.com/img?url=", policy.Resolve(new Uri("https://images.example.com/a.png"))?.AbsoluteUri);
-        Assert.Null(policy.Resolve(new Uri("https://other.test/b.png")));
+
+        // Act
+        var allowed = policy.Resolve(new Uri("https://images.example.com/a.png"));
+        var other = policy.Resolve(new Uri("https://other.test/b.png"));
+
+        // Assert
+        Assert.StartsWith("https://proxy.example.com/img?url=", allowed?.AbsoluteUri);
+        Assert.Null(other);
     }
 
     [Theory]
     [InlineData("Cards:Images:AllowedHosts:0", "https://images.example.com/")]
     [InlineData("Cards:Images:ProxyUrl", "http://proxy.example.com/")]
     [InlineData("Cards:Images:ProxyUrl", "/img")]
-    public void RejectsInvalidImageSettings(string key, string value) =>
-        Assert.Throws<OptionsValidationException>(() => Policy(new() { [key] = value }));
+    public void InvalidImageSettingsAreRejected(string key, string value)
+    {
+        // Arrange
+        var settings = new Dictionary<string, string?> { [key] = value };
+
+        // Act & Assert
+        Assert.Throws<OptionsValidationException>(() => Policy(settings));
+    }
 
     private static CardImagePolicy Policy(Dictionary<string, string?> settings)
     {

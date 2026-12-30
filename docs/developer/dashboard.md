@@ -396,11 +396,10 @@ colors rather than defining their own.
 control heights, focus rings and hover backgrounds from these tokens, never literal values; `0`,
 `none`, `inherit`, `normal` (a regular-weight reset) and `50%` circles are fine. Use `--separator`
 for row and section dividers and the card tokens for card-like surfaces. No pane, controller or
-renderer switches on the design style or palette. `DesignTokenStyleTests` fails when a stylesheet
-adds a literal `border-radius`, `box-shadow`, `font-family` or `font-weight`. The printable Today
+renderer switches on the design style or palette. The printable Today
 Paper (`today-paper.css` and `TodayPaper.razor.css`) keeps its newspaper weights and shadows, and
 the weather radar map keeps its data styling; both are intentionally independent of the style and
-excluded. Calendar swatch colors also keep their own styling.
+its tokens. Calendar swatch colors also keep their own styling.
 
 The theme and design are owner preferences. `wwwroot/designs.json` is the static, data-only catalog of styles:
 each entry's stable `id` and `displayName`, in picker order, with the default (Fluent) first. A missing or
