@@ -100,7 +100,7 @@
         : UsesCredentials ? "Reconnect required. Update your credentials." : "Reconnect required. Use Change access to sign in again.";
 
     private ConnectedAccountAccess SuggestedRead => Account.AddAccess is { } requested && Account.Provider is { } provider
-        ? new(provider.Areas.Where(area => requested.Contains(area.Id) && area.Definition.WriteId is not null).Select(area => area.Id))
+        ? AccountAccessText.SuggestedRead(provider.Areas, requested)
         : ConnectedAccountAccess.None;
 
     // The card header already states the current access, so this section only flags what needs action.

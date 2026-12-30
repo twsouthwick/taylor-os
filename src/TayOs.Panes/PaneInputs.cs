@@ -60,6 +60,10 @@ public static class AccountAccessText
         return areas.Where(area => !writes.Contains(area.Id))
             .Select(area => (area.Definition, areas.FirstOrDefault(write => write.Id == area.Definition.WriteId)?.Definition));
     }
+
+    internal static ConnectedAccountAccess SuggestedRead(IReadOnlyList<AccountAccessArea> areas, ConnectedAccountAccess requested) =>
+        new(areas.Where(area => requested.Contains(area.Id) && !area.IncludesWriteAccess
+            && areas.All(candidate => candidate.Definition.WriteId != area.Id)).Select(area => area.Id));
 }
 
 public interface IAccountsPaneSource

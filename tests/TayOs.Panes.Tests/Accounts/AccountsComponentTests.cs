@@ -218,6 +218,34 @@ public sealed class AccountsComponentTests
     }
 
     [Fact]
+    public async Task ExistingAccountPreselectsRequestedStandaloneReadAccessWithoutPreselectingWrites()
+    {
+        // Arrange
+        await using var context = CreateContext();
+        var read = new AccountAccessDefinition("example.read", "Read examples", "See examples.");
+        var readWrite = new AccountAccessDefinition("example.manage", "Manage examples", "See and change examples.");
+        var provider = AccountsTabTests.Outlook with
+        {
+            Areas = [.. AccountsTabTests.Outlook.Areas, new(read, ["example.read"]),
+                new(readWrite, ["example.manage"], IncludesWriteAccess: true)]
+        };
+        var account = new PaneAccount("work", "Work mail", "Outlook", "/fake/reconnect/work", "/fake/remove/work",
+            MailAccountAccess.Read, provider)
+        {
+            AddAccess = new ConnectedAccountAccess(read.Id, readWrite.Id, CalendarAccountAccess.WriteId)
+        };
+
+        // Act
+        var card = RenderCard(context, account);
+
+        // Assert
+        Assert.True(card.Find("input[value='example.read']").HasAttribute("checked"));
+        Assert.False(card.Find("input[value='example.manage']").HasAttribute("checked"));
+        Assert.False(card.Find("input[value='calendar.write']").HasAttribute("checked"));
+        Assert.True(card.Find("input[value='mail.read']").HasAttribute("checked"));
+    }
+
+    [Fact]
     public async Task ASavedCollapsedSectionStillOpensWhenItNeedsAttention()
     {
         await using var context = CreateContext();

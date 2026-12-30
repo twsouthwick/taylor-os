@@ -112,7 +112,8 @@ internal static class AccountsPaneInputs
                     $"{ConnectedAccountOAuth.RoutePrefix}/remove/{account.Alias}", account.Access, null)
                 {
                     ProviderId = account.ProviderId,
-                    PreviousAccessAreas = providers.Unavailable.FirstOrDefault(item => item.ProviderId == account.ProviderId)?.Areas
+                    PreviousAccessAreas = providers.ById.GetValueOrDefault(account.ProviderId)?.Areas
+                        ?? providers.Unavailable.FirstOrDefault(item => item.ProviderId == account.ProviderId)?.Areas
                 });
             return [.. bound, .. unavailable];
         }
