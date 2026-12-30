@@ -165,16 +165,20 @@ public sealed class InboxTriageTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ConsentRevokedDuringARunStopsItBeforeDispatchOrPublication(bool dispatched)
+    [InlineData("read", 0)]
+    [InlineData("startup", 0)]
+    [InlineData("reply", 1)]
+    public async Task ConsentRevokedDuringARunStopsItBeforeDispatchOrPublication(string revokedDuring, int dispatched)
     {
         // Arrange
         MailTestHost? host = null;
-        var chat = new AfterReply(new ScriptedChatClient(NeedsReply), () => host!.Triage.Revoked = dispatched);
+        var scripted = new ScriptedChatClient(NeedsReply);
+        var chat = new Revoking(scripted,
+            before: () => host!.Triage.Revoked |= revokedDuring == "startup",
+            after: () => host!.Triage.Revoked |= revokedDuring == "reply");
         await using var test = host = await CreateAsync(chat: chat, conversations: Conversation(_ =>
         {
-            host!.Triage.Revoked = !dispatched;
+            host!.Triage.Revoked |= revokedDuring == "read";
             return [Message("a", "Review report")];
         }));
         test.Triage.Add(Thread("a"));
@@ -184,7 +188,7 @@ public sealed class InboxTriageTests
 
         // Assert
         Assert.Equal(InboxTriageSupersededException.ErrorCode, Assert.IsType<JobFailedException>(failure).ErrorCode);
-        Assert.Equal(dispatched ? 1 : 0, chat.Calls);
+        Assert.Equal(dispatched, scripted.Runs.Count);
         Assert.Empty(test.Triage.Saved);
     }
 
@@ -268,16 +272,14 @@ public sealed class InboxTriageTests
             : "triage";
     })];
 
-    // Runs an action once the inner client has replied, as a change made while Copilot was working.
-    private sealed class AfterReply(IChatClient inner, Action after) : DelegatingChatClient(inner)
+    // Changes state as the chat client starts, after the module's own check, and again once Copilot has replied.
+    private sealed class Revoking(IChatClient inner, Action before, Action after) : DelegatingChatClient(inner)
     {
-        public int Calls { get; private set; }
-
         public override async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
             CancellationToken cancellationToken = default)
         {
+            before();
             var response = await base.GetResponseAsync(messages, options, cancellationToken);
-            Calls++;
             after();
             return response;
         }
