@@ -1,4 +1,7 @@
+using System.Collections.Immutable;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.Configuration;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -19,6 +22,9 @@ namespace TayOs.Tests;
 [Collection(AppHostCollection.Name)]
 public sealed partial class AgentRunTests(PostgresFixture postgres)
 {
+    /// <summary>The longest result a run publishes.</summary>
+    private const int MaxOutputLength = 8_000;
+
     [PostgresFact]
     public async Task ReplayAndLeaseRecoveryKeepTheFirstSnapshotAndPublishOnlyTheCurrentAttempt()
     {
@@ -27,23 +33,27 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         var users = new AppUserStore(factory, TimeProvider.System);
         var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
-        var feed = new AgentFeedTarget(Guid.NewGuid());
-        var access = new ToolAccess(alice, feed);
+        var feed = new AgentFeedResource(Guid.NewGuid());
+        var otherFeed = new AgentFeedResource(Guid.NewGuid());
+        var access = new ToolAccess(alice, feed, otherFeed);
         var agent = new FakeAgent();
-        await using var services = BuildServices(factory, agent, access);
+        var definition = new BuiltInAgentDefinition("test.agent", "v1", "Test agent", "Synthetic agent.", "Private configuration.",
+            [new(TestAgentTools.Feed, true)]);
+        await using var services = BuildServices(factory, agent, access, configure: builder => builder.TayOs.AddBuiltInAgent(definition));
         await using var aliceScope = await services.OpenUserAsync(alice);
         await using var bobScope = await services.OpenUserAsync(bob);
         var aliceUser = aliceScope;
         var bobUser = bobScope;
-        var runs = UserAgents.Of(aliceUser).Runs;
-        var otherRuns = UserAgents.Of(bobUser).Runs;
         var jobs = aliceScope.Jobs;
         var otherJobs = bobScope.Jobs;
-        var definition = new AgentDefinitionSnapshot("test.agent", "v1", "Private configuration.", [new("test.feed", feed)]);
-        var id = await runs.StartAsync("first", definition, AgentRunTrigger.Manual, true, default);
-        Assert.Equal(id, await runs.StartAsync("first", definition with { Revision = "v2", Tools = [] },
-            AgentRunTrigger.Manual, true, default));
-        Assert.Null(await otherRuns.GetAsync(id, default));
+        var id = await StartBuiltInAsync(aliceUser, definition, feed.FeedId.ToString());
+        // Replaying the request ID with a different, still-granted tool target returns the first run
+        // and keeps its saved snapshot rather than queuing another or replacing it.
+        var replayed = await RequeueAsync(aliceUser, services.GetRequiredService<QueuedRequests>().Last(alice),
+            input => input["Definition"]!["Tools"]![0]!["Target"]!["FeedId"] = otherFeed.FeedId.ToString(), replay: true);
+        Assert.Equal(id.ToString(), replayed.Id);
+        access.Resolutions.Clear();
+        Assert.Null(await bobUser.Agents.History.ReadAsync(id, default));
         Assert.False(await otherJobs.CancelAsync(id.ToString()));
 
         await using var db = new OwnerContexts(factory).CreateDbContext(alice);
@@ -66,8 +76,8 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
             new JobResult([new("stale", "Stale", "Stale")], [], 1, 0), TimeSpan.Zero, default));
         Assert.False(await worker.ClaimAndRunAsync(default));
 
-        var state = (await runs.GetAsync(id, default))!;
-        Assert.Equal(("v1", AgentRunTrigger.Manual, WorkItemStatus.Completed), (state.Revision, state.Trigger, state.Status));
+        var state = (await aliceUser.Agents.History.ReadAsync(id, default))!.Run;
+        Assert.Equal(("v1", "Manual", WorkItemStatus.Completed), (state.Revision, state.Trigger, state.Status));
         Assert.True(state.CreatedAt <= state.StartedAt && state.StartedAt <= state.CompletedAt && state.StartedAt <= state.UpdatedAt);
         Assert.Equal(2, (await db.Jobs.AsNoTracking().SingleAsync()).Attempts);
         Assert.Equal("Synthetic result.", Assert.Single((await jobs.GetByIdAsync(id.ToString()))!.Summaries).Value);
@@ -78,7 +88,7 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         Assert.Empty((await aliceUser.Agents.History
             .ReadAsync(id, default))!.Result!.Sources);
         Assert.NotEmpty(access.Resolutions);
-        Assert.All(access.Resolutions, resolution => Assert.Equal((alice, feed), resolution));
+        Assert.All(access.Resolutions, resolution => Assert.Equal((alice, (AgentToolResource)feed), resolution));
     }
 
     [PostgresTheory]
@@ -94,7 +104,7 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         var factory = database.CreateAgentsContextFactory();
         var owner = await new AppUserStore(factory, TimeProvider.System)
             .ResolveAsync("https://login.example.test", "owner", null, default);
-        var feed = new AgentFeedTarget(Guid.NewGuid());
+        var feed = new AgentFeedResource(Guid.NewGuid());
         var access = new ToolAccess(owner, feed);
         var agent = new FakeAgent
         {
@@ -105,12 +115,17 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
                 _ => null
             }
         };
-        await using var services = BuildServices(factory, agent, access, allowHostedInference: scenario != "disabled");
+        var definition = new BuiltInAgentDefinition("test.agent", "v1", "Test agent", "Synthetic agent.",
+            "Summarize the selected feed.", [new(TestAgentTools.Feed, true)]);
+        await using var services = BuildServices(factory, agent, access, configure: builder => builder.TayOs.AddBuiltInAgent(definition));
         await using var scope = await services.OpenUserAsync(owner);
-        var runs = UserAgents.Of(scope).Runs;
         var jobs = scope.Jobs;
-        var id = await runs.StartAsync("scenario", new("test.agent", "v1", "Summarize the selected feed.",
-            [new("test.feed", feed)]), AgentRunTrigger.EntryPoint, true, default);
+        var id = await StartBuiltInAsync(scope, definition, feed.FeedId.ToString());
+        if (scenario == "disabled")
+        {
+            // The operator turns hosted inference off after the run was queued.
+            AllowHostedInference(services, false);
+        }
         agent.Respond = async _ =>
         {
             switch (scenario)
@@ -119,7 +134,7 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
                     access.Revision = null;
                     break;
                 case "oversized":
-                    return new string('x', AgentRunJobHandler.MaxOutputLength + 1);
+                    return new string('x', MaxOutputLength + 1);
                 case "cancelled":
                     Assert.True(await jobs.CancelAsync(id.ToString()));
                     break;
@@ -129,8 +144,8 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
 
         using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);
         Assert.True(await worker.ClaimAndRunAsync(default));
-        var state = (await runs.GetAsync(id, default))!;
-        Assert.Equal((status, error), (state.Status, state.Error));
+        var state = (await scope.Agents.History.ReadAsync(id, default))!.Run;
+        Assert.Equal((status, error), (state.Status, await ErrorAsync(scope, id)));
         Assert.Empty((await jobs.GetByIdAsync(id.ToString()))!.Summaries);
         Assert.Equal(scenario == "disabled" ? 0 : 1, agent.Requests.Count);
 
@@ -140,7 +155,7 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
             await using var db = factory.CreateDbContext();
             await db.Database.ExecuteSqlAsync($"""UPDATE jobs.jobs SET "AvailableAt" = clock_timestamp() WHERE "Id" = {id}""");
             Assert.True(await worker.ClaimAndRunAsync(default));
-            Assert.Equal("agent_target_access", (await runs.GetAsync(id, default))!.Error);
+            Assert.Equal("agent_target_access", await ErrorAsync(scope, id));
             Assert.Single(agent.Requests);
         }
     }
@@ -153,7 +168,7 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         var users = new AppUserStore(factory, TimeProvider.System);
         var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
-        var target = new AgentFeedTarget(Guid.NewGuid());
+        var target = new AgentFeedResource(Guid.NewGuid());
         var access = new ToolAccess(alice, target);
         var agent = new FakeAgent();
         var builtIn = new BuiltInAgentDefinition("test.read", "1", "Read feed", "Synthetic agent.", "Original instructions.",
@@ -161,13 +176,11 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         await using var services = BuildServices(factory, agent, access, configure: builder => builder.TayOs.AddBuiltInAgent(builtIn));
         await using var aliceScope = await services.OpenUserAsync(alice);
         await using var bobScope = await services.OpenUserAsync(bob);
-        var other = bobScope.ServiceProvider;
         var aliceUser = aliceScope;
         var bobUser = bobScope;
         var agents = aliceUser.Agents.PrivateAgents;
         var otherAgents = bobUser.Agents.PrivateAgents;
-        var aliceAgents = UserAgents.Of(aliceUser);
-        var queue = aliceAgents.Runs;
+        var requests = services.GetRequiredService<QueuedRequests>();
 
         var page = await agents.LoadAsync(default);
         var tool = page.Tools.Single(tool => tool.Id == TestAgentTools.Feed);
@@ -198,25 +211,25 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         await Assert.ThrowsAsync<PrivateAgentException>(() => otherAgents.ArchiveAsync(id, 1, default));
         await Assert.ThrowsAsync<PrivateAgentException>(() => otherAgents.StartAsync(id, 1, true, default));
 
-        var original = await aliceAgents.PrivateStore.ReadForStartAsync(id, default);
-        var foreign = await Assert.ThrowsAsync<JobFailedException>(() => UserAgents.Of(bobUser).Runs.StartAsync(
-            "foreign", original, AgentRunTrigger.Manual, true, default));
-        Assert.Equal("agent_definition_unavailable", foreign.ErrorCode);
         var first = await agents.StartAsync(id, 1, true, default);
+        var original = requests.Last(alice);
+        // Another owner can't run this owner's agent, even with its exact request.
+        var foreign = await Assert.ThrowsAsync<JobFailedException>(() => RequeueAsync(bobUser, original));
+        Assert.Equal("agent_definition_unavailable", foreign.ErrorCode);
         await agents.SaveAsync(saved with { Title = "Private title", Instructions = "New private instructions." }, default);
         await Assert.ThrowsAsync<PrivateAgentException>(() => agents.SaveAsync(saved, default));
         await Assert.ThrowsAsync<PrivateAgentException>(() => agents.ArchiveAsync(id, 1, default));
         await Assert.ThrowsAsync<PrivateAgentException>(() => agents.StartAsync(id, 1, true, default));
-        var stale = await Assert.ThrowsAsync<JobFailedException>(() => queue.StartAsync(
-            "stale", original, AgentRunTrigger.Manual, true, default));
+        var stale = await Assert.ThrowsAsync<JobFailedException>(() => RequeueAsync(aliceUser, original));
         Assert.Equal("agent_definition_stale", stale.ErrorCode);
-        var current = await aliceAgents.PrivateStore.ReadForStartAsync(id, default);
-        var tampered = await Assert.ThrowsAsync<JobFailedException>(() => queue.StartAsync(
-            "tampered", current with { Instructions = "Unapproved instructions." }, AgentRunTrigger.Manual, true, default));
+        var second = await agents.StartAsync(id, 2, true, default);
+        var current = requests.Last(alice);
+        var tampered = await Assert.ThrowsAsync<JobFailedException>(() => RequeueAsync(aliceUser, current,
+            input => input["Definition"]!["Instructions"] = "Unapproved instructions."));
         Assert.Equal("agent_definition_stale", tampered.ErrorCode);
-        await using (var withoutOptionalTool = BuildServices(factory, agent, access, configure: builder =>
+        await using (var withoutOptionalTool = BuildServices(factory, agent, access,
+            protection: services.GetRequiredService<IDataProtectionProvider>(), configure: builder =>
         {
-            builder.Services.AddSingleton(services.GetRequiredService<IDataProtectionProvider>());
             builder.Services.Remove(builder.Services.Single(service =>
                 service.ServiceType == typeof(AgentToolRegistration) && Equals(service.ServiceKey, TestAgentTools.Mail)));
         }))
@@ -226,21 +239,25 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
             Assert.DoesNotContain(missingTool.Tools, tool => tool.Id == TestAgentTools.Mail);
             Assert.Empty(Assert.Single(missingTool.Agents).UnavailableTools);
         }
-        var second = await agents.StartAsync(id, 2, true, default);
         var revoked = await agents.StartAsync(id, 2, true, default);
-        var approved = await queue.AuthorizeAsync(current, default);
+        var grant = access.Revision;
         access.Revision = null;
         Assert.Equal([TestAgentTools.Feed], Assert.Single((await agents.LoadAsync(default)).Agents).UnavailableTools);
-        access.Revision = approved.Nodes[0].Sources[0].Revision.Grant;
+        access.Revision = grant;
         await agents.ArchiveAsync(id, 2, default);
         Assert.True(Assert.Single((await agents.LoadAsync(default)).Agents).Archived);
         await Assert.ThrowsAsync<PrivateAgentException>(() => agents.StartAsync(id, 2, true, default));
-        var cron = await Assert.ThrowsAsync<JobFailedException>(() => queue.StartAsync(
-            "cron", current, AgentRunTrigger.Cron, true, default, approved));
-        Assert.Equal("agent_definition_unavailable", cron.ErrorCode);
-        Assert.Equal(builtIn, other.GetRequiredService<BuiltInAgentCatalog>().Get(builtIn.Id, builtIn.Version));
+        // A request prepared before the archive can't start the archived agent.
+        var archivedStart = await Assert.ThrowsAsync<JobFailedException>(() => RequeueAsync(aliceUser, current));
+        Assert.Equal("agent_definition_unavailable", archivedStart.ErrorCode);
+        // Copying and editing never changes the built-in itself.
+        Assert.Equal(builtIn.Instructions, (await agents.PrepareCopyAsync(new(builtIn.Id, builtIn.Version,
+            new Dictionary<string, string> { [tool.Id] = source }), default)).Instructions);
         await using var db = new OwnerContexts(factory).CreateDbContext(alice);
-        var versions = await db.PrivateAgentRevisions.AsNoTracking().OrderBy(row => row.Version).ToArrayAsync();
+        var versions = await db.Database.SqlQuery<SavedRevision>($"""
+            SELECT "Version", "ProtectedConfiguration" FROM agents.private_agent_revisions
+            WHERE "OwnerId" = {alice} AND "DefinitionId" = {id} ORDER BY "Version"
+            """).ToArrayAsync();
         Assert.Equal([1, 2], versions.Select(row => row.Version));
         Assert.DoesNotContain("Original instructions.", versions[0].ProtectedConfiguration);
 
@@ -254,14 +271,16 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         Assert.Equal(("Private title", "2"), Summary((await history.ReadAsync(second, default))!.Run));
         access.Revision = null;
         Assert.True(await worker.ClaimAndRunAsync(default));
-        Assert.Equal("agent_target_access", (await queue.GetAsync(revoked, default))!.Error);
+        Assert.Equal("agent_target_access", await ErrorAsync(aliceUser, revoked));
         Assert.Equal(2, agent.Requests.Count);
-        access.Revision = approved.Nodes[0].Sources[0].Revision.Grant;
+        access.Revision = grant;
         Assert.Null(await aliceUser.Jobs.RetryAsync(revoked.ToString(), default));
         Assert.False(await worker.ClaimAndRunAsync(default));
 
         static (string?, string?) Summary(AgentRunSummary run) => (run.Definition, run.Revision);
     }
+
+    private sealed record SavedRevision(int Version, string ProtectedConfiguration);
 
     [PostgresTheory]
     [InlineData("projected")]
@@ -299,10 +318,9 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
                 connection: JobConnection.None);
         });
         await using var scope = await services.OpenUserAsync(owner);
-        var definition = scope.ServiceProvider.GetRequiredService<BuiltInAgentCatalog>().Snapshot("test.workflow", "1", []);
         var user = scope;
-        var queued = await UserAgents.Of(user).Runs.QueueAsync("workflow-run", definition,
-            AgentRunTrigger.EntryPoint, allowHostedInference: true, default);
+        var start = (await user.Features.Get<IAgentWorkflowEntryPoints>()!.StartAsync(workflow.Kind, default))!;
+        var queued = start.Job ?? throw new InvalidOperationException(start.Error);
         using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);
 
         Assert.True(await worker.ClaimAndRunAsync(default));
@@ -352,17 +370,22 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         var users = new AppUserStore(factory, TimeProvider.System);
         var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
-        var feed = new AgentFeedTarget(Guid.NewGuid());
+        var feed = new AgentFeedResource(Guid.NewGuid());
         var access = new ToolAccess(alice, feed);
         var agent = new FakeAgent();
-        await using var services = BuildServices(factory, agent, access);
+        var definition = new BuiltInAgentDefinition("test.briefing", "v1", "Briefing", "Synthetic agent.", "Summarize selected sources.",
+            [new(TestAgentTools.Feed, true)]);
+        var otherDefinition = new BuiltInAgentDefinition("test.other", "v1", "Other", "Synthetic agent.", "Summarize.",
+            ImmutableArray<BuiltInAgentTool>.Empty);
+        await using var services = BuildServices(factory, agent, access, configure: builder => builder.TayOs
+            .AddBuiltInAgent(definition).AddBuiltInAgent(definition with { Version = "v2" })
+            .AddBuiltInAgent(definition with { Version = "v3" }).AddBuiltInAgent(otherDefinition));
         await using var aliceScope = await services.OpenUserAsync(alice);
         await using var bobScope = await services.OpenUserAsync(bob);
         var aliceUser = aliceScope;
-        var runs = UserAgents.Of(aliceUser).Runs;
         var history = aliceUser.Agents.History;
         var otherHistory = bobScope.Agents.History;
-        var definition = new AgentDefinitionSnapshot("briefing", "v1", "Summarize selected sources.", [new("test.feed", feed)]);
+        var source = feed.FeedId.ToString();
         using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);
         agent.Respond = async request =>
         {
@@ -373,7 +396,7 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
             return "The good result.";
         };
 
-        var success = await runs.StartAsync("good", definition, AgentRunTrigger.Manual, true, default);
+        var success = await StartBuiltInAsync(aliceUser, definition, source);
         Assert.True(await worker.ClaimAndRunAsync(default));
         Assert.False(await history.CancelAsync(success, default));
         var succeeded = (await history.ReadAsync(success, default))!;
@@ -381,12 +404,10 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         Assert.Equal(new SourceAttribution($"Feed: {feed.FeedId}"), Assert.Single(succeeded.Result!.Sources));
 
         agent.Respond = _ => Task.FromResult("A different definition's result.");
-        await runs.StartAsync("other-definition", definition with { Id = "other", Tools = [] }, AgentRunTrigger.Manual, true, default);
+        await StartBuiltInAsync(aliceUser, otherDefinition);
         Assert.True(await worker.ClaimAndRunAsync(default));
 
-        var scheduled = definition with { Revision = "v2" };
-        var approval = await runs.AuthorizeAsync(scheduled, default);
-        var failed = await runs.StartAsync("failed", scheduled, AgentRunTrigger.Manual, true, default, approval);
+        var failed = await StartBuiltInAsync(aliceUser, definition with { Version = "v2" }, source);
         access.Revision = null;
         Assert.True(await worker.ClaimAndRunAsync(default));
         var failure = (await history.ReadAsync(failed, default))!;
@@ -396,7 +417,7 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         Assert.Equal(("v1", "The good result."), (failure.LastSuccessful!.Revision, failure.LastSuccessful.Text));
 
         access.Revision = Guid.NewGuid();
-        var cancelled = await runs.StartAsync("cancelled", definition with { Revision = "v3" }, AgentRunTrigger.Manual, true, default);
+        var cancelled = await StartBuiltInAsync(aliceUser, definition with { Version = "v3" }, source);
         Assert.Equal(cancelled, (await history.ListAsync(null, default)).Runs[0].Id);
         Assert.Equal(WorkItemStatus.Queued, (await history.ReadAsync(cancelled, default))!.Run.Status);
         Assert.Empty((await otherHistory.ListAsync(null, default)).Runs);
@@ -453,18 +474,19 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
         var agent = new FakeAgent();
-        await using var services = BuildServices(factory, agent, new(alice, new AgentFeedTarget(Guid.NewGuid())));
+        var definition = new BuiltInAgentDefinition("test.briefing", "v1", "Briefing", "Synthetic agent.", "Generate a result.",
+            ImmutableArray<BuiltInAgentTool>.Empty);
+        await using var services = BuildServices(factory, agent, new(alice, new AgentFeedResource(Guid.NewGuid())),
+            configure: builder => builder.TayOs.AddBuiltInAgent(definition));
         await using var aliceScope = await services.OpenUserAsync(alice);
         await using var bobScope = await services.OpenUserAsync(bob);
         var aliceUser = aliceScope;
         var bobUser = bobScope;
-        var runs = UserAgents.Of(aliceUser).Runs;
         var history = aliceUser.Agents.History;
         var bobHistory = bobUser.Agents.History;
-        var definition = new AgentDefinitionSnapshot("briefing", "v1", "Generate a result.", []);
-        var completed = await runs.StartAsync("completed", definition, AgentRunTrigger.Manual, true, default);
+        var completed = await StartBuiltInAsync(aliceUser, definition);
         using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);
-        var queued = await runs.StartAsync("queued", definition, AgentRunTrigger.Manual, true, default);
+        var queued = await StartBuiltInAsync(aliceUser, definition);
         Assert.Null((await history.ReadAsync(queued, default))!.LastSuccessful);
         Assert.True(await worker.ClaimAndRunAsync(default));
         var retained = (await history.ReadAsync(completed, default))!;
@@ -475,16 +497,14 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         Assert.Equal("Synthetic result.", (await history.ReadAsync(completed, default))!.Result!.Text);
         Assert.Equal("Synthetic result.", (await history.ReadAsync(queued, default))!.LastSuccessful!.Text);
 
-        var otherRuns = UserAgents.Of(bobUser).Runs;
-        var approval = await otherRuns.AuthorizeAsync(definition, default);
-        var other = await otherRuns.StartAsync("queued", definition, AgentRunTrigger.Manual, true, default, approval);
+        var other = await StartBuiltInAsync(bobUser, definition);
         clock.Advance(TimeSpan.FromSeconds(1));
         await retention.PruneAsync(clock.GetUtcNow(), default);
         Assert.Null(await history.ReadAsync(completed, default));
         Assert.Null((await history.ReadAsync(queued, default))!.LastSuccessful);
         Assert.Equal(queued, Assert.Single((await history.ListAsync(null, default)).Runs).Id);
 
-        var recent = await runs.StartAsync("recent", definition, AgentRunTrigger.Manual, true, default);
+        var recent = await StartBuiltInAsync(aliceUser, definition);
         Assert.True(await worker.ClaimAndRunAsync(default));
         Assert.True(await worker.ClaimAndRunAsync(default));
         Assert.True(await worker.ClaimAndRunAsync(default));
@@ -497,9 +517,11 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
     }
 
     private static ServiceProvider BuildServices(IDbContextFactory<TayOsDbContext> factory, FakeAgent agent, ToolAccess access,
-        bool allowHostedInference = true, Action<HostApplicationBuilder>? configure = null)
+        bool allowHostedInference = true, Action<HostApplicationBuilder>? configure = null,
+        IDataProtectionProvider? protection = null)
     {
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
+        builder.Configuration["AgentRuns:AllowHostedInference"] = allowHostedInference ? "true" : "false";
         var services = builder.Services;
         services.AddLogging();
         services.AddOwnerChanges();
@@ -507,8 +529,8 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         builder.TayOs.AddSystemDbContextFactory();
         services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         services.AddSingleton(factory);
-        var protection = new EphemeralDataProtectionProvider();
-        services.AddSingleton<IDataProtectionProvider>(protection);
+        protection ??= new EphemeralDataProtectionProvider();
+        services.AddSingleton(protection);
         services.AddSingleton(new ProtectedCache(protection));
         services.AddSingleton<IAgentFactory>(agent);
         builder.TayOs.AddUserCopilot().AllowFakeProviders();
@@ -518,11 +540,107 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         services.AddTayOsCopilotSessions();
         services.AddJobSystemStore();
         services.AddSingleton<ISharedCache, PassThroughSharedCache>();
-        builder.TayOs.AddJobs().AddAgentRuns().AddUserPresence<OwnerAgentWork, OwnerAgentWorkLink>();
-        services.Configure<AgentRunOptions>(options => options.AllowHostedInference = allowHostedInference);
+        services.AddSingleton<QueuedRequests>();
+        builder.TayOs.AddJobs().AddAgents().AddFeatureProvider<IUserFeatureContext, QueuedRequests.Link>(order: 10);
         configure?.Invoke(builder);
         services.AddJobTestUser();
         return services.BuildServiceProvider();
+    }
+
+    /// <summary>Turns hosted inference on or off for a running host, as an operator changing its configuration would.</summary>
+    private static void AllowHostedInference(IServiceProvider services, bool allowed)
+    {
+        var configuration = (IConfigurationRoot)services.GetRequiredService<IConfiguration>();
+        configuration["AgentRuns:AllowHostedInference"] = allowed ? "true" : "false";
+        configuration.Reload();
+    }
+
+    /// <summary>The scheduled work the Agents module registers, which dispatches due agent schedules.</summary>
+    private static IScheduledWork Scheduler(IServiceProvider services) =>
+        services.GetServices<IScheduledWork>().Single(work => work.GetType().Assembly == typeof(AgentsModule).Assembly);
+
+    /// <summary>Starts <paramref name="agent"/> for <paramref name="user"/> with each tool reading <paramref name="source"/>.</summary>
+    private static async Task<Guid> StartBuiltInAsync(ITayOsUser user, BuiltInAgentDefinition agent, string? source = null)
+    {
+        var start = await user.Agents.BuiltIn.StartAsync(agent.Id, agent.Version,
+            source is null ? new Dictionary<string, string>() : agent.Tools.ToDictionary(tool => tool.Id, _ => source), true, default);
+        return start.RunId ?? throw new InvalidOperationException(start.Error ?? "The agent didn't start.");
+    }
+
+    /// <summary>The error code a run finished with, as the owner's job queue reports it.</summary>
+    private static async Task<string?> ErrorAsync(ITayOsUser user, Guid run) =>
+        (await user.Jobs.GetByIdAsync(run.ToString()))!.ErrorCode;
+
+    /// <summary>
+    /// Queues <paramref name="request"/> again with its saved run input edited, as a replayed or tampered request would arrive.
+    /// A new request ID makes it a new request unless <paramref name="replay"/> keeps the original.
+    /// </summary>
+    private static Task<WorkItemProgress> RequeueAsync(ITayOsUser user, TabWorkRequest request, Action<JsonObject>? edit = null,
+        bool replay = false)
+    {
+        var input = JsonNode.Parse(request.Detail!)!.AsObject();
+        edit?.Invoke(input);
+        return user.Jobs.QueueAsync(request with { Id = replay ? request.Id : $"requeued-{Guid.NewGuid():N}", Detail = input.ToJsonString() });
+    }
+
+    /// <summary>Every request the host's owners queued, in order, as the job queue received them.</summary>
+    private sealed class QueuedRequests
+    {
+        private readonly List<(Guid Owner, TabWorkRequest Request)> _requests = [];
+
+        public IReadOnlyList<TabWorkRequest> Of(Guid owner)
+        {
+            lock (_requests)
+            {
+                return [.. _requests.Where(item => item.Owner == owner).Select(item => item.Request)];
+            }
+        }
+
+        public TabWorkRequest Last(Guid owner) => Of(owner)[^1];
+
+        private void Add(Guid owner, TabWorkRequest request)
+        {
+            lock (_requests)
+            {
+                _requests.Add((owner, request));
+            }
+        }
+
+        /// <summary>Records each request after the Jobs owner link adds the user's queue.</summary>
+        public sealed class Link : IFeatureProvider<IUserFeatureContext>
+        {
+            public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+            {
+                var user = context.Host;
+                if (user.Features.Get<IAgentOrchestratorService>() is { } jobs)
+                {
+                    user.Features.Set<IAgentOrchestratorService>(
+                        new Recording(jobs, context.Services.GetRequiredService<QueuedRequests>(), user.Id));
+                }
+                return next();
+            }
+        }
+
+        private sealed class Recording(IAgentOrchestratorService inner, QueuedRequests requests, Guid owner) : IAgentOrchestratorService
+        {
+            public Task<WorkItemProgress> QueueAsync(TabWorkRequest request, CancellationToken cancellationToken = default)
+            {
+                requests.Add(owner, request);
+                return inner.QueueAsync(request, cancellationToken);
+            }
+
+            public Task<IReadOnlyList<WorkItemProgress>> GetAllAsync(CancellationToken cancellationToken = default) =>
+                inner.GetAllAsync(cancellationToken);
+
+            public Task<WorkItemProgress?> GetByIdAsync(string workItemId, CancellationToken cancellationToken = default) =>
+                inner.GetByIdAsync(workItemId, cancellationToken);
+
+            public Task<bool> CancelAsync(string workItemId, CancellationToken cancellationToken = default) =>
+                inner.CancelAsync(workItemId, cancellationToken);
+
+            public Task<WorkItemProgress?> RetryAsync(string workItemId, CancellationToken cancellationToken = default) =>
+                inner.RetryAsync(workItemId, cancellationToken);
+        }
     }
 
     private sealed class FakeAgent : IAgentFactory
@@ -548,23 +666,21 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         }
     }
 
-    private sealed class ToolAccess(Guid ownerId, params AgentRunTarget[] targets) : ITestAgentReadSource
+    private sealed class ToolAccess(Guid ownerId, params AgentToolResource[] resources) : ITestAgentReadSource
     {
         public Guid? Revision { get; set; } = Guid.NewGuid();
-        public List<(Guid Owner, AgentRunTarget Target)> Resolutions { get; } = [];
+        public List<(Guid Owner, AgentToolResource Resource)> Resolutions { get; } = [];
         public Func<CancellationToken, Task<string>> Read { get; set; } = _ => Task.FromResult("Synthetic excerpt.");
 
         public Task<string> ReadAsync(Guid owner, AgentToolResource resource, CancellationToken ct) => Read(ct);
 
-        public IReadOnlyList<AgentToolScopeOption> List(Guid owner, Type resourceType)
-        {
-            return owner == ownerId ? [.. targets.Where(target => AgentTargetValues.Resource(target)?.GetType() == resourceType)
-                .Select(target => new AgentToolScopeOption(AgentTargetValues.Value(target), "Synthetic source"))] : [];
-        }
+        public IReadOnlyList<AgentToolScopeOption> List(Guid owner, Type resourceType) =>
+            owner == ownerId ? [.. resources.Where(resource => resource.GetType() == resourceType)
+                .Select(resource => new AgentToolScopeOption(Unit.TestSources.Value(resource), "Synthetic source"))] : [];
 
         public Task<Guid?> ReadRevisionAsync(Guid owner, AgentToolResource resource, CancellationToken ct)
         {
-            var selected = targets.FirstOrDefault(target => AgentTargetValues.Resource(target) == resource);
+            var selected = resources.FirstOrDefault(candidate => candidate == resource);
             if (selected is not null)
             {
                 Resolutions.Add((owner, selected));

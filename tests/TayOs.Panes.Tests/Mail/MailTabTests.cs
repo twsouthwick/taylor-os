@@ -234,85 +234,252 @@ public sealed class MailTabTests
     [Fact]
     public async Task AMessageLinkReadsThroughItsMailboxIndependentOfTheLoadedFolder()
     {
+        // Arrange
+        await using var context = CreateLinkedMessageContext(out var inbox);
+        var navigation = new NavigationHarness(context, WorkMessageLink);
+
+        // Act
+        var tab = navigation.Render();
+
+        // Assert
+        // A plain message link opens in the Inbox tab, without triage status.
+        Assert.Equal("Work version", tab.DetailHeading().TextContent);
+        Assert.Equal("page", SectionTab(tab, "Inbox").GetAttribute("aria-current"));
+        Assert.Empty(tab.DetailHeader().QuerySelectorAll(".status-chip"));
+        Assert.Equal([("outlook-1", "same")], inbox.Lookups);
+        Assert.Empty(inbox.Handled);
+    }
+
+    [Fact]
+    public async Task GoingBackFromAMessageLinkToTheListClearsTheSelection()
+    {
+        // Arrange
+        await using var context = CreateLinkedMessageContext(out _);
+        var navigation = new NavigationHarness(context, WorkMessageLink);
+        var tab = navigation.Render();
+
+        // Act
+        navigation.Go(new PaneDestination(MailPaneView.PaneId));
+
+        // Assert
+        Assert.NotNull(tab.Find("[data-state=no-selection]"));
+    }
+
+    [Fact]
+    public async Task GoingForwardToAMessageLinkReopensTheMessage()
+    {
+        // Arrange
+        await using var context = CreateLinkedMessageContext(out _);
+        var navigation = new NavigationHarness(context, WorkMessageLink);
+        var tab = navigation.Render();
+        navigation.Go(new PaneDestination(MailPaneView.PaneId));
+
+        // Act
+        navigation.Go(WorkMessageLink);
+
+        // Assert
+        Assert.Equal("Work version", tab.DetailHeading().TextContent);
+    }
+
+    [Fact]
+    public async Task ATriageLinkOpensTheMessageInItsAnalysisFolder()
+    {
+        // Arrange
+        await using var context = CreateLinkedMessageContext(out _);
+        var navigation = new NavigationHarness(context, WorkMessageLink);
+        var tab = navigation.Render();
+
+        // Act
+        navigation.Go(WorkAnalysisLink);
+
+        // Assert
+        Assert.Equal("page", SectionTab(tab, "Analysis").GetAttribute("aria-current"));
+        Assert.Equal("page", RailItem(tab, "Left alone").GetAttribute("aria-current"));
+        Assert.Equal("Left alone · Reply", tab.DetailHeader().QuerySelector(".status-chip")!.TextContent);
+    }
+
+    [Fact]
+    public async Task ChoosingAnotherFolderLeavesTheMessageLink()
+    {
+        // Arrange
+        await using var context = CreateLinkedMessageContext(out _);
+        var navigation = new NavigationHarness(context, WorkAnalysisLink);
+        var tab = navigation.Render();
+
+        // Act
+        ShowFolder(tab, PaneInboxGroup.NeedsYou);
+
+        // Assert
+        Assert.Equal(PaneDestination.MailNeedsYou(), navigation.Current);
+    }
+
+    [Fact]
+    public async Task SelectingAnAnalysisRowNavigatesToItsAnalysisLink()
+    {
+        // Arrange
+        await using var context = CreateLinkedMessageContext(out _);
+        var navigation = new NavigationHarness(context, WorkAnalysisLink);
+        var tab = navigation.Render();
+        ShowFolder(tab, PaneInboxGroup.NeedsYou);
+
+        // Act
+        tab.FindAll(".message-row").Single(row => row.QuerySelector(".row-subject")!.TextContent == "Visible").Click();
+
+        // Assert
+        Assert.Equal(PaneDestination.MailAnalysisMessage(Gmail.Alias, "other"), navigation.Current);
+        Assert.Equal("Visible", tab.DetailHeading().TextContent);
+    }
+
+    [Fact]
+    public async Task ReturningToTheInboxTabLeavesAnAnalysisLink()
+    {
+        // Arrange
+        await using var context = CreateLinkedMessageContext(out _);
+        var navigation = new NavigationHarness(context, PaneDestination.MailAnalysisMessage(Gmail.Alias, "other"));
+        var tab = navigation.Render();
+
+        // Act
+        ShowTab(tab, "Inbox");
+
+        // Assert
+        Assert.Equal(new PaneDestination(MailPaneView.PaneId), navigation.Current);
+    }
+
+    [Fact]
+    public async Task SelectingAnInboxRowNavigatesToItsInboxLink()
+    {
+        // Arrange
+        await using var context = CreateLinkedMessageContext(out _);
+        var navigation = new NavigationHarness(context, new PaneDestination(MailPaneView.PaneId));
+        var tab = navigation.Render();
+
+        // Act
+        tab.FindAll(".message-row").Single(row => row.QuerySelector(".row-subject")!.TextContent == "Visible").Click();
+
+        // Assert
+        Assert.Equal(PaneDestination.MailMessage(Gmail.Alias, "other"), navigation.Current);
+    }
+
+    private static readonly PaneDestination WorkMessageLink = PaneDestination.MailMessage("outlook-1", "same");
+    private static readonly PaneDestination WorkAnalysisLink = PaneDestination.MailAnalysisMessage("outlook-1", "same");
+
+    private static BunitContext CreateLinkedMessageContext(out FakeInbox inbox)
+    {
         var personal = Message("same", "Personal version", "Reply");
         var work = personal with { MailboxAlias = "outlook-1", Subject = "Work version", IsRead = false };
         // Neither message is on a loaded page, and the list is filtered to another folder.
         var visible = Message("other", "Visible", "Reply");
-        var inbox = new FakeInbox(Overview((PaneInboxGroup.NeedsYou, [visible])))
+        inbox = new FakeInbox(Overview((PaneInboxGroup.NeedsYou, [visible])))
         {
             Messages = { [(personal.MailboxAlias, personal.MessageId)] = new(PaneInboxGroup.NeedsYou, personal),
                 [(work.MailboxAlias, work.MessageId)] = new(PaneInboxGroup.LeftAlone, work),
                 [(visible.MailboxAlias, visible.MessageId)] = new(PaneInboxGroup.NeedsYou, visible) }
         };
-        await using var context = CreateContext(inbox);
-        var navigation = new NavigationHarness(context, PaneDestination.MailMessage(work.MailboxAlias, work.MessageId));
-
-        var tab = navigation.Render();
-
-        // A plain message link opens in the Inbox tab, without triage status.
-        Assert.Equal("Work version", tab.Find(".pane-detail__header h3").TextContent);
-        Assert.Equal("page", SectionTab(tab, "Inbox").GetAttribute("aria-current"));
-        Assert.Empty(tab.FindAll(".pane-detail__meta .status-chip"));
-        Assert.Equal([("outlook-1", "same")], inbox.Lookups);
-        Assert.Empty(inbox.Handled);
-
-        // Browser Back to the list clears the selection; Forward reopens the message.
-        navigation.Go(new PaneDestination(MailPaneView.PaneId));
-        Assert.NotNull(tab.Find("[data-state=no-selection]"));
-        navigation.Go(PaneDestination.MailMessage(work.MailboxAlias, work.MessageId));
-        Assert.Equal("Work version", tab.Find(".pane-detail__header h3").TextContent);
-
-        // A link from triage opens the same message in its Analysis folder.
-        navigation.Go(PaneDestination.MailAnalysisMessage(work.MailboxAlias, work.MessageId));
-        Assert.Equal("page", SectionTab(tab, "Analysis").GetAttribute("aria-current"));
-        Assert.Equal("page", RailItem(tab, "Left alone").GetAttribute("aria-current"));
-        Assert.Equal("Left alone · Reply", tab.Find(".pane-detail__meta .status-chip").TextContent);
-
-        // Choosing another folder leaves the link so the address matches what's shown.
-        ShowFolder(tab, PaneInboxGroup.NeedsYou);
-        Assert.Equal(PaneDestination.MailNeedsYou(), navigation.Current);
-
-        // Selecting a row navigates to its link in the same tab.
-        tab.FindAll(".message-row").Single(row => row.QuerySelector(".row-subject")!.TextContent == "Visible").Click();
-        Assert.Equal(PaneDestination.MailAnalysisMessage(Gmail.Alias, "other"), navigation.Current);
-        Assert.Equal("Visible", tab.Find(".pane-detail__header h3").TextContent);
-        ShowTab(tab, "Inbox");
-        Assert.Equal(new PaneDestination(MailPaneView.PaneId), navigation.Current);
-        tab.FindAll(".message-row").Single(row => row.QuerySelector(".row-subject")!.TextContent == "Visible").Click();
-        Assert.Equal(PaneDestination.MailMessage(Gmail.Alias, "other"), navigation.Current);
+        return CreateContext(inbox);
     }
 
     [Fact]
-    public async Task MissingOrInaccessibleLinkedMessagesShowOneUnavailableStateAndRecover()
+    public async Task AnUnreadableLinkedMessageIsUnavailable()
     {
-        var message = Message("retry", "Recovered request", "Reply");
-        var unavailable = true;
-        var inbox = new FakeInbox(Overview((PaneInboxGroup.NeedsYou, [])))
-        {
-            Lookup = key => unavailable ? throw new TimeoutException()
-                : key == (message.MailboxAlias, message.MessageId) ? new(PaneInboxGroup.NeedsYou, message) : null
-        };
-        var changes = new FakeOwnerChanges(OwnerId);
-        await using var context = CreateContext(inbox, changes: changes);
-        var navigation = new NavigationHarness(context, PaneDestination.MailMessage("outlook-1", message.MessageId));
+        // Arrange
+        await using var fixture = new RecoveringLinkFixture();
+        var navigation = fixture.Navigation(PaneDestination.MailMessage("outlook-1", fixture.Message.MessageId));
+
+        // Act
         var tab = navigation.Render();
-        Assert.Equal("Message unavailable", tab.Find(".pane-detail__header h3").TextContent);
-        var unavailableText = tab.Find(".pane-detail").TextContent;
 
-        // The same ID in another mailbox is never used in its place, and a failed read looks the same.
-        unavailable = false;
-        await tab.InvokeAsync(() => changes.Publish(OwnerId, MailChangeTopics.Inbox(message.MailboxAlias)));
-        Assert.Equal(unavailableText, tab.Find(".pane-detail").TextContent);
-        Assert.All(inbox.Lookups, lookup => Assert.Equal("outlook-1", lookup.Alias));
+        // Assert
+        Assert.Equal("Message unavailable", tab.DetailHeading().TextContent);
+    }
 
-        navigation.Go(PaneDestination.MailMessage(message.MailboxAlias, message.MessageId));
-        tab.WaitForAssertion(() => Assert.Equal("Recovered request", tab.Find(".pane-detail__header h3").TextContent));
+    [Fact]
+    public async Task ALinkedMessageIsNeverReadFromAnotherMailboxWithTheSameId()
+    {
+        // Arrange
+        await using var fixture = new RecoveringLinkFixture();
+        var tab = fixture.Navigation(PaneDestination.MailMessage("outlook-1", fixture.Message.MessageId)).Render();
+        var unavailableText = tab.DetailArticle().TextContent;
+        fixture.Unavailable = false;
 
-        navigation.Go(PaneDestination.MailMessage(message.MailboxAlias, "missing"));
-        Assert.Equal(unavailableText, tab.Find(".pane-detail").TextContent);
+        // Act
+        await tab.InvokeAsync(() => fixture.Changes.Publish(OwnerId, MailChangeTopics.Inbox(fixture.Message.MailboxAlias)));
+
+        // Assert
+        Assert.Equal(unavailableText, tab.DetailArticle().TextContent);
+        Assert.All(fixture.Inbox.Lookups, lookup => Assert.Equal("outlook-1", lookup.Alias));
+    }
+
+    [Fact]
+    public async Task AnUnavailableLinkedMessageRecoversWhenItCanBeRead()
+    {
+        // Arrange
+        await using var fixture = new RecoveringLinkFixture();
+        var navigation = fixture.Navigation(PaneDestination.MailMessage("outlook-1", fixture.Message.MessageId));
+        var tab = navigation.Render();
+        fixture.Unavailable = false;
+
+        // Act
+        navigation.Go(PaneDestination.MailMessage(fixture.Message.MailboxAlias, fixture.Message.MessageId));
+
+        // Assert
+        tab.WaitForAssertion(() => Assert.Equal("Recovered request", tab.DetailHeading().TextContent));
+    }
+
+    [Fact]
+    public async Task AMissingLinkedMessageLooksTheSameAsAFailedRead()
+    {
+        // Arrange
+        await using var fixture = new RecoveringLinkFixture();
+        var navigation = fixture.Navigation(PaneDestination.MailMessage("outlook-1", fixture.Message.MessageId));
+        var tab = navigation.Render();
+        var unavailableText = tab.DetailArticle().TextContent;
+        fixture.Unavailable = false;
+
+        // Act
+        navigation.Go(PaneDestination.MailMessage(fixture.Message.MailboxAlias, "missing"));
+
+        // Assert
+        Assert.Equal(unavailableText, tab.DetailArticle().TextContent);
+    }
+
+    [Fact]
+    public async Task BackToMailFromAMissingLinkedMessageOpensTheMailList()
+    {
+        // Arrange
+        await using var fixture = new RecoveringLinkFixture { Unavailable = false };
+        var navigation = fixture.Navigation(PaneDestination.MailMessage(fixture.Message.MailboxAlias, "missing"));
+        var tab = navigation.Render();
+
+        // Act
         await PaneButton(tab, "Back to Mail").ClickAsync(new());
+
+        // Assert
         Assert.Equal(new PaneDestination(MailPaneView.PaneId), navigation.Current);
-        Assert.Empty(inbox.Handled);
+        Assert.Empty(fixture.Inbox.Handled);
+    }
+
+    private sealed class RecoveringLinkFixture : IAsyncDisposable
+    {
+        private readonly BunitContext _context;
+
+        public RecoveringLinkFixture()
+        {
+            Inbox = new FakeInbox(Overview((PaneInboxGroup.NeedsYou, [])))
+            {
+                Lookup = key => Unavailable ? throw new TimeoutException()
+                    : key == (Message.MailboxAlias, Message.MessageId) ? new(PaneInboxGroup.NeedsYou, Message) : null
+            };
+            _context = CreateContext(Inbox, changes: Changes);
+        }
+
+        public PaneInboxMessage Message { get; } = MailTabTests.Message("retry", "Recovered request", "Reply");
+        public bool Unavailable { get; set; } = true;
+        public FakeInbox Inbox { get; }
+        public FakeOwnerChanges Changes { get; } = new(OwnerId);
+
+        public NavigationHarness Navigation(PaneDestination start) => new(_context, start);
+
+        public ValueTask DisposeAsync() => _context.DisposeAsync();
     }
 
     [Theory]
@@ -320,28 +487,54 @@ public sealed class MailTabTests
     [InlineData(false)]
     public async Task ALinkedMessageTheLookupCanNoLongerReadIsUnavailableEvenWhenCached(bool readableMailboxes)
     {
+        // Arrange
+        await using var context = CreateCachedLinkContext(readableMailboxes);
+        var navigation = new NavigationHarness(context, PaneDestination.MailMessage(Gmail.Alias, "gone"));
+
+        // Act
+        var tab = navigation.Render();
+
+        // Assert
+        Assert.Equal("Message unavailable", tab.DetailHeading().TextContent);
+        Assert.DoesNotContain("Cached subject", tab.DetailArticle().TextContent);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task BackToMailFromACachedButUnreadableLinkOpensTheMailList(bool readableMailboxes)
+    {
+        // Arrange
+        await using var context = CreateCachedLinkContext(readableMailboxes);
+        var navigation = new NavigationHarness(context, PaneDestination.MailMessage(Gmail.Alias, "gone"));
+        var tab = navigation.Render();
+
+        // Act
+        await PaneButton(tab, "Back to Mail").ClickAsync(new());
+
+        // Assert
+        Assert.Equal(new PaneDestination(MailPaneView.PaneId), navigation.Current);
+    }
+
+    private static BunitContext CreateCachedLinkContext(bool readableMailboxes)
+    {
         // The overview still has the message, but it was removed or its mailbox lost read access since.
         var cached = Message("gone", "Cached subject", "Reply");
         var mailboxes = readableMailboxes ? new[] { Gmail } : [Gmail with { CanReadMail = false }];
-        await using var context = CreateContext(new FakeInbox(Overview([(PaneInboxGroup.NeedsYou, [cached])], mailboxes)));
-        var navigation = new NavigationHarness(context, PaneDestination.MailMessage(cached.MailboxAlias, cached.MessageId));
-
-        var tab = navigation.Render();
-
-        Assert.Equal("Message unavailable", tab.Find(".pane-detail__header h3").TextContent);
-        Assert.DoesNotContain("Cached subject", tab.Find("[aria-label=Details]").TextContent);
-        await PaneButton(tab, "Back to Mail").ClickAsync(new());
-        Assert.Equal(new PaneDestination(MailPaneView.PaneId), navigation.Current);
+        return CreateContext(new FakeInbox(Overview([(PaneInboxGroup.NeedsYou, [cached])], mailboxes)));
     }
 
     [Fact]
     public async Task NeedsYouDestinationOpensTheFolderWithoutASelection()
     {
+        // Arrange
         await using var context = CreateContext(new FakeInbox(Overview((PaneInboxGroup.LeftAlone, [Message("a", "Lunch", "Left alone")]))));
         context.RenderTree.Add<CascadingValue<PaneNavigation>>(p => p.Add(c => c.Value, new(PaneDestination.MailNeedsYou(), default)));
 
+        // Act
         var tab = Render(context);
 
+        // Assert
         Assert.Equal("page", SectionTab(tab, "Analysis").GetAttribute("aria-current"));
         Assert.Equal("page", RailItem(tab, "Needs you").GetAttribute("aria-current"));
         Assert.NotNull(tab.Find("[data-state=no-selection]"));
@@ -351,7 +544,7 @@ public sealed class MailTabTests
     public async Task MailOpensOnAPlainInboxWithSectionTabsInTheCommandBar()
     {
         // Arrange
-        await using var context = CreateTriagedInboxContext(narrow: false, out _);
+        await using var context = CreateTriagedInboxContext(out _);
 
         // Act
         var tab = Render(context);
@@ -372,42 +565,37 @@ public sealed class MailTabTests
         Assert.Equal(["sender@example.test", "Riley Chen", "René Dupont"],
             tab.FindAll(".message-row .row-sender").Select(sender => sender.TextContent));
         Assert.Equal("Inbox", tab.Find("#folder-heading").TextContent);
-        Assert.Equal("3", RailItem(tab, "Inbox").QuerySelector(".pane-rail-item__count")!.TextContent);
-        Assert.DoesNotContain(tab.FindAll(".pane-rail-item__text"), item => item.TextContent is "Needs you" or "Briefing" or "Cleanup");
+        Assert.Equal("3", tab.RailItem("Inbox").RailCount());
+        Assert.DoesNotContain(tab.RailItems().Select(item => item.RailText()), text => text is "Needs you" or "Briefing" or "Cleanup");
         Assert.Null(tab.Shell().Badge);
-        Assert.NotNull(tab.Find(".pane-rail input[type=search]"));
+        Assert.NotNull(tab.Find("nav[aria-label='Mail navigation'] input[type=search]"));
     }
 
-    [Theory]
-    [InlineData(375)]
-    [InlineData(1280)]
-    public async Task OpeningAnInboxMessageShowsItWithoutAnalysis(int width)
+    [Fact]
+    public async Task OpeningAnInboxMessageShowsItWithoutAnalysis()
     {
         // Arrange
-        var narrow = width < 768;
-        await using var context = CreateTriagedInboxContext(narrow, out _);
+        await using var context = CreateTriagedInboxContext(out _);
         var tab = Render(context);
 
         // Act
         tab.FindAll(".message-row").Single(row => row.TextContent.Contains("Contract to sign")).Click();
 
         // Assert
-        Assert.Equal(narrow ? "detail" : "list", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
-        Assert.Equal("Contract to sign", tab.Find(".pane-detail__header h3").TextContent);
-        Assert.Contains("Unread", tab.Find(".pane-detail__meta").TextContent);
-        Assert.Contains("\"Riley Chen\" <riley@example.test>", tab.Find(".pane-detail__meta").TextContent);
-        Assert.Empty(tab.FindAll(".pane-detail__actions"));
-        Assert.Empty(tab.FindAll(".pane-detail__meta .status-chip"));
-        Assert.DoesNotContain("You were asked to sign.", tab.Find(".pane-detail").TextContent);
+        Assert.True(tab.Shell().DetailRequest > 0);
+        Assert.Equal("Contract to sign", tab.DetailHeading().TextContent);
+        Assert.Contains("Unread", tab.DetailHeader().TextContent);
+        Assert.Contains("\"Riley Chen\" <riley@example.test>", tab.DetailHeader().TextContent);
+        Assert.Empty(tab.FindAll("article[aria-label] > [role=toolbar]"));
+        Assert.Empty(tab.DetailHeader().QuerySelectorAll(".status-chip"));
+        Assert.DoesNotContain("You were asked to sign.", tab.DetailArticle().TextContent);
     }
 
-    [Theory]
-    [InlineData(375)]
-    [InlineData(1280)]
-    public async Task TheAnalysisTabShowsTriageFoldersBriefingAndCleanup(int width)
+    [Fact]
+    public async Task TheAnalysisTabShowsTriageFoldersBriefingAndCleanup()
     {
         // Arrange
-        await using var context = CreateTriagedInboxContext(narrow: width < 768, out _);
+        await using var context = CreateTriagedInboxContext(out _);
         var tab = Render(context);
         tab.FindAll(".message-row").Single(row => row.TextContent.Contains("Contract to sign")).Click();
 
@@ -416,31 +604,28 @@ public sealed class MailTabTests
 
         // Assert
         Assert.Equal("page", SectionTab(tab, "Analysis").GetAttribute("aria-current"));
-        Assert.Equal("list", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
+        Assert.Equal(0, tab.Shell().DetailRequest);
         Assert.Equal("1 need you", tab.Shell().Badge);
         Assert.Equal("page", RailItem(tab, "Needs you").GetAttribute("aria-current"));
         Assert.NotNull(RailItem(tab, "Briefing"));
         Assert.NotNull(RailItem(tab, "Cleanup"));
         Assert.Equal("Take action", tab.Find(".message-row .row-status").TextContent);
-        Assert.Contains("Select a message", tab.Find(".pane-detail__empty").TextContent);
+        Assert.Contains("Select a message", tab.DetailArticle().TextContent);
     }
 
-    [Theory]
-    [InlineData(375)]
-    [InlineData(1280)]
-    public async Task OpeningAnAnalysisMessageShowsItsTriageStatusAndActions(int width)
+    [Fact]
+    public async Task OpeningAnAnalysisMessageShowsItsTriageStatusAndActions()
     {
         // Arrange
-        var narrow = width < 768;
-        await using var context = CreateTriagedInboxContext(narrow, out _);
+        await using var context = CreateTriagedInboxContext(out _);
         var tab = Render(context);
 
         // Act
         Open(tab, PaneInboxGroup.SuggestedCleanup, "Weekly newsletter");
 
         // Assert
-        Assert.Equal(narrow ? "detail" : "list", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
-        Assert.Equal("Suggested cleanup · Suggested: archive", tab.Find(".pane-detail__meta .status-chip").TextContent);
+        Assert.True(tab.Shell().DetailRequest > 0);
+        Assert.Equal("Suggested cleanup · Suggested: archive", tab.DetailHeader().QuerySelector(".status-chip")!.TextContent);
         Assert.NotNull(PaneButton(tab, "Summarize with Copilot"));
         Assert.NotNull(PaneButton(tab, "Always keep sender"));
     }
@@ -449,7 +634,7 @@ public sealed class MailTabTests
     public async Task ReturningToTheInboxTabClearsTheAnalysisSelection()
     {
         // Arrange
-        await using var context = CreateTriagedInboxContext(narrow: false, out var inbox);
+        await using var context = CreateTriagedInboxContext(out var inbox);
         var tab = Render(context);
         Open(tab, PaneInboxGroup.SuggestedCleanup, "Weekly newsletter");
 
@@ -462,7 +647,7 @@ public sealed class MailTabTests
         Assert.Empty(inbox.Handled);
     }
 
-    private static BunitContext CreateTriagedInboxContext(bool narrow, out FakeInbox inbox)
+    private static BunitContext CreateTriagedInboxContext(out FakeInbox inbox)
     {
         var contract = Message("a", "Contract to sign", "Take action") with
         {
@@ -479,25 +664,22 @@ public sealed class MailTabTests
             (PaneInboxGroup.NeedsYou, [contract]),
             (PaneInboxGroup.SuggestedCleanup, [newsletter]),
             (PaneInboxGroup.LeftAlone, [lunch])));
-        var context = CreateContext(inbox);
-        var module = context.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js");
-        module.Setup<bool>("openDetail", _ => true).SetResult(narrow);
-        module.Setup<bool>("hasSelection", _ => true).SetResult(true);
-        module.SetupVoid("focusDetail", _ => true).SetVoidResult();
-        module.SetupVoid("restoreList", _ => true).SetVoidResult();
-        return context;
+        return CreateContext(inbox);
     }
 
     [Fact]
     public async Task AnEmptyInboxSaysSoWithoutTriageFolders()
     {
+        // Arrange
         await using var context = CreateContext(new FakeInbox(Overview()));
 
+        // Act
         var tab = Render(context);
 
+        // Assert
         Assert.Equal("Your Inbox is empty.", tab.Find(".empty-folder").TextContent);
-        Assert.Equal("0", RailItem(tab, "Inbox").QuerySelector(".pane-rail-item__count")!.TextContent);
-        Assert.Equal("Select a message to read it.", tab.Find(".pane-detail__empty").TextContent.Trim());
+        Assert.Equal("0", tab.RailItem("Inbox").RailCount());
+        Assert.Equal("Select a message to read it.", tab.DetailArticle().TextContent.Trim());
     }
 
     [Fact]
@@ -551,18 +733,21 @@ public sealed class MailTabTests
         var tab = Render(context);
 
         // Assert
-        Assert.Equal("Mail", tab.Find("section.pane-layout").GetAttribute("aria-label"));
+        Assert.Equal("Mail", tab.Shell().Title);
         Assert.Equal("Inbox commands", tab.Shell().CommandLabel);
-        Assert.Equal("Mail navigation", tab.Find("nav.pane-rail").GetAttribute("aria-label"));
-        Assert.Equal(["Filters", "Folders", "Tools", "Mailboxes"], tab.FindAll(".pane-rail-section__title").Select(title => title.TextContent));
-        Assert.NotNull(tab.Find("[aria-label='Main content'] .message-list"));
-        Assert.NotNull(tab.Find("[aria-label=Details] .pane-detail"));
+        Assert.Equal(["mail-navigation"], tab.RegionControlIds(PaneRegion.Rail));
+        Assert.Equal(["Filters", "Folders", "Tools", "Mailboxes"],
+            tab.FindAll("nav[aria-label='Mail navigation'] h3").Select(title => title.TextContent));
+        Assert.Equal(["inbox-list"], tab.RegionControlIds(PaneRegion.Main));
+        Assert.NotNull(tab.Find(".message-list"));
+        Assert.Equal(["reading-pane"], tab.RegionControlIds(PaneRegion.Detail));
+        Assert.NotNull(tab.DetailArticle());
         Assert.Equal(["mail-tabs"], tab.Shell().Controls.Where(control => control.Region == PaneRegion.CommandInfo).Select(control => control.Id));
-        Assert.NotNull(tab.Find(".pane-rail input[type=search]"));
-        Assert.Equal("All mailboxes", tab.Find(".pane-layout__rail-summary").TextContent);
+        Assert.NotNull(tab.Find("nav[aria-label='Mail navigation'] input[type=search]"));
+        Assert.Equal("All mailboxes", tab.Shell().RailSummary);
         // The Inbox tab and list header name the section, so the title doesn't repeat it.
         Assert.Equal("Mail", tab.Shell().CommandTitle);
-        Assert.NotNull(tab.Find(".pane-rail .inbox-mailbox button"));
+        Assert.NotNull(tab.Find("nav[aria-label='Mail navigation'] .inbox-mailbox button"));
         Assert.Equal("page", RailItem(tab, "Inbox").GetAttribute("aria-current"));
     }
 
@@ -578,13 +763,13 @@ public sealed class MailTabTests
 
         // Assert
         Assert.Equal("Analysis commands", tab.Shell().CommandLabel);
-        Assert.Equal("Needs you · All mailboxes", tab.Find(".pane-layout__rail-summary").TextContent);
+        Assert.Equal("Needs you · All mailboxes", tab.Shell().RailSummary);
         Assert.Equal("page", RailItem(tab, "Needs you").GetAttribute("aria-current"));
         Assert.Empty(tab.FindAll(".cleanup-mailbox"));
         Assert.DoesNotContain(tab.FindAll("button"), button => button.TextContent.Trim() == "Use WorkIQ");
         // Rows are plain items with no actions; actions appear in the reading pane for the selected message.
         Assert.Empty(tab.FindAll(".message-list button button"));
-        Assert.Contains("Select a message", tab.Find(".pane-detail__empty").TextContent);
+        Assert.Contains("Select a message", tab.DetailArticle().TextContent);
     }
 
     [Fact]
@@ -599,9 +784,9 @@ public sealed class MailTabTests
 
         // Assert
         Assert.Equal("true", tab.Find(".message-row[aria-current]").GetAttribute("aria-current"));
-        Assert.Equal("Contract to sign", tab.Find(".pane-detail__header h3").TextContent);
+        Assert.Equal("Contract to sign", tab.DetailHeading().TextContent);
         Assert.NotNull(PaneButton(tab, "Mark handled"));
-        Assert.Empty(tab.FindAll(".pane-detail button.keep-sender"));
+        Assert.Empty(tab.DetailArticle().QuerySelectorAll("button.keep-sender"));
     }
 
     [Fact]
@@ -616,7 +801,7 @@ public sealed class MailTabTests
         ShowFolder(tab, PaneInboxGroup.SuggestedCleanup);
 
         // Assert
-        Assert.Empty(tab.FindAll(".pane-detail__header"));
+        Assert.Empty(tab.FindAll("article[aria-label] > header"));
     }
 
     [Fact]
@@ -642,54 +827,51 @@ public sealed class MailTabTests
         (PaneInboxGroup.SuggestedCleanup, [Message("b", "Weekly newsletter", "Archive")])));
 
     [Fact]
-    public async Task NarrowReadingReturnsToTheSameInboxFolderAndFilter()
+    public async Task ReadingAMessageKeepsItsFolderAndFilterToReturnTo()
     {
+        // Arrange
         const string subject = "A synthetic newsletter with a long subject that must be readable after opening the row";
         var inbox = new FakeInbox(Overview((PaneInboxGroup.SuggestedCleanup, [Message("a", subject, "Archive")])));
         await using var context = CreateContext(inbox);
-        var module = context.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js");
-        module.Setup<bool>("openDetail", _ => true).SetResult(true);
-        module.Setup<bool>("hasSelection", _ => true).SetResult(true);
-        module.SetupVoid("focusDetail", _ => true).SetVoidResult();
-        module.SetupVoid("restoreList", _ => true).SetVoidResult();
         var tab = Render(context);
         await tab.Find("input[type=search]").InputAsync("newsletter");
+
+        // Act
         Open(tab, PaneInboxGroup.SuggestedCleanup, subject);
 
-        Assert.Equal("detail", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
-        Assert.Equal(subject, tab.Find(".pane-detail h3").TextContent);
-        Assert.Equal("Back to messages", tab.Find(".pane-layout__back").TextContent);
-        await tab.Find(".pane-layout__back").ClickAsync(new());
-
-        Assert.Equal("list", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
-        Assert.Equal("Suggested cleanup · All mailboxes", tab.Find(".pane-layout__rail-summary").TextContent);
+        // Assert
+        var shell = tab.Shell();
+        Assert.True(shell.DetailRequest > 0);
+        Assert.Equal("Back to messages", shell.BackLabel);
+        Assert.Equal("Suggested cleanup · All mailboxes", shell.RailSummary);
+        Assert.Equal(subject, tab.DetailHeading().TextContent);
         Assert.Equal("newsletter", tab.Find("input[type=search]").GetAttribute("value"));
         Assert.Contains(subject, tab.Find(".message-row[aria-current=true]").TextContent);
-        Assert.Single(module.Invocations, invocation => invocation.Identifier == "restoreList");
     }
 
     [Theory]
     [InlineData("Mark handled", "The change could not be saved. Try again.")]
     [InlineData("Summarize with Copilot", "Could not summarize that message. Sync the mailbox and try again.")]
-    public async Task NarrowReadingShowsActionFailuresWithoutReturningToTheList(string action, string notice)
+    public async Task ActionFailuresAreShownWithoutLeavingTheMessage(string action, string notice)
     {
+        // Arrange
         var inbox = new FakeInbox(Overview((PaneInboxGroup.NeedsYou, [Message("a", "Contract to sign", "Take action")])))
         {
             OnHandled = _ => throw new TimeoutException(),
         };
         var orchestrator = new FakeOrchestrator { QueueFailure = new InvalidOperationException() };
         await using var context = CreateContext(inbox, orchestrator: orchestrator);
-        var module = context.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js");
-        module.Setup<bool>("openDetail", _ => true).SetResult(true);
-        module.Setup<bool>("hasSelection", _ => true).SetResult(true);
-        module.SetupVoid("focusDetail", _ => true).SetVoidResult();
         var tab = Render(context);
         Open(tab, PaneInboxGroup.NeedsYou, "Contract to sign");
 
+        // Act
         await PaneButton(tab, action).ClickAsync(new());
 
-        Assert.Equal("detail", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
-        Assert.Equal(notice, tab.Find(".pane-layout__bar [data-state=inbox-status][role=status]").TextContent.Trim());
+        // Assert
+        Assert.True(tab.Shell().DetailRequest > 0);
+        Assert.Equal("Contract to sign", tab.DetailHeading().TextContent);
+        Assert.Equal(PaneRegion.CommandInfo, tab.RegionOf("inbox-status"));
+        Assert.Equal(notice, tab.Find("[data-state=inbox-status][role=status]").TextContent.Trim());
     }
 
     [Fact]
@@ -723,32 +905,54 @@ public sealed class MailTabTests
     [Fact]
     public async Task InboxRefreshUpdatesVisibleRowsWithoutReplacingTheFolderControl()
     {
-        var before = Message("a", "Before refresh", "Take action");
-        var current = before;
-        var inbox = new FakeInbox(PaneInboxOverview.Empty)
-        {
-            Respond = _ => Overview((PaneInboxGroup.NeedsYou, [current]))
-        };
-        var changes = new FakeOwnerChanges(OwnerId);
-        await using var context = CreateContext(inbox, changes: changes);
+        // Arrange
+        var fixture = new RefreshingInbox();
+        await using var context = CreateContext(fixture.Inbox, changes: fixture.Changes);
         var tab = Render(context);
         ShowTab(tab, "Analysis");
         var list = tab.FindComponent<MessageList>().Instance;
-        Open(tab, PaneInboxGroup.NeedsYou, before.Subject);
+        Open(tab, PaneInboxGroup.NeedsYou, "Before refresh");
+        fixture.Current = fixture.Current with { Subject = "After refresh" };
 
-        current = before with { Subject = "After refresh" };
-        await tab.InvokeAsync(() => changes.Publish(OwnerId, MailChangeTopics.Inbox(Gmail.Alias)));
+        // Act
+        await tab.InvokeAsync(() => fixture.Changes.Publish(OwnerId, MailChangeTopics.Inbox(Gmail.Alias)));
 
+        // Assert
         tab.WaitForAssertion(() =>
         {
             Assert.Same(list, tab.FindComponent<MessageList>().Instance);
-            Assert.Contains(current.Subject, tab.Find(".message-row[aria-current=true]").TextContent);
-            Assert.Equal(current.Subject, tab.Find(".pane-detail__header h3").TextContent);
+            Assert.Contains("After refresh", tab.Find(".message-row[aria-current=true]").TextContent);
+            Assert.Equal("After refresh", tab.DetailHeading().TextContent);
         });
+    }
 
+    [Fact]
+    public async Task OpeningAnotherFolderReplacesTheFolderControlAndClearsTheSelection()
+    {
+        // Arrange
+        var fixture = new RefreshingInbox();
+        await using var context = CreateContext(fixture.Inbox, changes: fixture.Changes);
+        var tab = Render(context);
+        ShowTab(tab, "Analysis");
+        var list = tab.FindComponent<MessageList>().Instance;
+        Open(tab, PaneInboxGroup.NeedsYou, "Before refresh");
+
+        // Act
         ShowFolder(tab, PaneInboxGroup.LeftAlone);
+
+        // Assert
         Assert.NotSame(list, tab.FindComponent<MessageList>().Instance);
-        Assert.Contains("Select a message", tab.Find(".pane-detail__empty").TextContent);
+        Assert.Contains("Select a message", tab.DetailArticle().TextContent);
+    }
+
+    private sealed class RefreshingInbox
+    {
+        public RefreshingInbox() =>
+            Inbox = new FakeInbox(PaneInboxOverview.Empty) { Respond = _ => Overview((PaneInboxGroup.NeedsYou, [Current])) };
+
+        public PaneInboxMessage Current { get; set; } = Message("a", "Before refresh", "Take action");
+        public FakeInbox Inbox { get; }
+        public FakeOwnerChanges Changes { get; } = new(OwnerId);
     }
 
     [Fact]
@@ -891,23 +1095,39 @@ public sealed class MailTabTests
     }
 
     [Fact]
-    public async Task AThreadSummaryIsOfferedOnlyForMessagesWithMoreThanOneSyncedReply()
+    public async Task AThreadSummaryIsNotOfferedForASingleMessage()
     {
-        var orchestrator = new FakeOrchestrator();
-        var inbox = new FakeInbox(Overview((PaneInboxGroup.NeedsYou,
-            [Message("a", "Contract to sign", "Take action") with { ThreadCount = 3 }, Message("b", "Single", "Read")])));
-        await using var context = CreateContext(inbox, orchestrator: orchestrator);
+        // Arrange
+        await using var context = CreateContext(ThreadInbox());
         var tab = Render(context);
 
+        // Act
         Open(tab, PaneInboxGroup.NeedsYou, "Single");
-        Assert.Empty(tab.FindAll(".pane-detail button.summarize-thread"));
+
+        // Assert
+        Assert.Empty(tab.DetailArticle().QuerySelectorAll("button.summarize-thread"));
+    }
+
+    [Fact]
+    public async Task SummarizingAThreadWithSeveralSyncedRepliesQueuesAThreadSummary()
+    {
+        // Arrange
+        var orchestrator = new FakeOrchestrator();
+        await using var context = CreateContext(ThreadInbox(), orchestrator: orchestrator);
+        var tab = Render(context);
         Open(tab, PaneInboxGroup.NeedsYou, "Contract to sign");
+
+        // Act
         await tab.InvokeAsync(() => PaneButton(tab, "Summarize thread (3)").Click());
 
+        // Assert
         var (_, request) = Assert.Single(orchestrator.Requests);
         Assert.Equal((MailJobKinds.SummarizeMessages, "gmail-1", "a", true, "Summarize thread"),
             (request.Kind, request.ConnectionAlias, request.MessageId, request.Thread, request.Title));
     }
+
+    private static FakeInbox ThreadInbox() => new(Overview((PaneInboxGroup.NeedsYou,
+        [Message("a", "Contract to sign", "Take action") with { ThreadCount = 3 }, Message("b", "Single", "Read")])));
 
     [Fact]
     public async Task FiltersAndScrollingAreSentToTheInboxQuery()
@@ -989,7 +1209,7 @@ public sealed class MailTabTests
         var tab = Render(context);
         Open(tab, PaneInboxGroup.NeedsYou, message.Subject);
         await PaneButton(tab, "Mark handled").ClickAsync(new());
-        tab.WaitForAssertion(() => Assert.Contains("Handled", tab.Find(".pane-detail__meta .status-chip").TextContent));
+        tab.WaitForAssertion(() => Assert.Contains("Handled", tab.DetailHeader().QuerySelector(".status-chip")!.TextContent));
 
         // Act
         await PaneButton(tab, "Undo").ClickAsync(new());
@@ -1021,7 +1241,7 @@ public sealed class MailTabTests
         await tab.InvokeAsync(changes.Poll);
 
         // Assert
-        tab.WaitForAssertion(() => Assert.Equal("1", RailItem(tab, "Inbox").QuerySelector(".pane-rail-item__count")!.TextContent));
+        tab.WaitForAssertion(() => Assert.Equal("1", tab.RailItem("Inbox").RailCount()));
         Assert.DoesNotContain("could not be refreshed", tab.Markup);
     }
 
@@ -1405,38 +1625,87 @@ public sealed class MailTabTests
     }
 
     [Fact]
-    public async Task SkippingAGroupOrKeepingASenderOnlyChangesTaylorOsState()
+    public async Task ALeftAloneMessageExplainsWhyItWasLeftAlone()
     {
-        var orchestrator = new FakeOrchestrator();
-        var cleanup = new FakeCleanup
-        {
-            Plan = Plan(PaneCleanupStatus.Prepared,
-                new PaneCleanupGroup("g1", "news@example.test", "Weekly digest", "Move to Archive", 3, false, 0, 0, 0, 0)),
-            Preferences = [new PaneSenderPreference("promo@example.test", false, true, 0, 2)]
-        };
-        var inbox = new FakeInbox(Overview([(PaneInboxGroup.SuggestedCleanup, [Message("b", "Weekly newsletter", "Suggested: archive")]),
-            (PaneInboxGroup.LeftAlone, [Message("c", "Lunch photos", "Kept") with { LeftAloneReason = "You chose to always keep mail from this sender in this mailbox." }])],
-            [CleanupGmail]));
-        await using var context = CreateContext(inbox, orchestrator: orchestrator, cleanup: cleanup);
+        // Arrange
+        await using var context = CreateContext(PreferenceInbox(), cleanup: PreferenceCleanup());
         var tab = Render(context);
 
+        // Act
         Open(tab, PaneInboxGroup.LeftAlone, "Lunch photos");
-        Assert.Contains("Why it's left alone: You chose to always keep", tab.Find(".pane-detail .left-alone-reason").TextContent);
+
+        // Assert
+        Assert.Contains("Why it's left alone: You chose to always keep", tab.DetailArticle().QuerySelector(".left-alone-reason")!.TextContent);
+    }
+
+    [Fact]
+    public async Task KeepingASenderFromTheReadingPaneOnlyChangesTaylorOsState()
+    {
+        // Arrange
+        var orchestrator = new FakeOrchestrator();
+        var cleanup = PreferenceCleanup();
+        var inbox = PreferenceInbox();
+        await using var context = CreateContext(inbox, orchestrator: orchestrator, cleanup: cleanup);
+        var tab = Render(context);
         Open(tab, PaneInboxGroup.SuggestedCleanup, "Weekly newsletter");
+
+        // Act
         await tab.InvokeAsync(() => PaneButton(tab, "Always keep sender").Click());
-        ShowView(tab, "Cleanup");
-        Assert.Contains("Learned: kept after you declined cleanup 2 times", tab.Find(".sender-preferences").TextContent);
 
-        await tab.InvokeAsync(() => tab.FindAll(".cleanup-group button").Single(b => b.TextContent == "Skip").Click());
-        await tab.InvokeAsync(() => tab.FindAll(".cleanup-group button").Single(b => b.TextContent == "Always keep sender").Click());
-        await tab.InvokeAsync(() => tab.FindAll(".sender-preferences button").Single(b => b.TextContent == "Forget").Click());
-        await tab.InvokeAsync(() => tab.Find("button.reset-preferences").Click());
-
-        Assert.Equal(["keep gmail-1 b", "exclude g1 False", "exclude g1 True", "forget gmail-1 promo@example.test", "reset gmail-1"],
-            cleanup.Calls);
+        // Assert
+        Assert.Equal(["keep gmail-1 b"], cleanup.Calls);
         Assert.Empty(orchestrator.Requests);
         Assert.Empty(inbox.Handled);
     }
+
+    [Fact]
+    public async Task CleanupShowsWhatItLearnedAboutSenders()
+    {
+        // Arrange
+        await using var context = CreateContext(PreferenceInbox(), cleanup: PreferenceCleanup());
+        var tab = Render(context);
+
+        // Act
+        ShowView(tab, "Cleanup");
+
+        // Assert
+        Assert.Contains("Learned: kept after you declined cleanup 2 times", tab.Find(".sender-preferences").TextContent);
+    }
+
+    [Theory]
+    [InlineData(".cleanup-group button", "Skip", "exclude g1 False")]
+    [InlineData(".cleanup-group button", "Always keep sender", "exclude g1 True")]
+    [InlineData(".sender-preferences button", "Forget", "forget gmail-1 promo@example.test")]
+    [InlineData("button.reset-preferences", null, "reset gmail-1")]
+    public async Task SkippingAGroupOrKeepingASenderOnlyChangesTaylorOsState(string selector, string? text, string call)
+    {
+        // Arrange
+        var orchestrator = new FakeOrchestrator();
+        var cleanup = PreferenceCleanup();
+        var inbox = PreferenceInbox();
+        await using var context = CreateContext(inbox, orchestrator: orchestrator, cleanup: cleanup);
+        var tab = Render(context);
+        ShowView(tab, "Cleanup");
+
+        // Act
+        await tab.InvokeAsync(() => tab.FindAll(selector).Single(b => text is null || b.TextContent == text).Click());
+
+        // Assert
+        Assert.Equal([call], cleanup.Calls);
+        Assert.Empty(orchestrator.Requests);
+        Assert.Empty(inbox.Handled);
+    }
+
+    private static FakeCleanup PreferenceCleanup() => new()
+    {
+        Plan = Plan(PaneCleanupStatus.Prepared,
+            new PaneCleanupGroup("g1", "news@example.test", "Weekly digest", "Move to Archive", 3, false, 0, 0, 0, 0)),
+        Preferences = [new PaneSenderPreference("promo@example.test", false, true, 0, 2)]
+    };
+
+    private static FakeInbox PreferenceInbox() => new(Overview([(PaneInboxGroup.SuggestedCleanup, [Message("b", "Weekly newsletter", "Suggested: archive")]),
+        (PaneInboxGroup.LeftAlone, [Message("c", "Lunch photos", "Kept") with { LeftAloneReason = "You chose to always keep mail from this sender in this mailbox." }])],
+        [CleanupGmail]));
 
     [Fact]
     public async Task EachPreviewGroupShowsWhyItsItemsMatched()
@@ -1535,65 +1804,216 @@ public sealed class MailTabTests
     }
 
     [Fact]
-    public async Task WatchedFolderBrowsingShowsHierarchyUnreadCountsSearchAndReadOnlyDetails()
+    public async Task WatchedFoldersShowTheirHierarchyAndUnreadCountsInTheRail()
     {
-        var changes = new FakeOwnerChanges(OwnerId);
-        var folders = new FakeFolderBrowser();
-        var key = new MailFolderKey(Gmail.Alias, "receipts");
-        folders.Folders = [new(key, "Receipts", 2, true, default)];
-        folders.Messages =
-        [
-            new("invoice", "Northwind Studio", "December invoice", Now, false),
-            new("shipping", "Contoso Books", "Shipping confirmation", Now.AddDays(-1), false)
-        ];
-        await using var context = CreateContext(new FakeInbox(Overview()), changes: changes, browsing: folders);
-        var tab = Render(context);
+        // Arrange
+        await using var fixture = new WatchedFolderFixture();
 
-        var child = tab.Find(".watched-folder-children button");
+        // Act
+        var tab = fixture.Render();
+
+        // Assert
+        var child = tab.RailItem("Receipts");
         Assert.Contains("Archive", tab.Find(".watched-folder-parent").TextContent);
-        Assert.Contains("Receipts", child.TextContent);
-        Assert.Equal("2 unread", child.QuerySelector(".pane-rail-item__count")?.GetAttribute("aria-label"));
-        await child.ClickAsync(new());
+        Assert.Contains("Receipts", tab.Find(".watched-folder-children button").TextContent);
+        Assert.Equal("2 unread", child.RailCountLabel());
+    }
+
+    [Fact]
+    public async Task OpeningAWatchedFolderListsItsMessages()
+    {
+        // Arrange
+        await using var fixture = new WatchedFolderFixture();
+        var tab = fixture.Render();
+
+        // Act
+        await tab.RailItem("Receipts").ClickAsync(new());
+
+        // Assert
         Assert.Equal("Receipts", tab.Find("#folder-heading").TextContent);
-        Assert.Contains("Receipts · ", tab.Find(".pane-layout__rail-summary").TextContent);
+        Assert.Contains("Receipts · ", tab.Shell().RailSummary);
         Assert.Contains("Shipping confirmation", tab.Find(".message-list").TextContent);
+    }
+
+    [Fact]
+    public async Task SearchingAWatchedFolderFiltersItsMessages()
+    {
+        // Arrange
+        await using var fixture = new WatchedFolderFixture();
+        var tab = fixture.Render();
+        await tab.RailItem("Receipts").ClickAsync(new());
+
+        // Act
         await tab.Find("input[type=search]").InputAsync("invoice");
+
+        // Assert
         Assert.DoesNotContain("Shipping confirmation", tab.Find(".message-list").TextContent);
+        Assert.Contains("December invoice", tab.Find(".message-list").TextContent);
+    }
+
+    [Fact]
+    public async Task OpeningAWatchedFolderMessageShowsItsTextReadOnly()
+    {
+        // Arrange
+        await using var fixture = new WatchedFolderFixture();
+        var tab = await fixture.SearchAsync();
+
+        // Act
         await tab.Find(".message-row").ClickAsync(new());
-        Assert.Equal("true", tab.Find(".pane-layout__grid").GetAttribute("data-list-detail"));
+
+        // Assert
+        Assert.True(tab.Shell().DetailRequest > 0);
         Assert.Equal("<img src=x onerror=alert(1)> Your December invoice is ready.", tab.Find(".folder-message-text").TextContent);
         Assert.Empty(tab.FindAll(".folder-message-text img"));
         Assert.DoesNotContain("Mark handled", tab.Markup);
         Assert.DoesNotContain("Summarize with Copilot", tab.Markup);
+    }
 
-        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Account()));
+    [Fact]
+    public async Task AnUnrelatedAccountChangeKeepsTheOpenWatchedFolderMessage()
+    {
+        // Arrange
+        await using var fixture = new WatchedFolderFixture();
+        var tab = await fixture.OpenMessageAsync();
+
+        // Act
+        await tab.InvokeAsync(() => fixture.Changes.Publish(OwnerId, ChangeTopic.Account()));
+
+        // Assert
         Assert.NotEmpty(tab.FindAll(".folder-message-text"));
-        Assert.Equal(1, folders.PathReads);
+        Assert.Equal(1, fixture.Folders.PathReads);
+    }
 
-        folders.Folders = [folders.Folders[0] with { Version = new(Guid.NewGuid(), 1, Guid.NewGuid()) }];
-        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Account(key.Alias)));
+    [Fact]
+    public async Task ANewFolderVersionClosesTheOpenWatchedFolderMessage()
+    {
+        // Arrange
+        await using var fixture = new WatchedFolderFixture();
+        var tab = await fixture.OpenMessageAsync();
+
+        // Act
+        await fixture.ChangeVersionAsync(tab);
+
+        // Assert
         tab.WaitForAssertion(() =>
         {
             Assert.Empty(tab.FindAll(".folder-message-text"));
-            Assert.Equal(2, folders.PathReads);
+            Assert.Equal(2, fixture.Folders.PathReads);
         });
-        await tab.Find(".message-row").ClickAsync(new());
-        Assert.NotEmpty(tab.FindAll(".folder-message-text"));
+    }
 
-        folders.Folders = [folders.Folders[0] with { UnreadCount = 0 }];
-        folders.Messages = [];
-        await tab.InvokeAsync(() => changes.Publish(OwnerId, MailChangeTopics.Folders(key.Alias)));
+    [Fact]
+    public async Task AWatchedFolderMessageReopensAfterANewFolderVersion()
+    {
+        // Arrange
+        await using var fixture = new WatchedFolderFixture();
+        var tab = await fixture.OpenMessageAsync();
+        await fixture.ChangeVersionAsync(tab);
+        tab.WaitForAssertion(() => Assert.Equal(2, fixture.Folders.PathReads));
+
+        // Act
+        await tab.Find(".message-row").ClickAsync(new());
+
+        // Assert
+        Assert.NotEmpty(tab.FindAll(".folder-message-text"));
+    }
+
+    [Fact]
+    public async Task AnEmptiedWatchedFolderUpdatesItsCountListAndOpenMessage()
+    {
+        // Arrange
+        await using var fixture = new WatchedFolderFixture();
+        var tab = await fixture.OpenMessageAsync();
+        fixture.Folders.Folders = [fixture.Folders.Folders[0] with { UnreadCount = 0 }];
+        fixture.Folders.Messages = [];
+
+        // Act
+        await tab.InvokeAsync(() => fixture.Changes.Publish(OwnerId, MailChangeTopics.Folders(fixture.Key.Alias)));
+
+        // Assert
         tab.WaitForAssertion(() =>
         {
-            Assert.Equal("0 unread", tab.Find(".watched-folder-children .pane-rail-item__count").GetAttribute("aria-label"));
+            Assert.Equal("0 unread", tab.RailItem("Receipts").RailCountLabel());
             Assert.Contains("No messages match this search.", tab.Markup);
             Assert.Contains("This message is no longer in the saved folder.", tab.Markup);
         });
-        folders.Folders = [];
-        await tab.InvokeAsync(() => changes.Publish(OwnerId, MailChangeTopics.Folders(key.Alias)));
+    }
+
+    [Fact]
+    public async Task AnOpenWatchedFolderThatIsNoLongerSyncedSaysSo()
+    {
+        // Arrange
+        await using var fixture = new WatchedFolderFixture();
+        var tab = await fixture.OpenMessageAsync();
+        fixture.Folders.Folders = [];
+
+        // Act
+        await tab.InvokeAsync(() => fixture.Changes.Publish(OwnerId, MailChangeTopics.Folders(fixture.Key.Alias)));
+
+        // Assert
         tab.WaitForAssertion(() => Assert.Contains("This folder is no longer synced.", tab.Markup));
+    }
+
+    [Fact]
+    public async Task OpeningAnInboxFolderLeavesAnUnsyncedWatchedFolder()
+    {
+        // Arrange
+        await using var fixture = new WatchedFolderFixture();
+        var tab = await fixture.OpenMessageAsync();
+        fixture.Folders.Folders = [];
+        await tab.InvokeAsync(() => fixture.Changes.Publish(OwnerId, MailChangeTopics.Folders(fixture.Key.Alias)));
+        tab.WaitForAssertion(() => Assert.Contains("This folder is no longer synced.", tab.Markup));
+
+        // Act
         ShowFolder(tab, PaneInboxGroup.NeedsYou);
+
+        // Assert
         Assert.Equal("Needs you", tab.Find("#folder-heading").TextContent);
+    }
+
+    private sealed class WatchedFolderFixture : IAsyncDisposable
+    {
+        private readonly BunitContext _context;
+
+        public WatchedFolderFixture()
+        {
+            Folders.Folders = [new(Key, "Receipts", 2, true, default)];
+            Folders.Messages =
+            [
+                new("invoice", "Northwind Studio", "December invoice", Now, false),
+                new("shipping", "Contoso Books", "Shipping confirmation", Now.AddDays(-1), false)
+            ];
+            _context = CreateContext(new FakeInbox(Overview()), changes: Changes, browsing: Folders);
+        }
+
+        public FakeOwnerChanges Changes { get; } = new(OwnerId);
+        public FakeFolderBrowser Folders { get; } = new();
+        public MailFolderKey Key { get; } = new(Gmail.Alias, "receipts");
+
+        public IRenderedComponent<MailTab> Render() => MailTabTests.Render(_context);
+
+        public async Task<IRenderedComponent<MailTab>> SearchAsync()
+        {
+            var tab = Render();
+            await tab.RailItem("Receipts").ClickAsync(new());
+            await tab.Find("input[type=search]").InputAsync("invoice");
+            return tab;
+        }
+
+        public async Task<IRenderedComponent<MailTab>> OpenMessageAsync()
+        {
+            var tab = await SearchAsync();
+            await tab.Find(".message-row").ClickAsync(new());
+            return tab;
+        }
+
+        public Task ChangeVersionAsync(IRenderedComponent<MailTab> tab)
+        {
+            Folders.Folders = [Folders.Folders[0] with { Version = new(Guid.NewGuid(), 1, Guid.NewGuid()) }];
+            return tab.InvokeAsync(() => Changes.Publish(OwnerId, ChangeTopic.Account(Key.Alias)));
+        }
+
+        public ValueTask DisposeAsync() => _context.DisposeAsync();
     }
 
     private static BunitContext CreateContext(FakeInbox inbox, FakeSelection? selection = null,
@@ -1601,7 +2021,7 @@ public sealed class MailTabTests
         FakeFolderBrowser? browsing = null)
     {
         var context = new BunitContext();
-        context.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js").Setup<bool>("openDetail", _ => true).SetResult(false);
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
         context.Services.AddSingleton<IOwnerChanges>(changes ?? new FakeOwnerChanges(OwnerId));
         context.AddCurrentUser();
         context.Services.AddSingleton<IMailPaneInbox>(inbox);
@@ -1660,7 +2080,7 @@ public sealed class MailTabTests
         tab.FindAll("nav.mail-section-tabs button").Single(button => button.TextContent.Trim() == name);
 
     private static AngleSharp.Dom.IElement RailItem(IRenderedComponent<MailTab> tab, string text) =>
-        tab.FindAll(".pane-rail .pane-rail-item").Single(item => item.QuerySelector(".pane-rail-item__text")!.TextContent == text);
+        tab.RailItem(text);
 
     private static void Open(IRenderedComponent<MailTab> tab, PaneInboxGroup group, string subject)
     {
@@ -1669,7 +2089,7 @@ public sealed class MailTabTests
     }
 
     private static AngleSharp.Dom.IElement PaneButton(IRenderedComponent<MailTab> tab, string text) =>
-        tab.FindAll(".pane-detail__actions button").Single(button => button.TextContent.Trim() == text);
+        tab.FindAll("article[aria-label] > [role=toolbar] button").Single(button => button.TextContent.Trim() == text);
 
     private static AngleSharp.Dom.IElement Button(IRenderedComponent<MailTab> tab, string text) =>
         tab.FindAll("button").Single(button => button.TextContent.Trim() == text || button.GetAttribute("aria-label") == text);

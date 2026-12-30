@@ -14,7 +14,7 @@ New to the repository? Start with the [developer quick start](../../DEVELOPER.md
 | `TayOs.AI.Tests` | Copilot SDK adapter, agent and tool policies, embedding registration and generation, and Copilot session journaling and export. | Unit tests: nothing. Database cases: Aspire and a container runtime. |
 | `TayOs.Data.Tests` | Database-free tests for `TayOs.Data`: store input checks, fences, protected payloads and model plugin boundaries. Offline PostgreSQL implementation tests run in `os-web.Tests`. | Nothing. |
 | `TayOs.Data.IntegrationTests` | PostgreSQL persistence tests: migrations, owner isolation, concurrency, queues and persisted keys. Uses `[PostgresFact]` and `[PostgresTheory]` for database cases; the fixture model test inspects Aspire resource wiring without starting a database. | Aspire and a container runtime. |
-| `TayOs.Agents.Tests` | The Agents module: run admission, replay and lease recovery, deadlines, read tools, cards, the built-in catalog, private agents, cron schedules and run history. It compiles `src/TayOs.Agents` into the test assembly instead of referencing it; it must not reference `os-web` or `TayOs.Agents`. | Unit tests: nothing. Database cases: Aspire and a container runtime. |
+| `TayOs.Agents.Tests` | The Agents module: run admission, replay and lease recovery, deadlines, read tools, cards, the built-in catalog, private agents, cron schedules and run history. It references `TayOs.Agents` and tests it only through `AddAgents()`, `user.Agents` and the Core contracts Agents registers: `AgentUnitHost` composes it over in-memory stores and a scripted chat client, and the PostgreSQL cases compose `AddAgents()` with the job worker over a migrated database. | Unit tests: nothing. Database cases: Aspire and a container runtime. |
 | `TayOs.Calendar.Tests` | The Calendar module through `AddCalendar()` and `TayOsTestHost`, with `InMemoryCalendarStore` replacing `ICalendarStore`: refreshes and the cached agenda, calendar selection and agent grants, and change previews and applies with their approval rules. | Nothing. |
 | `TayOs.Tasks.Tests` | The Tasks module through `AddTasks()` and `TayOsTestHost`, with `InMemoryTaskMutationStore` replacing `ITaskMutationStore`: refreshes and their stale, unavailable and reconnect states, snapshot reads, and fenced writes and queued write jobs with their checkpoint and receipt rules. | Nothing. |
 | `TayOs.Provider.Google.Tests` | Google configuration and Gmail, Calendar and Tasks provider adapters tested with fake HTTP responses. | Nothing. |
@@ -49,8 +49,7 @@ New to the repository? Start with the [developer quick start](../../DEVELOPER.md
 - Test modules and providers only through their public APIs. Use `TayOsTestHost` to compose the
   system under test through its public registration, registering fake public store contracts before
   `Add<Area>()` and asserting through the user's features. Don't use reflection into internals,
-  `InternalsVisibleTo`, or compiled-in module source. The existing Agents setup above is legacy,
-  not an example for new tests.
+  `InternalsVisibleTo`, or compiled-in module source.
 - Assert outcomes: results, saved fake state, rendered output or published changes. Use
   `Received()` only when the interaction itself is the contract, such as never writing to a provider.
 - Prefer database-free unit tests. Use PostgreSQL only when the assertion depends on query

@@ -85,12 +85,17 @@ public sealed class ConnectionsTabTests
     [Fact]
     public async Task CompletionShowsConfirmationWithTheSelectedItem()
     {
+        // Arrange
         await using var ui = CreateContext(new FakeGroup("places", "Places", "Save a place", [new("7", "Cabin", "Leavenworth")]));
-        var tab = Render(ui, ConnectionRoutes.Item("places", "7"), confirmation: "Saved Cabin.");
-        var detail = tab.Find(".pane-layout__detail");
 
-        Assert.Contains("Saved Cabin.", detail.QuerySelector("[role=status]")?.TextContent);
-        Assert.Equal("Row 7", detail.QuerySelector("[data-owner]")?.TextContent);
+        // Act
+        var tab = Render(ui, ConnectionRoutes.Item("places", "7"), confirmation: "Saved Cabin.");
+
+        // Assert
+        Assert.Equal(PaneRegion.Detail, tab.RegionOf("connection-added"));
+        Assert.Equal(PaneRegion.Detail, tab.RegionOf("row-7"));
+        Assert.Contains("Saved Cabin.", tab.Find("[data-state=connection-added][role=status]").TextContent);
+        Assert.Equal("Row 7", tab.Find("[data-owner]").TextContent);
         Assert.Equal("./connections/places/7", tab.Find("a[aria-current=true]").GetAttribute("href"));
     }
 
@@ -150,93 +155,139 @@ public sealed class ConnectionsTabTests
     [Fact]
     public async Task SelectedRowShowsItsOwnerDetailWithAHeaderAndTheOwnersPresentation()
     {
+        // Arrange
         var accounts = new FakeGroup("accounts", "Accounts", "Connect an account", [new("home", "Home", "Gmail", Expired)]);
         await using var ui = CreateContext(accounts);
 
+        // Act
         var tab = Render(ui, ConnectionRoutes.Item("accounts", "home"));
 
-        var detail = tab.Find(".pane-layout__detail");
-        Assert.Equal("Home", detail.GetAttribute("aria-label"));
-        Assert.Equal("tall", detail.GetAttribute("data-sheet"));
+        // Assert
+        Assert.Equal("Home", tab.Shell().DetailLabel);
+        Assert.Equal(PaneDetailPresentation.TallSheet, tab.Shell().DetailPresentation);
+        Assert.Equal(["connection-detail-header", "row-home"], tab.RegionControlIds(PaneRegion.Detail));
         Assert.Equal("Accounts", tab.Find(".connection-detail-head__group").TextContent);
         Assert.Contains("Sign in again to restore access.", tab.Find(".connection-detail-head").TextContent);
-        Assert.Equal("Row home", detail.QuerySelector("[data-owner]")!.TextContent);
+        Assert.Equal("Row home", tab.Find("[data-owner]").TextContent);
         Assert.All(tab.FindAll("a[aria-current=true]"), link => Assert.Equal("./connections/accounts/home", link.GetAttribute("href")));
         Assert.Equal(2, tab.FindAll("a[aria-current=true]").Count);
     }
 
     [Theory]
-    [InlineData(ConnectionDetailKind.Add, "Connect an account", "Adding")]
-    [InlineData(ConnectionDetailKind.Group, "Account settings", "Settings")]
-    public async Task GroupSettingsAndAddFlowOpenInTheSameDetail(ConnectionDetailKind kind, string label, string content)
+    [InlineData(ConnectionDetailKind.Add, "Connect an account", "add", "Adding")]
+    [InlineData(ConnectionDetailKind.Group, "Account settings", "settings", "Settings")]
+    public async Task GroupSettingsAndAddFlowOpenInTheSameDetail(ConnectionDetailKind kind, string label, string control, string content)
     {
+        // Arrange
         var accounts = new FakeGroup("accounts", "Accounts", "Connect an account", [new("work", "Work", "Outlook")]) { HasSettings = true };
         await using var ui = CreateContext(accounts);
 
+        // Act
         var tab = Render(ui, kind == ConnectionDetailKind.Add ? ConnectionRoutes.Add("accounts") : ConnectionRoutes.Group("accounts"));
 
-        var detail = tab.Find(".pane-layout__detail");
-        Assert.Equal(label, detail.GetAttribute("aria-label"));
-        Assert.Equal(content, detail.QuerySelector("[data-owner]")!.TextContent);
+        // Assert
+        Assert.Equal(label, tab.Shell().DetailLabel);
+        Assert.Equal(PaneRegion.Detail, tab.RegionOf(control));
+        Assert.Equal(content, tab.Find("[data-owner]").TextContent);
         Assert.Equal(kind == ConnectionDetailKind.Add ? "./connections/accounts/add" : "./connections/accounts",
             tab.Find("a[aria-current=true]").GetAttribute("href"));
     }
 
     [Fact]
-    public async Task AnUnknownGroupExplainsAndLeadsBackToTheList()
+    public async Task AnUnknownGroupExplainsItIsNotAvailable()
     {
-        PaneDestination? navigated = null;
+        // Arrange
         await using var ui = CreateContext(new FakeGroup("accounts", "Accounts", "Connect an account", []));
 
+        // Act
+        var tab = Render(ui, ConnectionRoutes.Group("retired"));
+
+        // Assert
+        Assert.Equal(PaneRegion.Detail, tab.RegionOf("connection-missing"));
+        Assert.Contains("This kind of connection isn't available.", tab.Find("[data-state=connection-missing]").TextContent);
+    }
+
+    [Fact]
+    public async Task AnUnknownGroupLeadsBackToTheList()
+    {
+        // Arrange
+        PaneDestination? navigated = null;
+        await using var ui = CreateContext(new FakeGroup("accounts", "Accounts", "Connect an account", []));
         var tab = Render(ui, ConnectionRoutes.Group("retired"), destination => navigated = destination);
 
-        Assert.Contains("This kind of connection isn't available.", tab.Find(".pane-layout__detail").TextContent);
-        await tab.Find(".pane-layout__detail button.pane-action").ClickAsync(new());
+        // Act
+        await tab.Find("[data-state=connection-missing] button.pane-action").ClickAsync(new());
+
+        // Assert
         Assert.Equal(ConnectionRoutes.List, navigated);
     }
 
     [Fact]
-    public async Task ServiceDetailSwitchesOnlyItsOwnProviderAndOffersItsFeatureChoices()
+    public async Task ServiceDetailDescribesOnlyItsOwnProvider()
     {
-        var copilot = new IntegrationProvider("copilot", "GitHub Copilot") { Description = "Help with agent runs.", RequiresSetup = true };
-        var embeddings = new IntegrationProvider("embeddings", "Embeddings") { RequiresSetup = true };
-        var choices = Substitute.For<IUserProviders>();
-        var settings = Substitute.For<IIntegrationProviderFeatures>();
-        var enabled = false;
-        choices.ListAsync(Arg.Any<CancellationToken>()).Returns(_ =>
-            Task.FromResult<IReadOnlyList<IntegrationProviderChoice>>([new(copilot, enabled), new(embeddings, false)]));
-        choices.SetEnabledAsync(copilot.Id, true, Arg.Any<CancellationToken>()).Returns(_ =>
-        {
-            enabled = true;
-            return Task.CompletedTask;
-        });
-        var alerts = false;
-        settings.ListAsync(Arg.Any<CancellationToken>()).Returns(_ =>
-            Task.FromResult<IReadOnlyList<IntegrationFeatureChoice>>([
-                new("summaries", "Summaries", alerts), new("triage", "Triage", false)]));
-        settings.SetEnabledAsync("summaries", true, Arg.Any<CancellationToken>()).Returns(_ =>
-        {
-            alerts = true;
-            return Task.CompletedTask;
-        });
-        await using var ui = CreateContext([new Assistance()], user =>
-        {
-            user.Features.Set(choices);
-            user.Features.AddKeyed(copilot.Id, settings);
-        });
+        // Arrange
+        var service = new AssistanceServices();
+        await using var ui = service.CreateContext();
 
-        var tab = Render(ui, ConnectionRoutes.Service("assistance", copilot.Id));
+        // Act
+        var tab = Render(ui, ConnectionRoutes.Service("assistance", service.Copilot.Id));
+
+        // Assert
         Assert.Equal(["GitHub Copilot", "Embeddings"], tab.FindAll("[data-group=assistance] .connection-row__title").Select(row => row.TextContent));
-        Assert.Contains(copilot.Description, tab.Find(".pane-layout__detail").TextContent);
+        Assert.Equal(PaneRegion.Detail, tab.RegionOf("service-assistance-copilot"));
+        Assert.Equal(service.Copilot.Description, tab.Find(".control-text").TextContent);
         Assert.Single(tab.FindAll("[role=switch]"));
+    }
+
+    [Fact]
+    public async Task SwitchingOnAServiceConfirmsItIsSetUp()
+    {
+        // Arrange
+        var service = new AssistanceServices();
+        await using var ui = service.CreateContext();
+        var tab = Render(ui, ConnectionRoutes.Service("assistance", service.Copilot.Id));
+
+        // Act
         await tab.Find("[role=switch][aria-label='GitHub Copilot']").ChangeAsync(true);
-        tab.WaitForAssertion(() => Assert.Contains("GitHub Copilot is set up.", tab.Find(".pane-layout__detail").TextContent));
+
+        // Assert
+        tab.WaitForAssertion(() => Assert.Contains("GitHub Copilot is set up.", tab.Find("[data-state=service-confirmation]").TextContent));
+        await service.Choices.DidNotReceive().SetEnabledAsync(service.Embeddings.Id, Arg.Any<bool>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task SwitchingOnAServiceFeatureSavesThatFeature()
+    {
+        // Arrange
+        var service = new AssistanceServices();
+        await using var ui = service.CreateContext();
+        var tab = await service.RenderEnabledAsync(ui);
+
+        // Act
         await tab.Find("[role=switch][aria-label=Summaries]").ChangeAsync(true);
+
+        // Assert
         Assert.Equal("true", tab.Find("[role=switch][aria-label=Summaries]").GetAttribute("aria-checked"));
+        await service.Settings.Received(1).SetEnabledAsync("summaries", true, Arg.Any<CancellationToken>());
+        await service.Settings.DidNotReceive().SetEnabledAsync("triage", Arg.Any<bool>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task EachServiceFeatureSwitchSavesOnlyItsOwnFeature()
+    {
+        // Arrange
+        var service = new AssistanceServices();
+        await using var ui = service.CreateContext();
+        var tab = await service.RenderEnabledAsync(ui);
+        await tab.Find("[role=switch][aria-label=Summaries]").ChangeAsync(true);
+
+        // Act
         await tab.Find("[role=switch][aria-label=Triage]").ChangeAsync(true);
-        await settings.Received(1).SetEnabledAsync("summaries", true, Arg.Any<CancellationToken>());
-        await settings.Received(1).SetEnabledAsync("triage", true, Arg.Any<CancellationToken>());
-        await choices.DidNotReceive().SetEnabledAsync(embeddings.Id, Arg.Any<bool>(), Arg.Any<CancellationToken>());
+
+        // Assert
+        await service.Settings.Received(1).SetEnabledAsync("summaries", true, Arg.Any<CancellationToken>());
+        await service.Settings.Received(1).SetEnabledAsync("triage", true, Arg.Any<CancellationToken>());
+        await service.Choices.DidNotReceive().SetEnabledAsync(service.Embeddings.Id, Arg.Any<bool>(), Arg.Any<CancellationToken>());
     }
 
     [Theory]
@@ -244,6 +295,7 @@ public sealed class ConnectionsTabTests
     [InlineData("Development", true)]
     public async Task ShowsUnclaimedServicesAndOnlyShowsSamplesInDevelopment(string environment, bool development)
     {
+        // Arrange
         var choices = Substitute.For<IUserProviders>();
         var configured = new IntegrationProvider("fixture", "A keyed service") { RequiresSetup = true };
         choices.ListAsync(Arg.Any<CancellationToken>()).Returns([
@@ -251,39 +303,113 @@ public sealed class ConnectionsTabTests
             new(new("sample", "Sample provider") { DevelopmentOnly = true }, true)]);
         await using var ui = CreateContext([new Assistance()], user => user.Features.Set(choices), environment);
 
+        // Act
         var tab = Render(ui, ConnectionRoutes.Service("other-services", configured.Id));
+
+        // Assert
         Assert.Contains("Not configured on this server", tab.Find("[data-group=other-services]").TextContent);
-        Assert.Contains("An administrator needs to add its key.", tab.Find(".pane-layout__detail").TextContent);
+        Assert.Equal(PaneRegion.Detail, tab.RegionOf("service-other-services-fixture"));
+        Assert.Contains("An administrator needs to add its key.", tab.Find("[data-state=service-unconfigured]").TextContent);
         Assert.Empty(tab.FindAll("[role=switch]"));
         Assert.Equal(development, tab.FindAll("[data-group=development-samples]").Count > 0);
     }
 
     [Fact]
-    public async Task TrafficOptInAndMissingServerKeyHaveDifferentStatesInTheSameGroup()
+    public async Task AnOptInTrafficServiceCanBeSwitchedOn()
+    {
+        // Arrange
+        var choices = TrafficChoices(out var drive, out _);
+        await using var ui = CreateTrafficContext(choices);
+        var tab = Render(ui, ConnectionRoutes.Service("traffic-cameras", drive.Id));
+
+        // Act
+        await tab.Find("[role=switch][aria-label='Optional cameras']").ChangeAsync(true);
+
+        // Assert
+        await choices.Received(1).SetEnabledAsync(drive.Id, true, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task ATrafficServiceMissingItsServerKeyCannotBeSwitchedOn()
+    {
+        // Arrange
+        var choices = TrafficChoices(out _, out var keyed);
+        await using var ui = CreateTrafficContext(choices);
+
+        // Act
+        var tab = Render(ui, ConnectionRoutes.Service("traffic-cameras", keyed.Id));
+
+        // Assert
+        Assert.Contains("Not configured on this server", tab.Find("[data-group=traffic-cameras]").TextContent);
+        Assert.Contains("Not configured on this server", tab.Find("[data-state=service-unconfigured]").TextContent);
+        Assert.Empty(tab.FindAll("[role=switch]"));
+    }
+
+    private static IUserProviders TrafficChoices(out IntegrationProvider drive, out IntegrationProvider keyed)
     {
         var choices = Substitute.For<IUserProviders>();
-        var catalog = Substitute.For<ITrafficSettingsInputs>();
-        catalog.ReadAsync(Arg.Any<CancellationToken>()).Returns(new TrafficSettingsData([], []));
-        var drive = new IntegrationProvider("drive", "Optional cameras")
+        drive = new IntegrationProvider("drive", "Optional cameras")
         {
             Capabilities = [typeof(ITrafficCameraCatalog)], RequiresSetup = true
         };
-        var keyed = drive with { Id = "keyed", DisplayName = "Keyed cameras" };
+        keyed = drive with { Id = "keyed", DisplayName = "Keyed cameras" };
         choices.ListAsync(Arg.Any<CancellationToken>()).Returns([new(drive, false), new(keyed, false) { Configured = false }]);
-        await using var ui = CreateContext([new TrafficConnections()], user =>
+        return choices;
+    }
+
+    private static BunitContext CreateTrafficContext(IUserProviders choices)
+    {
+        var catalog = Substitute.For<ITrafficSettingsInputs>();
+        catalog.ReadAsync(Arg.Any<CancellationToken>()).Returns(new TrafficSettingsData([], []));
+        return CreateContext([new TrafficConnections()], user =>
         {
             user.Features.Set(choices);
             user.Features.Set(catalog);
         });
+    }
 
-        var optIn = Render(ui, ConnectionRoutes.Service("traffic-cameras", drive.Id));
-        Assert.Contains("Not configured on this server", optIn.Find("[data-group=traffic-cameras]").TextContent);
-        await optIn.Find("[role=switch][aria-label='Optional cameras']").ChangeAsync(true);
-        await choices.Received(1).SetEnabledAsync(drive.Id, true, Arg.Any<CancellationToken>());
+    private sealed class AssistanceServices
+    {
+        private bool _enabled;
+        private bool _summaries;
 
-        var unconfigured = Render(ui, ConnectionRoutes.Service("traffic-cameras", keyed.Id));
-        Assert.Contains("Not configured on this server", unconfigured.Find(".pane-layout__detail").TextContent);
-        Assert.Empty(unconfigured.FindAll("[role=switch]"));
+        public AssistanceServices()
+        {
+            Choices.ListAsync(Arg.Any<CancellationToken>()).Returns(_ =>
+                Task.FromResult<IReadOnlyList<IntegrationProviderChoice>>([new(Copilot, _enabled), new(Embeddings, false)]));
+            Choices.SetEnabledAsync(Copilot.Id, true, Arg.Any<CancellationToken>()).Returns(_ =>
+            {
+                _enabled = true;
+                return Task.CompletedTask;
+            });
+            Settings.ListAsync(Arg.Any<CancellationToken>()).Returns(_ =>
+                Task.FromResult<IReadOnlyList<IntegrationFeatureChoice>>([
+                    new("summaries", "Summaries", _summaries), new("triage", "Triage", false)]));
+            Settings.SetEnabledAsync("summaries", true, Arg.Any<CancellationToken>()).Returns(_ =>
+            {
+                _summaries = true;
+                return Task.CompletedTask;
+            });
+        }
+
+        public IntegrationProvider Copilot { get; } = new("copilot", "GitHub Copilot") { Description = "Help with agent runs.", RequiresSetup = true };
+        public IntegrationProvider Embeddings { get; } = new("embeddings", "Embeddings") { RequiresSetup = true };
+        public IUserProviders Choices { get; } = Substitute.For<IUserProviders>();
+        public IIntegrationProviderFeatures Settings { get; } = Substitute.For<IIntegrationProviderFeatures>();
+
+        public BunitContext CreateContext() => ConnectionsTabTests.CreateContext([new Assistance()], user =>
+        {
+            user.Features.Set(Choices);
+            user.Features.AddKeyed(Copilot.Id, Settings);
+        });
+
+        public async Task<IRenderedComponent<CascadingValue<PaneNavigation>>> RenderEnabledAsync(BunitContext ui)
+        {
+            var tab = Render(ui, ConnectionRoutes.Service("assistance", Copilot.Id));
+            await tab.Find("[role=switch][aria-label='GitHub Copilot']").ChangeAsync(true);
+            tab.WaitForAssertion(() => Assert.NotEmpty(tab.FindAll("[role=switch][aria-label=Summaries]")));
+            return tab;
+        }
     }
 
     [Theory]
@@ -329,6 +455,7 @@ public sealed class ConnectionsTabTests
     [InlineData(typeof(IPassConditionsFeature))]
     public async Task SkiServicesOpenInTheirOwnGroup(Type capability)
     {
+        // Arrange
         var service = new IntegrationProvider("fixture-ski-service", "Fixture ski service")
         {
             Capabilities = [capability], RequiresSetup = true
@@ -343,11 +470,14 @@ public sealed class ConnectionsTabTests
             user.Features.Set(ski);
         });
 
+        // Act
         var tab = Render(ui, ConnectionRoutes.Service("ski-resorts", service.Id));
 
+        // Assert
         Assert.Equal("Ski resorts", tab.Find(".connection-detail-head__group").TextContent);
-        Assert.Equal("Fixture ski service", tab.Find(".pane-layout__detail").GetAttribute("aria-label"));
-        Assert.Single(tab.FindAll(".pane-layout__detail [role=switch]"));
+        Assert.Equal("Fixture ski service", tab.Shell().DetailLabel);
+        Assert.Equal(PaneRegion.Detail, tab.RegionOf("service-ski-resorts-fixture-ski-service"));
+        Assert.Single(tab.FindAll("[role=switch]"));
     }
 
     [Fact]
