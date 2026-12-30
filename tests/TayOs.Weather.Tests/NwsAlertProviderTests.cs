@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Time.Testing;
 using TayOs.Provider.Noaa;
 using Xunit;
+using TayOs.Testing.Fakes;
 
 namespace TayOs.Weather.Tests;
 
@@ -143,21 +144,18 @@ public sealed class NwsAlertProviderTests
         public HttpClient CreateClient(string name)
         {
             Assert.Equal("weather-alerts", name);
-            return new(new FakeHandler(this)) { BaseAddress = new("https://alerts.example.test/") };
+            return new(CreateFakeHandler(this)) { BaseAddress = new("https://alerts.example.test/") };
         }
 
-        private sealed class FakeHandler(FakeClients clients) : HttpMessageHandler
+        private static ScriptedHttpHandler CreateFakeHandler(FakeClients clients) => new((request, cancellationToken) =>
         {
-            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            clients.Requests.Add(request.RequestUri!);
+            Assert.Empty(request.Headers);
+            return Task.FromResult(new HttpResponseMessage(clients._status)
             {
-                clients.Requests.Add(request.RequestUri!);
-                Assert.Empty(request.Headers);
-                return Task.FromResult(new HttpResponseMessage(clients._status)
-                {
-                    Content = new StringContent(clients._body, Encoding.UTF8, "application/geo+json"),
-                });
-            }
-        }
+                Content = new StringContent(clients._body, Encoding.UTF8, "application/geo+json"),
+            });
+        });
 
         private readonly HttpStatusCode _status = status;
         private readonly string _body = body;

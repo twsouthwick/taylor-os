@@ -10,7 +10,7 @@ public interface ISettingsSection
     string Summary => "";
 
     /// <summary>
-    /// The <see cref="IConnectionGroup.Id"/> that shows this section's content in Connections. Such a section has no Settings
+    /// The <see cref="IConnectionGroup.Id"/> that shows this section's content in Connections. Such a section has no Manage
     /// route or index entry of its own; it still supplies its setup actions and onboarding.
     /// </summary>
     string? ConnectionGroup => null;
@@ -28,7 +28,7 @@ public static class SettingsSections
         sections.Select(section => section.ConfiguredWhen).Aggregate((UserFeatureRequirement?)null,
             (any, next) => any?.Or(next) ?? next);
 
-    /// <summary>Sections with their own Settings route, in registration order.</summary>
+    /// <summary>Sections with their own Manage route, in registration order.</summary>
     public static IEnumerable<ISettingsSection> Routed(IEnumerable<ISettingsSection> sections) =>
         sections.Where(section => section.ConnectionGroup is null);
 }

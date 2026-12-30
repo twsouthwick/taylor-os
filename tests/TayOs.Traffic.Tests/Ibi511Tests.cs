@@ -13,6 +13,7 @@ using TayOs.Plugins;
 using TayOs.Provider.Ibi511;
 using TayOs.Services;
 using Xunit;
+using TayOs.Testing.Fakes;
 
 namespace TayOs.Traffic.Tests;
 
@@ -279,17 +280,14 @@ public sealed class Ibi511Tests
                 }
                 : Json(uri.Host == "511.idaho.gov" ? IdahoFeed : UtahFeed));
 
-        public HttpClient CreateClient(string name) => new(new Handler(this));
+        public HttpClient CreateClient(string name) => new(CreateHandler(this));
 
-        private sealed class Handler(Upstream upstream) : HttpMessageHandler
+        private static ScriptedHttpHandler CreateHandler(Upstream upstream) => new((request, ct) =>
         {
-            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
-            {
-                var uri = request.RequestUri!;
-                upstream.Requests.Enqueue(uri);
-                return upstream.Send(uri, ct);
-            }
-        }
+            var uri = request.RequestUri!;
+            upstream.Requests.Enqueue(uri);
+            return upstream.Send(uri, ct);
+        });
     }
 
     private sealed class TestUser(string[] enabled, params SavedTrafficCamera[] saved) : ITayOsUser

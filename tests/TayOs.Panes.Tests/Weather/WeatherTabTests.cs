@@ -40,7 +40,7 @@ public sealed class WeatherTabTests
             SearchOverride = () => Task.FromResult<IReadOnlyList<WeatherLocation>>([Oregon, Maine, alternate]),
         };
         await using var context = CreateContext(inputs);
-        var tab = new RoutedSettings(context, SettingsPaneView.Destination("weather")).Tab;
+        var tab = new RoutedSettings(context, ManagePaneView.Destination("weather")).Tab;
 
         Assert.Equal(["weather-search-title", "weather-units-title"],
             tab.FindAll(".pane-controls__main [id$='-title']").Select(heading => heading.Id));
@@ -76,7 +76,7 @@ public sealed class WeatherTabTests
         jobs.QueueAsync(Arg.Any<TabWorkRequest>(), Arg.Any<CancellationToken>())
             .Returns(active, Job("next-refresh", WorkItemStatus.Queued));
         await using var context = CreateContext(inputs, orchestrator: jobs);
-        var routed = new RoutedSettings(context, SettingsPaneView.Destination("weather"));
+        var routed = new RoutedSettings(context, ManagePaneView.Destination("weather"));
         var tab = routed.Tab;
         Assert.Empty(tab.FindAll(".weather-tabs"));
         Assert.Empty(tab.FindAll("a[href^='./weather/places/']"));
@@ -124,7 +124,7 @@ public sealed class WeatherTabTests
         providers.ListAsync(Arg.Any<CancellationToken>()).Returns([new(SearchProvider, false)]);
         var inputs = new WeatherInputsFake();
         await using var context = CreateContext(inputs, providers: providers);
-        var tab = new RoutedSettings(context, SettingsPaneView.Destination("weather")).Tab;
+        var tab = new RoutedSettings(context, ManagePaneView.Destination("weather")).Tab;
         Assert.Empty(tab.FindAll("#weather-search-setup-title"));
         await tab.Find("#weather-query").InputAsync("Portland");
         await tab.Find("#weather-query").Closest("form")!.SubmitAsync();
@@ -139,7 +139,7 @@ public sealed class WeatherTabTests
         var providers = Substitute.For<IUserProviders>();
         providers.ListAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<IntegrationProviderChoice>());
         await using var context = CreateContext(new(), providers: providers);
-        var tab = new RoutedSettings(context, SettingsPaneView.Destination("weather")).Tab;
+        var tab = new RoutedSettings(context, ManagePaneView.Destination("weather")).Tab;
         Assert.Equal("Place search isn't available on this server.", tab.Find("[data-state=weather-search-unregistered]").TextContent.Trim());
         Assert.Empty(tab.FindAll("#weather-query, #weather-search-setup-title"));
     }
@@ -152,7 +152,7 @@ public sealed class WeatherTabTests
             SearchOverride = () => Task.FromException<IReadOnlyList<WeatherLocation>>(new WeatherUnavailableException()),
         };
         await using var context = CreateContext(inputs);
-        var tab = new RoutedSettings(context, SettingsPaneView.Destination("weather")).Tab;
+        var tab = new RoutedSettings(context, ManagePaneView.Destination("weather")).Tab;
         await tab.Find("#weather-query").InputAsync("Portland");
         await tab.Find("#weather-query").Closest("form")!.SubmitAsync();
         Assert.Contains("temporarily unavailable", tab.Find(".pane-controls__top [data-state=weather-search-error]").TextContent);
@@ -170,7 +170,7 @@ public sealed class WeatherTabTests
         var jobs = Substitute.For<IAgentOrchestratorService>();
         jobs.QueueAsync(Arg.Any<TabWorkRequest>(), Arg.Any<CancellationToken>()).Returns(Task.FromException<WorkItemProgress>(new InvalidOperationException()));
         await using var context = CreateContext(inputs, orchestrator: jobs);
-        var tab = new RoutedSettings(context, SettingsPaneView.Destination("weather")).Tab;
+        var tab = new RoutedSettings(context, ManagePaneView.Destination("weather")).Tab;
         await tab.Find("#weather-query").InputAsync("Portland");
         await tab.Find("#weather-query").Closest("form")!.SubmitAsync();
         await tab.FindAll(".weather-result")[0].ClickAsync(new());
@@ -343,7 +343,7 @@ public sealed class WeatherTabTests
         var inputs = new WeatherInputsFake();
         await using var context = CreateContext(inputs);
         context.JSInterop.SetupModule("./_content/TayOs.Panes/weather/device.js").Setup<string?>("getRegion").SetResult("US");
-        var settings = new RoutedSettings(context, SettingsPaneView.Destination("weather")).Tab;
+        var settings = new RoutedSettings(context, ManagePaneView.Destination("weather")).Tab;
 
         settings.WaitForAssertion(() => Assert.True(settings.Find("input[value=Fahrenheit]").HasAttribute("checked")));
         Assert.Contains("Shown for your browser's region until you choose.", settings.Find("[aria-labelledby=weather-units-title]").TextContent);
@@ -599,7 +599,7 @@ public sealed class WeatherTabTests
     {
         var inputs = new WeatherInputsFake(new(Oregon, "Home", true), new(Maine, null, false));
         await using var context = CreateContext(inputs);
-        var routed = new RoutedSettings(context, SettingsPaneView.Destination("weather", Oregon.Id.ToString()));
+        var routed = new RoutedSettings(context, ManagePaneView.Destination("weather", Oregon.Id.ToString()));
         var tab = routed.Tab;
 
         await tab.Find("#weather-place-label").InputAsync("West coast");
@@ -613,7 +613,7 @@ public sealed class WeatherTabTests
         Assert.Empty(tab.FindAll("a[aria-label='Manage West coast']"));
         Assert.False(Assert.Single(inputs.Places).IsDefault);
 
-        routed.Go(SettingsPaneView.Destination("weather", Maine.Id.ToString()));
+        routed.Go(ManagePaneView.Destination("weather", Maine.Id.ToString()));
         await tab.Find("button[aria-label='Set Portland, Maine, United States as default']").ClickAsync(new());
         Assert.True(Assert.Single(inputs.Places).IsDefault);
         Assert.Contains("Default", tab.Find("[aria-labelledby=weather-saved-title]").TextContent);
@@ -625,7 +625,7 @@ public sealed class WeatherTabTests
     {
         var inputs = new WeatherInputsFake(new(Oregon, "Home", true), new(Maine, "Work", false));
         await using var context = CreateContext(inputs);
-        var tab = new RoutedSettings(context, SettingsPaneView.Destination("weather")).Tab;
+        var tab = new RoutedSettings(context, ManagePaneView.Destination("weather")).Tab;
         string[] ManageLinks() => tab.FindAll("[aria-labelledby=weather-saved-title] a")
             .Select(link => link.GetAttribute("aria-label")!).ToArray();
 
@@ -850,7 +850,7 @@ public sealed class WeatherTabTests
             WeatherFakes.GraphHours(tab.Find("[aria-labelledby=weather-forecast-title]"))[0]);
         Assert.Empty(tab.FindAll("input[value=Fahrenheit]"));
 
-        var settings = new RoutedSettings(context, SettingsPaneView.Destination("weather")).Tab;
+        var settings = new RoutedSettings(context, ManagePaneView.Destination("weather")).Tab;
         Assert.True(settings.Find("input[value=Fahrenheit]").HasAttribute("checked"));
         await settings.Find("input[value=Celsius]").ClickAsync(new());
         await ReloadAsync(tab, context, WeatherPaneView.PreferencesChanged);
@@ -1396,12 +1396,12 @@ public sealed class WeatherTabTests
     {
         var inputs = new WeatherInputsFake(new(Oregon, "Home", true), new(Leeds, null, false));
         await using var context = CreateContext(inputs);
-        var shell = new RoutedSettings(context, SettingsPaneView.Destination("weather", Leeds.Id.ToString()));
+        var shell = new RoutedSettings(context, ManagePaneView.Destination("weather", Leeds.Id.ToString()));
         var reload = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         inputs.ListGate = () => reload.Task;
         await Button(shell.Tab, "Remove place");
         var remove = Button(shell.Tab, "Confirm removal");
-        shell.Go(SettingsPaneView.Destination("weather", Oregon.Id.ToString()));
+        shell.Go(ManagePaneView.Destination("weather", Oregon.Id.ToString()));
         await shell.Tab.InvokeAsync(reload.SetResult);
         await remove;
         Assert.Empty(shell.Navigations);
@@ -1515,7 +1515,7 @@ public sealed class WeatherTabTests
             .AddSingleton<TimeProvider>(clock ?? new(Now)).AddSingleton(Substitute.For<IPaneFailures>())
             .AddSingleton(orchestrator ?? Substitute.For<IAgentOrchestratorService>())
             .AddSingleton(new PaneRoutes([new WeatherPaneView(),
-                new SettingsPaneView([new TayOs.Components.Panes.Settings.ConnectionsSection(), new WeatherPlacesSection()])]))
+                new ManagePaneView([new TayOs.Components.Panes.Settings.ConnectionsSection(), new WeatherPlacesSection()])]))
             .AddSingleton<IOwnerChanges>(new FakeOwnerChanges(OwnerId));
         context.AddCurrentUser();
         return context;

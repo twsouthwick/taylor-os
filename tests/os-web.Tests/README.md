@@ -20,6 +20,7 @@ New to the repository? Start with the [developer quick start](../../DEVELOPER.md
 | `TayOs.News.Tests` | The News module: fetching and the SSRF policy, robots handling, refresh and its schedule, OPML, subscriptions, publishers, the digest agent, the news stores and the News pane over the module's real inputs. It compiles `src/TayOs.News` into the test assembly instead of referencing it, because modules can't grant friend access; it must not reference `os-web` or `TayOs.News`. `RssFeedStateTests` cover the RSS provider's migrations, credential fencing, atomic state writes and cleanup. | Unit tests: nothing. Database cases: Aspire and a container runtime. |
 | `TayOs.Provider.Rss.Tests` | RSS, Atom and OPML parsing. | Nothing. |
 | `TayOs.Testing.AppHost` | Shared support, not a test project: `TestAppHost`, the `AppHostCollection` fixture, `PostgresFixture`, `PostgresTestDatabase`, `FaultInterceptor` and the `[PostgresFact]`/`[PostgresTheory]` attributes. | Referenced by the projects that run integration tests. |
+| [`TayOs.Testing.Fakes`](../TayOs.Testing.Fakes/README.md) | Shared unit-test support: `TayOsTestHost`, in-memory job and account state, owner changes, and scripted HTTP and chat clients. | Nothing. |
 | `TayOs.Core.Tests` | Job state and serialized contracts, calendar agenda and the Core dependency boundary. | Nothing. |
 | `TayOs.Panes.Tests` | Shared pane composition, identity and namespace boundaries, plus bUnit tests with fake inputs in `tests/TayOs.Panes.Tests/<Pane>/`, matching the pane folders in `src/TayOs.Panes/`. | Nothing. |
 | `TayOs.Today.Tests` | Today Paper curation and scheduling. | Unit tests: nothing. Database cases: Aspire and a container runtime. |
@@ -104,6 +105,17 @@ dotnet test tests/TayOs.Core.Tests/TayOs.Core.Tests.csproj
 dotnet test tests/TayOs.Data.Tests/TayOs.Data.Tests.csproj
 dotnet test tests/TayOs.Panes.Tests/TayOs.Panes.Tests.csproj
 ```
+
+Run the same unit suite with the built-in collector using
+`dotnet test taylor-os.slnx --filter 'Category!=Integration' --collect 'Code Coverage'`.
+For file fixtures copied to the test output, set their `TargetPath` to the relative item path so
+MSBuild preserves the `Fixtures/` directory through symlinks. Resolve fixtures from
+`AppContext.BaseDirectory`, not from the working directory or the source checkout.
+
+On Linux, if the checkout is reached through a symlink such as `/home`, run `cd -P .` from
+the repository root and use the relative solution path above. Passing an absolute symlinked
+solution path can fail in the Razor source generator before tests run
+([#957](https://github.com/twsouthwick/taylor-os/issues/957)).
 
 To run just one pane's tests, add a namespace filter such as
 `--filter 'FullyQualifiedName~TayOs.Panes.Tests.Calendar'`. To run just the boundary checks,

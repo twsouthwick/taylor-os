@@ -5,7 +5,9 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Primitives;
 using TayOs.Data;
 using TayOs.Models;
+using TayOs.Plugins;
 using TayOs.Services;
+using TayOs.Testing.Fakes;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -13,6 +15,28 @@ namespace TayOs.Tests;
 [Trait("Category", "Unit")]
 public sealed class UserJobsLinkTests
 {
+    [Fact]
+    public async Task DashboardEnqueueUsesTheConfiguredQueueWithoutOpeningStorage()
+    {
+        // Arrange
+        var queue = new InMemoryJobQueue(TimeProvider.System);
+        await using var host = new TayOsTestHost().With<TayOs.Services.IJobQueue>(queue).Configure(tayOs =>
+        {
+            tayOs.Builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
+            tayOs.AddJobs();
+        });
+        await using var user = await host.OpenUserAsync();
+        var request = new TabWorkRequest("fixture", "Today", "Analyze");
+
+        // Act
+        var progress = await user.Jobs.QueueAsync(request);
+
+        // Assert
+        Assert.Equal(WorkItemStatus.Queued, progress.Status);
+        Assert.Equal(new InMemoryJobQueue.EnqueuedJob(request, progress), Assert.Single(queue.Jobs));
+        Assert.True(progress.ReplaySafe);
+    }
+
     [Fact]
     public async Task TheLinkGivesTheUserItsOwnJobsWithoutBuildingAdmissionPolicies()
     {

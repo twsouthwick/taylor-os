@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.WebUtilities;
 using Xunit;
+using TayOs.Testing.Fakes;
 
 namespace TayOs.Provider.Microsoft.Tests;
 
@@ -14,7 +15,7 @@ public sealed class GraphMailFoldersFeatureTests
     public async Task ListsTopLevelFoldersAcrossPagesWithTheInboxAndUnwatchableFoldersMarked()
     {
         const string next = "https://graph.microsoft.com/v1.0/me/mailFolders?$skiptoken=page2";
-        var transport = new Transport(request => (request.RequestUri!.AbsolutePath, request.RequestUri.Query) switch
+        var transport = new ScriptedHttpHandler(request => (request.RequestUri!.AbsolutePath, request.RequestUri.Query) switch
         {
             (Folders, var q) when q.Contains("skiptoken", StringComparison.Ordinal) => Json(new
             {
@@ -52,7 +53,7 @@ public sealed class GraphMailFoldersFeatureTests
     [Fact]
     public async Task ListsChildFoldersAndGetsOneFolder()
     {
-        var transport = new Transport(request => request.RequestUri!.AbsolutePath switch
+        var transport = new ScriptedHttpHandler(request => request.RequestUri!.AbsolutePath switch
         {
             Folders + "/archive-id/childFolders" => Json(new { value = new[] { Folder("rules-id", "Receipts", parent: "archive-id", total: 5) } }),
             Folders + "/rules-id" => Json(Folder("rules-id", "Receipts", parent: "archive-id", total: 5)),
@@ -76,7 +77,7 @@ public sealed class GraphMailFoldersFeatureTests
     {
         const string next = "https://graph.microsoft.com/v1.0/me/mailFolders/archive-id/messages/delta?$skiptoken=page2";
         const string delta = "https://graph.microsoft.com/v1.0/me/mailFolders/archive-id/messages/delta?$deltatoken=d1";
-        var transport = new Transport(request => request.RequestUri!.Query switch
+        var transport = new ScriptedHttpHandler(request => request.RequestUri!.Query switch
         {
             var q when q.Contains("skiptoken", StringComparison.Ordinal) => Json(new Dictionary<string, object>
             {
@@ -114,7 +115,7 @@ public sealed class GraphMailFoldersFeatureTests
     [Fact]
     public async Task AFolderThatNoLongerExistsFailsAsNotFound()
     {
-        using var client = new HttpClient(new Transport(_ => NotFound()));
+        using var client = new HttpClient(new ScriptedHttpHandler(_ => NotFound()));
         using var host = MicrosoftTestServices.CreateBuilder().Build();
         var feature = MicrosoftTestServices.Bind<IMailFoldersFeature>(host.Services, client);
 
@@ -151,14 +152,4 @@ public sealed class GraphMailFoldersFeatureTests
     private static HttpResponseMessage Json(object value) =>
         new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(value), System.Text.Encoding.UTF8, "application/json") };
 
-    private sealed class Transport(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
-    {
-        public List<HttpRequestMessage> Requests { get; } = [];
-
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
-        {
-            Requests.Add(request);
-            return Task.FromResult(respond(request));
-        }
-    }
 }

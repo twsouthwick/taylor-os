@@ -11,6 +11,7 @@ using TayOs.Plugins;
 using TayOs.Provider.Wsdot;
 using TayOs.Services;
 using Xunit;
+using TayOs.Testing.Fakes;
 
 namespace TayOs.Traffic.Tests;
 
@@ -155,24 +156,21 @@ public sealed class WsdotPassConditionsTests
         public HttpStatusCode Status { get; set; } = HttpStatusCode.OK;
         public bool Stall { get; init; }
         public ConcurrentQueue<Uri> Requests { get; } = new();
-        public HttpClient CreateClient(string name) => new(new Handler(this));
+        public HttpClient CreateClient(string name) => new(CreateHandler(this));
 
-        private sealed class Handler(Feed feed) : HttpMessageHandler
+        private static ScriptedHttpHandler CreateHandler(Feed feed) => new(async (request, ct) =>
         {
-            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+            var uri = request.RequestUri!;
+            feed.Requests.Enqueue(uri);
+            Assert.Equal("wsdot.wa.gov", uri.Host);
+            Assert.Contains("/traffic/api/MountainPassConditions/", uri.AbsolutePath);
+            if (feed.Stall)
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            return new HttpResponseMessage(feed.Status)
             {
-                var uri = request.RequestUri!;
-                feed.Requests.Enqueue(uri);
-                Assert.Equal("wsdot.wa.gov", uri.Host);
-                Assert.Contains("/traffic/api/MountainPassConditions/", uri.AbsolutePath);
-                if (feed.Stall)
-                    await Task.Delay(Timeout.InfiniteTimeSpan, ct);
-                return new HttpResponseMessage(feed.Status)
-                {
-                    Content = new StringContent(uri.AbsolutePath.EndsWith("/kml.aspx", StringComparison.Ordinal) ? feed._kml : feed.Rss),
-                };
-            }
-        }
+                Content = new StringContent(uri.AbsolutePath.EndsWith("/kml.aspx", StringComparison.Ordinal) ? feed._kml : feed.Rss),
+            };
+        });
     }
 
     private sealed record Context(ISkiResort Host, IServiceProvider Services, ITayOsUser User) : ISkiResortFeatureContext;

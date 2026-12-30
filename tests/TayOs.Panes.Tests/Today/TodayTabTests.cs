@@ -246,10 +246,10 @@ public sealed partial class TodayTabTests
         nothing.Services.AddSingleton<IOwnerChanges>(changes)
             .AddCascadingValue<ITayOsUser>(services => new FakeFeatureUser(changes).AddPaneFeatures(services))
             .AddSingleton<ISettingsSection>(new FakeSetupSection<AccountSource>("accounts", null))
-            .AddPaneView<SettingsPaneView>();
+            .AddPaneView<ManagePaneView>();
         var empty = Render(nothing, OwnerContext());
         Assert.Contains("No sources can be set up", empty.Find("[data-state=today-setup-unavailable]").TextContent);
-        Assert.Equal("./settings", empty.Find(".today-setup a").GetAttribute("href"));
+        Assert.Equal("./manage", empty.Find(".today-setup a").GetAttribute("href"));
         Assert.Empty(empty.FindAll("a[href='today/paper'], .today-add-sources"));
     }
 

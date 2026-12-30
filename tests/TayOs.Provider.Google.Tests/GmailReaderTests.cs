@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
+using TayOs.Testing.Fakes;
 
 namespace TayOs.Provider.Google.Tests;
 
@@ -17,7 +18,7 @@ public sealed class GmailReaderTests
     {
         const string end = "\u083F Reply to the archived discussion!";
         const string html = "<p>HTML note</p>";
-        var transport = new Transport(request => request.RequestUri!.AbsolutePath switch
+        var transport = new ScriptedHttpHandler(request => request.RequestUri!.AbsolutePath switch
         {
             "/gmail/v1/users/me/threads/one" => Json(new
             {
@@ -72,7 +73,7 @@ public sealed class GmailReaderTests
     [Fact]
     public async Task GmailConversationRejectsDecodedLengthThatDoesNotMatchPartSize()
     {
-        var transport = new Transport(_ => Json(new
+        var transport = new ScriptedHttpHandler(_ => Json(new
         {
             id = "one",
             messages = new[]
@@ -96,7 +97,7 @@ public sealed class GmailReaderTests
     [Fact]
     public async Task GmailReaderTakesASnapshotThenReadsHistoryWithReadOnlyRequests()
     {
-        var transport = new Transport(request =>
+        HttpResponseMessage Respond(HttpRequestMessage request)
         {
             var path = request.RequestUri!.AbsolutePath[("/gmail/v1/users/me/".Length)..];
             var query = QueryHelpers.ParseQuery(request.RequestUri.Query);
@@ -119,7 +120,9 @@ public sealed class GmailReaderTests
                 "messages/g2" => Json(Metadata("g2", "INBOX")),
                 _ => new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent("{}") }
             };
-        });
+        }
+
+        var transport = new ScriptedHttpHandler(Respond);
         using var client = new HttpClient(transport);
         using var host = GoogleTestServices.CreateBuilder().Build();
         var feature = GoogleTestServices.Bind<IInboxChangesFeature>(host.Services, client);
@@ -131,8 +134,8 @@ public sealed class GmailReaderTests
         Assert.Equal(("100", false, true), (snapshot.NextCursor, snapshot.HasMore, snapshot.IsFullSnapshot));
 
         // History reads see g1 leave the Inbox.
-        var archived = new Transport(request => request.RequestUri!.AbsolutePath.EndsWith("/messages/g1", StringComparison.Ordinal)
-            ? Json(Metadata("g1", "ARCHIVE")) : transport.Respond(request));
+        var archived = new ScriptedHttpHandler(request => request.RequestUri!.AbsolutePath.EndsWith("/messages/g1", StringComparison.Ordinal)
+            ? Json(Metadata("g1", "ARCHIVE")) : Respond(request));
         using var historyClient = new HttpClient(archived);
         var historyFeature = GoogleTestServices.Bind<IInboxChangesFeature>(host.Services, historyClient);
         var history = await historyFeature.ReadChangesAsync("100", entireInbox: false, default);
@@ -149,7 +152,7 @@ public sealed class GmailReaderTests
     [Fact]
     public async Task GmailMessageReadsSelectOnlyMetadataHeaders()
     {
-        var transport = new Transport(request => request.RequestUri!.AbsolutePath switch
+        var transport = new ScriptedHttpHandler(request => request.RequestUri!.AbsolutePath switch
         {
             "/gmail/v1/users/me/history" => Json(new { historyId = "101", history = new[] { new { messagesAdded = new[] { new { message = new { id = "g1" } } } } } }),
             _ => Json(Metadata("g1", "INBOX"))
@@ -174,7 +177,7 @@ public sealed class GmailReaderTests
     [Fact]
     public async Task FullGmailBackfillContinuesBeyondTheNormalSnapshotLimit()
     {
-        var transport = new Transport(request => request.RequestUri!.AbsolutePath switch
+        var transport = new ScriptedHttpHandler(request => request.RequestUri!.AbsolutePath switch
         {
             "/gmail/v1/users/me/messages" => Json(new { messages = new[] { new { id = "old" } }, nextPageToken = "more" }),
             "/gmail/v1/users/me/messages/old" => Json(Metadata("old", "INBOX")),
@@ -199,7 +202,7 @@ public sealed class GmailReaderTests
     [InlineData(HttpStatusCode.OK, "{\"historyId\":\"not-a-number\"}", nameof(AccountProviderFailure.Transient))]
     public async Task GmailFailuresMapToSyncFailuresWithASingleRequest(HttpStatusCode status, string body, string failure)
     {
-        var transport = new Transport(_ => new HttpResponseMessage(status) { Content = new StringContent(body) });
+        var transport = new ScriptedHttpHandler(_ => new HttpResponseMessage(status) { Content = new StringContent(body) });
         using var client = new HttpClient(transport);
         using var host = GoogleTestServices.CreateBuilder().Build();
         var feature = GoogleTestServices.Bind<IInboxChangesFeature>(host.Services, client);
@@ -219,18 +222,6 @@ public sealed class GmailReaderTests
 
     private static HttpResponseMessage Json(object value) =>
         new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(value), Encoding.UTF8, "application/json") };
-
-    private sealed class Transport(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
-    {
-        public Func<HttpRequestMessage, HttpResponseMessage> Respond { get; } = respond;
-        public List<HttpRequestMessage> Requests { get; } = [];
-
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
-        {
-            Requests.Add(request);
-            return Task.FromResult(Respond(request));
-        }
-    }
 
     private sealed class HtmlToText(Func<string, string> convert) : IHtmlToText
     {

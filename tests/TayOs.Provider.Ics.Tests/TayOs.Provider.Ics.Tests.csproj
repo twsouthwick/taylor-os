@@ -14,7 +14,8 @@
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\TayOs.Testing.Fakes\TayOs.Testing.Fakes.csproj" />
     <ProjectReference Include="..\..\src\Providers\TayOs.Provider.Ics\TayOs.Provider.Ics.csproj" />
-    <EmbeddedResource Include="Fixtures/*.ics" />
+    <None Update="Fixtures/*.ics" CopyToOutputDirectory="PreserveNewest" TargetPath="%(Identity)" />
   </ItemGroup>
 </Project>

@@ -144,7 +144,7 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         await new AccountsPaneInputs.Link().BindAsync(user, component.Services);
         var context = new PaneViewContext([], "removed-google", default, default)
         {
-            AccountSetup = AccountSetupContext.Read(new PaneRoutes([new SettingsPaneView(component.Services.GetServices<ISettingsSection>())]), null, null)
+            AccountSetup = AccountSetupContext.Read(new PaneRoutes([new ManagePaneView(component.Services.GetServices<ISettingsSection>())]), null, null)
         };
         var tab = component.Render<AccountsTab>(parameters => parameters.Add(t => t.Title, "Accounts").Add(t => t.Context, context)
             .AddCascadingValue(new PaneNavigation(AccountSetupLinks.Destination, default)));

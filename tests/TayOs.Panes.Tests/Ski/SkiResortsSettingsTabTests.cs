@@ -183,7 +183,7 @@ public sealed class SkiResortsSettingsTabTests
         failures.IsTransient(Arg.Any<Exception>()).Returns(call => call.Arg<Exception>() is TimeoutException);
         context.Services.AddLogging().AddSingleton<ISkiSettingsInputs>(inputs)
             .AddSingleton(failures)
-            .AddSingleton(new PaneRoutes([new SettingsPaneView([new TayOs.Components.Panes.Settings.ConnectionsSection(), new SkiResortsSection()])]))
+            .AddSingleton(new PaneRoutes([new ManagePaneView([new TayOs.Components.Panes.Settings.ConnectionsSection(), new SkiResortsSection()])]))
             .AddSingleton<IOwnerChanges>(new FakeOwnerChanges(OwnerId));
         context.AddCurrentUser(OwnerId);
         return context;

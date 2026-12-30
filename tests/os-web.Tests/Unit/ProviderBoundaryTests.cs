@@ -75,6 +75,24 @@ public sealed partial class ProviderBoundaryTests
     ];
 
     [Fact]
+    public void ModulesCanEnqueueJobsWithoutAccessToStorageOrLeases()
+    {
+        // Arrange
+        var queue = typeof(TayOs.Services.IJobQueue);
+
+        // Act
+        var enqueue = Assert.Single(queue.GetMembers());
+
+        // Assert
+        Assert.Same(typeof(TayOsUser).Assembly, queue.Assembly);
+        var method = Assert.IsAssignableFrom<MethodInfo>(enqueue);
+        Assert.Equal(nameof(TayOs.Services.IJobQueue.EnqueueAsync), method.Name);
+        Assert.Equal(typeof(Task<WorkItemProgress>), method.ReturnType);
+        Assert.Equal([typeof(TabWorkRequest), typeof(bool), typeof(CancellationToken)],
+            method.GetParameters().Select(parameter => parameter.ParameterType));
+    }
+
+    [Fact]
     public void ProvidersExposeOnlyTheirBuilderEntryPointsAndReferenceNoOtherProvider()
     {
         foreach (var entryPoint in ProviderEntryPoints)

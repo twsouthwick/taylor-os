@@ -35,6 +35,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\TayOs.Core\TayOs.Core.csproj" />
+    <ProjectReference Include="..\TayOs.Testing.Fakes\TayOs.Testing.Fakes.csproj" />
     <ProjectReference Include="..\..\src\TayOs.Plugins\TayOs.Plugins.csproj" />
     <ProjectReference Include="..\..\src\TayOs.Panes\TayOs.Panes.csproj" />
     <ProjectReference Include="..\..\src\TayOs.Data\TayOs.Data.csproj" />

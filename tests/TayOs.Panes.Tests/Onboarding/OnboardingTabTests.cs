@@ -154,7 +154,7 @@ public sealed class OnboardingTabTests
                 new WeatherPlacesSection()
             ];
             Ui.Services.AddSingleton(new PaneRoutes([new TayOs.Components.Panes.Today.TodayPaneView(), new OnboardingPaneView(),
-                new SettingsPaneView(sections)]));
+                new ManagePaneView(sections)]));
             foreach (var section in sections)
                 Ui.Services.AddSingleton(section);
             Ui.Services.AddSingleton(Substitute.For<IPaneFailures>());

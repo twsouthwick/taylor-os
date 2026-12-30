@@ -11,6 +11,7 @@ using TayOs.Provider.Wsdot;
 using TayOs.Services;
 using TayOs.Traffic;
 using Xunit;
+using TayOs.Testing.Fakes;
 
 namespace TayOs.Traffic.Tests;
 
@@ -307,22 +308,19 @@ public sealed class WsdotCameraCatalogTests
         public HttpClient CreateClient(string name)
         {
             Client = name;
-            return new(new Handler(this));
+            return new(CreateHandler(this));
         }
 
-        private sealed class Handler(FakeFeed feed) : HttpMessageHandler
+        private static ScriptedHttpHandler CreateHandler(FakeFeed feed) => new((request, ct) =>
         {
-            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
-            {
-                var url = request.RequestUri!.AbsoluteUri;
-                feed.Requests.Add(url);
-                if (url == LocationsUrl)
-                    return Task.FromResult(new HttpResponseMessage(feed.LocationsStatus) { Content = new StringContent(feed.LocationsBody) });
-                var body = Encoding.ASCII.GetBytes(feed.Body + new string(' ', feed.Padding));
-                HttpContent content = feed.Stall ? new StreamContent(new StalledStream(feed.Stalled)) : new ByteArrayContent(body);
-                return Task.FromResult(new HttpResponseMessage(feed.Status) { Content = content });
-            }
-        }
+            var url = request.RequestUri!.AbsoluteUri;
+            feed.Requests.Add(url);
+            if (url == LocationsUrl)
+                return Task.FromResult(new HttpResponseMessage(feed.LocationsStatus) { Content = new StringContent(feed.LocationsBody) });
+            var body = Encoding.ASCII.GetBytes(feed.Body + new string(' ', feed.Padding));
+            HttpContent content = feed.Stall ? new StreamContent(new StalledStream(feed.Stalled)) : new ByteArrayContent(body);
+            return Task.FromResult(new HttpResponseMessage(feed.Status) { Content = content });
+        });
     }
 
     /// <summary>A body that never sends a byte until the read is cancelled.</summary>

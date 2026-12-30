@@ -30,7 +30,7 @@ public sealed record AccountSetupContext(string? IntentKey, AccountSetupIntent? 
 
 public static class AccountSetupLinks
 {
-    /// <summary>The Accounts group's ID in Settings › Connections.</summary>
+    /// <summary>The Accounts group's ID in Manage › Connections.</summary>
     public const string Section = "accounts";
 
     /// <summary>The Accounts group in Connections, where account outcomes without a selected account appear.</summary>

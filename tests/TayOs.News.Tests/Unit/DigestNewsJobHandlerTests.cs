@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.Extensions.Time.Testing;
 using TayOs.Data;
+using FakeChat = TayOs.Testing.Fakes.ScriptedChatClient;
 using TayOs.Tests.Infrastructure;
 using Xunit;
 
@@ -53,7 +54,7 @@ public sealed class DigestNewsJobHandlerTests
             "8F2B17C9FD502E8E8184F1A8695F7CDB3D605750707E176676F25435AD6BE88B",
             "7B3F70E742C1CDB884847F683211DDDBE83049F7C3749B92E60998E9A9532A49"
         ], result.Developments.SelectMany(item => item.Sources).Select(source => source.ContentHash));
-        var request = Assert.Single(agent.Runs).Options;
+        var request = Assert.IsType<ChatOptions>(Assert.Single(agent.Runs).Options);
         Assert.Null(request.Tools);
         Assert.IsType<ChatResponseFormatJson>(request.ResponseFormat);
         Assert.Equal("tayos-news-digest", request.AdditionalProperties![AiChatOptions.AgentName]);
@@ -111,7 +112,7 @@ public sealed class DigestNewsJobHandlerTests
         var failure = await Assert.ThrowsAsync<JobFailedException>(() => RunAsync(store, agent));
 
         Assert.Equal("invalid_ai_output", failure.ErrorCode);
-        Assert.Null(Assert.Single(agent.Runs).Options.Tools);
+        Assert.Null(Assert.IsType<ChatOptions>(Assert.Single(agent.Runs).Options).Tools);
         var prompt = Prompt(agent);
         using var data = JsonDocument.Parse(prompt[(prompt.IndexOf('\n') + 1)..]);
         var article = Assert.Single(data.RootElement.GetProperty("articles").EnumerateArray());
@@ -200,42 +201,6 @@ public sealed class DigestNewsJobHandlerTests
         new(new Uri(url), text, false, Now.AddHours(-hoursAgo));
 
     private static string Prompt(FakeChat agent) => Assert.Single(Assert.Single(agent.Runs).Messages).Text;
-
-    /// <summary>Replies like the host's Copilot chat client, which runs the caller's dispatch check before sending.</summary>
-    private sealed class FakeChat(params object[] script) : IChatClient
-    {
-        private int next;
-
-        public List<(IReadOnlyList<ChatMessage> Messages, ChatOptions Options)> Runs { get; } = [];
-
-        public async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
-            CancellationToken cancellationToken = default)
-        {
-            if (options?.AdditionalProperties?.TryGetValue(AiChatOptions.BeforeDispatch, out var check) == true
-                && check is Func<CancellationToken, Task> beforeDispatch)
-            {
-                await beforeDispatch(cancellationToken);
-            }
-            Runs.Add(([.. messages], options!));
-            return script[next++] switch
-            {
-                string text => new ChatResponse(new ChatMessage(ChatRole.Assistant, text)),
-                ChatResponse response => response,
-                Exception error => throw error,
-                _ => throw new InvalidOperationException("Unexpected fake reply.")
-            };
-        }
-
-        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
-            ChatOptions? options = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public object? GetService(Type serviceType, object? serviceKey = null) =>
-            serviceType == typeof(ChatClientMetadata) ? new ChatClientMetadata("fake", defaultModelId: "fixture-model") : null;
-
-        public void Dispose()
-        {
-        }
-    }
 
     private sealed class FakeStore(IReadOnlyList<NewsDigestCandidate> candidates) : INewsGroupedDigestStore
     {

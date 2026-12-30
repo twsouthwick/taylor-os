@@ -166,17 +166,6 @@ a.header-status {
 .pane-divider {
     border-block-start: 1px solid var(--line);
     margin-block: 0.5rem 0.25rem;
-    padding: 0.35rem 0.75rem 0;
-    color: var(--text-muted);
-    font-size: 0.75rem;
-}
-
-.compact .pane-divider span {
-    display: none;
-}
-
-.compact .pane-divider {
-    padding: 0;
 }
 
 .tab-button {
@@ -214,10 +203,16 @@ a.tab-button {
 }
 
 .tab-panel {
-    display: grid;
+    display: flex;
+    flex-direction: column;
+    align-self: stretch;
     gap: 1rem;
     min-width: 0;
     isolation: isolate;
+}
+
+.tab-panel ::deep > :is(.pane-layout, .pane-unavailable) {
+    flex: 1 0 auto;
 }
 
 .dashboard-shell ::deep .tab-section {

@@ -9,6 +9,7 @@ using TayOs.Plugins;
 using TayOs.Provider.TripCheck;
 using TayOs.Services;
 using Xunit;
+using TayOs.Testing.Fakes;
 
 namespace TayOs.Traffic.Tests;
 
@@ -196,34 +197,31 @@ public sealed class TripCheckCameraTests
         public List<Request> InventoryRequests { get; } = [];
         public List<Request> ImageRequests { get; } = [];
 
-        public HttpClient CreateClient(string name) => new(new Handler(this, name));
+        public HttpClient CreateClient(string name) => new(CreateHandler(this, name));
 
-        private sealed class Handler(FixtureClients fixture, string client) : HttpMessageHandler
+        private static ScriptedHttpHandler CreateHandler(FixtureClients fixture, string client) => new(async (request, ct) =>
         {
-            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+            var read = new Request(request.RequestUri!.AbsoluteUri,
+                request.Headers.TryGetValues(KeyHeader, out var keys) ? keys.Single() : null,
+                request.Headers.IfNoneMatch.SingleOrDefault()?.Tag, request.Headers.IfModifiedSince);
+            if (client == "tripcheck-inventory")
             {
-                var read = new Request(request.RequestUri!.AbsoluteUri,
-                    request.Headers.TryGetValues(KeyHeader, out var keys) ? keys.Single() : null,
-                    request.Headers.IfNoneMatch.SingleOrDefault()?.Tag, request.Headers.IfModifiedSince);
-                if (client == "tripcheck-inventory")
-                {
-                    fixture.InventoryRequests.Add(read);
-                    if (fixture.Stall)
-                        await Task.Delay(Timeout.InfiniteTimeSpan, ct);
-                    return new(fixture.Status) { Content = new StringContent(fixture.Body) };
-                }
-
-                Assert.Equal("tripcheck-snapshots", client);
-                fixture.ImageRequests.Add(read);
-                if (read.Etag is not null)
-                    return new(HttpStatusCode.NotModified);
-                var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Jpeg) };
-                response.Content.Headers.ContentType = new("image/jpeg");
-                response.Content.Headers.LastModified = fixture.LastModified;
-                response.Headers.ETag = new("\"coast\"");
-                return response;
+                fixture.InventoryRequests.Add(read);
+                if (fixture.Stall)
+                    await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                return new(fixture.Status) { Content = new StringContent(fixture.Body) };
             }
-        }
+
+            Assert.Equal("tripcheck-snapshots", client);
+            fixture.ImageRequests.Add(read);
+            if (read.Etag is not null)
+                return new(HttpStatusCode.NotModified);
+            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Jpeg) };
+            response.Content.Headers.ContentType = new("image/jpeg");
+            response.Content.Headers.LastModified = fixture.LastModified;
+            response.Headers.ETag = new("\"coast\"");
+            return response;
+        });
     }
 
     private sealed class TestUser(bool enabled = true, string? cameraId = null) : ITayOsUser
