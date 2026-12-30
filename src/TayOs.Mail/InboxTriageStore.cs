@@ -3,23 +3,10 @@ using Microsoft.AspNetCore.DataProtection;
 
 namespace TayOs.Mail;
 
-internal sealed record TriageAttempt(Guid Grant, Guid Consent, Guid Sweep);
-internal sealed record SavedTriage(Guid Grant, int Version, string Fingerprint, BriefingSection Section,
-    string Summary, string Why, string[] Actions)
-{
-    public string? FolderId { get; init; }
-    public string? FolderName { get; init; }
-}
 internal sealed class InboxTriageNotDueException() : InvalidOperationException("This mailbox no longer needs automatic triage.");
-internal sealed class InboxTriageSupersededException() : InvalidOperationException("Automatic triage consent or the mailbox connection changed.")
-{
-    internal const string ErrorCode = "triage_superseded";
-}
-internal sealed class InboxTriageChangedException() : InvalidOperationException("The Inbox changed during triage.");
-internal sealed class InboxTriageReconnectException() : InvalidOperationException("Reconnect the mailbox in Accounts before triaging it.");
 
 internal sealed class InboxTriageStore(ITayOsUser user, ProtectedCache cache, TimeProvider clock,
-    MailPlatform platform, InboxTriageWake wake, IOwnerChangePublisher changes, IDatabaseTextQueries textQueries) : IInboxTriage
+    MailPlatform platform, InboxTriageWake wake, IOwnerChangePublisher changes, IDatabaseTextQueries textQueries) : IInboxTriage, IInboxTriageRunStore
 {
     public async Task<InboxTriageStatus?> StatusAsync(string alias, CancellationToken ct)
     {
@@ -138,7 +125,7 @@ internal sealed class InboxTriageStore(ITayOsUser user, ProtectedCache cache, Ti
                     .OrderByDescending(j => j.CompletedAt).ThenByDescending(j => j.Sequence)
                     .Take(1).Any(j => j.Status != WorkItemStatus.Completed)));
 
-    public async Task<TriageAttempt?> BeginAsync(JobLease lease, string alias, Guid consent, CancellationToken ct)
+    public async Task<TriageAttempt?> BeginAsync(InboxTriageLease lease, string alias, Guid consent, CancellationToken ct)
     {
         await using var db = await user.Data.CreateDbContextAsync(ct);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
@@ -151,7 +138,7 @@ internal sealed class InboxTriageStore(ITayOsUser user, ProtectedCache cache, Ti
         return new(state.GrantRevision, consent, state.SweepId.Value);
     }
 
-    public async Task CheckAsync(JobLease lease, string alias, TriageAttempt attempt, CancellationToken ct)
+    public async Task CheckAsync(InboxTriageLease lease, string alias, TriageAttempt attempt, CancellationToken ct)
     {
         await using var db = await user.Data.CreateDbContextAsync(ct);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
@@ -180,7 +167,7 @@ internal sealed class InboxTriageStore(ITayOsUser user, ProtectedCache cache, Ti
         }).ToArray());
     }
 
-    public async Task SaveStepAsync(JobLease lease, string alias, TriageAttempt attempt, TriageThread? thread,
+    public async Task SaveStepAsync(InboxTriageLease lease, string alias, TriageAttempt attempt, TriageThread? thread,
         IReadOnlyDictionary<string, SavedTriage>? results, string? error, CancellationToken ct)
     {
         await using var db = await user.Data.CreateDbContextAsync(ct);
@@ -277,7 +264,7 @@ internal sealed class InboxTriageStore(ITayOsUser user, ProtectedCache cache, Ti
         }
     }
 
-    private async Task<InboxTriageState> CheckAsync(TayOsDbContextBase db, JobLease lease, string alias, Guid consent,
+    private async Task<InboxTriageState> CheckAsync(TayOsDbContextBase db, InboxTriageLease lease, string alias, Guid consent,
         CancellationToken ct, TriageAttempt? attempt = null)
     {
         var state = await Consented(db.InboxTriageStates).SingleOrDefaultAsync(s => s.MailboxAlias == alias && s.ConsentId == consent, ct);
@@ -286,7 +273,7 @@ internal sealed class InboxTriageStore(ITayOsUser user, ProtectedCache cache, Ti
             throw new InboxTriageSupersededException();
         if (await db.InboxSyncStates.AnyAsync(s => s.MailboxAlias == alias && s.Status == InboxSyncStatus.Reconnect, ct))
             throw new InboxTriageReconnectException();
-        if (await platform.LockAsync(lease, db, ct) != JobLeaseState.Held)
+        if (await platform.LockAsync(new JobLease(lease.OwnerId, lease.JobId, lease.Token), db, ct) != JobLeaseState.Held)
             throw new OperationCanceledException("This triage attempt is no longer active.", ct);
         return state;
     }

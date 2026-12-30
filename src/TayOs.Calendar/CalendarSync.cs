@@ -62,7 +62,7 @@ internal sealed class SyncCalendarJobHandler(TimeProvider clock,
             var calendars = await calendar.ReadCalendarsAsync(from, until, ct);
 
             context.Log.LogInformation("Saving the refreshed agenda.");
-            EnsureSaved(await store.MarkSyncedAsync(context.Job.Lease, connection, ct), ct);
+            EnsureSaved(await store.MarkSyncedAsync(connection, CalendarChangeSafety.Fence(context.Job.Lease), ct), ct);
             // Save under the generation captured before the provider read, not a later reconnect's generation.
             await agenda.SaveAsync(connection.Alias, connection.Generation, new CalendarSnapshot(from, until, calendars), ct);
             changes.Publish(context.User.Id, CalendarTopics.Calendar(connection.Alias));

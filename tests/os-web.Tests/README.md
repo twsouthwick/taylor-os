@@ -15,6 +15,7 @@ New to the repository? Start with the [developer quick start](../../DEVELOPER.md
 | `TayOs.Data.Tests` | Database-free tests for `TayOs.Data`: store input checks, fences, protected payloads and model plugin boundaries. Offline PostgreSQL implementation tests run in `os-web.Tests`. | Nothing. |
 | `TayOs.Data.IntegrationTests` | PostgreSQL persistence tests: migrations, owner isolation, concurrency, queues and persisted keys. Uses `[PostgresFact]` and `[PostgresTheory]` for database cases; the fixture model test inspects Aspire resource wiring without starting a database. | Aspire and a container runtime. |
 | `TayOs.Agents.Tests` | The Agents module: run admission, replay and lease recovery, deadlines, read tools, cards, the built-in catalog, private agents, cron schedules and run history. It compiles `src/TayOs.Agents` into the test assembly instead of referencing it; it must not reference `os-web` or `TayOs.Agents`. | Unit tests: nothing. Database cases: Aspire and a container runtime. |
+| `TayOs.Calendar.Tests` | The Calendar module through `AddCalendar()` and `TayOsTestHost`, with `InMemoryCalendarStore` replacing `ICalendarStore`: refreshes and the cached agenda, calendar selection and agent grants, and change previews and applies with their approval rules. | Nothing. |
 | `TayOs.Provider.Google.Tests` | Google configuration and Gmail, Calendar and Tasks provider adapters tested with fake HTTP responses. | Nothing. |
 | `TayOs.Provider.Microsoft.Tests` | Microsoft configuration and Outlook mail, calendar and To Do provider adapters tested with fake HTTP responses. | Nothing. |
 | `TayOs.News.Tests` | The News module: fetching and the SSRF policy, robots handling, refresh and its schedule, OPML, subscriptions, publishers, the digest agent, the news stores and the News pane over the module's real inputs. It compiles `src/TayOs.News` into the test assembly instead of referencing it, because modules can't grant friend access; it must not reference `os-web` or `TayOs.News`. `RssFeedStateTests` cover the RSS provider's migrations, credential fencing, atomic state writes and cleanup. | Unit tests: nothing. Database cases: Aspire and a container runtime. |
@@ -158,9 +159,11 @@ Worker execution and retry behavior remain in `os-web.Tests` (`JobWorkerTests`).
 
 ### Focused Calendar and News tests
 
-`CalendarSyncTests` covers provider selection, sync and Today rendering. `CalendarModuleTests`
-uses `AddCalendar()` and a synthetic provider to cover scheduling, changed agendas, preview
-approval, write receipts and retention without accessing a live calendar.
+`TayOs.Calendar.Tests` covers refreshes, selection, previews and applies without PostgreSQL.
+`CalendarSyncTests` covers provider selection, sync and Today rendering. The PostgreSQL
+`CalendarModuleTests` use `AddCalendar()` and a synthetic provider to cover scheduling, the real
+store's selection revisions, the approval fence, write receipts, unreadable payloads and retention
+without accessing a live calendar.
 News feed validation, OPML confirmation, pane behavior, refresh orchestration, subscription owner
 isolation and stale edits, and per-owner article retention live in `TayOs.News.Tests`.
 [`NewsRefreshTests`](../TayOs.News.Tests/NewsRefreshTests.cs) queues News refresh jobs and runs
@@ -175,6 +178,7 @@ also starts the host with each combination of Mail, Calendar and News and runs D
 the sources that remain. Database cases share `PostgresFixture` from `TayOs.Testing.AppHost`.
 
 ```powershell
+dotnet test tests/TayOs.Calendar.Tests/TayOs.Calendar.Tests.csproj
 dotnet test tests/TayOs.News.Tests/TayOs.News.Tests.csproj --filter 'Category!=Integration'
 dotnet test tests/TayOs.News.Tests/TayOs.News.Tests.csproj --filter 'Database=Postgres'
 dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter 'Database=Postgres&(FullyQualifiedName~CalendarModuleTests|FullyQualifiedName~CalendarSyncTests)'
@@ -233,7 +237,7 @@ Tests must not contact real providers or use real accounts.
 | Enable automatic triage for one mailbox; connection alone, another owner and a replaced grant do not authorize it | `InboxTriageDatabaseTests`, `MailTabTests` |
 | Backfill the Inbox, then process changes; a crashed attempt resumes without redoing saved inference, and unchanged threads reuse their results | `InboxTriageDatabaseTests` |
 | Retrieve entire Outlook and Gmail conversations, including earlier sent or archived messages, without loading attachments or resources | `InboxReaderTests` |
-| Keep a request at the end of a long message through reduction; reject invented model references and stop before dispatch if consent changed | `InboxTriageDatabaseTests`, `InboxTriageInferenceTests` |
+| Keep a request at the end of a long message through reduction; reject invented model references and stop before dispatch if consent changed | `InboxTriageTests` (`TayOs.Mail.Tests`), `InboxTriageDatabaseTests` |
 | Report incomplete coverage and keep the last good result and action completion; display it on Today after a background update without a refresh click | `InboxTriageDatabaseTests`, `MailTabTests` |
 
 - **News extraction:** substitute `IArticleReader` in refresh-job tests to supply extraction

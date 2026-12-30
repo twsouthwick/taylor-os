@@ -1,10 +1,9 @@
-using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
 
 namespace TayOs.Calendar;
 
-internal sealed class CalendarChangeSafety(CalendarStore store, IJobStateStore jobs, TimeProvider clock)
+internal sealed class CalendarChangeSafety(ICalendarStore store, TimeProvider clock)
 {
     internal async Task<CalendarConnection> RequireConnectionAsync(string alias, CancellationToken ct) =>
         await store.ReadConnectionAsync(alias, ct) ?? throw Stale();
@@ -12,29 +11,27 @@ internal sealed class CalendarChangeSafety(CalendarStore store, IJobStateStore j
     internal async Task<IAsyncDisposable> GuardWriteAsync(JobLease lease, CalendarChangePlan plan, CancellationToken ct)
     {
         // Hold the owner lock through the request so reconnect or disconnect can't replace its grant mid-write.
-        var db = await store.OpenLockedAsync(ct);
-        var held = false;
+        var hold = await store.HoldWriteAsync(plan.Connections, Fence(lease), ct);
         try
         {
-            if (!await jobs.HoldsLeaseAsync(db, lease, lockForCommit: false, ct))
+            if (hold.Result == CalendarWriteResult.LeaseLost)
             {
                 throw new OperationCanceledException("The calendar apply was cancelled or its lease was lost.", ct);
             }
-            if (plan.Owner != lease.OwnerId || plan.Expires <= clock.GetUtcNow() || !await store.IsCurrentAsync(db, plan, ct))
+            if (!CalendarApplyPolicy.CanWrite(plan, lease, clock.GetUtcNow()) || hold.Result != CalendarWriteResult.Saved)
             {
                 throw new CalendarChangeRejectedException("The calendar connections or preview changed. Create a fresh preview.");
             }
-            held = true;
-            return db;
+            return hold;
         }
-        finally
+        catch
         {
-            if (!held)
-            {
-                await db.DisposeAsync();
-            }
+            await hold.DisposeAsync();
+            throw;
         }
     }
+
+    internal static CalendarJobFence Fence(JobLease lease) => new(lease.OwnerId, lease.JobId, lease.Token);
 
     internal static JobFailedException Stale() =>
         new("calendar_preview_stale",

@@ -16,7 +16,7 @@
     <TayOsModuleProjects>TayOs.Agents;TayOs.Calendar;TayOs.Mail;TayOs.Mountains;TayOs.News;TayOs.Tasks;TayOs.Today;TayOs.Traffic;TayOs.Weather</TayOsModuleProjects>
     <TayOsProviderProjects>TayOs.Provider.CalDav;TayOs.Provider.DriveBC;TayOs.Provider.Google;TayOs.Provider.Ibi511;TayOs.Provider.Ics;TayOs.Provider.Microsoft;TayOs.Provider.Nrcs;TayOs.Provider.Rss;TayOs.Provider.Noaa;TayOs.Provider.OpenMeteo;TayOs.Provider.Test;TayOs.Provider.TripCheck;TayOs.Provider.Wsdot;TayOs.Provider.AvalancheOrg</TayOsProviderProjects>
     <TayOsSharedProjects>TayOs.Core;TayOs.Plugins;TayOs.Panes;TayOs.ServiceDefaults;TayOs.AppHost</TayOsSharedProjects>
-    <TayOsModuleTestProjects>TayOs.Mail.Tests</TayOsModuleTestProjects>
+    <TayOsModuleTestProjects>TayOs.Calendar.Tests;TayOs.Mail.Tests</TayOsModuleTestProjects>
     <_TayOsImplementationProjects>;$(TayOsPlatformProjects);$(TayOsModuleProjects);$(TayOsProviderProjects);</_TayOsImplementationProjects>
     <_TayOsSourceDirectory>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', 'src'))</_TayOsSourceDirectory>
     <_TayOsIsSource>$([System.String]::Copy('$(MSBuildProjectFullPath)').StartsWith('$(_TayOsSourceDirectory)'))</_TayOsIsSource>
