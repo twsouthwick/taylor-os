@@ -14,7 +14,8 @@ namespace TayOs.Tests.Infrastructure;
 internal sealed class FakeDesignStyles
 {
     private readonly ConcurrentDictionary<Guid, string> _saved = new();
-    private readonly ConcurrentDictionary<Guid, CancellationTokenSource> _changes = new();
+    private readonly ConcurrentDictionary<Guid, DisplayPreferences> _display = new();
+    private readonly ConcurrentDictionary<(Guid, ChangeTopic), CancellationTokenSource> _changes = new();
 
     public DesignStyleCatalog Catalog { get; } = DesignStyles.Load();
 
@@ -34,21 +35,45 @@ internal sealed class FakeDesignStyles
     }
 
     /// <summary>Fires the owner's change token without a change, as the platform's poll deadline does.</summary>
-    public void Poll(Guid owner)
+    public void Poll(Guid owner) => Poll(owner, IUserDesign.Changed);
+
+    private void Poll(Guid owner, ChangeTopic topic)
     {
-        if (_changes.TryRemove(owner, out var changes))
+        if (_changes.TryRemove((owner, topic), out var changes))
         {
             changes.Cancel();
         }
     }
 
-    public IChangeToken Watch(Guid owner) =>
-        new CancellationChangeToken(_changes.GetOrAdd(owner, _ => new CancellationTokenSource()).Token);
+    public IChangeToken Watch(Guid owner) => Watch(owner, IUserDesign.Changed);
+
+    private IChangeToken Watch(Guid owner, ChangeTopic topic) =>
+        new CancellationChangeToken(_changes.GetOrAdd((owner, topic), _ => new CancellationTokenSource()).Token);
 
     public IUserDesign For(Guid owner) => new Owner(this, owner);
+    public IUserDisplayPreferences DisplayFor(Guid owner) => new DisplayOwner(this, owner);
 
-    /// <summary>Watches <paramref name="owner"/>'s design changes and nothing else.</summary>
     public IUserChanges Changes(Guid owner) => new OwnerChanges(this, owner);
+
+    private sealed class DisplayOwner(FakeDesignStyles store, Guid owner) : IUserDisplayPreferences
+    {
+        private static readonly DisplayPreferences Default = new(DashboardTheme.DefaultId, null);
+
+        public Task<DisplayPreferences> GetAsync(CancellationToken ct) => Task.FromResult(store._display.GetValueOrDefault(owner, Default));
+
+        public Task SetThemeAsync(string themeId, CancellationToken ct) =>
+            Save(prefs => prefs with { Theme = themeId });
+
+        public Task SetTimeZoneAsync(string? zoneId, CancellationToken ct) =>
+            Save(prefs => prefs with { TimeZone = zoneId is null ? null : TimeZoneInfo.FindSystemTimeZoneById(zoneId) });
+
+        private Task Save(Func<DisplayPreferences, DisplayPreferences> update)
+        {
+            store._display.AddOrUpdate(owner, _ => update(Default), (_, current) => update(current));
+            store.Poll(owner, IUserDisplayPreferences.Changed);
+            return Task.CompletedTask;
+        }
+    }
 
     private sealed class Owner(FakeDesignStyles store, Guid owner) : IUserDesign
     {
@@ -77,6 +102,7 @@ internal sealed class FakeDesignStyles
 
     private sealed class OwnerChanges(FakeDesignStyles store, Guid owner) : IUserChanges
     {
-        public IChangeToken Watch(ChangeTopic topic) => topic == IUserDesign.Changed ? store.Watch(owner) : NullChangeToken.Singleton;
+        public IChangeToken Watch(ChangeTopic topic) => topic == IUserDesign.Changed || topic == IUserDisplayPreferences.Changed
+            ? store.Watch(owner, topic) : NullChangeToken.Singleton;
     }
 }

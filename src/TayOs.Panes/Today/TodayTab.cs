@@ -22,6 +22,7 @@ public sealed class TodayTab : TodayPagePane
     protected override string? Badge => State.Today?.ToString("ddd, MMM d");
     protected override string HomePageId => TodayPaneView.PaneId;
     protected override PageLayout DefaultLayout => _defaultLayout ??= CreateDefaultLayout();
+    private protected override IUserDisplayPreferences? DisplayPreferences => User?.Features.Get<IUserDisplayPreferences>();
 
     protected override void OnInitialized()
     {
@@ -162,6 +163,12 @@ public abstract class TodayPagePane : PageLayoutPane
     private (string Id, WorkItemStatus Status)[]? _calendarJobs;
     private TodayPaperEditionReader? _paper;
     private string[]? _finishedJobs;
+    private TimeZoneInfo? _deviceZone;
+    private string? _deviceZoneNotice;
+    private bool _usingDisplayZone;
+    private int _zoneVersion;
+
+    private protected virtual IUserDisplayPreferences? DisplayPreferences => null;
 
     protected override void OnInitialized()
     {
@@ -175,6 +182,8 @@ public abstract class TodayPagePane : PageLayoutPane
             Watch([CalendarChangeTopics.Calendar(), ChangeTopic.Account()], ReloadCalendarsAsync);
         if (Features.Mail)
             Watch([MailChangeTopics.Inbox(), ChangeTopic.Account()], State.LoadInboxAsync);
+        if (DisplayPreferences is not null)
+            Watch(IUserDisplayPreferences.Changed, ApplyDisplayZoneAsync);
     }
 
     protected override Task OnParametersSetAsync()
@@ -292,38 +301,72 @@ public abstract class TodayPagePane : PageLayoutPane
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!firstRender || !Features.HasSources && _paper is null) return;
+        if (!firstRender || !Features.HasSources && _paper is null && DisplayPreferences is null) return;
         try
         {
             await using var module = await JS.InvokeAsync<IJSObjectReference>("import", Lifetime, "./_content/TayOs.Panes/today.js");
             var id = await module.InvokeAsync<string>("getTimeZone", Lifetime);
             if (Lifetime.IsCancellationRequested) return;
-            var zone = CalendarAgenda.FindZone(id) ?? TimeZoneInfo.Utc;
-            State.SetZone(zone, zone.Id != id && zone.Equals(TimeZoneInfo.Utc)
-                ? "The device time zone was not recognized. Times are shown in UTC." : null);
-            StateHasChanged();
-            await LoadEditionAsync();
-            StateHasChanged();
+            _deviceZone = CalendarAgenda.FindZone(id);
+            if (_deviceZone is null)
+            {
+                _deviceZone = TimeZoneInfo.Utc;
+                _deviceZoneNotice = "The device time zone was not recognized. Times are shown in UTC.";
+            }
         }
         catch (JSDisconnectedException)
         {
+            return;
         }
         catch (JSException ex) when (!Lifetime.IsCancellationRequested)
         {
             Logger.LogWarning(ex, "Could not read the device time zone.");
-            State.SetZone(TimeZoneInfo.Utc, "The device time zone was unavailable. Times are shown in UTC.");
-            StateHasChanged();
-            await LoadEditionAsync();
-            StateHasChanged();
+            _deviceZone = TimeZoneInfo.Utc;
+            _deviceZoneNotice = "The device time zone was unavailable. Times are shown in UTC.";
         }
         catch (OperationCanceledException) when (Lifetime.IsCancellationRequested)
         {
+            return;
+        }
+        await ApplyDisplayZoneAsync();
+        if (Lifetime.IsCancellationRequested) return;
+        StateHasChanged();
+        await LoadEditionAsync();
+        StateHasChanged();
+    }
+
+    private async Task ApplyDisplayZoneAsync()
+    {
+        if (_deviceZone is not { } deviceZone) return;
+        var version = ++_zoneVersion;
+        TimeZoneInfo? displayZone = null;
+        try
+        {
+            if (DisplayPreferences is { } store)
+                displayZone = (await store.GetAsync(Lifetime)).TimeZone;
+        }
+        catch (OperationCanceledException) when (Lifetime.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex) when (Failures.IsTransient(ex) || Failures.IsSavedDataUnavailable(ex))
+        {
+            Logger.LogWarning("Could not read the display time zone ({FailureType}).", ex.GetType().Name);
+            if (State.Time.Zone is not null) return;
+        }
+        var zone = displayZone ?? deviceZone;
+        var usingDisplayZone = displayZone is not null;
+        if (version == _zoneVersion && !Lifetime.IsCancellationRequested
+            && (zone.Id != State.Time.Zone?.Id || usingDisplayZone != _usingDisplayZone))
+        {
+            _usingDisplayZone = usingDisplayZone;
+            State.SetZone(zone, usingDisplayZone ? null : _deviceZoneNotice);
         }
     }
 
     protected override Task OnPageBlocksSelectedAsync() => LoadEditionAsync();
 
-    // The edition is read only once a page places it and the device time zone is known, as on /today/paper. Job updates
+    // The edition uses the device zone, as on /today/paper, not Today's display override. Job updates
     // reread the curation; a finished job rebuilds the edition from saved sources.
     // Changes while the block isn't placed only mark the edition stale, so placing it again rereads it.
     private Task LoadEditionAsync(bool rebuild = false)
@@ -332,7 +375,7 @@ public abstract class TodayPagePane : PageLayoutPane
             return Task.CompletedTask;
         if (rebuild)
             paper.MarkStale();
-        if (User is not { } user || Context.OwnerId != user.Id || State.Time.Zone is not { } zone
+        if (User is not { } user || Context.OwnerId != user.Id || _deviceZone is not { } zone
             || !IsPageBlockSelected(TodayBlockInfo.Edition) || paper.IsCurrent(user, Clock.GetUtcNow()))
             return Task.CompletedTask;
         if (paper.Watch(user))
@@ -341,11 +384,11 @@ public abstract class TodayPagePane : PageLayoutPane
                 if (!ReferenceEquals(User, user))
                     return Task.CompletedTask;
                 if (IsPageBlockSelected(TodayBlockInfo.Edition))
-                    return paper.RefreshAsync(user, zone, State.ZoneNotice, Lifetime);
+                    return paper.RefreshAsync(user, zone, _deviceZoneNotice, Lifetime);
                 paper.MarkStale();
                 return Task.CompletedTask;
             });
-        return paper.RefreshAsync(user, zone, State.ZoneNotice, Lifetime);
+        return paper.RefreshAsync(user, zone, _deviceZoneNotice, Lifetime);
     }
 
     private protected IEnumerable<PaneControl> DescribeBlocks(IReadOnlyList<WorkItemProgress> work, TodayJobSummary jobs)

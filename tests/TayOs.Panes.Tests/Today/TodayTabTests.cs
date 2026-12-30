@@ -316,6 +316,26 @@ public sealed partial class TodayTabTests
     }
 
     [Fact]
+    public async Task TodayUsesTheProfileZoneForTheLocalDateAndAgenda()
+    {
+        // Arrange
+        var calendars = new FakeCalendars(Account(("work", "Work", [Event("Late call", 7, 7.5)])));
+        var preferences = Substitute.For<IUserDisplayPreferences>();
+        preferences.GetAsync(Arg.Any<CancellationToken>()).Returns(
+            new DisplayPreferences("sage", TimeZoneInfo.FindSystemTimeZoneById("Pacific/Honolulu")));
+        await using var context = CreateContext(calendars);
+        context.Services.AddSingleton(preferences);
+
+        // Act
+        var tab = Render(context);
+
+        // Assert
+        tab.WaitForAssertion(() => Assert.Equal("Sun, Mar 8", tab.Find(".pane-command-bar__badge").TextContent));
+        Assert.Contains("Time zone: Pacific/Honolulu", tab.Markup);
+        Assert.Contains("Late call", tab.Find(".page-layout .agenda-day").TextContent);
+    }
+
+    [Fact]
     public async Task AgendaShowsOwnedEventsConflictsAndFreeTimeInTheDeviceTimeZone()
     {
         var calendars = new FakeCalendars(Account(

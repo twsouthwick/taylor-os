@@ -189,7 +189,7 @@ internal static class CalendarDisplay
         return TimeZoneInfo.ConvertTimeToUtc(midnight, zone);
     }
 
-    private static CalendarEntry Project(CalendarEvent entry, CalendarSource source, string accountName, TimeZoneInfo zone)
+    internal static CalendarEntry Project(CalendarEvent entry, CalendarSource source, string accountName, TimeZoneInfo zone)
     {
         entry = entry.ResolveFloating(zone);
         var start = TimeZoneInfo.ConvertTime(entry.Start, zone);

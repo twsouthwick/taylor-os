@@ -221,7 +221,7 @@ npm test
 npm run typecheck
 ```
 
-In the web publish output, check `wwwroot/TayOs.styles.css` and its `_content/` RCL imports, `wwwroot/theme.js`, `wwwroot/themes.css`, and `wwwroot/_content/TayOs.Panes/today.js`. The Container workflow builds the production image on dashboard pull requests without publishing it.
+In the web publish output, check `wwwroot/TayOs.styles.css` and its `_content/` RCL imports, `wwwroot/appearance.js`, `wwwroot/themes.css`, and `wwwroot/_content/TayOs.Panes/today.js`. The Container workflow builds the production image on dashboard pull requests without publishing it.
 
 With any container runtime Aspire supports and a trusted developer certificate
 (`dotnet dev-certs https --trust`), the web tests start the AppHost's disposable PostgreSQL,
