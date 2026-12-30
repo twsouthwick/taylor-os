@@ -287,6 +287,8 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
 
     internal static void AddQueueServices(IServiceCollection services, IDbContextFactory<TayOsDbContext> factory)
     {
+        // News's links go before AddJobs so refreshes prove they don't depend on registration order.
+        TestFeedSources.Register(services);
         var host = Host.CreateEmptyApplicationBuilder(null);
         foreach (var descriptor in services.ToArray())
         {
@@ -309,7 +311,6 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         services.AddSingleton(new ProtectedCache(new EphemeralDataProtectionProvider()));
         services.TryAddSingleton(TimeProvider.System);
         services.AddOwnerChanges();
-        TestFeedSources.Register(services);
         services.AddTaylorOsExecutionScopes();
         services.AddJobTestUser();
         services.AddSingleton(JobRegistration.For<NewsRefreshPayload>(NewsJobKinds.RefreshNews, replaySafe: true)

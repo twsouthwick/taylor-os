@@ -29,7 +29,7 @@ internal interface INewsOpmlSyncStore
 }
 
 internal sealed class NewsOpmlListStore(IUserData contexts, TimeProvider time,
-    IOwnerChangePublisher? changes = null, IJobStateStore? jobs = null, IEnumerable<IDbFeedStateCleanup>? feedState = null)
+    IOwnerChangePublisher? changes = null, Func<IJobStateStore?>? jobs = null, IEnumerable<IDbFeedStateCleanup>? feedState = null)
     : INewsOpmlSyncStore, INewsOpmlListStore
 {
     public Task<IReadOnlyList<NewsOpmlListView>> ListAsync(CancellationToken ct) =>
@@ -118,7 +118,8 @@ internal sealed class NewsOpmlListStore(IUserData contexts, TimeProvider time,
         {
             return [];
         }
-        if (jobs is null || await jobs.LockLeaseAsync(db, lease, ct) != JobLeaseState.Held)
+        // Job state is read when saving: feed binding can create this store before the jobs link has run.
+        if (jobs?.Invoke() is not { } jobStates || await jobStates.LockLeaseAsync(db, lease, ct) != JobLeaseState.Held)
         {
             throw new OperationCanceledException("The news refresh was cancelled or lost its lease.", ct);
         }

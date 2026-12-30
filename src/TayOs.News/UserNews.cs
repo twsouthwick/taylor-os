@@ -22,7 +22,7 @@ internal sealed class UserNews(ITayOsUser user, IServiceProvider services) : IUs
     internal INewsFetchCredentials FetchCredentials => field ??= ResolveStore<INewsFetchCredentials>();
     internal FeedSourceBinder Binder => field ??= new(user, services.GetRequiredService<PublicHttpFetcher>(), services);
     internal NewsOpmlListStore OpmlLists => field ??= new(user.Data, Time, services.GetService<IOwnerChangePublisher>(),
-        user.Features.Get<IJobStateStore>(), services.GetServices<IDbFeedStateCleanup>());
+        () => user.Features.Get<IJobStateStore>(), services.GetServices<IDbFeedStateCleanup>());
     internal INewsOpmlListStore OpmlListStore => field ??= ResolveStore<INewsOpmlListStore>();
     internal NewsOpmlSync OpmlSync => field ??= new(OpmlLists, Binder);
     internal NewsRefreshStore RefreshStore => field ??= new(user.Data, Time, services.GetRequiredService<IOwnerChangePublisher>(),
