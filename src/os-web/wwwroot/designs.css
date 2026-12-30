@@ -161,12 +161,12 @@
     --radius-card: var(--radius);
     --radius-nav: var(--radius-pill);
 
-    /* Tonal surfaces: an elevated pane holds borderless cards tinted with the palette's accent. */
+    /* Tonal surfaces: elevated, borderless panes and cards; cards are tinted with the palette's accent. */
     --pane-border-color: transparent;
     --pane-shadow: var(--elevation-1);
     --surface-card: color-mix(in srgb, var(--accent) 6%, var(--surface));
     --card-border-color: transparent;
-    --card-shadow: none;
+    --card-shadow: var(--elevation-1);
 
     /* Elevation levels 1-3: a tight key shadow under a softer ambient one. */
     --elevation-1: 0 1px 2px var(--shadow), 0 1px 3px 1px var(--shadow);

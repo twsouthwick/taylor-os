@@ -63,7 +63,7 @@
 
 .today-edition__section li {
     padding-block-end: var(--space-1);
-    border-block-end: var(--control-border-width) solid var(--line);
+    border-block-end: var(--separator);
     font-family: var(--font-editorial);
     overflow-wrap: anywhere;
 }

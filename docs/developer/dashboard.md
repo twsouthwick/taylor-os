@@ -360,7 +360,7 @@ The three styles differ well beyond radius and shadow:
 |---|---|---|---|
 | Navigation | Neutral selected item with an accent bar (an underline on horizontal tabs), small corners | Pill-shaped tonal indicator | Selected item filled with the accent |
 | Lists | Full-width 1px dividers, compact rows | No dividers; roomier rows | Hairline dividers, taller rows |
-| Cards and surfaces | Stroked panes and cards, cards with a light shadow | Elevated, borderless pane; borderless cards tinted with the accent | Panes take the page background; cards are borderless, unshadowed groups on it |
+| Cards and surfaces | Stroked panes and cards, cards with a light shadow | Elevated, borderless panes and cards; cards are tinted with the accent | Panes take the page background; cards are borderless, unshadowed groups on it |
 | Buttons | Outlined secondary, 4px corners, outlined destructive | Outlined pill secondary with accent label, tonal destructive | Borderless accent-tinted secondary, plain destructive label |
 | Fields and switches | Stroked fields with a stronger bottom edge and accent underline on focus; small outlined switch | Filled fields with a bottom indicator; tall pill switch whose thumb grows | Rounded, evenly stroked 44px fields; wide switch that fills with the success color |
 | Type | Semibold headings, compact scale | Large regular headlines, medium labels, tracked buttons | Bold, tightly tracked titles |
