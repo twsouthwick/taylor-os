@@ -52,7 +52,7 @@ public sealed class DashboardShellLayoutTests
 
     [BrowserTheory]
     [InlineData("material", 360, 780)]
-    [InlineData("taylor", 390, 844)]
+    [InlineData("fluent", 390, 844)]
     [InlineData("material", 1280, 900)]
     [InlineData("fluent", 360, 780)]
     [InlineData("fluent", 1280, 900)]

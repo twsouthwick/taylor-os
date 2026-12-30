@@ -3,7 +3,7 @@ using Xunit;
 
 namespace TayOs.Tests;
 
-/// <summary>Pane and shell styles take shape, elevation and type from the design tokens in designs.css.</summary>
+/// <summary>Pane and shell styles take shape, elevation, type and weight from the design tokens in designs.css.</summary>
 [Trait("Category", "Unit")]
 public sealed partial class DesignTokenStyleTests
 {
@@ -12,7 +12,7 @@ public sealed partial class DesignTokenStyleTests
 
     private static readonly HashSet<string> AllowedWords = new(StringComparer.OrdinalIgnoreCase)
     {
-        "0", "none", "inherit", "initial", "unset", "revert", "50%", "inset", "currentColor", "transparent", "max", "min", "calc", "+", "-"
+        "0", "none", "inherit", "initial", "unset", "revert", "normal", "50%", "inset", "currentColor", "transparent", "max", "min", "calc", "+", "-"
     };
 
     [Fact]
@@ -33,12 +33,16 @@ public sealed partial class DesignTokenStyleTests
     [InlineData(".a { box-shadow: 0 1px 2px var(--shadow); }", true)]
     [InlineData(".a { font-family: Georgia, serif; }", true)]
     [InlineData(".a { font: 600 1rem/1.5 system-ui; }", true)]
+    [InlineData(".a { font-weight: 600; }", true)]
+    [InlineData(".a { font-weight: bold; }", true)]
+    [InlineData(".a { font-weight: var(--weight-label); }", false)]
+    [InlineData(".a { font-weight: normal; }", false)]
     [InlineData(".a { border-radius: var(--radius-small) var(--radius-small) 0 0; }", false)]
     [InlineData(".a { border-radius: 50%; box-shadow: none; }", false)]
     [InlineData(".a { box-shadow: inset 0 0 0 var(--selected-ring-width) currentColor; }", false)]
     [InlineData(".a { font: 1rem/1.5 var(--font-body); font-family: inherit; font-size: 2rem; }", false)]
     [InlineData("/* border-radius: 4px; */ .a:hover { color: red; }", false)]
-    public void FlagsLiteralShapeElevationAndFontValues(string css, bool flagged)
+    public void FlagsLiteralShapeElevationFontAndWeightValues(string css, bool flagged)
         => Assert.Equal(flagged, LiteralDeclarations(css).Any());
 
     private static IEnumerable<string> StyleSheets()
@@ -78,7 +82,7 @@ public sealed partial class DesignTokenStyleTests
     [GeneratedRegex(@"/\*.*?\*/", RegexOptions.Singleline)]
     private static partial Regex Comment();
 
-    [GeneratedRegex(@"(?<![\w-])(?<property>border(?:-[a-z]+)*-radius|box-shadow|font-family|font)\s*:\s*(?<value>[^;{}]+)")]
+    [GeneratedRegex(@"(?<![\w-])(?<property>border(?:-[a-z]+)*-radius|box-shadow|font-family|font-weight|font)\s*:\s*(?<value>[^;{}]+)")]
     private static partial Regex Declaration();
 
     [GeneratedRegex(@"var\([^()]*\)")]

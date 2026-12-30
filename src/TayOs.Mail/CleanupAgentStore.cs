@@ -1,41 +1,9 @@
 namespace TayOs.Mail;
 
 /// <summary>
-/// One message an agentic cleanup turn may see. Sender, subject and preview are untrusted provider text. Similarity is
-/// set only for search results.
+/// Reads eligible mail for agentic cleanup tools (<see cref="CleanupEligibility.Eligible"/>), scoped to the owner and one
+/// connection.
 /// </summary>
-internal sealed record CleanupAgentMessage(string MessageId, string Sender, string Subject, DateTimeOffset ReceivedAtUtc,
-    MailSuggestion? Suggestion, string Preview, double? Similarity = null);
-
-/// <summary>How many eligible messages one sender has in the mailbox. Sender and subject are untrusted provider text.</summary>
-internal sealed record CleanupAgentSender(string SenderKey, string Sender, int Count, string LatestSubject,
-    DateTimeOffset OldestAtUtc, DateTimeOffset NewestAtUtc);
-
-/// <summary>
-/// Narrows a group: <paramref name="Sender"/> is an address, or a domain starting with "@"; <paramref name="SubjectContains"/>
-/// matches case-insensitively; <paramref name="ReceivedBefore"/> keeps older mail.
-/// </summary>
-internal sealed record CleanupAgentFilter(string? Sender, string? SubjectContains, DateTimeOffset? ReceivedBefore);
-
-internal sealed record CleanupAgentPage(int Total, IReadOnlyList<CleanupAgentMessage> Messages);
-
-/// <summary>
-/// The read-only view of one owner's mailbox that agentic cleanup tools use. Every read is scoped to the owner and one
-/// connection, and returns only mail a cleanup plan may include (<see cref="CleanupEligibility.Eligible"/>): never mail that
-/// needs the owner, is handled or comes from a kept sender. Nothing here writes, and full message bodies are never read.
-/// </summary>
-internal interface ICleanupAgentMail
-{
-    Task<IReadOnlyList<CleanupAgentSender>> ListSendersAsync(string alias, SemanticCleanupOptions? semantic, int limit,
-        CancellationToken ct);
-
-    Task<CleanupAgentPage> ListGroupAsync(string alias, SemanticCleanupOptions? semantic, CleanupAgentFilter filter,
-        int limit, CancellationToken ct);
-
-    Task<IReadOnlyList<CleanupAgentMessage>> FindSimilarAsync(string alias, SemanticCleanupOptions? semantic,
-        string messageId, int limit, CancellationToken ct);
-}
-
 internal sealed class CleanupAgentStore(ITayOsUser user, ProtectedCache cache, MailPlatform platform,
     IDatabaseTextQueries textQueries)
     : ICleanupAgentMail

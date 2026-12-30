@@ -57,7 +57,7 @@
 
 .weather-alerts__headline {
     margin: 0.35rem 0 0;
-    font-weight: 600;
+    font-weight: var(--weight-label);
     overflow-wrap: anywhere;
 }
 
@@ -72,7 +72,7 @@
 
 .weather-alerts__details summary {
     cursor: pointer;
-    font-weight: 600;
+    font-weight: var(--weight-label);
 }
 
 .weather-alerts__facts {

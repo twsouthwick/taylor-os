@@ -32,6 +32,8 @@ queue-admission checks that share the owner transaction stay in PostgreSQL tests
 `InMemoryPrivateAgentStore` implements `IPrivateAgentStore` the same way, with a semaphore standing in for the
 owner lock so a write's change runs alone, and `InMemoryHiddenBuiltInAgentStore` keeps each owner's hidden
 built-in agent IDs.
+`InMemoryAgentRunRecordStore` implements `IAgentRunRecordStore`: tests save each owner's agent jobs and
+result JSON with `Save`, and reads return only the opened owner's jobs.
 For system work such as a schedule, register `InMemoryOwnerScopes` as `IOwnerScopeFactory`
 and resolve its `IScheduledWork` from `host.Services`, then call `RunOnceAsync` for one tick.
 Each owner added to it gets its own `InMemoryJobQueue` behind `user.Jobs`; opening any other owner
@@ -44,6 +46,12 @@ News reads each owner's followed sources through `Func<ITayOsUser, T>` factories
 `InMemoryNewsFetchCredentials`, with one set per owner. They publish `ChangeTopic.FeedSources`
 on writes so the owner's feed sources rebind; `Seed` adds rows without publishing, so seed before
 opening the owner. `InMemoryNewsPublisherEntries` stands in for the shared publisher catalog.
+`InMemoryNewsRefreshStore` backs `INewsRefreshStore` for the same owner: build it over that owner's
+feed store and credentials, and it saves refreshed entries, serves them as the feed store's digest,
+and expires rejected sign-ins, returning their saved articles to the feed excerpt. A retryable
+article is due again an hour after it's saved, so advance the clock you pass the store. Set `LeaseHeld` to lose the job lease, `NextSaveFailure` to fail one
+save, and read `Saves` for what each attempt saved. Saves ignore conditional-request state, so keep
+validator and content-hash checks in the RSS and PostgreSQL tests.
 `InMemoryCalendarStore` holds one owner's calendar connections, selections and
 saved previews; tests connect, reconnect or disconnect accounts, complete previews
 and lose leases on it. `InMemorySharedCache` keeps cache entries in process.
@@ -57,3 +65,12 @@ Use `ScriptedHttpHandler` for HTTP request snapshots and queued responses, and
 set `Revoked` or change `Grant` to simulate a consent or grant change, and read the
 saved results and errors. `InMemoryInboxTriageScheduleStore` lists the mailboxes a
 test marks due; keep the real due query on PostgreSQL.
+
+`InMemoryCleanupPlans` implements `ICleanupPlans` and `ICleanupPlanRuns` for one owner's
+cleanup previews. `Suggest` adds mail a preview may include and `Confirm` stands in for queue
+admission. Change `Grant`, `CanMoveMail`, `LeaseLost` or `CancelRequested`, call
+`MakeIneligible`, or set `BeforeAuthorizeSend` to simulate a reconnect, a lost lease or mail the
+owner handled mid-run. It models the store's refusals, not its eligibility queries, digest or
+sender rules, which stay on PostgreSQL. `InMemoryCleanupInstructions` and
+`InMemoryCleanupAgentMail` hold saved instructions and the eligible mail agentic cleanup tools
+read.

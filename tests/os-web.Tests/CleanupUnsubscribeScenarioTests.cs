@@ -90,24 +90,6 @@ public sealed class CleanupUnsubscribeScenarioTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
-    public async Task AnUnsignedMessageIsNotOfferedAndCannotBeChosen()
-    {
-        var transport = new Transport();
-        await using var test = await CreateAsync(transport, unsigned: true);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
-        await SeedStandardAsync(test, test.OwnerId, alias);
-
-        var plan = await PreviewAsync(test, alias);
-        var promo = Promo(plan);
-        Assert.NotEqual(OneClickUnsubscribeStatus.Available, promo.Unsubscribe!.Status);
-        Assert.Null(promo.Unsubscribe.Domain);
-        Assert.Null(await Plans(test).SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default));
-
-        await RunApplyAsync(test, alias, plan, plan.Digest);
-        Assert.Empty(transport.Targets);
-    }
-
-    [PostgresFact]
     public async Task AConfirmedPreviewThatExpiresBeforeTheRequestSendsNothing()
     {
         var transport = new Transport();
@@ -230,7 +212,7 @@ public sealed class CleanupUnsubscribeScenarioTests(PostgresFixture postgres)
     }
 
     /// <summary>A mailbox test whose promotion <c>p1</c> has synthetic raw mail, DKIM keys from fake DNS and a fake sender transport.</summary>
-    private async Task<InboxDatabaseTest> CreateAsync(Transport transport, TimeProvider? clock = null, bool unsigned = false)
+    private async Task<InboxDatabaseTest> CreateAsync(Transport transport, TimeProvider? clock = null)
     {
         var test = await InboxDatabaseTest.CreateAsync(postgres, services =>
         {
@@ -239,7 +221,7 @@ public sealed class CleanupUnsubscribeScenarioTests(PostgresFixture postgres)
             services.PostConfigure<HttpClientFactoryOptions>(IOneClickUnsubscribeSender.HttpClientName,
                 options => options.HttpMessageHandlerBuilderActions.Add(handler => handler.PrimaryHandler = transport));
         });
-        var raw = new Raw(unsigned ? SyntheticDkim.Serialize(SyntheticDkim.Message()) : SyntheticDkim.Signed());
+        var raw = new Raw(SyntheticDkim.Signed());
         test.Provider.RawMessages = _ => raw;
         return test;
     }

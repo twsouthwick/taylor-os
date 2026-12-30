@@ -622,7 +622,7 @@ public sealed partial class AgentReadToolTests
             store.FindAsync(job.Id, Arg.Any<CancellationToken>()).Returns(_ =>
             {
                 loadSnapshot?.Invoke();
-                return ((JobState Job, AgentRunInput Input)?)(new JobState { Id = job.Id, OwnerId = job.OwnerId }, input);
+                return ((AgentRunRecord Job, AgentRunInput Input)?)(new AgentRunRecord(job.Id, AgentJobKinds.Run, 1, WorkItemStatus.Running, 1, "", default, default), input);
             });
             var options = Substitute.For<IOptionsMonitor<TayOs.Agents.AgentRunOptions>>();
             options.CurrentValue.Returns(limits ?? new TayOs.Agents.AgentRunOptions { AllowHostedInference = true });

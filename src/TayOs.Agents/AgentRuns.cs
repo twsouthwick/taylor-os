@@ -306,24 +306,15 @@ internal sealed class AgentRunAdmission(BuiltInAgentCatalog definitions, IJobSta
 
 internal interface IAgentRunStore
 {
-    Task<(JobState Job, AgentRunInput Input)?> FindAsync(Guid id, CancellationToken ct);
+    Task<(AgentRunRecord Job, AgentRunInput Input)?> FindAsync(Guid id, CancellationToken ct);
 }
 
-internal sealed class AgentRunStore(ITayOsUser user, Func<IJobStateStore> jobStore, AgentWorkflows workflows) : IAgentRunStore
+internal sealed class AgentRunStore(ITayOsUser user, IAgentRunRecordStore records, AgentWorkflows workflows) : IAgentRunStore
 {
-    public async Task<(JobState Job, AgentRunInput Input)?> FindAsync(Guid id, CancellationToken ct)
-    {
-        await using var db = await user.Data.CreateDbContextAsync(ct);
-        var jobs = jobStore();
-        var kinds = workflows.RunKinds;
-        var job = await jobs.Query(db).SingleOrDefaultAsync(job => job.Id == id && kinds.Contains(job.Kind), ct);
-        if (job is null)
-        {
-            return null;
-        }
-
-        return (job, ReadInput(job, jobs) ?? throw UnreadableConfiguration());
-    }
+    public async Task<(AgentRunRecord Job, AgentRunInput Input)?> FindAsync(Guid id, CancellationToken ct) =>
+        await records.FindAsync(user, id, workflows.RunKinds, ct) is { } job
+            ? (job, ReadInput(job.InputJson) ?? throw UnreadableConfiguration())
+            : null;
 
     internal static AgentRunInput? ReadInput(JobState job, IJobStateStore jobs) =>
         jobs.TryReadInput(job, out var json) ? ReadInput(json) : null;

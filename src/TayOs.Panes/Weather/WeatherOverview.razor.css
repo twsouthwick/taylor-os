@@ -55,7 +55,7 @@
     background: var(--accent);
     color: var(--surface);
     font-size: 0.75rem;
-    font-weight: 800;
+    font-weight: var(--weight-strong);
     box-shadow: 0 0 0 var(--control-border-width) var(--text-muted);
 }
 
@@ -160,12 +160,12 @@
 
 .weather-overview__temperature {
     font-size: 1.25rem;
-    font-weight: 700;
+    font-weight: var(--weight-strong);
 }
 
 .weather-overview__alert {
     color: var(--warning);
-    font-weight: 600;
+    font-weight: var(--weight-label);
 }
 
 .weather-overview__alert:is([data-alert-severity="Severe"], [data-alert-severity="Extreme"]) {

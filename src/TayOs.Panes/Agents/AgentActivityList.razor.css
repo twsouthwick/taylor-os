@@ -17,7 +17,7 @@
     background: var(--surface);
     color: inherit;
     text-align: start;
-    font-weight: 400;
+    font-weight: normal;
     overflow-wrap: anywhere;
 }
 
@@ -49,7 +49,7 @@
     border-radius: var(--radius-pill);
     color: var(--text-muted);
     font-size: 0.75rem;
-    font-weight: 600;
+    font-weight: var(--weight-label);
     text-transform: uppercase;
     letter-spacing: 0.03em;
 }

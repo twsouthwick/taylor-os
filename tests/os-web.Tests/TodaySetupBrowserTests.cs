@@ -164,7 +164,7 @@ public sealed class TodaySetupBrowserTests
     }
 
     [BrowserTheory]
-    [InlineData(360, "taylor")]
+    [InlineData(360, "fluent")]
     [InlineData(390, "material")]
     [InlineData(1280, "material")]
     [InlineData(390, "fluent")]

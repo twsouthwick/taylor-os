@@ -37,7 +37,7 @@ p, .pass-restrictions {
 }
 
 .pass-restrictions dt {
-    font-weight: 600;
+    font-weight: var(--weight-label);
 }
 
 .pass-restrictions dd {
@@ -46,7 +46,7 @@ p, .pass-restrictions {
 
 .pass-closed, .pass-restricted {
     border-inline-start: 3px solid currentColor;
-    font-weight: 600;
+    font-weight: var(--weight-label);
     padding-inline-start: 0.5rem;
 }
 

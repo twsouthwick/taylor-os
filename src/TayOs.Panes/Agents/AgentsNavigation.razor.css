@@ -9,14 +9,26 @@
     min-inline-size: var(--touch-target);
     padding: 0.3rem 0.75rem;
     border: 1px solid transparent;
-    border-radius: var(--radius-pill);
+    border-radius: var(--radius-nav);
     background: transparent;
     color: var(--text-muted);
-    font-weight: 600;
+    font-weight: var(--weight-label);
 }
 
-.agents-navigation button[aria-current="page"] {
-    border-color: var(--line);
-    background: var(--accent-soft);
-    color: var(--accent);
+.agents-navigation button:hover {
+    background: var(--state-hover);
+}
+
+.agents-navigation button[aria-current="page"],
+.agents-navigation button[aria-current="page"]:hover {
+    background: var(--nav-selected-bg);
+    color: var(--nav-selected-text);
+    font-weight: var(--nav-selected-weight);
+    box-shadow: var(--tab-selected-indicator);
+}
+
+@media (forced-colors: active) {
+    .agents-navigation button[aria-current="page"] {
+        border-block-end: var(--selected-indicator-width) solid Highlight;
+    }
 }

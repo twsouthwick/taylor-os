@@ -11,7 +11,7 @@ public sealed partial class ProviderBoundaryTests
     private static readonly Type[] AgentStoreContracts =
     [
         typeof(IAgentScheduleStore), typeof(IDueAgentSchedules), typeof(IPrivateAgentStore), typeof(IPrivateAgentReader),
-        typeof(IHiddenBuiltInAgentStore)
+        typeof(IHiddenBuiltInAgentStore), typeof(IAgentRunRecordStore)
     ];
 
     [Fact]
@@ -32,6 +32,8 @@ public sealed partial class ProviderBoundaryTests
         Assert.All(new[] { typeof(AgentScheduleRow), typeof(PrivateAgentRevisionRow), typeof(SavePrivateAgentRevision) }
             .SelectMany(row => row.GetProperties()).Select(property => property.PropertyType).SelectMany(Flatten),
             type => Assert.Same(typeof(object).Assembly, type.Assembly));
+        Assert.All(typeof(AgentRunRecord).GetProperties().Select(property => property.PropertyType).SelectMany(Flatten),
+            type => Assert.True(type.Assembly == core || type.Assembly == typeof(object).Assembly, type.FullName));
     }
 
     private static IEnumerable<Type> Flatten(Type type) =>

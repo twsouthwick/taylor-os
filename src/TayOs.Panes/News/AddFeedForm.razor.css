@@ -5,7 +5,7 @@
 }
 
 .news-add-form label {
-    font-weight: 600;
+    font-weight: var(--weight-label);
 }
 
 .news-add-row {

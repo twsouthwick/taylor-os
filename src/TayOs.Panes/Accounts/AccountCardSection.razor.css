@@ -5,7 +5,7 @@
 }
 
 .account-section + .account-section {
-    border-top: 1px solid var(--line);
+    border-top: var(--separator);
 }
 
 .account-section__heading {
@@ -57,13 +57,13 @@
 
 .account-section__title {
     font-size: 0.9375rem;
-    font-weight: 650;
+    font-weight: var(--subheading-weight);
 }
 
 .account-section__summary {
     color: var(--text-muted);
     font-size: 0.8125rem;
-    font-weight: 400;
+    font-weight: normal;
 }
 
 .account-section__chevron {
