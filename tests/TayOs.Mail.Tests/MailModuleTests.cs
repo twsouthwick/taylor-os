@@ -1,5 +1,7 @@
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 using TayOs.Services;
+using TayOs.Testing.Fakes;
 using Xunit;
 using static TayOs.Mail.Tests.MailTestHost;
 
@@ -35,5 +37,20 @@ public sealed class MailModuleTests
         using var result = JsonDocument.Parse(response);
         Assert.Equal(expected, result.RootElement.GetProperty("message").GetString());
         Assert.False(result.RootElement.TryGetProperty("operationId", out _));
+    }
+
+    [Fact]
+    public async Task ConversationHtmlKeepsVisibleTextAndDiscardsEmbeddedCode()
+    {
+        // Arrange
+        await using var host = new TayOsTestHost().Configure(tayOs => tayOs.AddMail());
+        await using var user = await host.OpenUserAsync();
+        var converter = user.Services.GetRequiredService<IHtmlToText>();
+
+        // Act
+        var text = converter.Convert("<p>Inbox reply</p><img src='https://example.test/tracker'><script>Hidden text</script>");
+
+        // Assert
+        Assert.Equal("Inbox reply", text.Trim());
     }
 }
