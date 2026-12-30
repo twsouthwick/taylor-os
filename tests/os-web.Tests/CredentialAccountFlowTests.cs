@@ -388,7 +388,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         var source = new ExchangingProvider(clock);
         var key = new CredentialAccessTokens.Key(Guid.NewGuid(), ProviderId, "alias", Guid.NewGuid());
         var credential = new ServerAccountCredential(new Uri(Address), $"Bearer {OldSecret}");
-        Task<string> ReadAsync() => tokens.GetAsync(key, source, credential, _ => Task.CompletedTask, default);
+        Task<CredentialRequestAuthorization> ReadAsync() => tokens.GetAsync(key, source, credential, _ => Task.CompletedTask, default);
 
         // Act
         var first = await ReadAsync();
@@ -396,11 +396,14 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         var reused = await ReadAsync();
         clock.Advance(TimeSpan.FromHours(1));
         var renewed = await ReadAsync();
+        tokens.Remove(key, first.Generation);
+        var afterLateRejection = await ReadAsync();
 
         // Assert
-        Assert.Equal("Bearer token-1", first);
+        Assert.Equal("Bearer token-1", first.Value);
         Assert.Equal(first, reused);
-        Assert.Equal("Bearer token-2", renewed);
+        Assert.Equal("Bearer token-2", renewed.Value);
+        Assert.Equal(renewed, afterLateRejection);
         Assert.Equal([OldSecret, OldSecret], authorizations);
     }
 
@@ -411,7 +414,8 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         // Arrange
         var requests = 0;
         var rejections = 0;
-        var invalidations = 0;
+        List<Guid> invalidations = [];
+        var generation = Guid.NewGuid();
         using var transport = new ResponseTransport(_ =>
         {
             requests++;
@@ -422,7 +426,8 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         {
             rejections++;
             return Task.CompletedTask;
-        }, accessToken: _ => Task.FromResult($"Bearer {NewSecret}"), invalidateAccessToken: () => invalidations++);
+        }, accessToken: _ => Task.FromResult(new CredentialRequestAuthorization($"Bearer {NewSecret}", generation)),
+            invalidateAccessToken: invalidations.Add);
 
         // Act
         var failure = await Assert.ThrowsAsync<AccountProviderException>(() => client.GetAsync(Address));
@@ -430,7 +435,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         // Assert
         Assert.Equal(AccountProviderFailure.Transient, failure.Failure);
         Assert.Equal(1, requests);
-        Assert.Equal(1, invalidations);
+        Assert.Equal([generation], invalidations);
         Assert.Equal(0, rejections);
     }
 
@@ -531,10 +536,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
             using var body = new StringContent(fields["password"]);
             using var response = await client.PostAsync("/token", body, ct);
             response.EnsureSuccessStatusCode();
-            return new(client.BaseAddress!, $"Bearer {await response.Content.ReadAsStringAsync(ct)}")
-            {
-                ExpiresAtUtc = time.GetUtcNow().AddDays(2)
-            };
+            return new(client.BaseAddress!, $"Bearer {await response.Content.ReadAsStringAsync(ct)}");
         }
 
         public Task<ProviderAccount?> VerifyAsync(HttpClient client, ConnectedAccountAccess access, CancellationToken ct) =>
@@ -544,7 +546,8 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         {
             using var response = await client.GetAsync(client.BaseAddress!, ct);
             return response.IsSuccessStatusCode
-                ? new CredentialVerification.Confirm(new("stable-user-id", "Calendar"), "Check the requested permissions.")
+                ? new CredentialVerification.Confirm(new("stable-user-id", "Calendar"), "Check the requested permissions.",
+                    time.GetUtcNow().AddDays(2))
                 : new CredentialVerification.Refused("Create a read-only key.");
         }
 

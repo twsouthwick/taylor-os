@@ -95,15 +95,12 @@ internal static class AccountsPaneInputs
                 var prefix = provider?.CredentialFields is null ? ConnectedAccountOAuth.RoutePrefix : CredentialPrefix;
                 var changeAccess = provider is null ? null : $"{prefix}/{account.Provider.Id}/reconnect/{account.Alias}";
                 var unreadable = account.Features.Get<AccountGrantUnreadable>();
-                var key = account.Features.Get<AccountKeyCredential>();
                 return new PaneAccount(account.Alias, account.DisplayName, account.Provider.Label, changeAccess,
                     $"{ConnectedAccountOAuth.RoutePrefix}/remove/{account.Alias}", unreadable?.PreviousAccess ?? account.Access, provider)
                 {
                     ProviderId = account.Provider.Id,
-                    NeedsReconnect = unreadable is not null || account.Features.Get<AccountCredentialUpdateRequired>() is not null
-                        || key?.IsExpired == true,
-                    UsesKey = key is not null,
-                    KeyDaysRemaining = key?.DaysRemaining,
+                    NeedsReconnect = unreadable is not null || account.Features.Get<AccountCredentialUpdateRequired>() is not null,
+                    KeyCredential = account.Features.Get<AccountKeyCredential>(),
                     SavedSignInUnreadable = unreadable is not null
                 };
             });

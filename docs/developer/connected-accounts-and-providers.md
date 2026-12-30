@@ -52,7 +52,8 @@ the request; rejection of the saved key during exchange instead marks the accoun
 Exchange clients allow same-origin HTTPS GET, HEAD and POST; POST responses cannot redirect.
 Verification still uses a separate, read-only client.
 
-Set `ServerAccountCredential.ExpiresAtUtc` when the saved credential itself expires. Settings
+Set `ServerAccountCredential.ExpiresAtUtc` when the saved credential itself expires, or return
+expiry with an accepted or confirmation result if verification discovers it. Settings
 shows the days remaining and an **Update key** action; an expired key cannot make requests.
 Static, non-expiring key providers can opt into that label with `UsesKey`. Override `CheckAsync`
 to refuse over-privileged keys or require confirmation after a successful read. Return only

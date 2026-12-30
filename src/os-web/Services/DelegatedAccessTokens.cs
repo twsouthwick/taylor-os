@@ -66,7 +66,7 @@ internal sealed class AccountBindingClients(ConnectedAccountSettings settings, I
             credentialTokens.Remove(key);
             return rejected(token);
         }, needsUpdate, checkConnection, token => credentialTokens.GetAsync(key, source, credential, checkConnection, token),
-            () => credentialTokens.Remove(key));
+            generation => credentialTokens.Remove(key, generation));
     }
 
     public (HttpClient Client, IAccessTokenSource Tokens, bool IsCurrentClient) CreateDelegatedClient(

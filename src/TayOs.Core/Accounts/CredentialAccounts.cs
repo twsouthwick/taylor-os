@@ -25,9 +25,19 @@ public sealed record AccountCredentialUpdateRequired;
 /// <summary>Expiry metadata only; contains no credential or endpoint details.</summary>
 public sealed class AccountKeyCredential(DateTimeOffset? expiresAtUtc, TimeProvider time)
 {
+    public DateTimeOffset? ExpiresAtUtc => expiresAtUtc;
     public bool IsExpired => expiresAtUtc <= time.GetUtcNow();
     public int? DaysRemaining => expiresAtUtc is { } expiry
         ? Math.Max(0, (int)Math.Ceiling((expiry - time.GetUtcNow()).TotalDays)) : null;
+
+    public Task WaitForNextChangeAsync(CancellationToken ct)
+    {
+        if (expiresAtUtc is not { } expiry || expiry - time.GetUtcNow() is not { Ticks: > 0 } remaining)
+            return Task.CompletedTask;
+
+        var untilNextDay = remaining - TimeSpan.FromDays(Math.Ceiling(remaining.TotalDays) - 1);
+        return Task.Delay(TimeSpan.FromMilliseconds(Math.Ceiling(untilNextDay.TotalMilliseconds)), time, ct);
+    }
 }
 
 /// <summary>Provider-authored feedback must be safe to show to the owner and must never include submitted values.</summary>
@@ -35,9 +45,9 @@ public abstract record CredentialVerification
 {
     private CredentialVerification() { }
 
-    public sealed record Accepted(ProviderAccount Profile) : CredentialVerification;
+    public sealed record Accepted(ProviderAccount Profile, DateTimeOffset? ExpiresAtUtc = null) : CredentialVerification;
     public sealed record Refused(string Reason) : CredentialVerification;
-    public sealed record Confirm(ProviderAccount Profile, string Warning) : CredentialVerification;
+    public sealed record Confirm(ProviderAccount Profile, string Warning, DateTimeOffset? ExpiresAtUtc = null) : CredentialVerification;
 }
 
 public interface ICredentialAccountProvider : IAccountProvider
