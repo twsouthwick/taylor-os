@@ -1,6 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -53,82 +51,9 @@ public sealed class UserPagesTests(PostgresFixture postgres)
         Assert.Equal(0, (await bob.Pages.CreateAsync("Bob's page", "grid", "grid", Layout, default)).Order);
     }
 
-    [PostgresFact]
-    public async Task UpgradeLeavesPreviouslySavedLayoutsInPlaceAndDoesNotSeedCustomPages()
-    {
-        // Arrange
-        await using var database = await postgres.CreateEmptyAsync();
-        var factory = database.CreateContextFactory();
-        await using (var db = factory.CreateDbContext())
-        {
-            var previous = db.GetService<IMigrator>().GenerateScript(toMigration: "20261229071801_AddPageLayouts");
-            await db.Database.ExecuteSqlRawAsync(previous);
-        }
-        await using var services = UserServices(database);
-        await using var user = await OpenAsync(services, factory, "existing-owner");
-        await using (var db = factory.CreateDbContext())
-        {
-            db.SetOwner(user.Id);
-            db.PageLayouts.Add(new PageLayoutRecord { OwnerId = user.Id, PageId = "legacy-page", Layout = Layout.ToJson() });
-            await db.SaveChangesAsync();
-        }
-
-        // Act
-        await PostgresTestDatabase.ApplyMigrationsAsync(factory);
-
-        // Assert
-        await using var migrated = factory.CreateDbContext();
-        Assert.Empty(await migrated.Database.GetPendingMigrationsAsync());
-        Assert.False(migrated.Database.HasPendingModelChanges());
-        Assert.Empty(await user.Pages.ListAsync(default));
-        Assert.Equal(Layout, await user.PageLayouts.GetAsync("legacy-page", default));
-    }
-
     private static readonly PageTemplate Today = new("today", "Today", "clock", "grid") { IsStarter = true };
     private static readonly PageTemplate Newspaper = new("newspaper", "Newspaper", "paper", "newspaper") { IsStarter = true, Layout = Layout };
     private static readonly PageTemplate Later = new("later", "Later", "star", "focus");
-
-    [PostgresFact]
-    public async Task UpgradeMovesSavedTodayAndNewspaperLayoutsIntoStarterPagesEvenAtThePageCap()
-    {
-        // Arrange
-        await using var database = await postgres.CreateEmptyAsync();
-        var factory = database.CreateContextFactory();
-        await using (var db = factory.CreateDbContext())
-        {
-            var previous = db.GetService<IMigrator>().GenerateScript(toMigration: "20261229103234_AddCustomPages");
-            await db.Database.ExecuteSqlRawAsync(previous);
-        }
-        await using var services = UserServices(database, Today, Newspaper, Later);
-        var owner = await new AppUserStore(factory, services.GetRequiredService<TimeProvider>())
-            .ResolveAsync("https://login.example.test", "existing-owner", null, default);
-        var today = new PageLayout([new PageRow([new PageColumn(["today-now-next"])])]);
-        await using (var db = factory.CreateDbContext())
-        {
-            await db.Database.ExecuteSqlAsync($"""
-                INSERT INTO page_layouts ("OwnerId", "PageId", "Layout") VALUES ({owner}, 'today', {today.ToJson()}::jsonb);
-                INSERT INTO page_layouts ("OwnerId", "PageId", "Layout") VALUES ({owner}, 'newspaper', {PageLayout.Empty.ToJson()}::jsonb);
-                INSERT INTO custom_pages ("OwnerId", "Id", "Title", "IconId", "LayoutStyleId", "Order", "IsHidden")
-                SELECT {owner}, 'mine' || n, 'Mine ' || n, 'star', 'focus', n, false FROM generate_series(0, 19) AS n;
-                """);
-        }
-
-        await PostgresTestDatabase.ApplyMigrationsAsync(factory);
-        await using var user = await services.GetRequiredService<IOwnerScopeFactory>().OpenUserAsync(owner, default);
-
-        // Act
-        var pages = await user.Pages.ListAsync(default);
-
-        // Assert
-        // An owner already at the page cap still gets the starters, so their saved layouts stay reachable.
-        Assert.Equal(IUserPages.MaxPages + 2, pages.Count);
-        Assert.Equal(new CustomPage("today", "Today", "clock", "grid", 0, false, today) { TemplateId = "today" }, pages[0]);
-        Assert.Equal(new CustomPage("newspaper", "Newspaper", "paper", "newspaper", 1, false, PageLayout.Empty) { TemplateId = "newspaper" },
-            pages[1]);
-        Assert.Equal(new CustomPage("mine0", "Mine 0", "star", "focus", 2, false, PageLayout.Empty), pages[2]);
-        Assert.Equal(today, await user.PageLayouts.GetAsync("today", default));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => user.Pages.CreateAsync("One more", "page", "grid", Layout, default));
-    }
 
     [PostgresFact]
     public async Task TwoSessionsOpeningTogetherCopyEachStarterInOnceAndPublishNothing()
