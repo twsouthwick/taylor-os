@@ -1,5 +1,11 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
+
 namespace TayOs.Services;
+
+internal sealed class DashboardOriginOptions
+{
+    public string? AllowedOrigins { get; init; }
+}
 
 /// <summary>
 /// Rejects cross-origin browser requests to the Blazor hub. The WebSocket middleware the hub uses
@@ -10,10 +16,10 @@ internal sealed class DashboardOrigins
     internal const string EnvironmentVariable = "TAYOS_DASHBOARD_ORIGINS";
     private readonly HashSet<string> _configured;
 
-    public DashboardOrigins(string? configured)
+    public DashboardOrigins(DashboardOriginOptions options)
     {
         _configured = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var value in (configured ?? string.Empty).Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries))
+        foreach (var value in (options.AllowedOrigins ?? string.Empty).Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries))
         {
             if (Normalize(value) is not { } origin || !origin.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
             {
@@ -24,8 +30,6 @@ internal sealed class DashboardOrigins
             _configured.Add(origin);
         }
     }
-
-    public static DashboardOrigins FromEnvironment() => new(Environment.GetEnvironmentVariable(EnvironmentVariable));
 
     public bool IsAllowed(HttpRequest request)
     {
@@ -73,10 +77,14 @@ internal static class DashboardOriginsExtensions
 {
     extension(IServiceCollection services)
     {
-        /// <summary>Registers the trusted dashboard origins read from the environment.</summary>
-        public IServiceCollection AddDashboardOrigins()
+        /// <summary>Registers and validates the configured trusted dashboard origins.</summary>
+        public IServiceCollection AddDashboardOrigins(IConfiguration configuration)
         {
-            services.TryAddSingleton(DashboardOrigins.FromEnvironment());
+            if (!services.Any(d => d.ServiceType == typeof(DashboardOrigins)))
+            {
+                var options = new DashboardOriginOptions { AllowedOrigins = configuration[DashboardOrigins.EnvironmentVariable] };
+                services.TryAddSingleton(new DashboardOrigins(options));
+            }
             return services;
         }
     }

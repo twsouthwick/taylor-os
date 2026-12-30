@@ -1,5 +1,3 @@
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using TayOs.Pages;
@@ -16,13 +14,13 @@ internal sealed class PageLayoutRecord : IOwnedEntity
     public string Layout { get; set; } = null!;
 }
 
-internal sealed class UserPageLayouts(ITayOsUser user, IOwnerChangePublisher changes, ILogger logger) : IUserPageLayouts
+internal sealed class UserPageLayouts(ITayOsUser user, IUserPageStore store, IOwnerChangePublisher changes, ILogger logger)
+    : IUserPageLayouts
 {
     public async Task<PageLayout?> GetAsync(string pageId, CancellationToken ct)
     {
         RequirePageId(pageId);
-        await using var db = await user.Data.CreatePlatformDbContextAsync(ct);
-        var saved = await db.PageLayouts.Where(row => row.PageId == pageId).Select(row => row.Layout).SingleOrDefaultAsync(ct);
+        var saved = await store.ReadAsync(user, (pages, ct) => pages.ReadLayoutAsync(pageId, ct), ct);
         return ReadSaved(saved, pageId, logger);
     }
 
@@ -31,42 +29,38 @@ internal sealed class UserPageLayouts(ITayOsUser user, IOwnerChangePublisher cha
         RequirePageId(pageId);
         ArgumentNullException.ThrowIfNull(layout);
 
-        await using var locked = await user.Data.CreateOwnerLockedAsync(ct);
-        var db = locked.Db;
-        var row = await db.PageLayouts.SingleOrDefaultAsync(row => row.PageId == pageId, ct);
-        if (row is not null && PageLayout.TryParse(row.Layout, out var saved) && layout.Equals(saved))
-            return;
-
-        if (row is null)
-            db.PageLayouts.Add(new PageLayoutRecord { OwnerId = user.Id, PageId = pageId, Layout = layout.ToJson() });
-        else
-            row.Layout = layout.ToJson();
-
-        await CommitAsync(locked, pageId, ct);
+        var isCustom = await store.WriteAsync(user, async (pages, ct) =>
+        {
+            var saved = await pages.ReadLayoutAsync(pageId, ct);
+            if (saved is not null && PageLayout.TryParse(saved, out var current) && layout.Equals(current))
+                return (bool?)null;
+            pages.SaveLayout(pageId, layout.ToJson());
+            return await pages.FindAsync(pageId, ct) is not null;
+        }, ct);
+        Publish(pageId, isCustom);
     }
 
     public async Task ResetAsync(string pageId, CancellationToken ct)
     {
         RequirePageId(pageId);
 
-        await using var locked = await user.Data.CreateOwnerLockedAsync(ct);
-        var db = locked.Db;
-        var row = await db.PageLayouts.SingleOrDefaultAsync(row => row.PageId == pageId, ct);
-        if (row is null)
-            return;
-
-        db.PageLayouts.Remove(row);
-        await CommitAsync(locked, pageId, ct);
+        var isCustom = await store.WriteAsync(user, async (pages, ct) =>
+        {
+            if (await pages.ReadLayoutAsync(pageId, ct) is null)
+                return (bool?)null;
+            pages.DeleteLayout(pageId);
+            return await pages.FindAsync(pageId, ct) is not null;
+        }, ct);
+        Publish(pageId, isCustom);
     }
 
-    private async Task CommitAsync(OwnerLockedDbContext locked, string pageId, CancellationToken ct)
+    // isCustom is null when nothing was saved.
+    private void Publish(string pageId, bool? isCustom)
     {
-        var db = locked.Db;
-        var isCustom = await db.CustomPages.AnyAsync(page => page.Id == pageId, ct);
-        await db.SaveChangesAsync(ct);
-        await locked.CommitAsync(ct);
+        if (isCustom is null)
+            return;
         changes.Publish(user.Id, IUserPageLayouts.Changed(pageId));
-        if (isCustom)
+        if (isCustom.Value)
             changes.Publish(user.Id, IUserPages.Changed);
     }
 
@@ -88,27 +82,17 @@ internal sealed class UserPageLayouts(ITayOsUser user, IOwnerChangePublisher cha
     }
 }
 
-/// <summary>The platform's owner link for page layouts: binds <c>user.PageLayouts</c> when the user has data storage.</summary>
-internal sealed class UserPageLayoutsLink : IFeatureProvider<IUserFeatureContext>
+/// <summary>The platform's owner link for page layouts: binds <c>user.PageLayouts</c> when the user has page storage.</summary>
+internal sealed class UserPageLayoutsLink(IUserPageStore store, IOwnerChangePublisher changes, ILoggerFactory? loggers = null)
+    : IFeatureProvider<IUserFeatureContext>
 {
     public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {
-        var services = context.Services;
-        if (context.Host.Features.Get<IUserData>() is not null)
+        if (UserPageDbStore.Serves(store, context.Host))
         {
-            var logger = services.GetService<ILoggerFactory>()?.CreateLogger<UserPageLayouts>() ?? NullLogger<UserPageLayouts>.Instance;
-            context.Host.Features.Set<IUserPageLayouts>(
-                new UserPageLayouts(context.Host, services.GetRequiredService<IOwnerChangePublisher>(), logger));
+            var logger = loggers?.CreateLogger<UserPageLayouts>() ?? NullLogger<UserPageLayouts>.Instance;
+            context.Host.Features.Set<IUserPageLayouts>(new UserPageLayouts(context.Host, store, changes, logger));
         }
         return next();
-    }
-}
-
-internal static class UserPageLayoutsRegistration
-{
-    extension(ITayOsBuilder tayOs)
-    {
-        /// <summary>Adds the page layout owner link to the user chain.</summary>
-        internal ITayOsBuilder AddUserPageLayouts() => tayOs.AddFeatureProvider<IUserFeatureContext, UserPageLayoutsLink>();
     }
 }

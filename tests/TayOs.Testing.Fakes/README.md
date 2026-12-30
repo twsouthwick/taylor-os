@@ -40,6 +40,8 @@ Each owner added to it gets its own `InMemoryJobQueue` behind `user.Jobs`; openi
 fails as a removed owner. Pass a seed to `Add` to install an owner's features, such as its
 connected accounts, each time it's opened. `InMemoryNewsRefreshDueOwners` stands in for the News
 due-owner query, and `InMemoryAccountSyncDueConnections` for the account sync due-account query.
+`InMemoryTodayPaperSchedules` stands in for both `ITodayPaperDueOwners` and
+`ITodayPaperScheduleStore`, so a Today Paper tick reads and advances each owner's saved schedule.
 News reads each owner's followed sources through `Func<ITayOsUser, T>` factories for
 `INewsFeedStore`, `INewsOpmlListStore` and `INewsFetchCredentials`; register them before
 `AddNews()` to use `InMemoryNewsFeedStore`, `InMemoryNewsOpmlListStore` and
@@ -59,6 +61,10 @@ after a complete read, as the real store does. `InMemoryNewsFeedStore.ExistingLo
 already-followed lookups, and `OpmlEntryUrl` returns the listed URL a list feed came from.
 `InMemoryNewsGroupedDigestStore` backs `INewsGroupedDigestStore`: set `Articles` and `Latest`, and
 read `Reads` for each window the digest job asked for.
+`InMemoryUserPageStore` implements `IUserPageStore` keyed by owner: `Seed`, `SeedLayout` and `MarkSeeded` save
+pages, raw layout JSON and the starter marker without running the rules, and `Pages`, `Layout` and `IsSeeded` read
+them back. A write's changes apply together when it returns. `InMemoryDashboardPreferenceStore` does the same for
+`IDashboardPreferenceStore`. Register them before TayOs.Data's `AddUserPages()`.
 `InMemoryCalendarStore` holds one owner's calendar connections, selections and
 saved previews; tests connect, reconnect or disconnect accounts, complete previews
 and lose leases on it. `InMemorySharedCache` keeps cache entries in process.
@@ -67,6 +73,10 @@ queued writes; tests connect or reconnect accounts, queue writes, lose leases an
 fail the next write receipt on it.
 Use `ScriptedHttpHandler` for HTTP request snapshots and queued responses, and
 `ScriptedChatClient` to script non-streaming replies without contacting Copilot.
+Use `ScriptedEmbeddings` for embedding requests, vectors and failures.
+`InMemoryMessageDigestStore`, `InMemoryMessageEmbeddingStore` and
+`InMemoryMessageBodyStore` capture one opened owner's message-processing writes.
+Keep database grant, lease, retention and similarity behavior on PostgreSQL.
 
 `InMemoryInboxTriageRunStore` holds one mailbox's triage sweep: add conversations,
 set `Revoked` or change `Grant` to simulate a consent or grant change, and read the

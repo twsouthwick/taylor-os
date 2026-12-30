@@ -18,12 +18,8 @@ TayOs.Agents.Tests/AgentRunTests.Schedules.cs
 TayOs.Agents.Tests/AgentRunTests.Subagents.cs
 TayOs.Agents.Tests/AgentRunTests.cs
 TayOs.Agents.Tests/Unit/AgentDefinitionReviewTests.cs
-TayOs.Agents.Tests/Unit/AgentReadToolTests.Subagents.cs
-TayOs.Agents.Tests/Unit/AgentReadToolTests.cs
 TayOs.Agents.Tests/Unit/AgentRunAdmissionTests.cs
 TayOs.Agents.Tests/Unit/AgentRunCardTests.cs
-TayOs.Agents.Tests/Unit/AgentRunDeadlineTests.cs
-TayOs.Agents.Tests/Unit/AgentRunTreeTests.cs
 TayOs.Agents.Tests/Unit/AgentRunViewTests.cs
 TayOs.Agents.Tests/Unit/BuiltInAgentTests.cs
 TayOs.Agents.Tests/Unit/CronScheduleTests.cs
@@ -47,9 +43,6 @@ TayOs.Data.IntegrationTests/PostgresJobQueueTests.cs
 TayOs.Data.IntegrationTests/SkiResortsTests.cs
 TayOs.Data.IntegrationTests/TrafficCamerasTests.cs
 TayOs.Data.IntegrationTests/UserDbContextFactoryTests.cs
-TayOs.Data.IntegrationTests/UserDesignTests.cs
-TayOs.Data.IntegrationTests/UserPageLayoutsTests.cs
-TayOs.Data.IntegrationTests/UserPagesTests.cs
 TayOs.Data.IntegrationTests/WeatherPlacesTests.cs
 TayOs.Data.Tests/TayOsDbContextModelTests.cs
 TayOs.Data.Tests/Unit/DataBoundaryTests.cs
@@ -187,8 +180,6 @@ os-web.Tests/InboxTriageDatabaseTests.cs
 os-web.Tests/MailFolderSyncScenarioTests.cs
 os-web.Tests/MailModuleTests.cs
 os-web.Tests/MessageBodySyncScenarioTests.cs
-os-web.Tests/MessageDigestTests.cs
-os-web.Tests/MessageEmbeddingScenarioTests.cs
 os-web.Tests/NewsDigestAgentTests.cs
 os-web.Tests/OwnerSignInTests.cs
 os-web.Tests/PaneDetailSheetBrowserTests.cs

@@ -7,6 +7,7 @@ using Microsoft.Extensions.Hosting;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Testing.Fakes;
 using TayOs.Tests.Infrastructure;
 
 namespace TayOs.Tests.Fakes;

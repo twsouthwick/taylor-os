@@ -69,65 +69,6 @@ public sealed class UserDesignTests(PostgresFixture postgres)
         Assert.All(published.Changes, change => Assert.Equal((alice, IUserDisplayPreferences.Changed, "second"), change));
     }
 
-    [PostgresFact]
-    public async Task DesignStyleIsSavedPerOwnerAndPublishedAfterCommit()
-    {
-        await using var database = await postgres.CreateEmptyAsync();
-        var factory = database.CreateContextFactory();
-        await PostgresTestDatabase.ApplyMigrationsAsync(factory);
-        var users = new AppUserStore(factory, new FakeTimeProvider());
-        var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
-        var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
-        var published = new Published(factory);
-        await using var services = UserServices(database, published);
-        await using var aliceUser = await OpenAsync(services, alice);
-        await using var bobUser = await OpenAsync(services, bob);
-
-        Assert.Equal(Catalog.Styles, aliceUser.Design.Styles);
-        Assert.Equal("first", (await aliceUser.Design.GetAsync(default)).Id);
-
-        await aliceUser.Design.SetAsync("second", default);
-        Assert.Equal("second", (await aliceUser.Design.GetAsync(default)).Id);
-        Assert.Equal("first", (await bobUser.Design.GetAsync(default)).Id);
-        // The change was committed before the owner was told about it.
-        Assert.Equal([(alice, IUserDesign.Changed, "second")], published.Changes);
-
-        // Saving the same style again changes nothing and tells no one.
-        await aliceUser.Design.SetAsync("second", default);
-        Assert.Single(published.Changes);
-
-        var rejected = await Assert.ThrowsAsync<UnknownDesignStyleException>(() => aliceUser.Design.SetAsync("unknown", default));
-        Assert.Equal("unknown", rejected.StyleId);
-        Assert.Equal("second", (await aliceUser.Design.GetAsync(default)).Id);
-        Assert.Single(published.Changes);
-
-        await aliceUser.Design.SetAsync("first", default);
-        Assert.Equal("first", (await aliceUser.Design.GetAsync(default)).Id);
-        Assert.Equal([alice, alice], published.Changes.Select(change => change.Owner));
-    }
-
-    [PostgresFact]
-    public async Task UnrecognizedSavedStyleReadsAsTheDefault()
-    {
-        await using var database = await postgres.CreateEmptyAsync();
-        var factory = database.CreateContextFactory();
-        await PostgresTestDatabase.ApplyMigrationsAsync(factory);
-        var alice = await new AppUserStore(factory, new FakeTimeProvider())
-            .ResolveAsync("https://login.example.test", "alice", null, default);
-        await using (var db = factory.CreateDbContext())
-        {
-            // A style a later release no longer offers.
-            await db.Database.ExecuteSqlAsync(
-                $"""INSERT INTO dashboard_preferences ("OwnerId", "DesignStyle") VALUES ({alice}, 'retired')""");
-        }
-        await using var services = UserServices(database, new Published(factory));
-        await using var user = await OpenAsync(services, alice);
-
-        Assert.Equal("first", (await user.Design.GetAsync(default)).Id);
-        await user.Design.SetAsync("second", default);
-        Assert.Equal("second", (await user.Design.GetAsync(default)).Id);
-    }
-
     private static ServiceProvider UserServices(PostgresTestDatabase database, Published published)
     {
         var builder = Host.CreateApplicationBuilder();
@@ -140,7 +81,7 @@ public sealed class UserDesignTests(PostgresFixture postgres)
             new Dictionary<string, string?> { ["ConnectionStrings:taylordb"] = database.ConnectionString }).Build(), isDevelopment: true);
         services.AddOwnerChanges();
         services.AddTayOsUserHost();
-        builder.TayOs.AddUserDesign();
+        builder.TayOs.AddUserPages();
         return services.BuildServiceProvider(validateScopes: true);
     }
 

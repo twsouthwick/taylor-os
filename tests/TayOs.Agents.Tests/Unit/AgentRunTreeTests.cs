@@ -1,68 +1,134 @@
-using TayOs.Models;
-using TayOs.Services;
-using TayOs.Services.Agents;
+using TayOs.Testing.Fakes;
+using TayOs.Testing.Plugin;
 using Xunit;
+using static TayOs.Tests.Unit.PrivateAgentRuns;
 
-namespace TayOs.Tests;
+namespace TayOs.Tests.Unit;
 
 [Trait("Category", "Unit")]
 public sealed class AgentRunTreeTests
 {
-    private static readonly DateTimeOffset Now = new(2026, 12, 29, 12, 0, 0, TimeSpan.Zero);
-
     [Fact]
-    public void ProgressUsesOnlyTheCheckpointAndHighlightsTheDeepestRunningCall()
+    public async Task ARunningTreeShowsOnlyCheckpointMetadataAndHighlightsTheDeepestRunningCall()
     {
-        var jobId = Guid.NewGuid();
-        var job = new JobResult([], [], 0, 0).WithSection(AgentRunTurns.AttemptSection, new AgentRunAttempt(jobId, 2))
-            .WithSection(AgentRunTurns.ProgressSection, new[]
+        // Arrange
+        var owner = Guid.NewGuid();
+        var feed = new AgentFeedResource(Guid.NewGuid());
+        var sources = new TestSources(owner, feed) { Excerpt = "Private excerpt." };
+        var test = new AgentUnitHost { Sources = sources };
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var chat = new FakeChatClient(async (_, options, ct) =>
+        {
+            if (IsNode(options, "Root"))
             {
-                Step("root", AgentRunStepStatus.Running),
-                Step("root/first", AgentRunStepStatus.Running)
-            })
-            .WithSection(AgentRunTurns.StepsSection, new[]
-            {
-                new AgentRunStep(Step("root/first", AgentRunStepStatus.Completed), "1", [new("Private source")], "Private output")
-            });
-        var work = new WorkItemProgress("run", "agents", "Run agent", WorkItemStatus.Running, 0, "Running", Now, [], []);
-        var checkpoint = Assert.IsType<AgentRunCheckpoint>(AgentRunTree.ProjectProgress(work, job).Detail);
-        Assert.Equal((jobId, 2), (checkpoint.JobId, checkpoint.Attempt));
-        var unmarked = new JobResult([], [], 0, 0).WithSection(AgentRunTurns.ProgressSection, checkpoint.Steps);
-        Assert.Null(AgentRunTree.ProjectProgress(work, unmarked).Detail);
-        Assert.Null(AgentRunTree.ProjectProgress(work with { Status = WorkItemStatus.Queued }, job).Detail);
-        var tree = AgentRunTree.Build(Summary(WorkItemStatus.Running), Definition(), checkpoint.Steps, []);
+                await DelegateAsync(Function(options, "first"), ct);
+                return FakeChatClient.Reply("Root result.");
+            }
+            await Function(options, "test_feed").InvokeAsync(new(), ct);
+            entered.SetResult();
+            await release.Task.WaitAsync(ct);
+            return FakeChatClient.Reply(DelegatedOutput);
+        });
+        await using var host = test.Build();
+        var (user, jobs) = await test.OpenAsync(host, chat, owner);
+        var first = await SaveAsync(user, "First", [Tool(TestAgentTools.Feed, feed)]);
+        var second = await SaveAsync(user, "Second", []);
+        var run = await StartAsync(test, host, user, jobs, await SaveAsync(user, "Root", [], ("first", first), ("second", second)));
+        var running = jobs.RunAsync(run);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        // Act
+        var tree = (await user.Agents.History.ReadAsync(run, default))!.Tree!;
+
+        // Assert
+        release.SetResult();
+        await running.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.False(tree.Working);
         Assert.True(tree.Children[0].Working);
         Assert.Equal(AgentRunCallStatus.NotCalled, tree.Children[1].Status);
         var call = Assert.Single(tree.Children[0].Calls);
-        Assert.Equal(1, call.SourceCount);
+        Assert.Equal((AgentRunCallStatus.Running, 1), (call.Status, call.SourceCount));
         Assert.Null(call.ToolCalls);
         Assert.Null(call.OutputExcerpt);
         Assert.Empty(call.Sources);
     }
 
     [Fact]
-    public void FinalStepsKeepCallOrderAndCapOutputAndFailedRunsOnlyKeepMetadata()
+    public async Task CompletedCallsKeepTheirOrderAndCapTheirOutput()
     {
-        var first = Step("root/first", AgentRunStepStatus.Completed);
-        var second = first with { StartedAt = Now.AddSeconds(1) };
-        AgentRunStep[] steps = [new(first, "1", [new("Fixture source")], new string('a', 501)), new(second, "1", [], "Second")];
-        var completed = AgentRunTree.Build(Summary(WorkItemStatus.Completed), Definition(), [], steps);
-        Assert.Collection(completed.Children[0].Calls,
+        // Arrange
+        var (test, feed) = Host();
+        var calls = 0;
+        var chat = new FakeChatClient(async (_, options, ct) =>
+        {
+            if (IsNode(options, "Root"))
+            {
+                await DelegateAsync(Function(options, "first"), ct);
+                test.Time.Advance(TimeSpan.FromSeconds(1));
+                await DelegateAsync(Function(options, "first"), ct);
+                return FakeChatClient.Reply("Root result.");
+            }
+            await Function(options, "test_feed").InvokeAsync(new(), ct);
+            return FakeChatClient.Reply(++calls == 1 ? new string('a', 501) : "Second");
+        });
+        await using var host = test.Build();
+        var (user, jobs) = await test.OpenAsync(host, chat, test.Sources!.Owner);
+        var run = await StartTreeAsync(test, host, user, jobs, feed);
+        var started = test.Time.GetUtcNow();
+        await jobs.RunAsync(run);
+
+        // Act
+        var tree = (await user.Agents.History.ReadAsync(run, default))!.Tree!;
+
+        // Assert
+        Assert.Collection(tree.Children[0].Calls,
             call =>
             {
-                Assert.Equal(first.StartedAt, call.StartedAt);
-                Assert.Equal("Fixture source", Assert.Single(call.Sources).Label);
+                Assert.Equal(started, call.StartedAt);
+                Assert.Equal($"Feed: {feed.FeedId}", Assert.Single(call.Sources).Label);
                 Assert.Equal(500, call.OutputExcerpt!.Length);
-                Assert.Equal(2, call.ToolCalls);
+                Assert.Equal(1, call.ToolCalls);
             },
-            call => Assert.Equal("Second", call.OutputExcerpt));
+            call =>
+            {
+                Assert.Equal(started.AddSeconds(1), call.StartedAt);
+                Assert.Equal("Second", call.OutputExcerpt);
+            });
+        Assert.Equal(AgentRunCallStatus.NotCalled, tree.Children[1].Status);
+    }
 
-        var failure = second with { Status = AgentRunStepStatus.Failed };
-        var failed = AgentRunTree.Build(Summary(WorkItemStatus.Failed), Definition(), [first, failure], steps);
-        Assert.Equal(AgentRunCallStatus.Failed, failed.Children[0].Status);
-        Assert.All(failed.Children[0].Calls, call =>
+    [Fact]
+    public async Task AFailedRunKeepsOnlyTheMetadataOfItsCalls()
+    {
+        // Arrange
+        var (test, feed) = Host();
+        var calls = 0;
+        var chat = new FakeChatClient(async (_, options, ct) =>
         {
+            if (IsNode(options, "Root"))
+            {
+                await DelegateAsync(Function(options, "first"), ct);
+                await Record.ExceptionAsync(async () => await DelegateAsync(Function(options, "first"), ct));
+                return FakeChatClient.Reply("Root result.");
+            }
+            await Function(options, "test_feed").InvokeAsync(new(), ct);
+            return FakeChatClient.Reply(++calls == 1 ? DelegatedOutput : "");
+        });
+        await using var host = test.Build();
+        var (user, jobs) = await test.OpenAsync(host, chat, test.Sources!.Owner);
+        var run = await StartTreeAsync(test, host, user, jobs, feed);
+        await jobs.RunAsync(run);
+
+        // Act
+        var tree = (await user.Agents.History.ReadAsync(run, default))!.Tree!;
+
+        // Assert
+        Assert.Equal(AgentRunCallStatus.Failed, tree.Children[0].Status);
+        Assert.Equal([AgentRunCallStatus.Completed, AgentRunCallStatus.Failed], tree.Children[0].Calls.Select(call => call.Status));
+        Assert.All(tree.Children[0].Calls, call =>
+        {
+            Assert.Equal(1, call.SourceCount);
             Assert.Empty(call.Sources);
             Assert.Null(call.OutputExcerpt);
             Assert.Null(call.ToolCalls);
@@ -70,33 +136,66 @@ public sealed class AgentRunTreeTests
     }
 
     [Fact]
-    public void ASingleNodeRunWithoutProgressDoesNotReportZeroSources()
+    public async Task ASingleNodeRunWithoutProgressDoesNotReportZeroSources()
     {
-        var root = AgentRunTree.Build(Summary(WorkItemStatus.Failed), new("root", "1", "Answer.", []) { PrivateTitle = "Root" }, [], []);
-        Assert.Null(Assert.Single(root.Calls).SourceCount);
+        // Arrange
+        var test = new AgentUnitHost();
+        await using var host = test.Build();
+        var (user, jobs) = await test.OpenAsync(host, new ScriptedChatClient(new InvalidOperationException("Synthetic failure.")));
+        var start = await user.Agents.BuiltIn.StartAsync(AgentUnitHost.Agent.Id, AgentUnitHost.Agent.Version,
+            new Dictionary<string, string>(), true, default);
+        await jobs.RunAsync(start.RunId!.Value);
+
+        // Act
+        var tree = (await user.Agents.History.ReadAsync(start.RunId.Value, default))!.Tree!;
+
+        // Assert
+        Assert.Null(Assert.Single(tree.Calls).SourceCount);
     }
 
     [Fact]
-    public void AFinalAccessFailureMarksTheNamedNodeWithoutChangingItsCompletedCall()
+    public async Task AFinalAccessFailureMarksTheNamedNodeWithoutChangingItsCompletedCall()
     {
-        var call = Step("root/first", AgentRunStepStatus.Completed);
-        var run = Summary(WorkItemStatus.Failed) with { Message = "Subagent 'root/first' could not use an approved source." };
-        var tree = AgentRunTree.Build(run, Definition(), [call], [], "agent_subagent_access");
-        Assert.Equal(AgentRunCallStatus.Failed, tree.Children[0].Status);
-        Assert.Equal(AgentRunCallStatus.Completed, Assert.Single(tree.Children[0].Calls).Status);
-        Assert.Equal(AgentRunCallStatus.NotCalled, tree.Children[1].Status);
+        // Arrange
+        var (test, feed) = Host();
+        var chat = new FakeChatClient(async (_, options, ct) =>
+        {
+            if (IsNode(options, "Root"))
+            {
+                await DelegateAsync(Function(options, "first"), ct);
+                test.Sources!.Revision = null;
+                return FakeChatClient.Reply("Root result.");
+            }
+            await Function(options, "test_feed").InvokeAsync(new(), ct);
+            return FakeChatClient.Reply(DelegatedOutput);
+        });
+        await using var host = test.Build();
+        var (user, jobs) = await test.OpenAsync(host, chat, test.Sources!.Owner);
+        var run = await StartTreeAsync(test, host, user, jobs, feed);
+        await jobs.RunAsync(run);
+
+        // Act
+        var detail = (await user.Agents.History.ReadAsync(run, default))!;
+
+        // Assert
+        Assert.Equal(WorkItemStatus.Failed, detail.Run.Status);
+        Assert.StartsWith("Subagent 'root/first'", detail.Run.Message);
+        Assert.Equal(AgentRunCallStatus.Failed, detail.Tree!.Children[0].Status);
+        Assert.Equal(AgentRunCallStatus.Completed, Assert.Single(detail.Tree.Children[0].Calls).Status);
+        Assert.Equal(AgentRunCallStatus.NotCalled, detail.Tree.Children[1].Status);
     }
 
-    private static AgentRunStepProgress Step(string path, AgentRunStepStatus status) => new(path, "Agent", status,
-        Now, status == AgentRunStepStatus.Running ? null : Now.AddSeconds(2), ToolCalls: 2, SourcesRead: 1);
-
-    private static AgentRunSummary Summary(WorkItemStatus status) => new(Guid.NewGuid(), "Root", "1", "Manual", status,
-        Now, Now, Now.AddSeconds(2), status == WorkItemStatus.Running ? null : Now.AddSeconds(2), false, "Fixture");
-
-    private static AgentDefinitionSnapshot Definition() => new("root", "1", "Delegate.", [])
+    private static (AgentUnitHost Test, AgentFeedResource Feed) Host()
     {
-        PrivateTitle = "Root",
-        Subagents = [new("first", "Read", new("first", "1", "Read.", []) { BuiltInTitle = "First" }),
-            new("second", "Read", new("second", "1", "Read.", []) { BuiltInTitle = "Second" })]
-    };
+        var feed = new AgentFeedResource(Guid.NewGuid());
+        return (new AgentUnitHost { Sources = new TestSources(Guid.NewGuid(), feed) }, feed);
+    }
+
+    private static async Task<Guid> StartTreeAsync(AgentUnitHost test, TayOsTestHost host, TayOsTestHost.OpenedUser user,
+        AgentJobs jobs, AgentFeedResource feed)
+    {
+        var first = await SaveAsync(user, "First", [Tool(TestAgentTools.Feed, feed)]);
+        var second = await SaveAsync(user, "Second", []);
+        return await StartAsync(test, host, user, jobs, await SaveAsync(user, "Root", [], ("first", first), ("second", second)));
+    }
 }

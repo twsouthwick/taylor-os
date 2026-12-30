@@ -1,5 +1,9 @@
-using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using TayOs.Services;
 using TayOs.Tests.Infrastructure;
 using Xunit;
@@ -23,6 +27,7 @@ public sealed class OptionsGatingTests
     public void MicrosoftProviderIsRegisteredOnlyWithValidOAuthSettings(
         string? clientId, string? tenantId, string? authority, string? secret, string? origin, bool enabled)
     {
+        // Arrange
         var env = new Dictionary<string, string?>
         {
             ["GRAPH_CLIENT_ID"] = clientId,
@@ -31,15 +36,16 @@ public sealed class OptionsGatingTests
             ["GRAPH_CLIENT_SECRET"] = secret,
             ["TAYOS_CONNECTED_ACCOUNTS_ORIGIN"] = origin
         };
-        var options = TestAccountProviders.Settings(env.GetValueOrDefault);
-        Assert.Equal(enabled, options.Find(ConnectedAccountProviders.Graph) is not null);
-        Assert.Null(options.Find(ConnectedAccountProviders.Google));
-        var builder = WebApplication.CreateBuilder().UseSettings(env);
+        var builder = Host.CreateEmptyApplicationBuilder(null).UseSettings(env);
         builder.RegisterTestAccountProviders();
-        builder.AddConnectedAccounts();
-        using var services = builder.Services.BuildServiceProvider();
 
+        // Act
+        builder.AddConnectedAccounts();
+
+        // Assert
+        using var services = builder.Services.BuildServiceProvider();
         Assert.Equal(enabled, services.GetKeyedService<IAccountProvider>(ConnectedAccountProviders.Graph) is not null);
+        Assert.Null(services.GetRequiredService<ConnectedAccountSettings>().Find(ConnectedAccountProviders.Google));
     }
 
     [Fact]
@@ -84,16 +90,20 @@ public sealed class OptionsGatingTests
     [InlineData("synthetic.apps.googleusercontent.com", "synthetic-secret", AccountsOrigin, true)]
     public void GoogleProviderIsRegisteredOnlyWithValidOAuthSettings(string? clientId, string? secret, string? origin, bool enabled)
     {
-        var builder = WebApplication.CreateBuilder().UseSettings(new Dictionary<string, string?>
+        // Arrange
+        var builder = Host.CreateEmptyApplicationBuilder(null).UseSettings(new Dictionary<string, string?>
         {
             ["GOOGLE_CLIENT_ID"] = clientId,
             ["GOOGLE_CLIENT_SECRET"] = secret,
             ["TAYOS_CONNECTED_ACCOUNTS_ORIGIN"] = origin
         });
         builder.RegisterTestAccountProviders();
-        builder.AddConnectedAccounts();
-        using var provider = builder.Services.BuildServiceProvider();
 
+        // Act
+        builder.AddConnectedAccounts();
+
+        // Assert
+        using var provider = builder.Services.BuildServiceProvider();
         Assert.Equal(enabled, provider.GetKeyedService<IAccountProvider>(ConnectedAccountProviders.Google) is not null);
     }
 
@@ -105,9 +115,28 @@ public sealed class OptionsGatingTests
     [InlineData("https://login.example.test", "https://login.example.test", "", "test-only", false)]
     [InlineData("https://login.example.test", "https://login.example.test", "client", " ", false)]
     [InlineData("https://login.example.test", "https://login.example.test", "client", "test-only", true)]
-    public void OidcRequiresHttpsEndpointsAndCompleteClientSettings(
+    public async Task OwnerSignInRequiresHttpsEndpointsAndCompleteClientSettings(
         string? authority, string? issuer, string? clientId, string? clientSecret, bool enabled)
     {
-        Assert.Equal(enabled, new OidcSignIn(authority, issuer, clientId, clientSecret).Enabled);
+        // Arrange
+        var configuration = new ConfigurationManager
+        {
+            ["TAYOS_OIDC_AUTHORITY"] = authority,
+            ["TAYOS_OIDC_ISSUER"] = issuer,
+            ["TAYOS_OIDC_CLIENT_ID"] = clientId,
+            ["TAYOS_OIDC_CLIENT_SECRET"] = clientSecret
+        };
+        var registrations = new ServiceCollection().AddLogging().AddSingleton(TimeProvider.System);
+
+        // Act
+        registrations.AddSignIn(configuration);
+
+        // Assert
+        await using var services = registrations.BuildServiceProvider();
+        Assert.Equal(enabled, services.GetRequiredService<OidcSignIn>().Enabled);
+        var schemes = services.GetRequiredService<IAuthenticationSchemeProvider>();
+        Assert.Equal(enabled, await schemes.GetSchemeAsync(OidcSignIn.OidcScheme) is not null);
+        Assert.Equal(enabled ? "/auth/sign-in" : "/sign-in",
+            services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(OidcSignIn.CookieScheme).LoginPath.Value);
     }
 }

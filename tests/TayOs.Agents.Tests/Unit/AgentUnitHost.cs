@@ -33,8 +33,14 @@ internal sealed class AgentUnitHost
     public TestSources? Sources { get; init; }
     public bool ImageTool { get; init; }
 
+    /// <summary>Whether the test named tool lists its sources for the owner to choose from instead of accepting any key.</summary>
+    public bool ListPluginSources { get; init; }
+
     public AgentOwnerScopes Scopes => field ??= new(this);
     public bool AllowHostedInference { get; init; } = true;
+
+    /// <summary>Which exceptions the host treats as a transient database failure. None by default.</summary>
+    public Func<Exception, bool> IsTransient { get; init; } = _ => false;
 
     public TayOsTestHost Build()
     {
@@ -49,7 +55,7 @@ internal sealed class AgentUnitHost
             .With(Substitute.For<IJobStateStore>())
             .With<TimeProvider>(Time)
             .With<IDataProtectionProvider>(new EphemeralDataProtectionProvider())
-            .With<ITransientFailureDetector>(new NoTransientFailures())
+            .With<ITransientFailureDetector>(new TransientFailures(IsTransient))
             .Configure(tayOs =>
             {
                 tayOs.Builder.Configuration["AgentRuns:AllowHostedInference"] = AllowHostedInference ? "true" : "false";
@@ -59,7 +65,7 @@ internal sealed class AgentUnitHost
                 }
                 if (Sources is not null)
                 {
-                    tayOs.AddTestAgentTools();
+                    tayOs.AddTestAgentTools(ListPluginSources);
                     if (ImageTool)
                     {
                         tayOs.AddTestAgentImageTool();
@@ -93,8 +99,8 @@ internal sealed class AgentUnitHost
         return (user, jobs);
     }
 
-    private sealed class NoTransientFailures : ITransientFailureDetector
+    private sealed class TransientFailures(Func<Exception, bool> transient) : ITransientFailureDetector
     {
-        public bool IsTransient(Exception? exception) => false;
+        public bool IsTransient(Exception? exception) => exception is not null && transient(exception);
     }
 }
