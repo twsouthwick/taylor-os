@@ -5,6 +5,7 @@ using Microsoft.Extensions.Primitives;
 using TayOs.Provider.Google;
 using TayOs.Plugins;
 using TayOs.Services;
+using TayOs.Testing.Fakes;
 using Xunit;
 
 namespace TayOs.Provider.Google.Tests;
@@ -24,8 +25,8 @@ internal static class GoogleTestServices
     public static TFeature Bind<TFeature>(IServiceProvider services, HttpClient client, string accessToken = "token",
         bool isCurrentClient = true) where TFeature : class
     {
-        // The row type is internal to the provider, as it is for every account the host binds.
-        var row = Activator.CreateInstance(typeof(GoogleExtensions).Assembly.GetType("TayOs.Provider.Google.GoogleAccountRow", true)!)!;
+        // The provider saves its own row type through its public registration, as it does for every account the host binds.
+        var row = ProviderAccountTestHost.DelegatedRow(tayOs => tayOs.AddGoogle(), ConnectedAccountProviders.Google, "subject");
         var context = new Context(services, new Tokens(accessToken), client, isCurrentClient, row);
         services.GetRequiredService<IFeatureChain<IAccountFeatureContext>>().AddFeaturesAsync(context, default)
             .AsTask().GetAwaiter().GetResult();
