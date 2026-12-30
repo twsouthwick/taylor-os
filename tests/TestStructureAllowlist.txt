@@ -43,9 +43,6 @@ TayOs.Data.IntegrationTests/PostgresJobQueueTests.cs
 TayOs.Data.IntegrationTests/SkiResortsTests.cs
 TayOs.Data.IntegrationTests/TrafficCamerasTests.cs
 TayOs.Data.IntegrationTests/UserDbContextFactoryTests.cs
-TayOs.Data.IntegrationTests/UserDesignTests.cs
-TayOs.Data.IntegrationTests/UserPageLayoutsTests.cs
-TayOs.Data.IntegrationTests/UserPagesTests.cs
 TayOs.Data.IntegrationTests/WeatherPlacesTests.cs
 TayOs.Data.Tests/TayOsDbContextModelTests.cs
 TayOs.Data.Tests/Unit/DataBoundaryTests.cs
