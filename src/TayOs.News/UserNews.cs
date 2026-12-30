@@ -24,11 +24,12 @@ internal sealed class UserNews(ITayOsUser user, IServiceProvider services) : IUs
     internal NewsOpmlListStore OpmlLists => field ??= new(user.Data, Time, services.GetService<IOwnerChangePublisher>(),
         () => user.Features.Get<IJobStateStore>(), services.GetServices<IDbFeedStateCleanup>());
     internal INewsOpmlListStore OpmlListStore => field ??= ResolveStore<INewsOpmlListStore>();
-    internal NewsOpmlSync OpmlSync => field ??= new(OpmlLists, Binder);
+    internal NewsOpmlSync OpmlSync => field ??= new(ResolveStore<INewsOpmlSyncStore>(), Binder);
     internal NewsRefreshStore DbRefreshStore => field ??= new(user, user.Data, Time, services.GetRequiredService<IOwnerChangePublisher>(),
         user.JobStates);
     internal INewsRefreshStore RefreshStore => field ??= ResolveStore<INewsRefreshStore>();
-    internal NewsGroupedDigestStore DigestStore => field ??= new(user.Data, user.JobStates);
+    internal NewsGroupedDigestStore DbDigestStore => field ??= new(user.Data, user.JobStates);
+    internal INewsGroupedDigestStore DigestStore => field ??= ResolveStore<INewsGroupedDigestStore>();
     internal NewsPublisherStore PublisherStore => field ??= Create<NewsPublisherStore>(user.Data);
     internal INewsPublisherEntries PublisherEntries => field ??= ResolveStore<INewsPublisherEntries>();
     internal NewsPublisherCatalog PublisherCatalog => field ??= Create<NewsPublisherCatalog>(PublisherEntries);
@@ -65,9 +66,11 @@ internal static class NewsUserRegistration
             var services = builder.Builder.Services;
             services.TryAddSingleton<Func<ITayOsUser, INewsFeedStore>>(_ => user => UserNews.Of(user).SubscriptionStore);
             services.TryAddSingleton<Func<ITayOsUser, INewsOpmlListStore>>(_ => user => UserNews.Of(user).OpmlLists);
+            services.TryAddSingleton<Func<ITayOsUser, INewsOpmlSyncStore>>(_ => user => UserNews.Of(user).OpmlLists);
             services.TryAddSingleton<Func<ITayOsUser, INewsFetchCredentials>>(_ => user => UserNews.Of(user).CredentialStore);
             services.TryAddSingleton<Func<ITayOsUser, INewsPublisherEntries>>(_ => user => UserNews.Of(user).PublisherStore);
             services.TryAddSingleton<Func<ITayOsUser, INewsRefreshStore>>(_ => user => UserNews.Of(user).DbRefreshStore);
+            services.TryAddSingleton<Func<ITayOsUser, INewsGroupedDigestStore>>(_ => user => UserNews.Of(user).DbDigestStore);
             return builder.AddFeatureProvider<IUserFeatureContext, NewsUserLink>();
         }
     }

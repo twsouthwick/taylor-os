@@ -40,12 +40,10 @@ internal sealed class DigestNewsJobHandler(InternalFeeds internalFeeds,
                   "text":{"type":"string"},"articleIds":{"type":"array","items":{"type":"string"}}}}}}}}}}
         """);
 
-    internal Task<JobOutcome> RunAsync(string instructions, JobContext context, Func<CancellationToken, Task> authorize,
-        CancellationToken ct) => RunAsync(UserNews.Of(context.User).DigestStore, instructions, context, authorize, ct);
-
-    internal async Task<JobOutcome> RunAsync(INewsGroupedDigestStore store, string instructions, JobContext context, Func<CancellationToken, Task> authorize,
+    internal async Task<JobOutcome> RunAsync(string instructions, JobContext context, Func<CancellationToken, Task> authorize,
         CancellationToken ct)
     {
+        var store = UserNews.Of(context.User).DigestStore;
         var ownerId = context.User.Id;
         var chat = context.User.Features.GetRequiredFeature<IChatClient>();
         var end = time.GetUtcNow();

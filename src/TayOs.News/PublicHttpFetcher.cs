@@ -546,7 +546,9 @@ internal static class NewsFetchingExtensions
             services.AddOptions<InternalFeedsOptions>().BindConfiguration("News")
                 .Validate(InternalFeeds.IsValid, "News:InternalFeeds requires an owner ID, a unique feed hostname URL without a query, and a private LAN address.")
                 .ValidateOnStart();
-            services.TryAddSingleton(sp => new InternalFeeds(sp.GetRequiredService<IOptions<InternalFeedsOptions>>().Value));
+            services.TryAddSingleton<IInternalFeedDialer, PinnedEndpointDialer>();
+            services.TryAddSingleton(sp => new InternalFeeds(sp.GetRequiredService<IOptions<InternalFeedsOptions>>().Value,
+                sp.GetRequiredService<IInternalFeedDialer>()));
             services.AddHttpClient(PublicHttpFetcher.HttpClientName)
                 .ConfigurePrimaryHttpMessageHandler(PublicHttpFetcher.CreateHandler)
                 // The singleton fetcher holds this client; its sockets rotate via PooledConnectionLifetime.

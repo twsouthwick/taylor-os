@@ -32,7 +32,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         var alpha = await SeedAsync(factory, owner, "alpha");
         await SeedAsync(factory, owner, "beta");
         var calls = 0;
-        using var fetcher = NewsFeedTests.FakeFetcher((req, _) =>
+        using var fetcher = TestFetchers.FakeFetcher((req, _) =>
         {
             calls++;
             var response = RssResponse("Original", "Excerpt");
