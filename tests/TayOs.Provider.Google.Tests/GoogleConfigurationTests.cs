@@ -11,13 +11,17 @@ public sealed class GoogleConfigurationTests
     [Fact]
     public void GoogleSuppliesOfflineConsentAndOpenIdEndpointsToTheHost()
     {
+        // Arrange
         var builder = GoogleTestServices.CreateBuilder();
         using var host = builder.Build();
         var services = host.Services;
         var definition = Assert.Single(services.GetServices<AccountProviderDefinition>(),
             provider => provider.Kind.Id == ConnectedAccountProviders.Google);
+
+        // Act
         var configuration = definition.ReadConfiguration(key => builder.Configuration[key]);
 
+        // Assert
         var registration = Assert.IsType<AccountProviderRegistration>(configuration.Registration);
         Assert.Equal(definition.Kind, registration.Kind);
         Assert.Equal("https://accounts.google.com/o/oauth2/v2/auth", registration.AuthorizationEndpoint);

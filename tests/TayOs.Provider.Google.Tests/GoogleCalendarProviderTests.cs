@@ -19,12 +19,17 @@ public sealed class GoogleCalendarProviderTests
     [InlineData("needsAction", "notResponded", true)]
     public async Task UsesTheSignedInUsersOwnResponseInOutlooksVocabulary(string own, string response, bool blocksTime)
     {
-        var entry = await ReadEventAsync($$$"""
+        // Arrange
+        var json = $$$"""
             {"id":"event","iCalUID":"meeting@google.com","summary":"Meeting","status":"confirmed",
             "start":{"dateTime":"2026-03-09T10:00:00Z"},"end":{"dateTime":"2026-03-09T11:00:00Z"},
             "attendees":[{"email":"other@example.test","responseStatus":"declined"},{"email":"Me@Example.test","responseStatus":"{{{own}}}"}]}
-            """);
+            """;
 
+        // Act
+        var entry = await ReadEventAsync(json);
+
+        // Assert
         Assert.Equal(response, entry.Response);
         Assert.Equal(blocksTime, entry.BlocksTime);
         Assert.Equal(("meeting@google.com", Start.AddHours(10), Start.AddHours(11)), (entry.MeetingId, entry.Start, entry.End));
@@ -36,32 +41,47 @@ public sealed class GoogleCalendarProviderTests
     [InlineData("", null)]
     public async Task KeepsTheEventsLocationWhenItHasOne(string location, string? expected)
     {
-        var entry = await ReadEventAsync($$"""
+        // Arrange
+        var json = $$"""
             {"id":"event","start":{"dateTime":"2026-03-09T10:00:00Z"},"end":{"dateTime":"2026-03-09T11:00:00Z"}{{location}}}
-            """);
+            """;
 
+        // Act
+        var entry = await ReadEventAsync(json);
+
+        // Assert
         Assert.Equal(expected, entry.Location);
     }
 
     [Fact]
     public async Task WithoutAPrimaryCalendarNoAttendeeResponseIsTreatedAsTheUsers()
     {
-        var entry = await ReadEventAsync("""
+        // Arrange
+        const string json = """
             {"id":"event","start":{"dateTime":"2026-03-09T10:00:00Z"},"end":{"dateTime":"2026-03-09T11:00:00Z"},
             "attendees":[{"email":"me@example.test","self":true,"responseStatus":"declined"}]}
-            """, primary: false);
+            """;
 
+        // Act
+        var entry = await ReadEventAsync(json, primary: false);
+
+        // Assert
         Assert.Equal("none", entry.Response);
     }
 
     [Fact]
     public async Task MapsTransparencyCancellationAndMissingTitles()
     {
-        var entry = await ReadEventAsync("""
+        // Arrange
+        const string json = """
             {"id":"event","status":"cancelled","transparency":"transparent",
             "start":{"dateTime":"2026-03-09T10:00:00+01:00"},"end":{"dateTime":"2026-03-09T11:00:00+01:00"}}
-            """);
+            """;
 
+        // Act
+        var entry = await ReadEventAsync(json);
+
+        // Assert
         Assert.Equal(("(No title)", "free", "none", true), (entry.Title, entry.Availability, entry.Response, entry.IsCancelled));
         Assert.Equal(Start.AddHours(9), entry.Start);
         Assert.False(entry.BlocksTime);
@@ -72,18 +92,24 @@ public sealed class GoogleCalendarProviderTests
     [InlineData("""{"id":"e","start":{"date":"09/03/2026"},"end":{"date":"2026-03-10"}}""")]
     [InlineData("""{"id":"e","start":{"dateTime":"2026-03-09T10:00:00Z"}}""")]
     [InlineData("""{"start":{"dateTime":"2026-03-09T10:00:00Z"},"end":{"dateTime":"2026-03-09T11:00:00Z"}}""")]
-    public async Task RejectsMalformedEvents(string json) =>
-        await Assert.ThrowsAsync<JsonException>(() => ReadEventAsync(json));
+    public async Task RejectsMalformedEvents(string json)
+    {
+        // Arrange
+        var read = () => ReadEventAsync(json);
+
+        // Act & Assert
+        await Assert.ThrowsAsync<JsonException>(read);
+    }
 
     [Fact]
     public async Task ReadsEveryListedCalendarsExpandedEventsInUtcWithGetRequestsOnly()
     {
+        // Arrange
         var requests = new List<Uri>();
+        var sent = new List<(HttpMethod Method, string Host, string? Token)>();
         using var transport = new StubTransport(request =>
         {
-            Assert.Equal(HttpMethod.Get, request.Method);
-            Assert.Equal("www.googleapis.com", request.RequestUri!.Host);
-            Assert.Equal("synthetic-access", request.Headers.Authorization?.Parameter);
+            sent.Add((request.Method, request.RequestUri!.Host, request.Headers.Authorization?.Parameter));
             requests.Add(request.RequestUri);
             return (HttpStatusCode.OK, requests.Count switch
             {
@@ -104,8 +130,11 @@ public sealed class GoogleCalendarProviderTests
             });
         });
 
+        // Act
         var calendars = await ReadAsync(transport);
 
+        // Assert
+        Assert.All(sent, request => Assert.Equal((HttpMethod.Get, "www.googleapis.com", "synthetic-access"), request));
         Assert.Equal([("primary@example.test", "Mine"), ("team#holiday@group.v.calendar.google.com", "Holidays")],
             calendars.Select(c => (c.Id, c.Name)));
         Assert.Equal("/calendar/v3/users/me/calendarList", requests[0].AbsolutePath);
@@ -133,6 +162,7 @@ public sealed class GoogleCalendarProviderTests
     [Fact]
     public async Task ARepeatedPageTokenStopsTheRead()
     {
+        // Arrange
         var requests = 0;
         using var transport = new StubTransport(_ =>
         {
@@ -140,7 +170,11 @@ public sealed class GoogleCalendarProviderTests
             return (HttpStatusCode.OK, """{"items":[],"nextPageToken":"same"}""");
         });
 
-        await Assert.ThrowsAsync<JsonException>(() => ReadAsync(transport));
+        // Act
+        var error = await Record.ExceptionAsync(() => ReadAsync(transport));
+
+        // Assert
+        Assert.IsType<JsonException>(error);
         Assert.Equal(2, requests);
     }
 
@@ -152,16 +186,20 @@ public sealed class GoogleCalendarProviderTests
     [InlineData(HttpStatusCode.NotFound, """{"error":{"message":"missing"}}""", nameof(AccountProviderFailure.Transient))]
     public async Task ProviderErrorsMapToTheSyncFailureKinds(HttpStatusCode status, string body, string failure)
     {
+        // Arrange
         using var transport = new StubTransport(_ => (status, body));
 
+        // Act
         var error = await Assert.ThrowsAsync<AccountProviderException>(() => ReadAsync(transport));
 
+        // Assert
         Assert.Equal(Enum.Parse<AccountProviderFailure>(failure), error.Failure);
     }
 
     [Fact]
     public async Task CancellingAnInFlightReadStopsTheCalendarRequest()
     {
+        // Arrange
         using var cancellation = new CancellationTokenSource();
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var response = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -173,8 +211,10 @@ public sealed class GoogleCalendarProviderTests
         var read = ReadAsync(transport, cancellation.Token);
         await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
+        // Act
         await cancellation.CancelAsync();
 
+        // Assert
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => read.WaitAsync(TimeSpan.FromSeconds(5)));
     }
 
@@ -185,6 +225,7 @@ public sealed class GoogleCalendarProviderTests
     [InlineData("""{"items":[null]}""")]
     public async Task UnreadablePagesFailAsBadPayloads(string body)
     {
+        // Arrange
         var requests = 0;
         using var transport = new StubTransport(_ =>
         {
@@ -192,17 +233,24 @@ public sealed class GoogleCalendarProviderTests
             return (HttpStatusCode.OK, body);
         });
 
-        await Assert.ThrowsAnyAsync<JsonException>(() => ReadAsync(transport));
+        // Act
+        var error = await Record.ExceptionAsync(() => ReadAsync(transport));
+
+        // Assert
+        Assert.IsAssignableFrom<JsonException>(error);
         Assert.Equal(1, requests);
     }
 
     [Fact]
     public async Task AGrantForAnotherClientRequiresReconnectBeforeAnyRequest()
     {
+        // Arrange
         using var transport = new StubTransport(_ => throw new InvalidOperationException("Unexpected HTTP request."));
 
+        // Act
         var error = await Assert.ThrowsAsync<AccountProviderException>(() => ReadAsync(transport, isCurrentClient: false));
 
+        // Assert
         Assert.Equal(AccountProviderFailure.ReconnectRequired, error.Failure);
     }
 
