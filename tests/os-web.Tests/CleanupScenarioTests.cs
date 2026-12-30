@@ -300,6 +300,75 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
     }
 
     [PostgresTheory]
+    [InlineData("newsletter group kept from the preview", 2, 0, true, 1)]
+    [InlineData("newsletter sender kept while the preview is open", 1, 0, true, 1)]
+    [InlineData("mail handled while the run is under way", 1, 5, false, 0)]
+    public async Task AnOpenPreviewOrRunningCleanupLeavesOutMailThatStopsQualifying(string state, int writes, int skipped,
+        bool newsKept, int bulletinDeclines)
+    {
+        // Arrange
+        // n2 isn't similar to n1, so b1 joins n1's group while the exact group stays the anchor.
+        var embeddings = new KeywordEmbeddings(("digest 12", Axis(0)), ("bulletin", [0.98f, 0.1f]), ("Sale", Axis(1)));
+        await using var test = await InboxDatabaseTest.CreateAsync(postgres, services =>
+            services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(embeddings));
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
+        await SeedStandardAsync(test, test.OwnerId, alias, (InboxDatabaseTest.Message("b1", "Your bulletin"), MailSuggestion.Archive),
+            (InboxDatabaseTest.Message("b2", "Unrelated news") with { Sender = "Sender b1 <b1@example.test>" }, MailSuggestion.Delete),
+            (InboxDatabaseTest.Message("n3", "Event invite") with { Sender = "News <news@example.test>" }, MailSuggestion.Delete));
+        await EmbedAsync(test, test.OwnerId);
+        var plans = Plans(test);
+        var plan = await PreviewAsync(test, alias);
+        var news = NewsGroup(plan);
+        var digest = plan.Digest;
+        switch (state)
+        {
+            case "newsletter group kept from the preview":
+                // Always keep on a group keeps only the sender it shows and drops that sender's other groups too.
+                var kept = Assert.IsType<CleanupPlanView>(await plans.ExcludeGroupAsync(plan.Id, news.Key, true, default));
+                Assert.All(kept.Groups.Where(g => g.Sender.Contains("news@", StringComparison.OrdinalIgnoreCase)),
+                    g => Assert.True(g.Excluded));
+                digest = kept.Digest;
+                break;
+            case "newsletter sender kept while the preview is open":
+                // Keeping the newsletter protects b1 as its neighbour; that isn't the owner skipping b1's sender.
+                Assert.True(await plans.KeepSenderAsync(alias, "n1", default));
+                var b2 = plan.Groups.Single(g => g.Subject == "Unrelated news");
+                digest = Assert.IsType<CleanupPlanView>(await plans.ExcludeGroupAsync(plan.Id, b2.Key, false, default)).Digest;
+                break;
+            case "mail handled while the run is under way":
+                // Each write rechecks its message: mail handled after the first write starts is skipped.
+                var handled = false;
+                test.Provider.BeforeMove = async (messageId, ct) =>
+                {
+                    if (handled) return;
+                    handled = true;
+                    foreach (var id in new[] { "n1", "n2", "n3", "b1", "b2", "p1" }.Where(id => id != messageId))
+                        Assert.True(await test.Inbox.SetHandledAsync(alias, id, true, ct));
+                };
+                break;
+        }
+
+        // Act
+        await RunApplyAsync(test, alias, plan, digest);
+
+        // Assert
+        Assert.Equal(6, plan.Included);
+        Assert.Equal(3, news.Count);
+        Assert.Equal(writes, test.Provider.AttemptedWrites.Count);
+        var finished = (await plans.GetAsync(plan.Id, default))!.Groups;
+        Assert.Equal((writes, skipped), (finished.Sum(g => g.Moved), finished.Sum(g => g.Skipped)));
+        // A kept sender's groups, including the neighbour that joined by meaning, are dropped from the open preview.
+        Assert.All(finished.Where(g => g.Sender.Contains("news@", StringComparison.OrdinalIgnoreCase)),
+            g => Assert.Equal(newsKept, g.Excluded));
+        if (newsKept)
+            Assert.DoesNotContain(test.Provider.AttemptedWrites, w => w.MessageId is "n1" or "n2" or "n3" or "b1");
+        var preferences = await plans.ListPreferencesAsync(alias, default);
+        Assert.Equal(newsKept, preferences.SingleOrDefault(p => p.SenderKey == "news@example.test")?.KeepAlways ?? false);
+        var bulletin = preferences.SingleOrDefault(p => p.SenderKey == "b1@example.test");
+        Assert.Equal((false, bulletinDeclines), (bulletin?.KeepAlways ?? false, bulletin?.Declined ?? 0));
+    }
+
+    [PostgresTheory]
     [InlineData("for every mailbox", true)]
     [InlineData("for this mailbox", true)]
     [InlineData("for another mailbox", false)]

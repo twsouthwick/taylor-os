@@ -59,7 +59,7 @@ test marks due; keep the real due query on PostgreSQL.
 `InMemoryCleanupPlans` implements `ICleanupPlans` and `ICleanupPlanRuns` for one owner's
 cleanup previews. `Suggest` adds eligible mail with its classifier suggestion, folder and vector,
 which cleanup jobs read and plan, and `Confirm` stands in for queue admission. Change `Grant`,
-`CanMoveMail`, `LeaseLost` or `CancelRequested`, call `MakeIneligible` or `Change`, or set
+`CanMoveMail`, `LeaseLost` or `CancelRequested`, call `MakeIneligible` or `Change` (which also drops the message's stale vector), or set
 `BeforeSave` or `BeforeAuthorizeSend` to simulate a reconnect, a lost lease or mail that changed or
 the owner handled mid-run. It models the store's refusals and its save-time recheck of every
 planned row, not its eligibility queries, digest or sender rules, which stay on PostgreSQL. `InMemoryCleanupInstructions` and

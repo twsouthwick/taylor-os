@@ -57,7 +57,10 @@ public sealed class InMemoryCleanupPlans(Guid grant, TimeProvider time) : IClean
                 folderId is null ? null : $"Folder {folderId}"), vector));
     }
 
-    /// <summary>Changes a message's content version, as when the provider edits it after it was read.</summary>
+    /// <summary>
+    /// Changes a message's content version, as when the provider edits it after it was read. Its saved vector described
+    /// the old content, so it's dropped until <see cref="Suggest"/> seeds a new one.
+    /// </summary>
     public void Change(string messageId)
     {
         lock (_gate)
@@ -65,7 +68,8 @@ public sealed class InMemoryCleanupPlans(Guid grant, TimeProvider time) : IClean
             var index = _eligible.FindIndex(c => c.Message.MessageId == messageId);
             _eligible[index] = _eligible[index] with
             {
-                Message = _eligible[index].Message with { ContentVersion = _eligible[index].Message.ContentVersion + 1 }
+                Message = _eligible[index].Message with { ContentVersion = _eligible[index].Message.ContentVersion + 1 },
+                Vector = null
             };
         }
     }

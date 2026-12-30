@@ -299,7 +299,8 @@ Tests must not contact real providers or use real accounts.
   `MessageEmbeddingScenarioTests` cover indexing and vector invalidation, and
   `CleanupScenarioTests`, `CleanupAgentScenarioTests`, `CleanupUnsubscribeScenarioTests` and
   `InboxBriefingScenarioTests` cover what only the real store can prove: eligibility and per-mailbox keep, learned and
-  forgotten sender rules, learned-vector neighbour protection, instruction scoping, confirmation and digest fencing,
+  forgotten sender rules, keep-sender group actions and neighbour protection in an open preview, learned-vector neighbour
+  protection, the apply-time recheck of each message, instruction scoping, confirmation and digest fencing,
   owner isolation, and the fences before each move and unsubscribe request. The PostgreSQL `MailModuleTests` cover approval ownership
   and scoped vector search. `EndpointEmbeddingGenerator` tests use `Fakes/FakeEmbeddingEndpoint`. Neither the OAuth unit tests nor the hosted flow access live
   mailboxes or require provider credentials. The fake is not registered by the web app or AppHost.
