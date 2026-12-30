@@ -17,7 +17,7 @@ internal sealed class TaskStore(ITayOsUser user, IConnectedAccountState accounts
         await using var db = await OpenAsync(ct);
         var rows = await ReadableAccounts(accounts, db).AsNoTracking().ToListAsync(ct);
         return [.. rows.OrderBy(row => row.Alias, StringComparer.Ordinal).Select(row => new TaskAccount(row.Alias, row.DisplayName,
-            row.Revision, (row.Access & ConnectedAccountAccess.TasksWrite) != 0))];
+            row.Revision, row.Access.Contains(TasksAccountAccess.WriteId)))];
     }
 
     public async Task<TaskStoredSource?> ReadSourceAsync(string alias, Guid revision, CancellationToken ct)
@@ -215,7 +215,7 @@ internal sealed class TaskStore(ITayOsUser user, IConnectedAccountState accounts
 
     internal static IQueryable<ConnectedAccountState> ReadableAccounts(IConnectedAccountState accounts, TayOsDbContextBase db) =>
         accounts.Query(db).Where(row => row.OwnerId == db.CurrentOwnerId &&
-            (row.Access & ConnectedAccountAccess.TasksRead) != 0);
+            ConnectedAccountState.HasAccess(row.AccessIds, TasksAccountAccess.ReadId));
 
     internal static Task<ConnectedAccountState?> AccountAsync(IConnectedAccountState accounts, TayOsDbContextBase db, string alias,
         CancellationToken ct) =>
@@ -223,7 +223,7 @@ internal sealed class TaskStore(ITayOsUser user, IConnectedAccountState accounts
 
     internal static bool CanWrite(ConnectedAccountState? account, TaskSourceKey source) =>
         account is not null && account.Revision == source.Revision &&
-        (account.Access & ConnectedAccountAccess.TasksWrite) != 0;
+        account.Access.Contains(TasksAccountAccess.WriteId);
 
     private static Task<TaskSourceRow?> SourceAsync(TayOsDbContextBase db, string alias, CancellationToken ct) =>
         db.Set<TaskSourceRow>().SingleOrDefaultAsync(row => row.AccountAlias == alias, ct);

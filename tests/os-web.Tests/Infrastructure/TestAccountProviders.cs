@@ -13,12 +13,36 @@ namespace TayOs.Tests.Infrastructure;
 
 internal static class TestAccountProviders
 {
+    internal static readonly AccountAccessDefinition MailRead = new(MailAccountAccess.ReadId, "Read mail", "Read messages.")
+        { WriteId = MailAccountAccess.WriteId, GroupLabel = "Mail" };
+    internal static readonly AccountAccessDefinition MailWrite = new(MailAccountAccess.WriteId, "Move mail", "Read and move messages.")
+        { ChoiceLabel = "Read and move", SummaryLabel = "read and move" };
+    internal static readonly AccountAccessDefinition CalendarRead = new(CalendarAccountAccess.ReadId, "Read calendar", "See events.")
+        { WriteId = CalendarAccountAccess.WriteId, GroupLabel = "Calendar" };
+    internal static readonly AccountAccessDefinition CalendarWrite = new(CalendarAccountAccess.WriteId, "Change calendar", "Change events.")
+        { ChoiceLabel = "Read and change", SummaryLabel = "read and change" };
+    internal static readonly AccountAccessDefinition[] Areas =
+    [
+        MailRead, MailWrite, CalendarRead, CalendarWrite,
+        new(TasksAccountAccess.ReadId, "Read tasks", "See tasks.")
+            { WriteId = TasksAccountAccess.WriteId, GroupLabel = "Tasks", SelectedByDefault = false },
+        new(TasksAccountAccess.WriteId, "Change tasks", "Change tasks.")
+            { ChoiceLabel = "Read and change", SummaryLabel = "read and change", SelectedByDefault = false }
+    ];
+
     public const string GoogleCalendarClient = "GoogleCalendarProvider";
     public const string GraphCalendarClient = "GraphCalendarProvider";
     public const string GraphCalendarWriteClient = "GraphCalendarChanges";
 
     public static void RegisterTestAccountProviders(this IHostApplicationBuilder builder) =>
         builder.TayOs.AddMicrosoft().AddGoogle();
+
+    internal static ITayOsBuilder AddTestAccessAreas(this ITayOsBuilder builder)
+    {
+        foreach (var area in Areas)
+            builder.AddAccountAccessArea(area);
+        return builder;
+    }
 
     /// <summary>
     /// Replaces the host configuration with <paramref name="settings"/> so tests don't see the process environment.
@@ -91,7 +115,7 @@ internal static class TestAccountProviders
                 : next();
     }
 
-    public static void AddTestGoogle(this IServiceCollection services) => services.AddPlugin(tayOs => tayOs.AddGoogle());
+    public static void AddTestGoogle(this IServiceCollection services) => services.AddPlugin(tayOs => tayOs.AddGoogle().AddTestAccessAreas());
 
     public static void AddTestMicrosoft(this IServiceCollection services) => services.AddPlugin(tayOs => tayOs.AddMicrosoft());
 

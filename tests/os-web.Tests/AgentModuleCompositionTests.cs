@@ -80,7 +80,7 @@ public sealed class AgentModuleCompositionTests(PostgresFixture postgres)
             new ConnectedAccount("inbox", kind, "Synthetic Inbox", new FeatureCollection
             {
                 [typeof(IMessageLinkFeature)] = messageLinks,
-                [typeof(AccountAccess)] = new AccountAccess(ConnectedAccountAccess.MailRead)
+                [typeof(AccountAccess)] = new AccountAccess(MailAccountAccess.Read)
             }, NullChangeToken.Singleton),
             new ConnectedAccount("unreadable", kind, "Unshared", new FeatureCollection(), NullChangeToken.Singleton)
         ];

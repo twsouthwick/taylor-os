@@ -20,19 +20,39 @@
     {
         <p class="account-access__step">Step 2 · What can Taylor OS do with it?</p>
     }
-    @AccessRow("Mail", "mailAccess", ConnectedAccountAccess.MailRead, ConnectedAccountAccess.MailWrite, "Read and move",
-        "Read messages and move them between folders, for example during cleanup.", "Read messages without moving them.")
-    @AccessRow("Calendar", "calendarAccess", ConnectedAccountAccess.CalendarRead, ConnectedAccountAccess.CalendarWrite, "Read and change",
-        "See events and create, update or delete them after you approve.", "See events without changing them.")
-    @AccessRow("Tasks", "tasksAccess", ConnectedAccountAccess.TasksRead, ConnectedAccountAccess.TasksWrite, "Read and change",
-        "See tasks and create, edit, complete or reopen them.", "See tasks without changing them.")
-    @foreach (var area in Provider.Areas.Where(area => (area.Access & ConnectedAccountAccess.All) == 0))
+    @foreach (var (read, write) in AccountAccessText.Choices(Provider.Areas))
     {
-        <label @key="area.Access" class="account-access__extra">
-            <input type="checkbox" name="access" value="@((int)area.Access)" checked="@_selected.HasFlag(area.Access)"
-                   @onchange="args => SetAccess(area.Access, args.Value is true ? area.Access : ConnectedAccountAccess.None)" />
-            @AreaLabel(area)
-        </label>
+        if (read.WriteId is not null)
+        {
+            var title = read.GroupLabel ?? read.Label;
+            var selected = write is not null && _selected.Contains(write.Id) ? write.Id : _selected.Contains(read.Id) ? read.Id : "0";
+            <div @key="read.Id" class="account-access__row">
+                <h4>@title</h4>
+                <div class="account-access__segments" role="radiogroup" aria-label="@title">
+                    @if (write is not null)
+                    {
+                        @Segment(read, write.ChoiceLabel ?? write.Label, write.Id, selected)
+                    }
+                    @Segment(read, read.ChoiceLabel ?? "Read only", read.Id, selected)
+                    @Segment(read, "Off", "0", selected)
+                </div>
+                <p>@(write?.Help ?? read.Help)</p>
+            </div>
+        }
+        else
+        {
+            var area = Provider.Areas.First(area => area.Id == read.Id);
+            <label @key="read.Id" class="account-access__extra">
+                <input type="checkbox" name="access" value="@read.Id" checked="@_selected.Contains(read.Id)"
+                       @onchange="args => SetAccess(read, args.Value is true ? read.Id : null)" />
+                @read.Label
+                <small class="account-access__help">@read.Help</small>
+                @if (area.IncludesWriteAccess)
+                {
+                    <strong>Includes write access</strong>
+                }
+            </label>
+        }
     }
     @if (Provider.CredentialFields is { } fields)
     {
@@ -65,7 +85,7 @@
                 <tbody>
                     @foreach (var area in Provider.Areas)
                     {
-                        <tr><th scope="row">@AreaLabel(area)</th><td>@Scopes(area.Scopes)</td></tr>
+                        <tr><th scope="row">@area.Definition.Label</th><td>@Scopes(area.Scopes)</td></tr>
                     }
                     <tr class="account-access__sign-in"><th scope="row">Always, for sign-in</th><td>@Scopes(Provider.SignInScopes)</td></tr>
                 </tbody>
@@ -93,7 +113,6 @@
     [Parameter] public bool AddingAccount { get; set; }
     [Parameter] public AccountSetupContext? Setup { get; set; }
 
-    private ConnectedAccountAccess _supported;
     private ConnectedAccountAccess _selected;
 
     private string SubmitLabel => Provider.CredentialFields is null ? $"Continue to {Provider.SignInService} sign-in"
@@ -110,46 +129,32 @@
 
     protected override void OnInitialized()
     {
-        _supported = Provider.Areas.Aggregate(ConnectedAccountAccess.None, (all, area) => all | area.Access);
-        _selected = Initial.IncludingReads() & _supported;
-        if (AddingAccount && Setup?.Intent is null && Provider.CredentialFields is null)
-            _selected &= ~(ConnectedAccountAccess.TasksRead | ConnectedAccountAccess.TasksWrite);
+        var areas = Provider.Areas.Where(area => !AddingAccount || Setup?.Intent is not null || Provider.CredentialFields is not null
+            || area.Definition.SelectedByDefault);
+        _selected = Initial & new ConnectedAccountAccess(areas.Select(area => area.Id));
+        foreach (var (read, write) in AccountAccessText.Choices(Provider.Areas))
+        {
+            if (write is not null && _selected.Contains(write.Id))
+                _selected |= new ConnectedAccountAccess(read.Id);
+        }
     }
 
-    private RenderFragment AccessRow(string title, string name, ConnectedAccountAccess read, ConnectedAccountAccess write,
-        string fullLabel, string fullDescription, string readDescription) => @<text>
-        @if ((_supported & (read | write)) != 0)
-        {
-            var selected = _selected.HasFlag(write) ? write : _selected & read;
-            <div class="account-access__row">
-                <h4>@title</h4>
-                <div class="account-access__segments" role="radiogroup" aria-label="@title">
-                    @if (_supported.HasFlag(write))
-                    {
-                        @Segment(name, fullLabel, write, read | write, selected)
-                    }
-                    @if (_supported.HasFlag(read))
-                    {
-                        @Segment(name, "Read only", read, read | write, selected)
-                    }
-                    @Segment(name, "Off", ConnectedAccountAccess.None, read | write, selected)
-                </div>
-                <p>@(_supported.HasFlag(write) ? fullDescription : readDescription)</p>
-            </div>
-        }
-    </text>;
-
-    private RenderFragment Segment(string name, string text, ConnectedAccountAccess value, ConnectedAccountAccess mask,
-        ConnectedAccountAccess selected) => @<label>
-        <input type="radio" name="@name" value="@((int)value)" checked="@(value == selected)"
-               @onchange="() => SetAccess(mask, value)" />
+    private RenderFragment Segment(AccountAccessDefinition read, string text, string value, string selected) => @<label>
+        <input type="radio" name="@($"access.{read.Id}")" value="@value" checked="@(value == selected)"
+               @onchange="() => SetSegment(read, value)" />
         <span>@text</span>
     </label>;
 
-    private void SetAccess(ConnectedAccountAccess mask, ConnectedAccountAccess value) =>
-        _selected = ((_selected & ~mask) | value).IncludingReads() & _supported;
+    private void SetSegment(AccountAccessDefinition read, string value) =>
+        SetAccess(read, value == "0" ? null : value);
 
-    private static string AreaLabel(AccountAccessArea area) => area.Label ?? AccountAccessText.Label(area.Access);
+    private void SetAccess(AccountAccessDefinition read, string? id)
+    {
+        var pair = read.WriteId is { } write ? new ConnectedAccountAccess(read.Id, write) : new(read.Id);
+        _selected = _selected.Except(pair);
+        if (id is not null)
+            _selected |= new ConnectedAccountAccess(read.Id, id);
+    }
 
     private static RenderFragment Scopes(IEnumerable<string> scopes) => @<span class="account-access__scopes">
         @foreach (var scope in scopes)

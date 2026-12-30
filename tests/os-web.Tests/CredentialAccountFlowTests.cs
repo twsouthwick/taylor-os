@@ -44,7 +44,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         var credentialStore = (ICredentialAccountStore)store;
         ServerAccountCredential? saved = null;
         credentialStore.SaveCredentialAsync(null, Arg.Any<ProviderAccount>(), Arg.Any<ServerAccountCredential>(),
-                ConnectedAccountAccess.CalendarRead, Arg.Any<CancellationToken>())
+                CalendarAccountAccess.Read, Arg.Any<CancellationToken>())
             .Returns(call =>
             {
                 saved = call.Arg<ServerAccountCredential>();
@@ -53,7 +53,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         await using var host = await ConnectedAccountTestHost.StartAsync(new OwnerStores(), clock, configure: tayOs =>
         {
             tayOs.AddCredentialAccountProvider<FakeProvider, CredentialRow>(FakeProvider.ServerKind, FakeProvider.Fields)
-                .AddCredentialAccountAccess(ProviderId, ConnectedAccountAccess.CalendarRead, typeof(CalendarProbe))
+                .AddCredentialAccountAccess(ProviderId, CalendarAccountAccess.ReadId, typeof(CalendarProbe))
                 .UseAccountStores((id, provider) => id == owner && provider == ProviderId ? store : null)
                 .AddAccountBindingClients();
             tayOs.Builder.Services.AddSingleton(server.Network);
@@ -227,7 +227,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
 
         // Act
         var verified = await http.VerifyAsync(new ExchangingProvider(clock), credential,
-            new Dictionary<string, string> { ["password"] = OldSecret }, ConnectedAccountAccess.CalendarRead, default, _ => Task.CompletedTask);
+            new Dictionary<string, string> { ["password"] = OldSecret }, CalendarAccountAccess.Read, default, _ => Task.CompletedTask);
 
         // Assert
         Assert.NotNull(verified);
@@ -255,8 +255,8 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         await using var host = await ConnectedAccountTestHost.StartAsync(new OwnerStores(), clock, configure: tayOs =>
         {
             tayOs.AddCredentialAccountProvider<FakeProvider, CredentialRow>(FakeProvider.ServerKind, FakeProvider.Fields)
-                .AddCredentialAccountAccess(ProviderId, ConnectedAccountAccess.CalendarRead, typeof(CalendarProbe))
-                .AddCredentialAccountAccess(ProviderId, ConnectedAccountAccess.TasksRead, typeof(TasksProbe))
+                .AddCredentialAccountAccess(ProviderId, CalendarAccountAccess.ReadId, typeof(CalendarProbe))
+                .AddCredentialAccountAccess(ProviderId, TasksAccountAccess.ReadId, typeof(TasksProbe))
                 .AddFeatureProvider<IAccountFeatureContext, FakeLink>()
                 .AddJobStateStore().AddUserFeatures().AddAccountFeatures().AddAccountBindingClients();
             tayOs.Builder.Services.AddSingleton(factory);
@@ -280,7 +280,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
 
         await AssertOutcomeAsync(aliceBrowser, Connect, "webcal" + Address["https".Length..], OldSecret, "connected");
         var original = Assert.Single(await store.LoadAllAsync(default));
-        Assert.Equal(ConnectedAccountAccess.CalendarRead, original.Access);
+        Assert.Equal(CalendarAccountAccess.Read, original.Access);
         Assert.Equal("https://calendar.example.test", original.DisplayName);
         Assert.Equal(OldSecret, original.Credential!.Authorization?.Split(' ')[1]);
         Assert.Throws<InvalidOperationException>(() => original.Tokens);
@@ -343,7 +343,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         await using var host = await ConnectedAccountTestHost.StartAsync(new OwnerStores(), clock, configure: tayOs =>
         {
             tayOs.AddCredentialAccountProvider<ExchangingProvider, CredentialRow>(FakeProvider.ServerKind, FakeProvider.Fields)
-                .AddCredentialAccountAccess(ProviderId, ConnectedAccountAccess.CalendarRead, typeof(CalendarProbe))
+                .AddCredentialAccountAccess(ProviderId, CalendarAccountAccess.ReadId, typeof(CalendarProbe))
                 .AddFeatureProvider<IAccountFeatureContext, FakeLink>()
                 .AddJobStateStore().AddUserFeatures().AddAccountFeatures().AddAccountBindingClients();
             tayOs.Builder.Services.AddSingleton<IDbContextFactory<TayOsDbContext>>(factory);
@@ -382,13 +382,13 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
     public void FormDisplaysProviderFieldsWithoutSavedValues()
     {
         using var bunit = new BunitContext();
-        var provider = new AccountProvider("Synthetic server", Connect, [new(ConnectedAccountAccess.CalendarRead, [])], [])
+        var provider = new AccountProvider("Synthetic server", Connect, [new(TestAccountProviders.CalendarRead, [])], [])
         {
             CredentialFields = FakeProvider.Fields
         };
         var form = bunit.Render<AccountAccessChooser>(parameters => parameters
             .Add(component => component.Provider, provider).Add(component => component.Action, Connect)
-            .Add(component => component.Initial, ConnectedAccountAccess.CalendarRead));
+            .Add(component => component.Initial, CalendarAccountAccess.Read));
         var address = form.Find("input[name='credential.address']");
         var password = form.Find("input[name='credential.password']");
         Assert.Equal("url", address.GetAttribute("type"));
@@ -505,7 +505,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
 
         // Act
         var verified = await http.VerifyAsync(provider, new(new Uri(Address)), new Dictionary<string, string> { ["password"] = OldSecret },
-            ConnectedAccountAccess.CalendarRead, default, _ => Task.CompletedTask);
+            CalendarAccountAccess.Read, default, _ => Task.CompletedTask);
 
         // Assert
         Assert.NotNull(verified);
@@ -527,7 +527,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
 
         // Act
         var verified = await http.VerifyAsync(provider, new(new Uri(Address)), new Dictionary<string, string> { ["password"] = OldSecret },
-            ConnectedAccountAccess.CalendarRead, default, _ => Task.CompletedTask);
+            CalendarAccountAccess.Read, default, _ => Task.CompletedTask);
 
         // Assert
         Assert.NotNull(verified);
@@ -542,7 +542,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         using var pending = new CredentialConfirmations(new EphemeralDataProtectionProvider(), new FakeTimeProvider());
         var binding = new CredentialConfirmations.Binding(Guid.NewGuid(), "original-session", ProviderId, Guid.NewGuid());
         var verified = new CredentialConfirmations.Verified(new("stable-user-id", "Calendar"), new(new Uri(Address), NewSecret),
-            ConnectedAccountAccess.CalendarRead, new(binding.Connection!.Value.ToString("N"), Guid.NewGuid()), []);
+            CalendarAccountAccess.Read, new(binding.Connection!.Value.ToString("N"), Guid.NewGuid()), []);
         var ticket = Assert.IsType<string>(pending.Issue(binding, verified));
 
         // Act
@@ -570,7 +570,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         using var pending = new CredentialConfirmations(new EphemeralDataProtectionProvider(), clock);
         var binding = new CredentialConfirmations.Binding(Guid.NewGuid(), "original-session", ProviderId, null);
         var ticket = Assert.IsType<string>(pending.Issue(binding, new(new("stable-user-id", "Calendar"),
-            new(new Uri(Address)), ConnectedAccountAccess.CalendarRead, null, [])));
+            new(new Uri(Address)), CalendarAccountAccess.Read, null, [])));
         clock.Advance(TimeSpan.FromMinutes(5));
 
         // Act
@@ -686,7 +686,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
     private static Task<HttpResponseMessage> PostAsync(Browser browser, string path, string address, string secret,
         bool antiforgery = true, string? displayName = null) =>
         browser.SendAsync(HttpMethod.Post, path, new FormUrlEncodedContent([
-            new("access", "2"), new("credential.address", address), new("credential.password", secret),
+            new("access", "calendar.read"), new("credential.address", address), new("credential.password", secret),
             .. displayName is not null ? new[] { KeyValuePair.Create("displayName", displayName) } : [],
             .. antiforgery ? new[] { KeyValuePair.Create("__RequestVerificationToken", browser.Session.AntiforgeryToken) } : []
         ]));
@@ -700,7 +700,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
             "Revision" uuid NOT NULL,
             "ProtectedCredential" bytea NOT NULL,
             "CredentialRejected" boolean NOT NULL,
-            "Access" integer NOT NULL,
+            "Access" text[] NOT NULL,
             PRIMARY KEY ("OwnerId", "Alias"),
             UNIQUE ("OwnerId", "ProviderAccountId"),
             FOREIGN KEY ("OwnerId", "Alias") REFERENCES public.account_connections ("OwnerId", "Alias") ON DELETE CASCADE

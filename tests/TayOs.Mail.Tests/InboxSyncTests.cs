@@ -130,7 +130,7 @@ public sealed class InboxSyncTests
     {
         // Arrange
         var inbox = Substitute.For<IInboxChangesFeature>();
-        await using var test = await CreateAsync(inbox, access: ConnectedAccountAccess.CalendarRead);
+        await using var test = await CreateAsync(inbox, access: CalendarAccountAccess.Read);
 
         // Act
         var failure = await Record.ExceptionAsync(() => test.RunAsync(MailJobKinds.SyncInbox));

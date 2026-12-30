@@ -295,7 +295,8 @@ Remove deletes the local connection and associated state without updating mail o
 objects or revoking the grant remotely. The Accounts tab links to the provider's consent
 settings if the user wants to revoke access there too.
 
-Each provider declares the read and write scopes its features need with `AddAccountScopes`.
+Each module registers its access choices; providers map those IDs to OAuth scopes or credential
+capabilities. Standalone choices can warn when a provider grant includes write access.
 Under **Accounts**, use **Add account** to choose a provider and its access. **Technical details**
 shows the exact scopes. The chooser starts with supported access selected except for Tasks, which
 is opt-in. At least one area must be selected; write includes read for that area. Both providers
@@ -305,8 +306,8 @@ Taylor OS records the selected access that the token response grants. Some provi
 decline individual scopes; the connection is saved if any usable access remains.
 **Change access** starts with the stored grant. Setting an area to Off stops Taylor OS from using it even
 if the provider retains past consent. To revoke consent there too, follow the provider permissions
-link. Existing grants keep their prior access without reconnecting, including move access for
-accounts that previously had cleanup enabled.
+link. The PostgreSQL upgrade converts known legacy flags to stable access IDs without requiring
+reconnect; unknown flags and unregistered stored IDs do not grant access.
 Mail sync starts with the next [Inbox sync](#inbox-sync) schedule pass. The account sync scheduler
 also queues a `SyncCalendar` job for each connection whose bound features include calendar reads, at
 the agenda refresh interval, so a new connection or a reconnect that newly grants calendar gets its

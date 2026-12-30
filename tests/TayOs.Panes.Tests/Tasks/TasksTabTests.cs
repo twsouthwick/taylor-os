@@ -270,7 +270,7 @@ public sealed class TasksTabTests
         var queued = CaptureWrites();
 
         Assert.DoesNotContain(tab.FindAll("button"), button => button.TextContent.Trim() is "New task" or "Edit" or "Complete" or "Reopen");
-        Assert.Equal("./connections/accounts/work?accounts=change&account=work&addAccess=32", tab.Find("[data-state=task-write-access] a").GetAttribute("href"));
+        Assert.Equal("./connections/accounts/work?accounts=change&account=work&addAccess=tasks.write", tab.Find("[data-state=task-write-access] a").GetAttribute("href"));
         Assert.DoesNotContain("Work", tab.Find("[data-state=task-write-access]").TextContent);
         inputs.Data = new([source], []);
         await tab.InvokeAsync(() => changes.Publish(_owner, TaskChangeTopics.Sources("work")));
@@ -407,7 +407,7 @@ public sealed class TasksTabTests
         Source("stale", "Stale account", TaskSourceStatus.Stale, List("stale")),
         Source("failed", "Failed account", TaskSourceStatus.Unavailable),
         Source("reconnect", "Reconnect account", TaskSourceStatus.Reconnect)
-    ], [new("missing", "Mail only", ConnectedAccountAccess.TasksRead)]));
+    ], [new("missing", "Mail only", TasksAccountAccess.Read)]));
 
     private BunitContext CreateContext(Inputs inputs, out FakeOwnerChanges changes)
     {

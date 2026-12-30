@@ -50,7 +50,7 @@ public sealed class AccountFoldersTests
         var folders = new FakeFolders();
         await using var context = AccountsTabTests.CreateContext(new AccountsTabTests.FakeAccounts([], [
             new("personal", "Personal mail", "Outlook", "/fake/reconnect/personal", "/fake/remove/personal",
-                ConnectedAccountAccess.MailRead | ConnectedAccountAccess.CalendarRead, AccountsTabTests.Outlook)
+                MailAccountAccess.Read | CalendarAccountAccess.Read, AccountsTabTests.Outlook)
         ]));
         context.Services.AddSingleton<IMailFolderSelection>(folders);
         context.Services.AddSingleton<IAccountFolderTree>(folders);
@@ -177,8 +177,8 @@ public sealed class AccountFoldersTests
     private static BunitContext CreateContext(FakeFolders folders)
     {
         var context = AccountsTabTests.CreateContext(new AccountsTabTests.FakeAccounts([], [
-            new("personal", "Personal mail", "Gmail", null, "/remove/personal", ConnectedAccountAccess.MailRead),
-            new("work", "Work calendar", "Outlook", null, "/remove/work", ConnectedAccountAccess.CalendarRead)
+            new("personal", "Personal mail", "Gmail", null, "/remove/personal", MailAccountAccess.Read),
+            new("work", "Work calendar", "Outlook", null, "/remove/work", CalendarAccountAccess.Read)
         ]));
         context.Services.AddSingleton<IMailFolderSelection>(folders);
         context.Services.AddSingleton<IAccountFolderTree>(folders);

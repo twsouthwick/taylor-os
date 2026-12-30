@@ -10,7 +10,7 @@ internal sealed class TaskSnapshots(ITayOsUser user, ITaskMutationStore store,
     IOptions<ConnectedAccountScopeOptions> accessOptions) : ITaskSnapshots
 {
     private readonly HashSet<string> _taskWriteProviders = accessOptions.Value.Requests
-        .Where(request => request.Access == ConnectedAccountAccess.TasksWrite && request.Features.Contains(typeof(ITaskWriteFeature)))
+        .Where(request => request.Access == TasksAccountAccess.WriteId && request.Features.Contains(typeof(ITaskWriteFeature)))
         .Select(request => request.Provider).ToHashSet(StringComparer.Ordinal);
 
     public async Task<IReadOnlyList<TaskSourceSnapshot>> ReadAsync(CancellationToken ct)

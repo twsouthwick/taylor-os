@@ -11,12 +11,15 @@ public sealed class GraphRawMessageFeatureTests
     [Fact]
     public async Task ReadsTheMimeContentWithOneImmutableIdGet()
     {
+        // Arrange
         var mime = Encoding.ASCII.GetBytes("From: a@example.test\r\nSubject: Hi\r\n\r\nBody\r\n");
         var (feature, transport) = Bind(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(mime) });
         var checks = 0;
 
+        // Act
         var result = await feature.ReadAsync("id/1", 1024, _ => { checks++; return Task.CompletedTask; }, default);
 
+        // Assert
         Assert.Equal(RawMessageStatus.Read, result.Status);
         Assert.Equal(mime, result.Content.ToArray());
         var request = Assert.Single(transport.Requests);
@@ -32,6 +35,7 @@ public sealed class GraphRawMessageFeatureTests
     [InlineData(false)]
     public async Task MessagesOverTheCapAreTooLarge(bool declareLength)
     {
+        // Arrange
         var (feature, _) = Bind(_ =>
         {
             var content = new StreamContent(new MemoryStream(new byte[2048]));
@@ -40,26 +44,40 @@ public sealed class GraphRawMessageFeatureTests
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
         });
 
+        // Act
         var result = await feature.ReadAsync("id", 1024, _ => Task.CompletedTask, default);
 
+        // Assert
         Assert.Equal(RawMessageStatus.TooLarge, result.Status);
         Assert.True(result.Content.IsEmpty);
     }
 
     [Fact]
-    public async Task MissingMessagesAreNotFoundAndRejectedGrantsNeedReconnect()
+    public async Task MissingMessagesAreNotFound()
     {
-        var status = HttpStatusCode.NotFound;
+        // Arrange
+        var (feature, _) = Bind(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
+
+        // Act
+        var result = await feature.ReadAsync("id", 1024, _ => Task.CompletedTask, default);
+
+        // Assert
+        Assert.Equal(RawMessageStatus.NotFound, result.Status);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, AccountProviderFailure.ReconnectRequired)]
+    [InlineData(HttpStatusCode.TooManyRequests, AccountProviderFailure.Throttled)]
+    public async Task GraphFailuresReportWhyTheRawMessageCannotBeRead(HttpStatusCode status, AccountProviderFailure failure)
+    {
+        // Arrange
         var (feature, _) = Bind(_ => new HttpResponseMessage(status));
-        Assert.Equal(RawMessageStatus.NotFound, (await feature.ReadAsync("id", 1024, _ => Task.CompletedTask, default)).Status);
 
-        status = HttpStatusCode.Unauthorized;
+        // Act
         var ex = await Assert.ThrowsAsync<AccountProviderException>(() => feature.ReadAsync("id", 1024, _ => Task.CompletedTask, default));
-        Assert.Equal(AccountProviderFailure.ReconnectRequired, ex.Failure);
 
-        status = HttpStatusCode.TooManyRequests;
-        ex = await Assert.ThrowsAsync<AccountProviderException>(() => feature.ReadAsync("id", 1024, _ => Task.CompletedTask, default));
-        Assert.Equal(AccountProviderFailure.Throttled, ex.Failure);
+        // Assert
+        Assert.Equal(failure, ex.Failure);
     }
 
     [Theory]
@@ -67,18 +85,22 @@ public sealed class GraphRawMessageFeatureTests
     [InlineData(true)]
     public async Task TransportAndBodyReadFailuresAreTransient(bool brokenBody)
     {
+        // Arrange
         var (feature, _) = Bind(_ => brokenBody
             ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new BrokenStream()) }
             : throw new HttpRequestException("connection refused"));
 
+        // Act
         var ex = await Assert.ThrowsAsync<AccountProviderException>(() => feature.ReadAsync("id", 1024, _ => Task.CompletedTask, default));
 
+        // Assert
         Assert.Equal(AccountProviderFailure.Transient, ex.Failure);
     }
 
     [Fact]
     public async Task CallerCancellationIsNotTranslated()
     {
+        // Arrange
         using var cts = new CancellationTokenSource();
         var (feature, _) = Bind(_ =>
         {
@@ -86,6 +108,7 @@ public sealed class GraphRawMessageFeatureTests
             throw new OperationCanceledException(cts.Token);
         });
 
+        // Act & Assert
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => feature.ReadAsync("id", 1024, _ => Task.CompletedTask, cts.Token));
     }
 

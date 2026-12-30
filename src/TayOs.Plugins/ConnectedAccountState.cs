@@ -15,7 +15,11 @@ public sealed class ConnectedAccountState
     public string Provider { get; init; } = "";
     public Guid Revision { get; init; }
     public long CacheGeneration { get; init; }
-    public ConnectedAccountAccess Access { get; init; }
+    public string[] AccessIds { get; init; } = [];
+    public ConnectedAccountAccess Access => new(AccessIds);
+
+    /// <summary>Tests access membership in a database query over projected account state.</summary>
+    public static bool HasAccess(string[] ids, string id) => ids.Contains(id, StringComparer.Ordinal);
 }
 
 public interface IConnectedAccountState
@@ -40,7 +44,7 @@ public sealed record ProviderAccountStateQuery(Func<TayOsDbContextBase, IQueryab
             CacheGeneration = db.Set<ConnectionCacheGeneration>()
                 .Where(row => row.OwnerId == account.OwnerId && row.ConnectionId == account.Alias)
                 .Select(row => (long?)row.Generation).SingleOrDefault() ?? 0,
-            Access = account.Access
+            AccessIds = account.AccessIds
         }));
 }
 

@@ -32,7 +32,7 @@ internal sealed class IcsAccountProvider(TimeProvider time) : ICredentialAccount
 
     public async Task<ProviderAccount?> VerifyAsync(HttpClient client, ConnectedAccountAccess access, CancellationToken ct)
     {
-        if (access != ConnectedAccountAccess.CalendarRead)
+        if (access != CalendarAccountAccess.Read)
             return null;
 
         try

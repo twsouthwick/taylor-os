@@ -42,9 +42,9 @@ namespace TayOs.Tests;
 public sealed class TodaySetupBrowserTests
 {
     private static readonly AccountProvider Provider = new("Fixture Mail", "/unused/connect",
-        [new(ConnectedAccountAccess.MailRead, ["mail.read"])], ["openid"]);
+        [new(TestAccountProviders.MailRead, ["mail.read"])], ["openid"]);
     private static readonly PaneAccount Account = new("fixture", "Fixture account", Provider.Label, "/unused/change", "/unused/remove",
-        ConnectedAccountAccess.MailRead, Provider);
+        MailAccountAccess.Read, Provider);
     private static readonly PaneInboxMailbox Mailbox = new("fixture", "Fixture mailbox", "Fixture Mail", DateTimeOffset.UtcNow, null, false, false);
     private static readonly SavedWeatherPlace Place = new(new(1, "Portland", "Oregon", "United States", 45.52, -122.68), null, true);
     private static readonly SavedSkiResort Resort = new(1, "Fixture Mountain", 46, -121, null, null);

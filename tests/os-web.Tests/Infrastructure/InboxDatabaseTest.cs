@@ -89,9 +89,9 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
             // Like any provider, it requests scopes for its features, so the grant scope filter keeps the ones granted.
             builder.TayOs.AddAccountProvider<FakeAccountProvider, SyntheticAccountRow>(kind,
                     _ => AccountProviderConfiguration.NotConfigured(kind))
-                .AddAccountScopes(kind.Id, ConnectedAccountAccess.MailRead, ["mail.read"], typeof(IInboxChangesFeature),
+                .AddAccountScopes(kind.Id, MailAccountAccess.ReadId, ["mail.read"], typeof(IInboxChangesFeature),
                     typeof(IMailFoldersFeature), typeof(IConversationFeature), typeof(IRawMessageFeature))
-                .AddAccountScopes(kind.Id, ConnectedAccountAccess.MailWrite, ["mail.write"], typeof(IMailMoveFeature));
+                .AddAccountScopes(kind.Id, MailAccountAccess.WriteId, ["mail.write"], typeof(IMailMoveFeature));
         }
         await using (var model = services.BuildServiceProvider())
         {
@@ -154,14 +154,14 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
     {
         var owner = For(ownerId);
         var store = owner.AccountConnections();
-        var access = ConnectedAccountAccess.MailRead;
+        var access = MailAccountAccess.Read;
         if (provider == ConnectedAccountProviders.Graph)
         {
-            access |= ConnectedAccountAccess.CalendarRead | ConnectedAccountAccess.CalendarWrite;
+            access |= CalendarAccountAccess.Read | CalendarAccountAccess.Write;
         }
         if (cleanup)
         {
-            access |= ConnectedAccountAccess.MailWrite;
+            access |= MailAccountAccess.Write;
         }
         Assert.Equal("connected", await store.SaveAsync(provider, null, new ProviderAccount(subject, $"{subject}@example.test"),
             new DelegatedTokens($"synthetic-access-{subject}", "synthetic-refresh", DateTimeOffset.UtcNow.AddHours(1), GoogleClientId), default,

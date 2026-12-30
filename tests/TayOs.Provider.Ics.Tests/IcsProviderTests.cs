@@ -256,7 +256,7 @@ public sealed class IcsProviderTests
         });
 
         // Act
-        var profile = await provider.VerifyAsync(client, ConnectedAccountAccess.CalendarRead, default);
+        var profile = await provider.VerifyAsync(client, CalendarAccountAccess.Read, default);
 
         // Assert
         Assert.NotNull(profile);
@@ -274,7 +274,7 @@ public sealed class IcsProviderTests
         using var client = Client(_ => throw new InvalidOperationException("Unsupported access must not fetch."));
 
         // Act
-        var profile = await provider.VerifyAsync(client, ConnectedAccountAccess.CalendarWrite, default);
+        var profile = await provider.VerifyAsync(client, CalendarAccountAccess.Write, default);
 
         // Assert
         Assert.Null(profile);
@@ -320,7 +320,7 @@ public sealed class IcsProviderTests
     private static Task<IConnectedAccount> BindAsync(ProviderAccountTestHost host, HttpClient client,
         bool ownRow = true, bool allowed = true) =>
         host.BindCredentialAsync("ics", new("school", "My school"), new(new(Link)), client,
-            allowed ? ConnectedAccountAccess.CalendarRead : ConnectedAccountAccess.None, ownRow);
+            allowed ? CalendarAccountAccess.Read : ConnectedAccountAccess.None, ownRow);
 
     private static HttpClient Client(Func<HttpRequestMessage, HttpResponseMessage> send) =>
         new(new ScriptedHttpHandler(send)) { BaseAddress = new(Link) };

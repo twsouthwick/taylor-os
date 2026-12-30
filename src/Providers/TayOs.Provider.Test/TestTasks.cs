@@ -48,7 +48,7 @@ internal sealed class TestTasks(ITayOsUser user) : ITaskReadFeature
     {
         await user.Providers.RequireEnabledAsync(TestAccounts.Provider, ct);
         await using var db = await user.Data.CreateDbContextAsync(ct);
-        if (!await TestAccounts.Query(db).AnyAsync(account => account.Access.HasFlag(ConnectedAccountAccess.TasksRead), ct))
+        if (!await TestAccounts.Query(db).AnyAsync(account => ConnectedAccountState.HasAccess(account.AccessIds, TasksAccountAccess.ReadId), ct))
             throw new AccountProviderException(AccountProviderFailure.NotFound);
     }
 }

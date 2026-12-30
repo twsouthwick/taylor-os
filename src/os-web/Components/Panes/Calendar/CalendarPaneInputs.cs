@@ -34,8 +34,8 @@ internal static class CalendarPaneInputs
         public Task<IReadOnlySet<string>> ReadUnsuccessfulSyncsAsync(CancellationToken ct) => agenda.ReadUnsuccessfulSyncsAsync(ct);
 
         public async Task<IReadOnlyList<PaneAccessGap>> ReadMissingReadAccessAsync(CancellationToken ct) =>
-            [.. (await gaps.ReadMissingAsync(ConnectedAccountAccess.CalendarRead, ct))
-                .Select(gap => new PaneAccessGap(gap.Alias, gap.DisplayName, gap.Access))];
+            [.. (await gaps.ReadMissingAsync(CalendarAccountAccess.Read, ct))
+                .Select(gap => new PaneAccessGap(gap.Alias, gap.DisplayName, gap.Access, gap.AccessLabel))];
 
         public Task<bool> SetIncludedAsync(string alias, string calendarId, bool included, CancellationToken ct) =>
             agenda.SetIncludedAsync(alias, calendarId, included, ct);

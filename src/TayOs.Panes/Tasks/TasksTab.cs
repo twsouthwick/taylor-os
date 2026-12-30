@@ -282,7 +282,7 @@ public sealed class TasksTab : ControlPane
     private PaneButton ChangeAccessLink(string alias) => AccountsLink("Change access in Accounts") with
     {
         Href = Routes.Href(AccountSetupLinks.Account(alias)) is { } account
-            ? $"{account}?accounts=change&account={Uri.EscapeDataString(alias)}&addAccess={(int)ConnectedAccountAccess.TasksWrite}"
+            ? $"{account}?accounts=change&account={Uri.EscapeDataString(alias)}&addAccess={TasksAccountAccess.WriteId}"
             : null
     };
 

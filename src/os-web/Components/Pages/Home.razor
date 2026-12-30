@@ -90,11 +90,8 @@
                     ? EventCallback.Factory.Create<ConnectionAddResult>(this, FinishConnectionAdd) : default,
                 ConnectionAddConfirmation = _connectionAdded is { } added && added.Destination == _destination ? added.Confirmation : null,
                 ChangeAccessAlias = ChangeAccessAlias,
-                AddAccess = int.TryParse(AddAccess, out var access) && (ConnectedAccountAccess)access is
-                    ConnectedAccountAccess.MailRead or ConnectedAccountAccess.MailWrite
-                    or ConnectedAccountAccess.CalendarRead or ConnectedAccountAccess.CalendarWrite
-                    or ConnectedAccountAccess.TasksWrite
-                    ? (ConnectedAccountAccess)access : null
+                AddAccess = AddAccess is { } access && AccountAccessDefinition.IsValidId(access)
+                    ? new ConnectedAccountAccess(access) : null
             }, _paneVisibility?.HiddenPanes, _paneVisibility?.Entries);
         }
     }

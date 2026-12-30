@@ -33,7 +33,7 @@ internal static class TasksPaneInputs
         public async Task<TasksPaneData> ReadAsync(CancellationToken ct)
         {
             var sources = await snapshots.ReadAsync(ct);
-            var missing = await gaps.ReadMissingAsync(ConnectedAccountAccess.TasksRead, ct);
+            var missing = await gaps.ReadMissingAsync(TasksAccountAccess.Read, ct);
             return new(sources, missing.Select(gap => new PaneAccessGap(gap.Alias, gap.DisplayName, gap.Access)).ToArray());
         }
     }

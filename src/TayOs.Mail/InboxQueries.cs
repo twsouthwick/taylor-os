@@ -11,18 +11,18 @@ internal static class InboxQueries
         CancellationToken ct, bool requireMail = false)
     {
         var mailboxes = await platform.Accounts(db)
-            .Where(a => !requireMail || (a.Access & ConnectedAccountAccess.MailRead) != 0)
+            .Where(a => !requireMail || ConnectedAccountState.HasAccess(a.AccessIds, MailAccountAccess.ReadId))
             .OrderBy(a => a.Provider).ThenBy(a => a.DisplayName).ThenBy(a => a.Alias)
             .Select(a => new { ConnectionId = a.Alias, a.Provider, a.DisplayName, a.Access })
             .ToListAsync(ct);
         var states = await db.InboxSyncStates.AsNoTracking().ToDictionaryAsync(s => s.MailboxAlias, ct);
         return mailboxes.Select(a =>
         {
-            var canRead = a.Access.HasFlag(ConnectedAccountAccess.MailRead);
+            var canRead = a.Access.Contains(MailAccountAccess.Read);
             var state = canRead ? states.GetValueOrDefault(a.ConnectionId) : null;
             return new InboxMailboxView(a.ConnectionId, a.Provider, a.DisplayName ?? "Connected account",
                 state?.Status ?? InboxSyncStatus.NeverSynced, state?.LastSuccessAtUtc, state?.LastAttemptAtUtc, state?.LastError,
-                a.Access.HasFlag(ConnectedAccountAccess.MailWrite)) { CanReadMail = canRead };
+                a.Access.Contains(MailAccountAccess.Write)) { CanReadMail = canRead };
         }).ToList();
     }
 

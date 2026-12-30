@@ -22,8 +22,7 @@ internal static class AccountsPaneInputs
             {
                 Registered = definitions.Select(definition => definition.Kind.Id).ToHashSet(StringComparer.Ordinal),
                 Unavailable = [.. definitions.Where(definition => !configured.ContainsKey(definition.Kind.Id)).Select(definition =>
-                    new AccountProvider(definition.Kind.Label, "", scopes.Areas(definition.Kind.Id)
-                        .Select(area => new AccountAccessArea(area.Access, [])).ToArray(), [])
+                    new AccountProvider(definition.Kind.Label, "", Areas(scopes, definition.Kind.Id), [])
                     {
                         ProviderId = definition.Kind.Id,
                         AccountTypeHint = definition.Kind.AccountTypeHint,
@@ -40,8 +39,7 @@ internal static class AccountsPaneInputs
                 .Where(provider => scopes.Supported(provider.ProviderId) != ConnectedAccountAccess.None)
                 .ToDictionary(provider => provider.ProviderId, provider => new AccountProvider(provider.Provider.Kind.Label,
                     $"{ConnectedAccountOAuth.RoutePrefix}/{provider.ProviderId}/connect",
-                    scopes.Areas(provider.ProviderId).Select(area => new AccountAccessArea(area.Access, area.Scopes)
-                        { Label = scopes.AreaLabel(area.Access) }).ToArray(),
+                    Areas(scopes, provider.ProviderId),
                     provider.Provider.SignInScopes, provider.Provider.PermissionsUrl)
                 {
                     ProviderId = provider.ProviderId,
@@ -52,8 +50,7 @@ internal static class AccountsPaneInputs
             foreach (var provider in settings.CredentialProviders.Where(provider => scopes.Supported(provider.Kind.Id) != ConnectedAccountAccess.None))
             {
                 providers.Add(provider.Kind.Id, new AccountProvider(provider.Kind.Label, $"{CredentialPrefix}/{provider.Kind.Id}/connect",
-                    scopes.Areas(provider.Kind.Id).Select(area => new AccountAccessArea(area.Access, area.Scopes)
-                        { Label = scopes.AreaLabel(area.Access) }).ToArray(), [])
+                    Areas(scopes, provider.Kind.Id), [])
                 {
                     ProviderId = provider.Kind.Id,
                     AccountTypeHint = provider.Kind.AccountTypeHint,
@@ -62,6 +59,9 @@ internal static class AccountsPaneInputs
             }
             return providers;
         }
+
+        static AccountAccessArea[] Areas(ConnectedAccountScopes scopes, string provider) =>
+            [.. scopes.Areas(provider).Select(area => new AccountAccessArea(area.Definition, area.Scopes, area.IncludesWriteAccess))];
     }
 
     internal sealed class Link : IFeatureProvider<IUserFeatureContext>
@@ -102,7 +102,8 @@ internal static class AccountsPaneInputs
                     NeedsReconnect = unreadable is not null || account.Features.Get<AccountCredentialUpdateRequired>() is not null,
                     KeyCredential = account.Features.Get<AccountKeyCredential>(),
                     SavedSignInUnreadable = unreadable is not null,
-                    UsesUnencryptedHttp = account.Features.Get<AccountCredentialUsesHttp>() is not null
+                    UsesUnencryptedHttp = account.Features.Get<AccountCredentialUsesHttp>() is not null,
+                    PreviousAccessAreas = providers.Unavailable.FirstOrDefault(item => item.ProviderId == account.Provider.Id)?.Areas
                 };
             });
             var unavailable = user.Features.GetAll<AccountProviderUnavailable>()
@@ -113,6 +114,8 @@ internal static class AccountsPaneInputs
                     $"{ConnectedAccountOAuth.RoutePrefix}/remove/{account.Alias}", account.Access, null)
                 {
                     ProviderId = account.ProviderId,
+                    PreviousAccessAreas = providers.ById.GetValueOrDefault(account.ProviderId)?.Areas
+                        ?? providers.Unavailable.FirstOrDefault(item => item.ProviderId == account.ProviderId)?.Areas
                 });
             return [.. bound, .. unavailable];
         }

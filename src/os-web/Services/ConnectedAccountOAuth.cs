@@ -36,13 +36,6 @@ internal static class ConnectedAccountOAuth
     private const string ReturnToKey = "returnTo";
     internal static readonly TimeSpan FlowLifetime = TimeSpan.FromMinutes(10);
 
-    private static readonly (string Name, ConnectedAccountAccess Read, ConnectedAccountAccess Write)[] AccessFields =
-    [
-        ("mailAccess", ConnectedAccountAccess.MailRead, ConnectedAccountAccess.MailWrite),
-        ("calendarAccess", ConnectedAccountAccess.CalendarRead, ConnectedAccountAccess.CalendarWrite),
-        ("tasksAccess", ConnectedAccountAccess.TasksRead, ConnectedAccountAccess.TasksWrite),
-    ];
-
     extension(IHostApplicationBuilder builder)
     {
         /// <summary>
@@ -199,7 +192,7 @@ internal static class ConnectedAccountOAuth
             RedirectUri = AccountsUrl(context, "failed"), IssuedUtc = time.GetUtcNow(), Scope = scopes.Requested(registration.Provider, selected)
         };
         SetSetup(properties, setup);
-        properties.Items.Add(AccessKey, ((int)selected).ToString(CultureInfo.InvariantCulture));
+        properties.Items.Add(AccessKey, string.Join(',', selected.Ids));
         properties.Items.Add(OwnerKey, user.Id.ToString("N"));
         properties.Items.Add(SessionKey, sessionId);
         if (id is Guid connectionId)
@@ -241,7 +234,7 @@ internal static class ConnectedAccountOAuth
                 FromChooser = form[ConnectionRoutes.FromChooserQuery] == "true",
             };
             if (setup.Unavailable || form.ContainsKey(ReturnToKey) && setup.ReturnTo is null
-                || setup.Intent is { } intent && !scopes.SupportsArea(provider, intent.ReadAccess))
+                || setup.Intent is { } intent && !scopes.Supported(provider).Contains(intent.ReadAccess))
             {
                 return false;
             }
@@ -251,33 +244,36 @@ internal static class ConnectedAccountOAuth
             return false;
         }
 
-        foreach (var value in form[AccessKey])
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var id in form[AccessKey])
         {
-            if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var area)
-                || !scopes.SupportsArea(provider, (ConnectedAccountAccess)area))
+            if (id is null || !scopes.SupportsArea(provider, id))
             {
                 return false;
             }
-            selected |= (ConnectedAccountAccess)area;
+            ids.Add(id);
         }
-        // Post the native radio values so a quick submit cannot send a stale choice from the Blazor circuit.
-        foreach (var (name, read, write) in AccessFields)
+        foreach (var (name, values) in form)
         {
-            var values = form[name];
-            if (values.Count == 0 || (values.Count == 1 && values[0] == "0"))
+            const string prefix = AccessKey + ".";
+            if (!name.StartsWith(prefix, StringComparison.Ordinal))
             {
                 continue;
             }
-            if (values.Count != 1 || !int.TryParse(values[0], NumberStyles.None, CultureInfo.InvariantCulture, out var area)
-                || ((ConnectedAccountAccess)area != read && (ConnectedAccountAccess)area != write)
-                || !scopes.SupportsArea(provider, (ConnectedAccountAccess)area))
+            var read = name[prefix.Length..];
+            if (scopes.Area(read) is not { WriteId: { } write } || !scopes.SupportsArea(provider, read)
+                || values.Count != 1 || values[0] is not { } id)
             {
                 return false;
             }
-            selected |= (ConnectedAccountAccess)area;
+            if (id == "0")
+                continue;
+            if ((id != read && id != write) || !scopes.SupportsArea(provider, id))
+                return false;
+            ids.Add(id);
         }
-        selected = selected.IncludingReads();
-        return (selected & ~scopes.Supported(provider)) == 0;
+        selected = scopes.IncludingReads(new(ids));
+        return scopes.Supported(provider).Contains(selected);
     }
 
     internal static void SetSetup(AuthenticationProperties properties, AccountSetupContext? setup)
@@ -400,7 +396,7 @@ internal static class CredentialAccountEndpoints
             ConnectedAccountOAuth.SetSetup(properties, setup);
             if (id is { } connectionId)
                 properties.SetString(ConnectedAccountOAuth.ConnectionKey, connectionId.ToString("N"));
-            if (selection == ConnectedAccountAccess.None || setup?.Intent is { } intent && !selection.HasFlag(intent.ReadAccess))
+            if (selection.IsEmpty || setup?.Intent is { } intent && !selection.Contains(intent.ReadAccess))
                 return Outcome("select-access");
             access = selection;
         }
@@ -523,7 +519,7 @@ internal static class CredentialAccountEndpoints
         {
             var savedProperties = new AuthenticationProperties(values.Setup);
             IResult Finish(string outcome) => Results.LocalRedirect(ConnectedAccountOAuth.AccountsUrl(context, outcome, savedProperties));
-            if (values.Access == ConnectedAccountAccess.None || (values.Access & ~scopes.Supported(providerId)) != 0)
+            if (values.Access.IsEmpty || !scopes.Supported(providerId).Contains(values.Access))
                 return Finish("credential-invalid");
             if (!sessions.IsActive(sessionId))
                 return Results.Forbid();
@@ -575,12 +571,16 @@ internal sealed class CredentialConfirmations(IDataProtectionProvider protection
     internal sealed record Binding(Guid Owner, string Session, string Provider, Guid? Connection);
     internal sealed record Verified(ProviderAccount Profile, ServerAccountCredential Credential, ConnectedAccountAccess Access,
         ReconnectTarget? Target, Dictionary<string, string?> Setup);
+    private sealed record ProtectedSelection(ProviderAccount Profile, ServerAccountCredential Credential, string[] AccessIds,
+        ReconnectTarget? Target, Dictionary<string, string?> Setup);
     private sealed record Entry(Binding Binding, DateTimeOffset ExpiresAt, byte[] ProtectedValues);
 
     public string? Issue(Binding binding, Verified verified)
     {
         var ticket = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-        var entry = new Entry(binding, time.GetUtcNow() + Lifetime, _protector.Protect(JsonSerializer.SerializeToUtf8Bytes(verified)));
+        var selection = new ProtectedSelection(verified.Profile, verified.Credential, [.. verified.Access.Ids],
+            verified.Target, verified.Setup);
+        var entry = new Entry(binding, time.GetUtcNow() + Lifetime, _protector.Protect(JsonSerializer.SerializeToUtf8Bytes(selection)));
         _cache.Set(ticket, entry, new MemoryCacheEntryOptions { Size = 1, AbsoluteExpirationRelativeToNow = Lifetime });
         return _cache.TryGetValue(ticket, out _) ? ticket : null;
     }
@@ -599,9 +599,12 @@ internal sealed class CredentialConfirmations(IDataProtectionProvider protection
             _cache.Remove(ticket);
         }
 
-        return entry.ExpiresAt > time.GetUtcNow()
-            ? JsonSerializer.Deserialize<Verified>(_protector.Unprotect(entry.ProtectedValues))
-            : null;
+        if (entry.ExpiresAt <= time.GetUtcNow()
+            || JsonSerializer.Deserialize<ProtectedSelection>(_protector.Unprotect(entry.ProtectedValues)) is not { AccessIds: { } ids } selection
+            || ids.Any(id => !AccountAccessDefinition.IsValidId(id)))
+            return null;
+
+        return new(selection.Profile, selection.Credential, new(ids), selection.Target, selection.Setup);
     }
 
     public void Dispose() => _cache.Dispose();
@@ -887,7 +890,7 @@ internal sealed class ConnectedAccountOAuthHandler(
             properties.SetString(ConnectedAccountOAuth.SavedAliasKey, savedAlias);
         if (granted != selected && outcome is "connected" or "reconnected")
         {
-            outcome = $"{outcome}-partial-{(int)granted}";
+            outcome = $"{outcome}-partial";
         }
         return Ticket(outcome);
 
@@ -900,10 +903,13 @@ internal sealed class ConnectedAccountOAuthHandler(
 
     private bool TryReadSelection(AuthenticationProperties properties, out ConnectedAccountAccess selected)
     {
-        var valid = int.TryParse(properties.GetString(ConnectedAccountOAuth.AccessKey), NumberStyles.None, CultureInfo.InvariantCulture, out var bits);
-        selected = (ConnectedAccountAccess)bits;
-        return valid && selected != ConnectedAccountAccess.None && selected == selected.IncludingReads()
-            && (selected & ~scopes.Supported(Registration.ProviderId)) == 0;
+        selected = default;
+        if (properties.GetString(ConnectedAccountOAuth.AccessKey)?.Split(',') is not { } ids
+            || ids.Any(id => !scopes.SupportsArea(Registration.ProviderId, id)))
+            return false;
+        selected = new(ids);
+        return !selected.IsEmpty && selected == scopes.IncludingReads(selected)
+            && scopes.Supported(Registration.ProviderId).Contains(selected);
     }
 
     private HandleRequestResult Reject(string reason, AuthenticationProperties? properties = null)

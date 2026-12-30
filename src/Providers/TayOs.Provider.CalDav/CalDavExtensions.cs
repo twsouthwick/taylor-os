@@ -22,9 +22,9 @@ public static class CalDavExtensions
                 .AddCredentialAccountProvider<CalDavAccountProvider, CalDavAccountRow>(CalDavAccountProvider.ProviderKind,
                     CalDavAccountProvider.Fields, description: "Read-only calendars and tasks from a CalDAV account.",
                     capabilities: [typeof(ICalendarReadFeature), typeof(ITaskReadFeature)])
-                .AddCredentialAccountAccess(CalDavAccountProvider.ProviderKind.Id, ConnectedAccountAccess.CalendarRead,
+                .AddCredentialAccountAccess(CalDavAccountProvider.ProviderKind.Id, CalendarAccountAccess.ReadId,
                     typeof(ICalendarReadFeature))
-                .AddCredentialAccountAccess(CalDavAccountProvider.ProviderKind.Id, ConnectedAccountAccess.TasksRead,
+                .AddCredentialAccountAccess(CalDavAccountProvider.ProviderKind.Id, TasksAccountAccess.ReadId,
                     typeof(ITaskReadFeature))
                 .AddFeatureProvider<IAccountFeatureContext, CalDavAccountFeatures>();
         }

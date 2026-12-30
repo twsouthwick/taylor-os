@@ -12,10 +12,11 @@ internal sealed class ConnectedAccountAccessGaps(ITayOsUser user, ConnectedAccou
 {
     public async Task<IReadOnlyList<ConnectedAccountAccessGap>> ReadMissingAsync(ConnectedAccountAccess access, CancellationToken ct) =>
         [.. (await user.ReadAccountsAsync(ct))
-            .Where(account => !account.Access.HasFlag(access)
+            .Where(account => !account.Access.Contains(access)
                 && settings.Find(account.Provider.Id) is not null
-                && scopes.Supported(account.Provider.Id).HasFlag(access))
-            .Select(account => new ConnectedAccountAccessGap(account.Alias, account.DisplayName, access))];
+                && scopes.Supported(account.Provider.Id).Contains(access))
+            .Select(account => new ConnectedAccountAccessGap(account.Alias, account.DisplayName, access)
+                { AccessLabel = access.Ids.Length == 1 ? scopes.Area(access.Ids[0])?.Label : null })];
 
     internal sealed class Link : IFeatureProvider<IUserFeatureContext>
     {

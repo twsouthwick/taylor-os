@@ -56,7 +56,7 @@ public sealed class TodaySourceAvailabilityTests
         else if (kind is "unavailable" or "disabled")
         {
             user.Features.AddKeyed("fixture", new AccountProviderUnavailable("fixture", "fixture", "Fixture account",
-                ConnectedAccountAccess.MailRead) { DisabledProviderName = kind == "disabled" ? "Fixture provider" : null });
+                MailAccountAccess.Read) { DisabledProviderName = kind == "disabled" ? "Fixture provider" : null });
         }
         else if (kind == "feed")
         {

@@ -78,7 +78,7 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
         Assert.Equal("reconnected", await store.SaveAsync(ConnectedAccountProviders.Google, target,
             new ProviderAccount("narrow", "Calendar only"),
             new DelegatedTokens("synthetic-access", "synthetic-refresh", DateTimeOffset.UtcNow.AddHours(1), GoogleClientId), default,
-            access: ConnectedAccountAccess.CalendarRead));
+            access: CalendarAccountAccess.Read));
 
         var today = await test.Inbox.GetTodayAsync(default);
         Assert.Equal(mailbox, Assert.Single(today.Mailboxes, account => account.CanReadMail).Alias);

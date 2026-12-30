@@ -239,7 +239,7 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
         var target = await accounts.GetReconnectTargetAsync(ConnectedAccountProviders.Google, alias, default);
         Assert.Equal("reconnected", await accounts.SaveAsync(ConnectedAccountProviders.Google, target,
             new ProviderAccount(subject, $"{subject}@example.test"), new DelegatedTokens(accessToken, "synthetic-refresh", expires, GoogleClientId),
-            default, access: ConnectedAccountAccess.MailRead));
+            default, access: MailAccountAccess.Read));
     }
 
     internal static async Task<long> GenerationAsync(InboxDatabaseTest test, string alias, string provider = ConnectedAccountProviders.Google) =>
