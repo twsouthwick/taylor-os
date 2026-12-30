@@ -34,3 +34,9 @@
         min-inline-size: var(--touch-target);
     }
 }
+
+@media (forced-colors: active) {
+    .mail-section-tab[aria-current="page"] {
+        border-block-end: var(--selected-indicator-width) solid Highlight;
+    }
+}

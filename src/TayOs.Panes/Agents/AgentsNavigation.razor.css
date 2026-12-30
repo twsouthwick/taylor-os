@@ -26,3 +26,9 @@
     font-weight: var(--nav-selected-weight);
     box-shadow: var(--tab-selected-indicator);
 }
+
+@media (forced-colors: active) {
+    .agents-navigation button[aria-current="page"] {
+        border-block-end: var(--selected-indicator-width) solid Highlight;
+    }
+}

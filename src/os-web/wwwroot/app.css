@@ -208,6 +208,28 @@ input[type="checkbox"][role="switch"]:checked::before {
     background: var(--switch-thumb-checked-color);
 }
 
+/* Forced colors replace backgrounds and drop shadows, so draw the track and thumb with system colors. */
+@media (forced-colors: active) {
+    input[type="checkbox"][role="switch"] {
+        forced-color-adjust: none;
+        border-color: ButtonText;
+        background: Canvas;
+    }
+
+    input[type="checkbox"][role="switch"]::before {
+        background: ButtonText;
+    }
+
+    input[type="checkbox"][role="switch"]:checked {
+        border-color: Highlight;
+        background: Highlight;
+    }
+
+    input[type="checkbox"][role="switch"]:checked::before {
+        background: HighlightText;
+    }
+}
+
 fieldset {
     min-width: 0;
     margin: 0;

@@ -36,7 +36,7 @@
     inset-inline-start: -1.25rem;
     inset-block-start: 1.25rem;
     inline-size: 1rem;
-    border-block-start: var(--separator);
+    border-block-start: 1px solid var(--line);
 }
 
 .agent-tree__item {

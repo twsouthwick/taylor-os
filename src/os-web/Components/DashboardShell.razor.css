@@ -429,3 +429,9 @@ a.tab-button {
         min-block-size: var(--control-height-large);
     }
 }
+
+@media (forced-colors: active) {
+    .tab-button.active {
+        border-inline-start: var(--selected-indicator-width) solid Highlight;
+    }
+}

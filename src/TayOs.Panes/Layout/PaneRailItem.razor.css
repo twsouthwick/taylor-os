@@ -28,3 +28,9 @@
     font-size: 0.75rem;
     font-variant-numeric: tabular-nums;
 }
+
+@media (forced-colors: active) {
+    .pane-rail-item--selected {
+        border-inline-start: var(--selected-indicator-width) solid Highlight;
+    }
+}

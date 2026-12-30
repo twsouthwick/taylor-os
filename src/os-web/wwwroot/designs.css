@@ -91,7 +91,7 @@
     --nav-selected-indicator: inset var(--selected-indicator-width) 0 0 var(--accent);
     /* Horizontal tabs and segmented navigation mark the selected item along its bottom edge. */
     --tab-selected-indicator: inset 0 calc(-1 * var(--selected-indicator-width)) 0 var(--accent);
-    --nav-selected-weight: var(--weight-label);
+    --nav-selected-weight: var(--weight-strong);
 
     /* Lists: full-width dividers between compact rows. */
     --separator-width: 1px;
@@ -332,5 +332,5 @@
     --state-hover-accent: color-mix(in srgb, var(--accent) 10%, var(--surface));
     --state-hover-filled: color-mix(in srgb, var(--on-accent) 8%, var(--accent));
     --button-hover-bg: color-mix(in srgb, var(--accent) 20%, var(--surface));
-    --button-pressed-bg: color-mix(in srgb, var(--accent) 28%, var(--surface));
+    --button-pressed-bg: color-mix(in srgb, var(--accent) 24%, var(--surface));
 }
