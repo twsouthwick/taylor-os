@@ -5,9 +5,10 @@ namespace TayOs.Testing.Fakes;
 /// <summary>
 /// One owner's cleanup previews for testing cleanup jobs' decisions, not the database fences behind them. It models the
 /// store's refusals: the grant revision and move access, the job's lease, the plan's status and expiry, the owner's
-/// unsubscribe approval and one start per approval, and per-message eligibility. Seed eligible mail with
-/// <see cref="Suggest"/>, confirm a preview with <see cref="Confirm"/>, and change the grant, lease or a message mid-run to
-/// simulate a reconnect, a lost lease or mail the owner handled. Sender keep rules and learned preferences aren't modelled.
+/// unsubscribe approval and one start per approval, per-message eligibility, and the save-time recheck of every drafted
+/// row. Seed eligible mail with <see cref="Suggest"/>, confirm a preview with <see cref="Confirm"/>, and change the grant,
+/// lease or a message mid-run to simulate a reconnect, a lost lease or mail the owner handled. Which mail is eligible,
+/// sender keep rules and learned preferences aren't modelled; the PostgreSQL tests prove them on the real store.
 /// </summary>
 public sealed class InMemoryCleanupPlans(Guid grant, TimeProvider time) : ICleanupPlans, ICleanupPlanRuns
 {
@@ -15,7 +16,7 @@ public sealed class InMemoryCleanupPlans(Guid grant, TimeProvider time) : IClean
     public static readonly TimeSpan PreviewLifetime = TimeSpan.FromMinutes(10);
 
     private readonly Dictionary<Guid, Plan> _plans = [];
-    private readonly List<Candidate> _eligible = [];
+    private readonly List<Seeded> _eligible = [];
     private readonly Dictionary<string, string> _ineligible = new(StringComparer.Ordinal);
     private readonly Lock _gate = new();
 
@@ -34,13 +35,43 @@ public sealed class InMemoryCleanupPlans(Guid grant, TimeProvider time) : IClean
     /// <summary>Runs inside <see cref="AuthorizeUnsubscribeSendAsync"/> before it checks anything, to change state mid-run.</summary>
     public Action? BeforeAuthorizeSend { get; set; }
 
-    /// <summary>Adds a message a preview may include, in the given group and destination.</summary>
-    public void Suggest(string messageId, string groupKey, string destinationId, string sender = "news@example.test",
-        string subject = "Newsletter", bool delete = false, string? sourceFolderId = null,
-        MailCleanupCacheEffect cacheEffect = MailCleanupCacheEffect.RemoveSource)
+    /// <summary>The provider's cleanup destinations. Archive and Trash by default.</summary>
+    public MailCleanupFeature Feature { get; set; } = new(
+        new("archive", "Archive", MailCleanupCacheEffect.RemoveSource),
+        new("trash", "Trash", MailCleanupCacheEffect.RemoveSource));
+
+    /// <summary>Runs inside <see cref="SavePlanAsync"/> before it checks anything, to change state between read and save.</summary>
+    public Action? BeforeSave { get; set; }
+
+    /// <summary>
+    /// Adds eligible mail. <paramref name="suggestion"/> is the classifier's; null makes the message eligible only for an
+    /// agent's proposal. <paramref name="vector"/> is its saved vector of the current content.
+    /// </summary>
+    public void Suggest(string messageId, string sender = "news@example.test", string subject = "Newsletter",
+        MailSuggestion? suggestion = MailSuggestion.Archive, string? folderId = null, int version = 1,
+        DateTimeOffset? receivedAtUtc = null, float[]? vector = null)
     {
         lock (_gate)
-            _eligible.Add(new(messageId, groupKey, destinationId, sender, subject, delete, sourceFolderId, cacheEffect));
+            _eligible.Add(new(new(messageId, version, SenderKey(sender), sender, subject,
+                receivedAtUtc ?? time.GetUtcNow().AddDays(-1).AddMinutes(_eligible.Count), suggestion, folderId,
+                folderId is null ? null : $"Folder {folderId}"), vector));
+    }
+
+    /// <summary>
+    /// Changes a message's content version, as when the provider edits it after it was read. Its saved vector described
+    /// the old content, so it's dropped until <see cref="Suggest"/> seeds a new one.
+    /// </summary>
+    public void Change(string messageId)
+    {
+        lock (_gate)
+        {
+            var index = _eligible.FindIndex(c => c.Message.MessageId == messageId);
+            _eligible[index] = _eligible[index] with
+            {
+                Message = _eligible[index].Message with { ContentVersion = _eligible[index].Message.ContentVersion + 1 },
+                Vector = null
+            };
+        }
     }
 
     /// <summary>Makes a message no longer eligible, as when the owner handles it during a run.</summary>
@@ -70,52 +101,80 @@ public sealed class InMemoryCleanupPlans(Guid grant, TimeProvider time) : IClean
             return _plans[planId].Items.FirstOrDefault(i => i.GroupKey == groupKey && i.Endpoint is not null)?.Endpoint;
     }
 
-    public Task<(CleanupBuildResult Result, CleanupPlanView? Plan)> BuildAsync(string alias, Guid planId, Guid grantRevision,
-        CleanupLease lease, SemanticCleanupOptions? semantic, CancellationToken ct)
+    public Task<(CleanupBuildResult Result, CleanupCandidates? Candidates)> ReadCandidatesAsync(string alias,
+        Guid grantRevision, SemanticCleanupOptions? semantic, int limit, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         lock (_gate)
         {
-            if (BeginPlan(alias, planId, grantRevision) is { } stop)
-                return Task.FromResult<(CleanupBuildResult, CleanupPlanView?)>((stop, stop == CleanupBuildResult.Saved ? View(_plans[planId]) : null));
-            var plan = NewPlan(alias, planId, grantRevision, CleanupPlanSource.Suggestions);
-            plan.Items.AddRange(_eligible.Where(c => !_ineligible.ContainsKey(c.MessageId)).Select(c => new Item(c)));
-            return Task.FromResult<(CleanupBuildResult, CleanupPlanView?)>((CleanupBuildResult.Saved, View(plan)));
+            if (Readable(grantRevision) is { } stop)
+                return Task.FromResult<(CleanupBuildResult, CleanupCandidates?)>((stop, null));
+            var all = Eligible().Where(c => c.Message.Suggestion is MailSuggestion.Archive or MailSuggestion.Delete)
+                .OrderBy(c => c.Message.ReceivedAtUtc).ThenBy(c => c.Message.MessageId, StringComparer.Ordinal).ToList();
+            var read = all.Take(Math.Max(0, limit)).ToList();
+            var vectors = semantic is null ? null : read.Where(c => c.Vector is not null)
+                .ToDictionary(c => c.Message.MessageId, c => c.Vector!, StringComparer.Ordinal);
+            return Task.FromResult<(CleanupBuildResult, CleanupCandidates?)>((CleanupBuildResult.Saved,
+                new CleanupCandidates(Feature, all.Count, read.Select(c => c.Message).ToList(), vectors)));
         }
     }
 
-    public Task<(CleanupBuildResult Result, CleanupPlanView? Plan, int Dropped)> SaveProposalAsync(string alias, Guid planId,
-        Guid grantRevision, CleanupLease lease, IReadOnlyList<CleanupProposalGroup> groups, SemanticCleanupOptions? semantic,
-        CancellationToken ct)
+    public Task<(CleanupBuildResult Result, CleanupCandidates? Candidates)> ReadEligibleAsync(string alias,
+        Guid grantRevision, IReadOnlyCollection<string> messageIds, SemanticCleanupOptions? semantic, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        lock (_gate)
+        {
+            if (Readable(grantRevision) is { } stop)
+                return Task.FromResult<(CleanupBuildResult, CleanupCandidates?)>((stop, null));
+            var read = Eligible().Where(c => messageIds.Contains(c.Message.MessageId)).Select(c => c.Message).ToList();
+            return Task.FromResult<(CleanupBuildResult, CleanupCandidates?)>((CleanupBuildResult.Saved,
+                new CleanupCandidates(Feature, read.Count, read)));
+        }
+    }
+
+    public Task<(CleanupBuildResult Result, CleanupPlanView? Plan, int Dropped)> SavePlanAsync(string alias, Guid planId,
+        Guid grantRevision, CleanupLease lease, CleanupDraft draft, SemanticCleanupOptions? semantic, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        BeforeSave?.Invoke();
         lock (_gate)
         {
             if (BeginPlan(alias, planId, grantRevision) is { } stop)
                 return Task.FromResult<(CleanupBuildResult, CleanupPlanView?, int)>(
                     (stop, stop == CleanupBuildResult.Saved ? View(_plans[planId]) : null, 0));
-            var plan = NewPlan(alias, planId, grantRevision, CleanupPlanSource.Agent);
-            var eligible = _eligible.Where(c => !_ineligible.ContainsKey(c.MessageId)).ToDictionary(c => c.MessageId, StringComparer.Ordinal);
-            var dropped = 0;
-            foreach (var group in groups)
+            var plan = NewPlan(alias, planId, grantRevision, draft.Source);
+            plan.Omitted = Math.Max(0, draft.Omitted);
+            var suggestions = draft.Source == CleanupPlanSource.Suggestions;
+            var current = Eligible().ToDictionary(c => c.Message.MessageId, c => c.Message, StringComparer.Ordinal);
+            Dictionary<string, (string, string?)> groups = new(StringComparer.Ordinal);
+            var rejected = 0;
+            foreach (var row in draft.Items)
             {
-                foreach (var id in group.MessageIds)
+                if (plan.Items.Count >= MaxItems || row.GroupKey is not { Length: > 0 and <= 32 }
+                    || !current.Remove(row.MessageId, out var message) || message.ContentVersion != row.ContentVersion
+                    || message.FolderId != row.SourceFolderId || Feature.Destination(row.Action)?.Id != row.DestinationId
+                    || suggestions && message.Suggestion != row.Action
+                    || groups.TryGetValue(row.GroupKey, out var group) && group != (row.DestinationId, row.SourceFolderId))
                 {
-                    if (!eligible.Remove(id, out var candidate))
-                    {
-                        dropped++;
-                        continue;
-                    }
-                    var delete = group.Action == MailSuggestion.Delete;
-                    plan.Items.Add(new(candidate with
-                    {
-                        GroupKey = $"{candidate.Sender}|{group.Action}", DestinationId = delete ? "trash" : "archive", Delete = delete
-                    }) { MatchReason = group.Reason });
+                    rejected++;
+                    continue;
                 }
+                groups[row.GroupKey] = (row.DestinationId, row.SourceFolderId);
+                plan.Items.Add(new(message, row.GroupKey, row.DestinationId, row.Action == MailSuggestion.Delete,
+                    Feature.FindDestination(row.DestinationId)!.CacheEffect)
+                {
+                    MatchReason = suggestions ? "" : row.Reason ?? "",
+                    Similarity = suggestions && semantic is not null ? row.Similarity : null
+                });
             }
-            return Task.FromResult<(CleanupBuildResult, CleanupPlanView?, int)>((CleanupBuildResult.Saved, View(plan), dropped));
+            return Task.FromResult<(CleanupBuildResult, CleanupPlanView?, int)>(
+                (CleanupBuildResult.Saved, View(plan), Math.Max(0, draft.Dropped) + rejected));
         }
     }
+
+    /// <summary>The most rows a preview keeps, as in the real store.</summary>
+    public const int MaxItems = 200;
 
     public Task<CleanupApplyStart> BeginApplyAsync(Guid applyJobId, CleanupLease lease, CancellationToken ct)
     {
@@ -361,6 +420,18 @@ public sealed class InMemoryCleanupPlans(Guid grant, TimeProvider time) : IClean
 
     public Task<int> ResetPreferencesAsync(string alias, CancellationToken ct) => Task.FromResult(0);
 
+    private CleanupBuildResult? Readable(Guid grantRevision) =>
+        grantRevision != Grant ? CleanupBuildResult.ConnectionChanged : !CanMoveMail ? CleanupBuildResult.CleanupNotEnabled : null;
+
+    private IEnumerable<Seeded> Eligible() => _eligible.Where(c => !_ineligible.ContainsKey(c.Message.MessageId));
+
+    private static string SenderKey(string sender)
+    {
+        var start = sender.LastIndexOf('<');
+        var end = sender.LastIndexOf('>');
+        return (start >= 0 && end > start ? sender[(start + 1)..end] : sender).Trim().ToLowerInvariant();
+    }
+
     private CleanupBuildResult? BeginPlan(string alias, Guid planId, Guid grantRevision)
     {
         if (grantRevision != Grant)
@@ -407,7 +478,7 @@ public sealed class InMemoryCleanupPlans(Guid grant, TimeProvider time) : IClean
         var groups = plan.Items.GroupBy(i => i.GroupKey, StringComparer.Ordinal).Select(g =>
         {
             var shown = g.Any(i => !i.Excluded) ? g.Where(i => !i.Excluded).ToList() : g.ToList();
-            var first = shown[0];
+            var first = shown.OrderBy(i => i.Similarity is not null).ThenByDescending(i => i.ReceivedAtUtc).First();
             var unsubscribe = g.FirstOrDefault(i => !i.Excluded && i.UnsubscribeStatus is not null) is { } carrier
                 ? new CleanupUnsubscribeView(carrier.UnsubscribeStatus!.Value,
                     carrier.UnsubscribeStatus == OneClickUnsubscribeStatus.Available ? carrier.UnsubscribeDomain : null,
@@ -418,19 +489,18 @@ public sealed class InMemoryCleanupPlans(Guid grant, TimeProvider time) : IClean
                 g.Count(i => i.Outcome == CleanupItemOutcome.Failed), g.Count(i => i.Outcome == CleanupItemOutcome.Attempting),
                 first.MatchReason)
             {
-                DestinationLabel = first.DestinationId == "trash" ? "Trash" : "Archive",
+                DestinationLabel = Feature.FindDestination(first.DestinationId)?.Label ?? "Unknown destination",
                 Unsubscribe = unsubscribe
             };
         }).ToList();
         return new CleanupPlanView(plan.Id, plan.Alias, status, plan.CreatedAtUtc, plan.ExpiresAtUtc,
-            $"{plan.Id:N}-{plan.Items.Count(i => !i.Excluded)}-{plan.Items.Count(i => i.UnsubscribeSelected)}", 0, groups)
+            $"{plan.Id:N}-{plan.Items.Count(i => !i.Excluded)}-{plan.Items.Count(i => i.UnsubscribeSelected)}", plan.Omitted, groups)
         {
             Source = plan.Source
         };
     }
 
-    private sealed record Candidate(string MessageId, string GroupKey, string DestinationId, string Sender, string Subject,
-        bool Delete, string? SourceFolderId, MailCleanupCacheEffect CacheEffect);
+    private sealed record Seeded(CleanupCandidate Message, float[]? Vector);
 
     private sealed class Plan(Guid id, string alias, Guid grant, CleanupPlanSource source, DateTimeOffset created,
         DateTimeOffset expires, int sequence)
@@ -445,18 +515,22 @@ public sealed class InMemoryCleanupPlans(Guid grant, TimeProvider time) : IClean
         public CleanupPlanStatus Status { get; set; } = CleanupPlanStatus.Prepared;
         public Guid? ApplyJobId { get; set; }
         public List<Item> Items { get; } = [];
+        public int Omitted { get; set; }
     }
 
-    private sealed class Item(Candidate candidate)
+    private sealed class Item(CleanupCandidate message, string groupKey, string destinationId, bool delete,
+        MailCleanupCacheEffect cacheEffect)
     {
-        public string MessageId => candidate.MessageId;
-        public string GroupKey => candidate.GroupKey;
-        public string DestinationId => candidate.DestinationId;
-        public string Sender => candidate.Sender;
-        public string Subject => candidate.Subject;
-        public bool Delete => candidate.Delete;
-        public string? SourceFolderId => candidate.SourceFolderId;
-        public MailCleanupCacheEffect CacheEffect => candidate.CacheEffect;
+        public string MessageId => message.MessageId;
+        public string GroupKey => groupKey;
+        public string DestinationId => destinationId;
+        public string Sender => message.Sender;
+        public string Subject => message.Subject;
+        public DateTimeOffset ReceivedAtUtc => message.ReceivedAtUtc;
+        public bool Delete => delete;
+        public string? SourceFolderId => message.FolderId;
+        public MailCleanupCacheEffect CacheEffect => cacheEffect;
+        public double? Similarity { get; init; }
         public bool Excluded { get; set; }
         public CleanupItemOutcome? Outcome { get; set; }
         public string? Reason { get; set; }

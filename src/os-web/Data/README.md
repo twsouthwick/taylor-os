@@ -423,6 +423,11 @@ messages Copilot suggested archiving or deleting, in `cleanup_plan_items`. Needs
 and kept senders are never included. Items are grouped by sender address, subject (without
 reply/forward prefixes, digits folded) and destination: Outlook **Archive** or **Deleted Items**;
 Gmail archive (remove the `INBOX` label) or **Trash**. A newer preview expires any older unconfirmed one.
+The job reads the eligible mail through `ICleanupPlanRuns.ReadCandidatesAsync`, `CleanupPlanner` decides the groups
+without database access, and `SavePlanAsync` saves the draft. Under the owner lock it rechecks the grant revision, move
+access and lease, then rereads every planned message and drops any row that is no longer eligible at the same content
+version and folder, whose destination isn't the provider's allowlisted one for its action, or that doesn't match its
+group's destination and folder. Message details come from that reread, never from the draft.
 
 The plan binds the owner, connection, grant revision, each message id and content version, and its
 destination, and records a SHA-256 digest of them. **Skip** or **Always keep sender** removes a group
@@ -495,7 +500,8 @@ from mail is labelled untrusted data that must never be followed; only the owner
 are instructions. A turn makes at most 15 tool calls, and unknown ids, actions or out-of-range filters are rejected
 back to the model.
 
-The agent's only output is that proposal. `CleanupPlanStore.SaveProposalAsync` saves it as an ordinary cleanup preview
+The agent's only output is that proposal. The handler reads which named messages are still eligible
+(`ReadEligibleAsync`), `CleanupPlanner.Proposal` drafts the groups, and `SavePlanAsync` saves them as an ordinary cleanup preview
 (`cleanup_plans.Source = Agent`, plan id = the turn's job id), keeping only the owner's eligible mail in that mailbox,
 each message once and at most 200 in all, and mapping each action to the same allowlisted destination (Outlook Archive
 or Deleted Items, Gmail archive or Trash). Anything else it named is dropped and counted in the result. Each group
