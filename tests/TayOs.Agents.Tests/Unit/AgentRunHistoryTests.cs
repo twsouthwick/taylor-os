@@ -138,9 +138,86 @@ public sealed class AgentRunHistoryTests
         Assert.Empty(detail.Result.Sources);
     }
 
-    private static async Task<Guid> StartAsync(TayOsTestHost.OpenedUser user)
+    [Fact]
+    public async Task TheLastSuccessIsFoundBehindManyNewerSuccessesOfOtherAgents()
     {
-        var start = await user.Agents.BuiltIn.StartAsync(Agent.Id, Agent.Version, new Dictionary<string, string>(), true, default);
+        // Arrange
+        var other = AgentUnitHost.Agent with { Id = "test.other", Title = "Other agent" };
+        var test = new AgentUnitHost { BuiltIns = [Agent, other] };
+        await using var host = test.Build();
+        var (user, jobs) = await test.OpenAsync(host, new ScriptedChatClient(
+            ["The good result.", .. Enumerable.Repeat<object>("Another agent's result.", 20), new InvalidOperationException("Outage.")]));
+        await RunAsync(test, jobs, await StartAsync(user));
+        for (var i = 0; i < 20; i++)
+        {
+            await RunAsync(test, jobs, await StartAsync(user, other));
+        }
+        var failed = await StartAsync(user);
+        await RunAsync(test, jobs, failed);
+
+        // Act
+        var detail = await user.Agents.History.ReadAsync(failed, default);
+
+        // Assert
+        Assert.Equal("The good result.", detail!.LastSuccessful!.Text);
+    }
+
+    [Fact]
+    public async Task ARecentLastSuccessIsFoundWithoutReadingTheWholeHistory()
+    {
+        // Arrange
+        var reads = new List<int>();
+        var test = new AgentUnitHost { DecorateRuns = inner => new CountingReads(inner, reads) };
+        await using var host = test.Build();
+        var (user, jobs) = await test.OpenAsync(host, new ScriptedChatClient(
+            [.. Enumerable.Repeat<object>("The good result.", 40), new InvalidOperationException("Outage.")]));
+        for (var i = 0; i < 40; i++)
+        {
+            await RunAsync(test, jobs, await StartAsync(user));
+        }
+        var failed = await StartAsync(user);
+        await RunAsync(test, jobs, failed);
+
+        // Act
+        var detail = await user.Agents.History.ReadAsync(failed, default);
+
+        // Assert
+        Assert.Equal("The good result.", detail!.LastSuccessful!.Text);
+        Assert.InRange(Assert.Single(reads), 1, 16);
+    }
+
+    private static async Task<Guid> StartAsync(TayOsTestHost.OpenedUser user, BuiltInAgentDefinition? agent = null)
+    {
+        agent ??= Agent;
+        var start = await user.Agents.BuiltIn.StartAsync(agent.Id, agent.Version, new Dictionary<string, string>(), true, default);
         return start.RunId ?? throw new InvalidOperationException(start.Error);
+    }
+
+    // Each run completes a minute after the previous one.
+    private static async Task RunAsync(AgentUnitHost test, AgentJobs jobs, Guid run)
+    {
+        test.Time.Advance(TimeSpan.FromMinutes(1));
+        await jobs.RunAsync(run);
+    }
+
+    // Records how many runs each batch read of saved runs asked for.
+    private sealed class CountingReads(IAgentRunRecordStore inner, List<int> reads) : IAgentRunRecordStore
+    {
+        public Task<IReadOnlyList<AgentRunRecord>> ListAsync(ITayOsUser user, IReadOnlyCollection<JobKind> kinds, long? beforeSequence,
+            int limit, CancellationToken ct) => inner.ListAsync(user, kinds, beforeSequence, limit, ct);
+
+        public Task<AgentRunRecord?> FindAsync(ITayOsUser user, Guid id, IReadOnlyCollection<JobKind> kinds, CancellationToken ct) =>
+            inner.FindAsync(user, id, kinds, ct);
+
+        public Task<IReadOnlyList<Guid>> ListCompletedAsync(ITayOsUser user, JobKind kind, CancellationToken ct) =>
+            inner.ListCompletedAsync(user, kind, ct);
+
+        public Task<IReadOnlyList<AgentRunRecord>> ReadAsync(ITayOsUser user, IReadOnlyCollection<Guid> ids, CancellationToken ct)
+        {
+            reads.Add(ids.Count);
+            return inner.ReadAsync(user, ids, ct);
+        }
+
+        public Task<string?> ReadResultAsync(ITayOsUser user, Guid id, CancellationToken ct) => inner.ReadResultAsync(user, id, ct);
     }
 }

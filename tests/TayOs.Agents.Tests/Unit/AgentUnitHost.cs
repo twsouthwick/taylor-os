@@ -27,6 +27,7 @@ internal sealed class AgentUnitHost
     public FakeTimeProvider Time { get; } = new(Now);
     public BuiltInAgentDefinition[] BuiltIns { get; init; } = [Agent];
     public Action<ITayOsBuilder>? ConfigureAgents { get; init; }
+    public Func<IAgentRunRecordStore, IAgentRunRecordStore>? DecorateRuns { get; init; }
 
     /// <summary>Synthetic sources for the test agent tools, which are added only when this is set.</summary>
     public TestSources? Sources { get; init; }
@@ -43,7 +44,7 @@ internal sealed class AgentUnitHost
             .With<IOwnerScopeFactory>(Scopes)
             .With(PrivateAgents)
             .With<IHiddenBuiltInAgentStore>(HiddenBuiltIns)
-            .With<IAgentRunRecordStore>(Runs)
+            .With(DecorateRuns?.Invoke(Runs) ?? Runs)
             // Admission reads job states only to retry a run, which PostgreSQL tests cover.
             .With(Substitute.For<IJobStateStore>())
             .With<TimeProvider>(Time)

@@ -12,6 +12,7 @@ internal sealed class AgentRunHistory(ITayOsUser user, IAgentRunRecordStore reco
     AgentWorkflows workflows, ILogger<AgentRunHistory> logger) : IAgentRunHistory
 {
     private const int PageSize = 50;
+    private const int CandidateBatch = 16;
     private SuccessLookup? _successLookup;
 
     public async Task<AgentRunPage> ListAsync(long? beforeSequence, CancellationToken ct)
@@ -78,16 +79,23 @@ internal sealed class AgentRunHistory(ITayOsUser user, IAgentRunRecordStore reco
         return AgentRunTree.Build(summary, input?.Definition, progress ?? [], steps ?? [], current.Error);
     }
 
+    // The workflow's newest completed run, by queue order.
     private async Task<AgentRunResult?> FindLastSuccessfulWorkflowAsync(JobKind kind, CancellationToken ct)
     {
-        foreach (var id in await records.ListCompletedAsync(user, kind, ct))
+        long? cursor = null;
+        while (true)
         {
-            if (await records.FindAsync(user, id, [kind], ct) is { Status: WorkItemStatus.Completed } run)
+            var page = await records.ListAsync(user, [kind], cursor, CandidateBatch, ct);
+            if (page.FirstOrDefault(run => run.Status == WorkItemStatus.Completed) is { } run)
             {
                 return Result(run, await ReadResultAsync(run, ct), WorkflowRevision(AgentRunStore.ReadInput(run.InputJson)));
             }
+            if (page.Count < CandidateBatch)
+            {
+                return null;
+            }
+            cursor = page[^1].Sequence;
         }
-        return null;
     }
 
     private async Task<AgentRunResult?> FindLastSuccessfulAsync(string definitionId, CancellationToken ct)
@@ -98,16 +106,17 @@ internal sealed class AgentRunHistory(ITayOsUser user, IAgentRunRecordStore reco
         if (lookup is null || lookup.DefinitionId != definitionId || !candidates.AsSpan().SequenceEqual(lookup.Candidates))
         {
             SuccessMatch? match = null;
-            if (candidates.Length > 0)
+            // Read the newest candidates in small batches, so a recent match doesn't decrypt the whole history.
+            foreach (var batch in candidates.Chunk(CandidateBatch))
             {
-                var order = candidates.Select((id, index) => (id, index)).ToDictionary(pair => pair.id, pair => pair.index);
-                foreach (var candidate in (await records.ReadAsync(user, candidates, ct)).OrderBy(run => order[run.Id]))
+                var order = batch.Select((id, index) => (id, index)).ToDictionary(pair => pair.id, pair => pair.index);
+                match = (await records.ReadAsync(user, batch, ct)).OrderBy(run => order[run.Id])
+                    .Select(run => (run.Id, Definition: AgentRunStore.ReadInput(run.InputJson)?.Definition))
+                    .Where(run => run.Definition?.Id == definitionId)
+                    .Select(run => new SuccessMatch(run.Id, run.Definition!.Revision)).FirstOrDefault();
+                if (match is not null)
                 {
-                    if (AgentRunStore.ReadInput(candidate.InputJson)?.Definition is { } definition && definition.Id == definitionId)
-                    {
-                        match = new(candidate.Id, definition.Revision);
-                        break;
-                    }
+                    break;
                 }
             }
             _successLookup = lookup = new(definitionId, candidates, match);
