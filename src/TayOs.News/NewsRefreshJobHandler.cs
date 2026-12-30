@@ -14,7 +14,7 @@ internal sealed class NewsRefreshJobHandler(
     public Task<JobOutcome> RunAsync(NewsRefreshPayload payload, JobContext context, CancellationToken ct)
     {
         var news = UserNews.Of(context.User);
-        return new NewsRefresh(news.RefreshStore, articleReader, logger, news.CredentialStore, cancellation, failures,
+        return new NewsRefresh(news.RefreshStore, articleReader, logger, news.FetchCredentials, cancellation, failures,
             news.OpmlSync, news.PublisherCatalog).RunAsync(payload, context, ct);
     }
 }

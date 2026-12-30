@@ -49,7 +49,7 @@ public sealed class NewsRefreshPaneTests(PostgresFixture postgres)
         await worker.StartAsync(default);
         try
         {
-            await WaitAsync(orchestrator, initial.Id, item => item.Status == WorkItemStatus.Completed);
+            await WaitAsync(user, initial.Id, item => item.Status == WorkItemStatus.Completed);
             var subscriptions = user.News.Subscriptions;
             var savedAt = Assert.Single(await subscriptions.ListAsync()).LastSuccessfulRefreshAtUtc;
             Assert.NotNull(savedAt);
@@ -90,12 +90,12 @@ public sealed class NewsRefreshPaneTests(PostgresFixture postgres)
             await tasks.InvokeAsync(() => tasks.Find("button[aria-label^='Cancel job:']").ClickAsync(new()));
             await tasks.InvokeAsync(() => tasks.FindAll(".action-confirmation__actions button")
                 .Single(button => button.TextContent.Trim() == "Confirm cancellation").ClickAsync(new()));
-            await WaitAsync(orchestrator, active.Id, item => item.Status == WorkItemStatus.Cancelled);
+            await WaitAsync(user, active.Id, item => item.Status == WorkItemStatus.Cancelled);
             var saved = Assert.Single(await subscriptions.ReadDigestAsync(default));
             Assert.Equal("Saved headline", saved.Title);
 
             var failed = await orchestrator.QueueAsync(Request("fails"));
-            await WaitAsync(orchestrator, failed.Id, item => item.Status == WorkItemStatus.Failed);
+            await WaitAsync(user, failed.Id, item => item.Status == WorkItemStatus.Failed);
             var failedPane = pane with { WorkItems = await orchestrator.GetAllAsync() };
             news.Render(parameters => parameters.Add(p => p.Context, failedPane));
             settings.Render(parameters => parameters.Add(p => p.Context, failedPane));

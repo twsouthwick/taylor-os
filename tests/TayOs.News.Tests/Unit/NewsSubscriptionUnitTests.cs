@@ -50,7 +50,7 @@ public sealed class NewsSubscriptionUnitTests
         var owner = Guid.NewGuid();
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
         var builder = Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder();
-        builder.TayOs.AddFeatureProvider<IUserFeatureContext, NewsUserLink>();
+        builder.TayOs.AddNewsUser();
         builder.Services.AddSingleton(fetcher).AddSingleton(TimeProvider.System)
             .AddSingleton<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(
                 new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider())

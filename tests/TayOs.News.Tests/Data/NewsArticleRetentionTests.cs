@@ -28,10 +28,10 @@ public sealed class NewsArticleRetentionTests(PostgresFixture postgres)
         NewsSubscriptionStore subscriptions(Guid owner) => new(contexts.User(owner).Data);
         const string feedUrl = "https://reader.example/feed";
         var feed = new ValidatedFeed(feedUrl, new("Fixture feed", null));
-        Assert.Equal(1, await subscriptions(reader).InsertAsync([(feed, null)], default));
-        Assert.Equal(1, await subscriptions(other).InsertAsync([(feed, null)], default));
-        var readerFeed = Assert.Single(await subscriptions(reader).ListAsync()).Id;
-        var otherFeed = Assert.Single(await subscriptions(other).ListAsync()).Id;
+        Assert.Single(await subscriptions(reader).InsertAsync([new(feed, null)], default));
+        Assert.Single(await subscriptions(other).InsertAsync([new(feed, null)], default));
+        var readerFeed = Assert.Single(await subscriptions(reader).ListAsync([], default)).Id;
+        var otherFeed = Assert.Single(await subscriptions(other).ListAsync([], default)).Id;
 
         var limit = NewsRefreshStore.RetainedArticlesPerOwner;
         await using var readerDb = contexts.CreateDbContext(reader);
@@ -84,8 +84,8 @@ public sealed class NewsArticleRetentionTests(PostgresFixture postgres)
         var owner = await new AppUserStore(factory, time).ResolveAsync("https://login.example.test", "reader", null, default);
         var subscriptions = new NewsSubscriptionStore(contexts.User(owner).Data);
         var feed = new ValidatedFeed("https://reader.example/feed", new("Fixture feed", null));
-        Assert.Equal(1, await subscriptions.InsertAsync([(feed, null)], default));
-        var subscription = Assert.Single(await subscriptions.ListAsync()).Id;
+        Assert.Single(await subscriptions.InsertAsync([new(feed, null)], default));
+        var subscription = Assert.Single(await subscriptions.ListAsync([], default)).Id;
         const string added = "https://added.example/story";
         const string unchanged = "https://unchanged.example/story";
         var now = time.GetUtcNow();

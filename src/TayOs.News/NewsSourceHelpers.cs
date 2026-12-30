@@ -8,7 +8,7 @@ namespace TayOs.News;
 /// fetch, and every candidate they return is checked like a typed feed URL before the owner can preview it.
 /// </summary>
 internal sealed class NewsSourceHelpers(IEnumerable<IFeedSourceHelper> registered, PublicHttpFetcher fetcher,
-    FeedSourceBinder binder, NewsSubscriptionStore store, ILogger<NewsSourceHelpers> logger, ITayOsUser user) : INewsSourceHelpers
+    FeedSourceBinder binder, INewsFeedStore store, ILogger<NewsSourceHelpers> logger, ITayOsUser user) : INewsSourceHelpers
 {
     internal const int MaxInputLength = 2048;
     internal const int MaxCandidates = 20;

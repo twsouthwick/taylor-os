@@ -76,7 +76,6 @@ TayOs.News.Tests/NewsOpmlRefreshTests.cs
 TayOs.News.Tests/NewsRefreshPaneTests.cs
 TayOs.News.Tests/NewsRefreshSchedulingTests.cs
 TayOs.News.Tests/NewsRefreshTests.cs
-TayOs.News.Tests/NewsSubscriptionTests.cs
 TayOs.News.Tests/RssFeedStateTests.cs
 TayOs.News.Tests/Unit/DigestNewsJobHandlerTests.cs
 TayOs.News.Tests/Unit/FeedSourceLinksTests.cs

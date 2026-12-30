@@ -163,7 +163,7 @@ public sealed class NewsOpmlRefreshTests(PostgresFixture postgres)
         async Task RefreshAsync(string run)
         {
             var job = await orchestrator.QueueAsync(Request(run));
-            await WaitAsync(orchestrator, job.Id, item => item.IsTerminal);
+            await WaitAsync(user, job.Id, item => item.IsTerminal);
         }
     }
 }
