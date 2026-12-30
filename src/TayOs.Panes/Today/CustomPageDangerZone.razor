@@ -1,0 +1,72 @@
+@inherits PaneControlComponent<CustomPageDangerData>
+
+<section class="custom-page-danger" aria-labelledby="custom-page-danger-title">
+    <h4 id="custom-page-danger-title">Reset or delete</h4>
+    @if (Model.Confirming == CustomPageConfirmation.Delete)
+    {
+        <div class="custom-page-danger__confirm" role="group" aria-labelledby="custom-page-danger-prompt" data-state="pages-delete-confirm">
+            <p id="custom-page-danger-prompt">Delete @Model.Title? Its layout is deleted too, and this can't be undone.</p>
+            <div class="custom-page-danger__actions">
+                <PaneControlButton Button="@(new PaneButton("Delete page", Model.Confirm) { Kind = PaneActionKind.Destructive, Disabled = Model.Busy })" />
+                <button type="button" class="custom-page-danger__button" disabled="@Model.Busy" @ref="_keep"
+                        @onclick="() => CancelAsync(CustomPageConfirmation.Delete)">Keep page</button>
+            </div>
+        </div>
+    }
+    else if (Model.Confirming == CustomPageConfirmation.Reset && Model.TemplateTitle is { } resetTemplate)
+    {
+        <div class="custom-page-danger__confirm" role="group" aria-labelledby="custom-page-danger-prompt" data-state="pages-reset-confirm">
+            <p id="custom-page-danger-prompt">Reset @Model.Title to the @resetTemplate default? Its title, icon, style and blocks go back to the template's.</p>
+            <div class="custom-page-danger__actions">
+                <PaneControlButton Button="@(new PaneButton("Reset page", Model.Confirm) { Kind = PaneActionKind.Destructive, Disabled = Model.Busy })" />
+                <button type="button" class="custom-page-danger__button" disabled="@Model.Busy" @ref="_keep"
+                        @onclick="() => CancelAsync(CustomPageConfirmation.Reset)">Keep changes</button>
+            </div>
+        </div>
+    }
+    else
+    {
+        <div class="custom-page-danger__actions">
+            @if (Model.TemplateTitle is { } template)
+            {
+                <button type="button" class="custom-page-danger__button" disabled="@Model.Busy" @ref="_reset"
+                        aria-label="@($"Reset {Model.Title} to the {template} default")" @onclick="Model.StartReset">Reset to default</button>
+            }
+            <button type="button" class="custom-page-danger__button" data-destructive="true" disabled="@(Model.Busy || Model.LastVisible)" @ref="_delete"
+                    aria-label="@($"Delete {Model.Title}")" aria-describedby="@(Model.LastVisible ? "custom-page-danger-last" : null)"
+                    @onclick="Model.StartDelete">Delete</button>
+        </div>
+        @if (Model.LastVisible)
+        {
+            <p id="custom-page-danger-last" class="custom-page-danger__hint">Keep at least one page visible, so the only page in the menu can't be deleted.</p>
+        }
+    }
+</section>
+
+@code {
+    private ElementReference _keep, _reset, _delete;
+    private CustomPageConfirmation _shown;
+    private CustomPageConfirmation? _returnTo;
+
+    // Opening a confirmation moves focus to its safe choice; cancelling returns focus to the action that opened it.
+    private async Task CancelAsync(CustomPageConfirmation from)
+    {
+        await Model.Cancel.InvokeAsync();
+        _returnTo = from;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        var opened = Model.Confirming != CustomPageConfirmation.None && Model.Confirming != _shown;
+        _shown = Model.Confirming;
+        if (opened)
+        {
+            await _keep.FocusAsync();
+        }
+        else if (_returnTo is { } returnTo && Model.Confirming == CustomPageConfirmation.None)
+        {
+            _returnTo = null;
+            await (returnTo == CustomPageConfirmation.Reset ? _reset : _delete).FocusAsync();
+        }
+    }
+}

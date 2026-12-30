@@ -9,12 +9,10 @@
 }
 
 .custom-page-form__icons {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.25rem 0.75rem;
     margin: 0.25rem 0;
     padding: 0;
     border: 0;
+    min-inline-size: 0;
 }
 
 .custom-page-form__icons legend {
@@ -22,10 +20,53 @@
     margin-bottom: 0.25rem;
 }
 
-.custom-page-form__icon {
-    display: inline-flex;
-    align-items: center;
+.custom-page-form__icon-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(var(--touch-target, 2.75rem), 1fr));
     gap: 0.35rem;
+}
+
+.custom-page-form__icon {
+    position: relative;
+    display: grid;
+    place-items: center;
+    min-block-size: var(--touch-target, 2.75rem);
+    border: var(--control-border-width, 1px) solid var(--line);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    font-size: 1.15rem;
+    cursor: pointer;
+}
+
+.custom-page-form__icon:hover {
+    background: var(--state-hover);
+}
+
+/* The radio stays in the accessibility tree and keyboard order; the tile shows its state. */
+.custom-page-form__icon input {
+    position: absolute;
+    inset: 0;
+    inline-size: 100%;
+    block-size: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: inherit;
+}
+
+.custom-page-form__icon:has(input:checked) {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--accent);
+}
+
+.custom-page-form__icon:has(input:focus-visible) {
+    outline: var(--focus-ring);
+    outline-offset: 2px;
+}
+
+.custom-page-form__icons:disabled .custom-page-form__icon {
+    opacity: 0.6;
+    cursor: not-allowed;
 }
 
 .custom-page-form__row {

@@ -109,7 +109,8 @@ public sealed class PaneRoutesTests
         Assert.Equal(ConnectionRoutes.List, routes.Match("manage?accounts=connected"));
         Assert.Null(routes.Match("manage/connections"));
         Assert.Null(routes.Match("manage/pages"));
-        Assert.Null(routes.Match("pages/connections"));
+        Assert.Null(routes.Match("pages/connections/accounts"));
+        Assert.Equal(PagesPaneView.Page("work-day"), routes.Match("pages/work-day"));
     }
 
     [Fact]

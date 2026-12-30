@@ -128,7 +128,6 @@ TayOs.Panes.Tests/Ski/SkiResortsSettingsTabTests.cs
 TayOs.Panes.Tests/Ski/SkiTabTests.cs
 TayOs.Panes.Tests/Tasks/TasksTabTests.cs
 TayOs.Panes.Tests/Tasks/TasksTodayCardTests.cs
-TayOs.Panes.Tests/Today/CustomPagesSettingsTabTests.cs
 TayOs.Panes.Tests/Today/TodayComponentTests.cs
 TayOs.Panes.Tests/Today/TodayTabTests.CustomPages.cs
 TayOs.Panes.Tests/Today/TodayTabTests.LayoutEditor.cs
