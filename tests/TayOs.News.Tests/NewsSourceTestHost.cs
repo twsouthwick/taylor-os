@@ -121,14 +121,14 @@ internal sealed class NewsSourceTestHost : IAsyncDisposable
     public Task<JobOutcome> RefreshAsync(Attempt attempt, string payload, CancellationToken ct = default)
     {
         var job = attempt.User.Services.GetServices<JobRegistration>().Single(registration => registration.Kind == NewsJobKinds.RefreshNews);
-        return job.RunAsync(attempt.User.Services, payload, attempt, ct);
+        return job.RunAsync(attempt.User.Services.GetRequiredService<IJobHandlerResolver>(), payload, attempt, ct);
     }
 
     /// <summary>Runs one attempt of News's grouped-digest job as <paramref name="user"/>, through agent runs.</summary>
     public Task<JobOutcome> DigestAsync(TayOsTestHost.OpenedUser user, CancellationToken ct = default)
     {
         var job = user.Services.GetServices<JobRegistration>().Single(registration => registration.Kind == NewsJobKinds.DigestNews);
-        return job.RunAsync(user.Services, JsonSerializer.Serialize(Guid.NewGuid()),
+        return job.RunAsync(user.Services.GetRequiredService<IJobHandlerResolver>(), JsonSerializer.Serialize(Guid.NewGuid()),
             new Attempt(user, kind: NewsJobKinds.DigestNews), ct);
     }
 

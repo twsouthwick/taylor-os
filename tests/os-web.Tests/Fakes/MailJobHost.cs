@@ -67,7 +67,8 @@ internal static class MailJobHost
         var chat = ActivatorUtilities.CreateInstance<CopilotChatClient>(scope.ServiceProvider, execution.User);
         await using var chatLifetime = chat.Lifetime;
         execution.User.Features.Set<IChatClient>(chat);
-        return await registration.RunAsync(scope.ServiceProvider, JsonSerializer.Serialize(payload), execution, ct);
+        return await registration.RunAsync(scope.ServiceProvider.GetRequiredService<IJobHandlerResolver>(),
+            JsonSerializer.Serialize(payload), execution, ct);
     }
 
     /// <summary>Runs one job kind, as a handler would be called.</summary>

@@ -93,6 +93,32 @@ public sealed class AdaptiveCardTests
     }
 
     [Fact]
+    public void ACardActionUsesTheHandlerReturnedForItsVerb()
+    {
+        // Arrange
+        using var ui = new BunitContext();
+        var owner = Guid.NewGuid();
+        var recording = new RecordingHandler(false);
+        ui.AddCurrentUser(owner);
+        ui.Services.AddSingleton<ICardActionHandlerResolver>(new SingleVerbResolver(new ScopedHandler(recording)));
+        var card = Card.Create().ActionSet(CardAction.Submit("Archive", "test.archive",
+            new Dictionary<string, string> { ["id"] = "m-1" })).Build();
+        var rendered = RenderActionPane(ui, owner, card);
+
+        // Act
+        rendered.Find(".card-actions button").Click();
+
+        // Assert
+        Assert.Equal(owner, Assert.Single(recording.Users));
+        Assert.Equal("Archived m-1", rendered.Find(".card-action-status[role=status]").TextContent);
+    }
+
+    private sealed class SingleVerbResolver(ICardActionHandler handler) : ICardActionHandlerResolver
+    {
+        public ICardActionHandler? Find(string verb) => verb == handler.Verb ? handler : null;
+    }
+
+    [Fact]
     public void WithoutPaneActionsSubmitIsDisabledButLinksStillOpen()
     {
         using var ui = new BunitContext();

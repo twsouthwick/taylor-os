@@ -121,7 +121,7 @@ internal sealed class CalendarTestHost : IAsyncDisposable
         var id = jobId ?? Guid.NewGuid();
         var attempt = new Attempt(new(id, Guid.NewGuid(), kind, 1, alias, new(user.Id, id, Guid.NewGuid())), user,
             registration.Connection, log);
-        var outcome = await registration.RunAsync(user.Services, payload, attempt, ct);
+        var outcome = await registration.RunAsync(user.Services.GetRequiredService<IJobHandlerResolver>(), payload, attempt, ct);
         if (kind == CalendarJobKinds.PreviewCalendarChanges)
             Store.CompletePreview(id);
         return new(id, outcome, attempt.Reports);

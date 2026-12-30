@@ -414,6 +414,7 @@ public sealed class JobWorkerTests
                 Store.Add(Job);
             var services = new ServiceCollection()
                 .AddScoped<IJobHandler<DashboardJobPayload>>(sp => new CountingHandler(Handler, run, sp))
+                .AddJob<DashboardJobPayload, IJobHandler<DashboardJobPayload>>(Job.Kind)
                 .AddScoped<IJobClaimStore>(sp => Store.ResolvedIn(sp))
                 .AddScoped<IJobLeaseStore>(sp => Store.ResolvedIn(sp));
             // The worker opens each job's user through the user features.

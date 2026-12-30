@@ -443,7 +443,8 @@ public sealed class MessageDigestTests
         {
             var job = id ?? Guid.NewGuid();
             var registration = user.Services.GetServices<JobRegistration>().Single(r => r.Kind == MailJobKinds.DigestMessages);
-            return registration.RunAsync(user.Services, payload ?? JsonSerializer.Serialize(new DashboardJobPayload("messages", "Refresh", null)),
+            return registration.RunAsync(user.Services.GetRequiredService<IJobHandlerResolver>(),
+                payload ?? JsonSerializer.Serialize(new DashboardJobPayload("messages", "Refresh", null)),
                 new Attempt(user, job), default);
         }
 

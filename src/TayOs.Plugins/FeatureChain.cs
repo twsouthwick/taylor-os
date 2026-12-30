@@ -11,6 +11,22 @@ public interface IFeatureChain<TContext> where TContext : IFeatureContext<IFeatu
     ValueTask AddFeaturesAsync(TContext context, CancellationToken ct);
 }
 
+/// <summary>Resolves a registered feature provider from the current host context's scope.</summary>
+public interface IFeatureProviderResolver
+{
+    TProvider Resolve<TContext, TProvider>(TContext context)
+        where TContext : IFeatureContext<IFeatureHost>
+        where TProvider : class, IFeatureProvider<TContext>;
+}
+
+internal sealed class FeatureProviderResolver : IFeatureProviderResolver
+{
+    public TProvider Resolve<TContext, TProvider>(TContext context)
+        where TContext : IFeatureContext<IFeatureHost>
+        where TProvider : class, IFeatureProvider<TContext> =>
+        context.Services.GetRequiredService<TProvider>();
+}
+
 public static class FeatureChainExtensions
 {
     extension(ITayOsBuilder tayOs)
@@ -33,6 +49,7 @@ public static class FeatureChainExtensions
     {
         var services = tayOs.Builder.Services;
         services.AddFeatureHostLifetime();
+        services.TryAddSingleton<IFeatureProviderResolver, FeatureProviderResolver>();
         services.TryAddSingleton(typeof(IFeatureChain<>), typeof(FeatureChain<>));
         services.TryAddSingleton<TProvider>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IFeatureProviderRegistration>(
@@ -60,7 +77,8 @@ public static class FeatureChainExtensions
     }
 }
 
-internal sealed class FeatureChain<TContext>(IEnumerable<IFeatureProviderRegistration> registrations) : IFeatureChain<TContext>
+internal sealed class FeatureChain<TContext>(IEnumerable<IFeatureProviderRegistration> registrations,
+    IFeatureProviderResolver providers) : IFeatureChain<TContext>
     where TContext : IFeatureContext<IFeatureHost>
 {
     private readonly IFeatureProviderRegistration[] _links = registrations
@@ -85,7 +103,7 @@ internal sealed class FeatureChain<TContext>(IEnumerable<IFeatureProviderRegistr
         {
             ct.ThrowIfCancellationRequested();
             return index < _links.Length
-                ? _links[index].AddFeaturesAsync(context, () => InvokeAsync(index + 1), ct)
+                ? _links[index].AddFeaturesAsync(providers, context, () => InvokeAsync(index + 1), ct)
                 : ValueTask.CompletedTask;
         }
     }
@@ -96,7 +114,8 @@ internal interface IFeatureProviderRegistration
     Type ContextType { get; }
     int Order { get; }
     bool IsPolicy { get; }
-    ValueTask AddFeaturesAsync(IFeatureContext<IFeatureHost> context, Func<ValueTask> next, CancellationToken ct);
+    ValueTask AddFeaturesAsync(IFeatureProviderResolver providers, IFeatureContext<IFeatureHost> context,
+        Func<ValueTask> next, CancellationToken ct);
 }
 
 internal sealed class FeatureProviderRegistration<TContext, TProvider>(int order, bool policy) : IFeatureProviderRegistration
@@ -107,6 +126,10 @@ internal sealed class FeatureProviderRegistration<TContext, TProvider>(int order
     public int Order => order;
     public bool IsPolicy => policy;
 
-    public ValueTask AddFeaturesAsync(IFeatureContext<IFeatureHost> context, Func<ValueTask> next, CancellationToken ct) =>
-        context.Services.GetRequiredService<TProvider>().AddFeaturesAsync((TContext)context, next, ct);
+    public ValueTask AddFeaturesAsync(IFeatureProviderResolver providers, IFeatureContext<IFeatureHost> context,
+        Func<ValueTask> next, CancellationToken ct)
+    {
+        var typedContext = (TContext)context;
+        return providers.Resolve<TContext, TProvider>(typedContext).AddFeaturesAsync(typedContext, next, ct);
+    }
 }

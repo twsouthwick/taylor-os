@@ -54,7 +54,9 @@ internal sealed class AgentRunToolBindings(ITayOsUser user, IServiceProvider ser
     }
 
     public AgentRunToolSession OpenSession(BoundNode node, Action requireInference, CancellationToken ct,
-        TimeZoneInfo? timeZone = null) => new(services, this, node, requireInference, ct, failures, timeZone);
+        TimeZoneInfo? timeZone = null) =>
+        new(new Lazy<IAgentToolHandlerResolver>(services.GetRequiredService<IAgentToolHandlerResolver>),
+            this, node, requireInference, ct, failures, timeZone);
 
     public async Task ValidateSelectionAsync(AgentRunToolSelection selection, CancellationToken ct) =>
         _ = await BindAsync(user.Id, selection, ct);
@@ -181,7 +183,7 @@ internal sealed class AgentRunToolBindings(ITayOsUser user, IServiceProvider ser
         "This run's source approval is missing or doesn't match the agent. Start a new run.");
 }
 
-internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToolBindings bindings,
+internal sealed class AgentRunToolSession(Lazy<IAgentToolHandlerResolver> handlers, AgentRunToolBindings bindings,
     AgentRunToolBindings.BoundNode node, Action requireInference, CancellationToken runToken, ITransientFailureDetector failures,
     TimeZoneInfo? timeZone = null)
 {
@@ -226,7 +228,7 @@ internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToo
     internal async ValueTask<AgentReadItem[]> ReadBriefingAsync(AgentRunToolBindings.Binding selected, CancellationToken ct) =>
         await ReadCheckedAsync(selected, async token =>
         {
-            var items = await selected.Tool.ReadBriefingAsync(services, bindings.User, selected.Resource, token, timeZone)
+            var items = await selected.Tool.ReadBriefingAsync(handlers.Value, bindings.User, selected.Resource, token, timeZone)
                 .WaitAsync(token);
             if (items is null || items.Any(item => item?.Excerpt is null))
             {
@@ -252,7 +254,7 @@ internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToo
             }
             if (!selected.Approval.Selection.AllowImages)
             {
-                var result = await selected.Tool.ReadAsync(services, bindings.User, selected.Resource, input, token, timeZone)
+                var result = await selected.Tool.ReadAsync(handlers.Value, bindings.User, selected.Resource, input, token, timeZone)
                     .WaitAsync(token);
                 CheckSize(result);
                 return (object?)result;
@@ -262,7 +264,7 @@ internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToo
             {
                 throw new JobFailedException("agent_tool_limit", "The agent exceeded its image budget.");
             }
-            var read = await selected.Tool.ReadWithImageAsync(services, bindings.User, selected.Resource, input, token, timeZone)
+            var read = await selected.Tool.ReadWithImageAsync(handlers.Value, bindings.User, selected.Resource, input, token, timeZone)
                 .WaitAsync(token);
             CheckSize(read.Result);
             if (read.Image is not { } image)

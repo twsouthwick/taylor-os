@@ -352,7 +352,7 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
             await using var user = await OpenAsync(job.OwnerId);
             try
             {
-                var outcome = await entry.RunAsync(CalendarModuleTests.Services(user), job.Payload,
+                var outcome = await entry.RunAsync(CalendarModuleTests.Services(user).GetRequiredService<IJobHandlerResolver>(), job.Payload,
                     new WorkerJobContext(job, user, entry.Connection, leases, null), ct);
                 Assert.True(await leases.FinishAsync(job, outcome.Result.FailedSteps == 0 ? WorkItemStatus.Completed : WorkItemStatus.Failed,
                     outcome.Message, null, outcome.Result, TimeSpan.Zero, default));

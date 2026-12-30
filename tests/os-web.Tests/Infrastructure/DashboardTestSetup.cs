@@ -15,7 +15,7 @@ internal static class DashboardTestSetup
         ui.Services.TryAddSingleton(TimeProvider.System);
         ui.Services.TryAddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
         ui.Services.TryAddSingleton<IPaneFailures>(NSubstitute.Substitute.For<IPaneFailures>());
-        ui.Services.AddPaneNotifications();
+        ui.Services.AddPaneNotifications().AddCardActionHandlerResolver();
         ui.SetupCardPreferences();
         // Panes lay out wide, keeping list and detail side by side.
         ui.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js").Setup<bool>("openDetail", _ => true).SetResult(false);

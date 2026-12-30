@@ -1,6 +1,5 @@
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Rendering;
-using Microsoft.Extensions.DependencyInjection;
 using TayOs.Cards;
 using TayOs.Components.Panes.Layout;
 
@@ -84,10 +83,9 @@ public abstract class ControlPane : PaneComponent
     protected EventCallback Bind<T>(T input, Func<T, Task> handler) => Handle(() => handler(input));
 
     [Inject]
-    private IServiceProvider ScopeServices { get; set; } = default!;
+    private ICardActionHandlerResolver CardActionHandlers { get; set; } = default!;
 
     private PaneCardActions? _cardActions;
-    private IReadOnlyDictionary<string, ICardActionHandler>? _cardActionHandlers;
 
     /// <summary>
     /// Dispatches card actions to the registered <see cref="ICardActionHandler"/> for each verb through <see cref="Handle{T}"/>.
@@ -96,16 +94,13 @@ public abstract class ControlPane : PaneComponent
     protected PaneCardActions CardActions =>
         _cardActions is { } actions && actions.Owner == Context.OwnerId
             ? actions
-            : _cardActions = new(Context.OwnerId, verb => CardActionHandlers.ContainsKey(verb),
+            : _cardActions = new(Context.OwnerId, verb => CardActionHandlers.Find(verb) is not null,
                 Handle<CardActionInvocation>(RunCardActionAsync));
-
-    private IReadOnlyDictionary<string, ICardActionHandler> CardActionHandlers => _cardActionHandlers ??=
-        ScopeServices.GetServices<ICardActionHandler>().ToDictionary(handler => handler.Verb, StringComparer.Ordinal);
 
     private async Task RunCardActionAsync(CardActionInvocation invocation)
     {
         if (invocation.Owner is not { } owner || owner != Context.OwnerId || User is not { } user || user.Id != owner
-            || !CardActionHandlers.TryGetValue(invocation.Action.Verb, out var handler)
+            || CardActionHandlers.Find(invocation.Action.Verb) is not { } handler
             || !invocation.Action.Enabled)
         {
             invocation.Result = CardActionResult.Failed("This action isn't available.");
