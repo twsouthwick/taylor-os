@@ -47,44 +47,106 @@ public sealed class AccountsTabTests
         Assert.Empty(section.SetupActions);
     }
 
-    [Theory]
-    [InlineData(0)]
-    [InlineData(1)]
-    [InlineData(2)]
-    public async Task DisconnectedOwnerCanConnectOnlyToConfiguredProviders(int count)
+    [Fact]
+    public async Task WithoutConfiguredProvidersThereIsNoAddAccountCommand()
     {
-        await using var component = CreateContext(new FakeAccounts([.. new[] { Outlook, Gmail }.Take(count)], []));
+        // Arrange
+        await using var component = CreateContext(new FakeAccounts([], []));
+
+        // Act
         var tab = Render(component);
 
+        // Assert
+        Assert.Contains("No accounts connected.", tab.Markup);
+        Assert.Contains("No providers are configured", tab.Markup);
+        Assert.Empty(tab.FindAll("form"));
+        Assert.DoesNotContain(tab.Shell().Controls, control => control.Region == PaneRegion.CommandActions);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task ADisconnectedOwnerGetsAnAddAccountCommandForConfiguredProviders(int count)
+    {
+        // Arrange
+        await using var component = CreateContext(new FakeAccounts([.. new[] { Outlook, Gmail }.Take(count)], []));
+
+        // Act
+        var tab = Render(component);
+
+        // Assert
         Assert.Contains("No accounts connected.", tab.Markup);
         Assert.Empty(tab.FindAll("form"));
-        if (count == 0)
-        {
-            Assert.Empty(tab.FindAll(".pane-command-bar button"));
-            Assert.Contains("No providers are configured", tab.Markup);
-            return;
-        }
+        Assert.Equal(PaneRegion.CommandActions, tab.RegionOf("add-account-button"));
+        Assert.Equal("./connections/accounts/add", tab.Find("a[data-action=primary]").GetAttribute("href"));
+    }
 
-        Assert.Equal("./connections/accounts/add", tab.Find(".pane-command-bar a[data-action=primary]").GetAttribute("href"));
-        tab = Render(component, setup: AccountSetupContext.Read(Routes, null, null));
+    [Fact]
+    public async Task WithOneProviderTheAddAccountFormSelectsItAndPostsToItsSignIn()
+    {
+        // Arrange
+        await using var component = CreateContext(new FakeAccounts([Outlook], []));
+
+        // Act
+        var tab = Render(component, setup: AccountSetupContext.Read(Routes, null, null));
+
+        // Assert
         component.JSInterop.VerifyFocusAsyncInvoke();
-        Assert.Equal(count, tab.FindAll("#add-account input[name=connect-provider]").Count);
-        if (count > 1)
-        {
-            Assert.Empty(tab.FindAll("#add-account input[name=connect-provider][checked]"));
-            Assert.Empty(tab.FindAll("form"));
-            await tab.Find($"input[name=connect-provider][value='{Gmail.ConnectAction}']").ChangeAsync(Gmail.ConnectAction);
-            AssertPost(tab, Gmail.ConnectAction, "Continue to Google sign-in");
-            Assert.Equal(["4", "2"], SelectedChoices(tab, $"form[action='{Gmail.ConnectAction}']"));
-            Assert.Empty(tab.FindAll("input[name=calendarAccess][value='8']"));
-            await tab.Find($"input[name=connect-provider][value='{Outlook.ConnectAction}']").ChangeAsync(Outlook.ConnectAction);
-        }
+        Assert.Single(tab.FindAll("#add-account input[name=connect-provider]"));
         Assert.Equal(Outlook.ConnectAction, tab.Find("input[name=connect-provider][checked]").GetAttribute("value"));
         Assert.Contains("Microsoft personal or work account", tab.Find("#add-account").TextContent);
         AssertPost(tab, Outlook.ConnectAction, "Continue to Microsoft sign-in");
         Assert.Equal(["4", "8"], SelectedChoices(tab, "#add-account"));
-
         Assert.Equal("./connections#dashboard-heading", tab.Find("#add-account .connect-account__cancel").GetAttribute("href"));
+    }
+
+    [Fact]
+    public async Task WithSeveralProvidersTheAddAccountFormWaitsForAChoice()
+    {
+        // Arrange
+        await using var component = CreateContext(new FakeAccounts([Outlook, Gmail], []));
+
+        // Act
+        var tab = Render(component, setup: AccountSetupContext.Read(Routes, null, null));
+
+        // Assert
+        component.JSInterop.VerifyFocusAsyncInvoke();
+        Assert.Equal(2, tab.FindAll("#add-account input[name=connect-provider]").Count);
+        Assert.Empty(tab.FindAll("#add-account input[name=connect-provider][checked]"));
+        Assert.Empty(tab.FindAll("form"));
+    }
+
+    [Fact]
+    public async Task ChoosingAProviderShowsOnlyItsSignInFormAndAccessChoices()
+    {
+        // Arrange
+        await using var component = CreateContext(new FakeAccounts([Outlook, Gmail], []));
+        var tab = Render(component, setup: AccountSetupContext.Read(Routes, null, null));
+
+        // Act
+        await tab.Find($"input[name=connect-provider][value='{Gmail.ConnectAction}']").ChangeAsync(Gmail.ConnectAction);
+
+        // Assert
+        AssertPost(tab, Gmail.ConnectAction, "Continue to Google sign-in");
+        Assert.Equal(["4", "2"], SelectedChoices(tab, $"form[action='{Gmail.ConnectAction}']"));
+        Assert.Empty(tab.FindAll("input[name=calendarAccess][value='8']"));
+    }
+
+    [Fact]
+    public async Task SwitchingProvidersReplacesTheSignInFormAndAccessChoices()
+    {
+        // Arrange
+        await using var component = CreateContext(new FakeAccounts([Outlook, Gmail], []));
+        var tab = Render(component, setup: AccountSetupContext.Read(Routes, null, null));
+        await tab.Find($"input[name=connect-provider][value='{Gmail.ConnectAction}']").ChangeAsync(Gmail.ConnectAction);
+
+        // Act
+        await tab.Find($"input[name=connect-provider][value='{Outlook.ConnectAction}']").ChangeAsync(Outlook.ConnectAction);
+
+        // Assert
+        Assert.Equal(Outlook.ConnectAction, tab.Find("input[name=connect-provider][checked]").GetAttribute("value"));
+        AssertPost(tab, Outlook.ConnectAction, "Continue to Microsoft sign-in");
+        Assert.Equal(["4", "8"], SelectedChoices(tab, "#add-account"));
     }
 
     [Theory]

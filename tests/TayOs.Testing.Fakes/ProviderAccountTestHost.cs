@@ -40,6 +40,29 @@ public sealed class ProviderAccountTestHost : IAsyncDisposable
         return _host.OpenUserAsync(owner, features => features.Set<IUserData>(data), ct);
     }
 
+    /// <summary>
+    /// The provider's own row for a new delegated grant for <paramref name="providerAccountId"/>, saved with the store
+    /// that <paramref name="configure"/> registers. Synthetic tokens; for synchronous test helpers.
+    /// </summary>
+    public static object DelegatedRow(Action<ITayOsBuilder> configure, string providerId, string providerAccountId) =>
+        Task.Run(async () =>
+        {
+            await using var host = new ProviderAccountTestHost(configure);
+            var grant = await host.SaveGrantAsync(providerId, new ProviderAccount(providerAccountId, "Synthetic"),
+                ConnectedAccountAccess.MailRead);
+            return grant.ProviderRow ?? throw new InvalidOperationException("The saved test grant has no provider row.");
+        }).GetAwaiter().GetResult();
+
+    /// <summary>Saves a new delegated grant with synthetic tokens through the registered provider's store.</summary>
+    public async Task<AccountGrant> SaveGrantAsync(string providerId, ProviderAccount profile, ConnectedAccountAccess access,
+        CancellationToken ct = default)
+    {
+        var user = await OpenUserAsync(ct);
+        var tokens = new DelegatedTokens("synthetic-access", "synthetic-refresh", DateTimeOffset.MaxValue, "synthetic-client");
+        var saved = await user.AccountStore(providerId).SaveGrantAsync(null, profile, tokens, ct, access);
+        return await ReadSavedAsync(user, providerId, saved, ct);
+    }
+
     /// <summary>Binds a new credential grant to a scripted, already authenticated client.</summary>
     public async Task<IConnectedAccount> BindCredentialAsync(string providerId, ProviderAccount profile,
         ServerAccountCredential credential, HttpClient client, ConnectedAccountAccess access, bool matchingProvider = true,
@@ -47,10 +70,7 @@ public sealed class ProviderAccountTestHost : IAsyncDisposable
     {
         var user = await OpenUserAsync(ct);
         var saved = await user.CredentialAccountStore(providerId).SaveCredentialAsync(null, profile, credential, access, ct);
-        if (saved is not { Outcome: "connected", Alias: { } alias })
-            throw new InvalidOperationException($"The test credential grant could not be saved ({saved.Outcome}).");
-        var grant = await user.AccountStore(providerId).GetGrantAsync(alias, ct)
-            ?? throw new InvalidOperationException("The saved test credential grant could not be read.");
+        var grant = await ReadSavedAsync(user, providerId, saved, ct);
         var provider = user.Services.GetRequiredKeyedService<IAccountProvider>(providerId);
         var chain = user.Services.GetRequiredService<IFeatureChain<IAccountFeatureContext>>();
         var features = user.Services.GetRequiredService<FeatureHostLifetime>().CreateFeatures();
@@ -63,6 +83,15 @@ public sealed class ProviderAccountTestHost : IAsyncDisposable
     }
 
     public ValueTask DisposeAsync() => _host.DisposeAsync();
+
+    private static async Task<AccountGrant> ReadSavedAsync(ITayOsUser user, string providerId, ConnectedAccountSave saved,
+        CancellationToken ct)
+    {
+        if (saved is not { Outcome: "connected", Alias: { } alias })
+            throw new InvalidOperationException($"The test grant could not be saved ({saved.Outcome}).");
+        return await user.AccountStore(providerId).GetGrantAsync(alias, ct)
+            ?? throw new InvalidOperationException("The saved test grant could not be read.");
+    }
 
     private sealed class AccountData(Guid owner, IEnumerable<IDbModelBuilderPlugin> plugins) : IUserData
     {

@@ -29,7 +29,10 @@ keep PostgreSQL tests for translation, transactions, and constraints.
 `ProviderAccountTestHost` uses the registered provider's store to save a grant
 with its own row type in owner-bound EF InMemory data. Use `BindCredentialAsync`
 to exercise the account feature chain with the saved access and a scripted HTTP
-client; no production database or credentials are needed.
+client; no production database or credentials are needed. `SaveGrantAsync` saves a
+delegated grant with synthetic tokens, and `DelegatedRow` returns the provider's own row
+from such a grant for helpers, such as the Google and Microsoft fixtures, that build their
+own account feature context.
 `InMemoryAgentScheduleStore` implements `IAgentScheduleStore` and `IDueAgentSchedules`, keyed by owner, so
 Agents tests can assert saved schedules without PostgreSQL. A single lock stands in for the owner lock; the
 queue-admission checks that share the owner transaction stay in PostgreSQL tests.

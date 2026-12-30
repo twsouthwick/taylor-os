@@ -293,25 +293,27 @@ public sealed class HomeTests
     [Fact]
     public async Task DashboardRefreshesAtTheFakeDeadlineWithoutAnOwnerSignal()
     {
+        // Arrange
         await using var ui = new BunitContext();
         var owner = Guid.NewGuid();
         var time = new FakeTimeProvider();
         var orchestrator = Substitute.For<IAgentOrchestratorService>();
-        orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<WorkItemProgress>());
+        var initial = Job("initial");
+        orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(new[] { initial });
         ui.AddAuthorization().SetAuthorized("owner").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
         RegisterServices(ui, orchestrator, time);
         var home = ui.Render<Home>();
-        await orchestrator.Received(2).GetAllAsync(Arg.Any<CancellationToken>());
-        var item = new WorkItemProgress("sample", "mail", "Review", WorkItemStatus.Completed, 100, "Done.",
-            time.GetUtcNow(), [], []);
+        var item = Job("updated");
         orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(new[] { item });
 
-        time.Advance(TimeSpan.FromMilliseconds(4999));
-        Assert.Empty(home.FindComponent<DashboardShell>().Instance.WorkItems);
-        time.Advance(TimeSpan.FromMilliseconds(1));
+        // Act
+        await home.InvokeAsync(() => time.Advance(TimeSpan.FromMilliseconds(4999)));
+        var beforeDeadline = home.FindComponent<DashboardShell>().Instance.WorkItems;
+        await home.InvokeAsync(() => time.Advance(TimeSpan.FromMilliseconds(1)));
 
+        // Assert
+        Assert.Same(initial, Assert.Single(beforeDeadline));
         home.WaitForAssertion(() => Assert.Same(item, Assert.Single(home.FindComponent<DashboardShell>().Instance.WorkItems)));
-        await orchestrator.Received(3).GetAllAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]

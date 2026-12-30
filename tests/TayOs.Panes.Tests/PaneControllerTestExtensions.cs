@@ -27,6 +27,12 @@ internal static class PaneControllerTestExtensions
     internal static IReadOnlyList<PaneControl> PaneControls(this IRenderedComponent<IComponent> pane) =>
         pane.FindComponent<Stub<PaneControlShell>>().Instance.Parameters.Get(shell => shell.Controls);
 
+    internal static PaneControlShell Shell(this IRenderedComponent<IComponent> pane) =>
+        pane.FindComponent<PaneControlShell>().Instance;
+
+    internal static PaneRegion RegionOf(this IRenderedComponent<IComponent> pane, string controlId) =>
+        Xunit.Assert.Single(pane.Shell().Controls, control => control.Id == controlId).Region;
+
     internal static TModel ControlModel<TControl, TModel>(this IRenderedComponent<IComponent> pane)
         where TControl : PaneControlComponent<TModel> =>
         pane.FindComponent<Stub<TControl>>().Instance.Parameters.Get(control => control.Model);
