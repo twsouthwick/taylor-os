@@ -1,0 +1,48 @@
+.custom-page-danger {
+    display: grid;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    border: var(--control-border-width) solid color-mix(in srgb, var(--danger) 40%, var(--line));
+    border-radius: var(--radius-small);
+}
+
+.custom-page-danger h4 {
+    margin: 0;
+    color: var(--danger);
+    font-size: 0.8125rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+.custom-page-danger p {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.custom-page-danger__confirm {
+    display: grid;
+    gap: var(--space-2);
+}
+
+.custom-page-danger__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+
+.custom-page-danger__hint {
+    color: var(--text-muted);
+    font-size: 0.875rem;
+}
+
+.custom-page-danger__button[data-destructive] {
+    border-color: currentColor;
+    background: transparent;
+    color: var(--danger);
+}
+
+@media (max-width: 56rem), (pointer: coarse) {
+    .custom-page-danger__button {
+        min-block-size: var(--touch-target);
+    }
+}

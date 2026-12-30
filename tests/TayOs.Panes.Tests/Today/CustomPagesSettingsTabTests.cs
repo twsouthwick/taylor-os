@@ -1,4 +1,6 @@
+using AngleSharp.Dom;
 using Bunit;
+using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using TayOs.Components.Panes;
@@ -13,185 +15,427 @@ namespace TayOs.Panes.Tests.Today;
 public sealed class CustomPagesSettingsTabTests
 {
     private static readonly Guid OwnerId = Guid.NewGuid();
+    private static readonly PageTemplate Starter = new("today", "Today", "clock", "grid") { IsStarter = true };
 
     [Fact]
-    public async Task NewPageCreatesABlankPageWithTheChosenTitleIconAndStyle()
+    public async Task TheListShowsEachPagesIconTitleAndBadgeWithTheCountAndNoMetadata()
     {
-        var pages = new PagesFake();
+        // Arrange
+        var pages = new PagesFake(Page("h", "Hidden", hidden: true), Page("a", "Alpha") with { IconId = "clock" },
+            Page("today", "Mine") with { TemplateId = "today" }) { Templates = [Starter] };
         await using var context = CreateContext(pages);
-        var tab = context.Render<CustomPagesSettingsTab>();
-        Assert.Contains("You don't have any pages yet.", tab.Find("[data-state=pages-empty]").TextContent);
 
-        await Button(tab, "New page").ClickAsync(new());
-        await tab.Find("form").SubmitAsync();
-        Assert.Contains("Enter a page title of 1 to 120 characters.", tab.Find("[role=alert]").TextContent);
-        Assert.Empty(pages.Pages);
+        // Act
+        var harness = Harness.Render(context, PagesPaneView.Destination);
 
-        await tab.Find("#pages-form-name").InputAsync("  Mornings ");
-        await tab.Find("input[type=radio][value=clock]").ChangeAsync(new());
-        await tab.Find("#pages-form-style").ChangeAsync(new() { Value = "newspaper" });
-        await tab.Find("form").SubmitAsync();
+        // Assert
+        var list = harness.Tab.Find("[aria-labelledby=pages-list-title]");
+        Assert.Contains("3 of 20", harness.Tab.Find(".pages-list__count").TextContent);
+        Assert.Equal("./pages/new", harness.Tab.Find(".pages-list__new").GetAttribute("href"));
+        var rows = harness.Tab.FindAll(".pages-list__rows > li");
+        Assert.Equal(["Hidden", "Alpha", "Mine"], rows.Select(row => row.QuerySelector(".pages-row__title")!.TextContent));
+        Assert.Equal(["./pages/h", "./pages/a", "./pages/today"], rows.Select(row => row.QuerySelector("a")!.GetAttribute("href")));
+        Assert.Equal("◷", rows[1].QuerySelector(".pages-row__icon")!.TextContent);
+        Assert.Contains("Hidden", rows[0].QuerySelector(".status-chip")!.TextContent);
+        Assert.Contains("Landing page", rows[1].QuerySelector(".status-chip")!.TextContent);
+        Assert.Null(rows[2].QuerySelector(".status-chip"));
+        Assert.DoesNotContain("style", list.TextContent);
+        Assert.DoesNotContain("template", list.TextContent);
+        Assert.Empty(harness.Tab.FindAll(".pane-layout__detail"));
+    }
 
-        var page = Assert.Single(pages.Pages);
+    [Fact]
+    public async Task NewPageIsUnavailableAtTheCapAndExplainsWhy()
+    {
+        // Arrange
+        var pages = new PagesFake([.. Enumerable.Range(0, IUserPages.MaxPages).Select(i => Page($"p{i}", $"Page {i}"))]);
+        await using var context = CreateContext(pages);
+
+        // Act
+        var harness = Harness.Render(context, PagesPaneView.NewPage);
+
+        // Assert
+        var link = harness.Tab.Find(".pages-list__new");
+        Assert.Null(link.GetAttribute("href"));
+        Assert.Equal("true", link.GetAttribute("aria-disabled"));
+        Assert.Contains("the most you can keep", harness.Tab.Find($"#{link.GetAttribute("aria-describedby")}").TextContent);
+        Assert.Contains("the most you can keep", harness.Tab.Find("[data-state=pages-limit]").TextContent);
+        Assert.Empty(harness.Tab.FindAll("form"));
+    }
+
+    [Fact]
+    public async Task SelectingAPageOpensItsSettingsBesideTheList()
+    {
+        // Arrange
+        var pages = new PagesFake(Page("a", "Alpha"), Page("today", "Mine") with { TemplateId = "today", IconId = "clock" })
+        {
+            Templates = [Starter],
+        };
+        await using var context = CreateContext(pages);
+        var harness = Harness.Render(context, PagesPaneView.Destination);
+
+        // Act
+        harness.Go(PagesPaneView.Page("today"));
+
+        // Assert
+        var detail = harness.Tab.Find(".pane-layout__detail");
+        Assert.Equal("Mine", detail.GetAttribute("aria-label"));
+        Assert.Equal("true", harness.Tab.Find(".pane-layout__grid").GetAttribute("data-list-detail"));
+        Assert.Equal("page", harness.Tab.Find(".pages-row[href='./pages/today']").GetAttribute("aria-current"));
+        Assert.Equal("Mine", detail.QuerySelector(".custom-page-head h3")!.TextContent);
+        Assert.Contains("From the Today template", detail.QuerySelector(".custom-page-head")!.TextContent);
+        Assert.Equal("./p/today", detail.QuerySelector("[aria-label='Open Mine']")!.GetAttribute("href"));
+        Assert.Equal("Mine", detail.QuerySelector("#pages-form-name")!.GetAttribute("value"));
+        Assert.True(detail.QuerySelector("input[type=radio][value=clock]")!.HasAttribute("checked"));
+        Assert.Equal("Save", detail.QuerySelector("form button[type=submit]")!.TextContent);
+        Assert.Null(detail.QuerySelector("#pages-form-template"));
+        Assert.True(detail.QuerySelector("[aria-label='Show Mine in the menu']")!.HasAttribute("checked"));
+        var danger = detail.QuerySelector(".custom-page-danger")!;
+        Assert.Equal(["Reset to default", "Delete"], danger.QuerySelectorAll("button").Select(button => button.TextContent));
+    }
+
+    [Fact]
+    public async Task TheIconPickerIsAGridOfNamedGlyphTiles()
+    {
+        // Arrange
+        await using var context = CreateContext(new PagesFake(Page("a", "Alpha")));
+
+        // Act
+        var harness = Harness.Render(context, PagesPaneView.Page("a"));
+
+        // Assert
+        var tiles = harness.Tab.FindAll(".custom-page-form__icon-grid .custom-page-form__icon");
+        Assert.Equal(PageIcons.All.Select(icon => icon.DisplayName), tiles.Select(tile => tile.GetAttribute("title")));
+        Assert.Equal(PageIcons.All.Select(icon => icon.DisplayName),
+            tiles.Select(tile => tile.QuerySelector("input[type=radio]")!.GetAttribute("aria-label")));
+        Assert.Equal(PageIcons.All.Select(icon => icon.Glyph), tiles.Select(tile => tile.TextContent.Trim()));
+    }
+
+    [Fact]
+    public async Task NewPageCreatesABlankPageThenSelectsItAndOffersOpenPage()
+    {
+        // Arrange
+        var pages = new PagesFake(Page("a", "Alpha"));
+        await using var context = CreateContext(pages);
+        var harness = Harness.Render(context, PagesPaneView.NewPage);
+        await harness.Tab.Find("form").SubmitAsync();
+        Assert.Contains("Enter a page title of 1 to 120 characters.", harness.Tab.Find("[role=alert]").TextContent);
+        await harness.Tab.Find("#pages-form-name").InputAsync("  Mornings ");
+        await harness.Tab.Find("input[type=radio][value=clock]").ChangeAsync(new());
+        await harness.Tab.Find("#pages-form-style").ChangeAsync(new() { Value = "newspaper" });
+
+        // Act
+        await harness.Tab.Find("form").SubmitAsync();
+        harness.Follow();
+
+        // Assert
+        var page = pages.Pages[1];
         Assert.Equal(("Mornings", "clock", "newspaper", false, PageLayout.Empty),
             (page.Title, page.IconId, page.LayoutStyleId, page.IsHidden, page.Layout));
-        Assert.Contains("Created Mornings. Open it to add blocks.", tab.Find("[data-state=pages-notice]").TextContent);
-        Assert.Equal($"./p/{page.Id}", tab.Find("[data-state=pages-notice] a").GetAttribute("href"));
-        Assert.Empty(tab.FindAll("form"));
-        Assert.Contains("Your pages (1 of 20)", tab.Markup);
-        Assert.Contains("◷ Mornings", tab.Find("[aria-labelledby=pages-list-title]").TextContent);
-        Assert.Contains("Landing page", tab.Find("[aria-labelledby=pages-list-title]").TextContent);
+        Assert.Equal(PagesPaneView.Page(page.Id), harness.Requested.Last());
+        var detail = harness.Tab.Find(".pane-layout__detail");
+        Assert.Contains("Created Mornings. Open it to add blocks.", detail.QuerySelector("[data-state=pages-notice]")!.TextContent);
+        Assert.Equal($"./p/{page.Id}", detail.QuerySelector("[data-state=pages-notice] a")!.GetAttribute("href"));
+        Assert.Equal("Mornings", detail.QuerySelector(".custom-page-head h3")!.TextContent);
+        Assert.Contains("2 of 20", harness.Tab.Find(".pages-list__count").TextContent);
     }
 
     [Fact]
     public async Task NewPageCanStartFromATemplateWhichFillsInItsTitleIconAndStyle()
     {
+        // Arrange
         var pages = new PagesFake(Page("a", "Alpha")) { Templates = [Starter] };
         await using var context = CreateContext(pages);
-        var tab = context.Render<CustomPagesSettingsTab>();
+        var harness = Harness.Render(context, PagesPaneView.NewPage);
+        Assert.Equal(["", "today"], harness.Tab.FindAll("#pages-form-template option").Select(option => option.GetAttribute("value")));
 
-        await Button(tab, "New page").ClickAsync(new());
-        Assert.Equal(["", "today"], tab.FindAll("#pages-form-template option").Select(option => option.GetAttribute("value")));
-        await tab.Find("#pages-form-template").ChangeAsync(new() { Value = "today" });
-        Assert.Equal("Today", tab.Find("#pages-form-name").GetAttribute("value"));
-        Assert.True(tab.Find("input[type=radio][value=clock]").HasAttribute("checked"));
-        await tab.Find("#pages-form-name").InputAsync("Work day");
-        await tab.Find("form").SubmitAsync();
+        // Act
+        await harness.Tab.Find("#pages-form-template").ChangeAsync(new() { Value = "today" });
 
-        var page = pages.Pages[1];
-        Assert.Equal(("Work day", "clock", "grid", "today"), (page.Title, page.IconId, page.LayoutStyleId, page.TemplateId));
-        Assert.Contains("Created Work day.", tab.Find("[data-state=pages-notice]").TextContent);
-        Assert.Contains("From the Today template", tab.Find("[aria-labelledby=pages-list-title]").TextContent);
-
-        // Editing a page doesn't offer templates.
-        await Label(tab, "Edit Alpha's title, icon and style").ClickAsync(new());
-        Assert.Empty(tab.FindAll("#pages-form-template"));
+        // Assert
+        Assert.Equal("Today", harness.Tab.Find("#pages-form-name").GetAttribute("value"));
+        Assert.True(harness.Tab.Find("input[type=radio][value=clock]").HasAttribute("checked"));
+        Assert.Equal("grid", harness.Tab.Find("#pages-form-style").GetAttribute("value"));
     }
 
     [Fact]
-    public async Task ResetToDefaultRestoresATemplatePageAfterConfirmation()
+    public async Task CancellingTheNewPageFormReturnsToTheList()
     {
-        var pages = new PagesFake(Page("a", "Alpha"), Page("today", "Mine") with { TemplateId = "today" }) { Templates = [Starter] };
+        // Arrange
+        var pages = new PagesFake(Page("a", "Alpha"));
         await using var context = CreateContext(pages);
-        var tab = context.Render<CustomPagesSettingsTab>();
-        Assert.Empty(tab.FindAll("[aria-label='Reset Alpha to the Today default']"));
+        var harness = Harness.Render(context, PagesPaneView.NewPage);
 
-        await Label(tab, "Reset Mine to the Today default").ClickAsync(new());
-        Assert.Contains("Reset Mine to the Today default?", tab.Find("[data-state=pages-reset-confirm]").TextContent);
-        await Button(tab, "Keep changes").ClickAsync(new());
-        Assert.Empty(pages.ResetPages);
+        // Act
+        await Button(harness.Tab, "Cancel").ClickAsync(new());
 
-        await Label(tab, "Reset Mine to the Today default").ClickAsync(new());
-        await Button(tab, "Reset page").ClickAsync(new());
-        Assert.Equal(["today"], pages.ResetPages);
-        Assert.Equal(("Today", "clock"), (pages.Pages[1].Title, pages.Pages[1].IconId));
-        Assert.Contains("Reset Mine to its default.", tab.Find("[data-state=pages-notice]").TextContent);
-        Assert.Empty(tab.FindAll("[data-state=pages-reset-confirm]"));
+        // Assert
+        Assert.Equal(PagesPaneView.Destination, harness.Requested.Single());
+        Assert.Single(pages.Pages);
     }
 
-    private static readonly PageTemplate Starter = new("today", "Today", "clock", "grid") { IsStarter = true };
-
     [Fact]
-    public async Task EditingReorderingAndHidingUpdateThePageAndKeepOnePageVisible()
+    public async Task SavingKeepsAMoveOrHideMadeWhileTheFormWasOpen()
     {
+        // Arrange
         var pages = new PagesFake(Page("a", "Alpha"), Page("b", "Beta"));
         await using var context = CreateContext(pages);
-        var tab = context.Render<CustomPagesSettingsTab>();
+        var harness = Harness.Render(context, PagesPaneView.Page("a"));
+        await harness.Tab.Find("#pages-form-name").InputAsync("Mornings");
+        await harness.Tab.Find("#pages-form-style").ChangeAsync(new() { Value = "focus" });
+        await Label(harness.Tab, "Move Alpha down").ClickAsync(new());
+        await Label(harness.Tab, "Show Alpha in the menu").ChangeAsync(new());
 
-        await Label(tab, "Edit Alpha's title, icon and style").ClickAsync(new());
-        Assert.Equal("Alpha", tab.Find("#pages-form-name").GetAttribute("value"));
-        await tab.Find("#pages-form-name").InputAsync("Mornings");
-        await tab.Find("#pages-form-style").ChangeAsync(new() { Value = "focus" });
-        await tab.Find("form").SubmitAsync();
-        Assert.Equal(("Mornings", "focus"), (pages.Pages[0].Title, pages.Pages[0].LayoutStyleId));
+        // Act
+        await harness.Tab.Find("form").SubmitAsync();
 
-        Assert.True(Label(tab, "Move Mornings up").HasAttribute("disabled"));
-        await Label(tab, "Move Mornings down").ClickAsync(new());
+        // Assert
         Assert.Equal(["b", "a"], pages.Pages.Select(page => page.Id));
-        Assert.Contains("Moved Mornings to position 2.", tab.Find("[data-state=pages-notice]").TextContent);
-
-        await Label(tab, "Hide Beta from the menu").ClickAsync(new());
-        Assert.True(pages.Pages[0].IsHidden);
-        Assert.Contains("Its link still works.", tab.Find("[data-state=pages-notice]").TextContent);
-        // Mornings is now the only visible page and the landing page.
-        Assert.True(Label(tab, "Hide Mornings (keep at least one page visible)").HasAttribute("disabled"));
-        Assert.True(Label(tab, "Delete Mornings (keep at least one page visible)").HasAttribute("disabled"));
-        var rows = tab.FindAll("[aria-labelledby=pages-list-title] li");
-        Assert.Contains("Hidden", rows[0].TextContent);
-        Assert.Contains("Landing page", rows[1].TextContent);
-
-        await Label(tab, "Show Beta in the menu").ClickAsync(new());
-        Assert.False(pages.Pages[0].IsHidden);
+        Assert.Equal(("Mornings", "focus", true), (pages.Pages[1].Title, pages.Pages[1].LayoutStyleId, pages.Pages[1].IsHidden));
+        Assert.Contains("Saved Mornings.", harness.Tab.Find(".pane-layout__detail [data-state=pages-notice]").TextContent);
+        Assert.Equal("Mornings", harness.Tab.Find(".custom-page-head h3").TextContent);
     }
 
     [Fact]
-    public async Task SavingAnEditKeepsAMoveOrHideMadeWhileTheFormWasOpen()
+    public async Task MovingAPageReordersItAndKeepsFocusOnTheMovedRow()
     {
+        // Arrange
+        var pages = new PagesFake(Page("a", "Alpha"), Page("b", "Beta"), Page("c", "Gamma"));
+        await using var context = CreateContext(pages);
+        var harness = Harness.Render(context, PagesPaneView.Destination);
+        Assert.True(Label(harness.Tab, "Move Alpha up").HasAttribute("disabled"));
+        Assert.True(Label(harness.Tab, "Move Gamma down").HasAttribute("disabled"));
+
+        // Act
+        await Label(harness.Tab, "Move Alpha down").ClickAsync(new());
+
+        // Assert
+        Assert.Equal(["b", "a", "c"], pages.Pages.Select(page => page.Id));
+        Assert.Contains("Moved Alpha to position 2.", harness.Tab.Find("[data-state=pages-notice]").TextContent);
+        Assert.Equal("Move up", Label(harness.Tab, "Move Alpha up").GetAttribute("title"));
+        Assert.Equal("↓", Label(harness.Tab, "Move Alpha down").TextContent.Trim());
+        context.JSInterop.VerifyFocusAsyncInvoke();
+    }
+
+    [Fact]
+    public async Task ShowInMenuHidesThePageAndTheLastVisiblePageStaysInTheMenu()
+    {
+        // Arrange
         var pages = new PagesFake(Page("a", "Alpha"), Page("b", "Beta"));
         await using var context = CreateContext(pages);
-        var tab = context.Render<CustomPagesSettingsTab>();
+        var harness = Harness.Render(context, PagesPaneView.Page("b"));
 
-        await Label(tab, "Edit Alpha's title, icon and style").ClickAsync(new());
-        await tab.Find("#pages-form-name").InputAsync("Mornings");
-        await Label(tab, "Move Alpha down").ClickAsync(new());
-        await Label(tab, "Hide Alpha from the menu").ClickAsync(new());
-        Assert.Equal("Mornings", tab.Find("#pages-form-name").GetAttribute("value"));
-        await tab.Find("form").SubmitAsync();
+        // Act
+        await Label(harness.Tab, "Show Beta in the menu").ChangeAsync(new());
+        harness.Go(PagesPaneView.Page("a"));
 
-        Assert.Equal(["b", "a"], pages.Pages.Select(page => page.Id));
-        Assert.Equal(("Mornings", true), (pages.Pages[1].Title, pages.Pages[1].IsHidden));
+        // Assert
+        Assert.True(pages.Pages[1].IsHidden);
+        Assert.Contains("Hidden", harness.Tab.Find(".pages-row[href='./pages/b']").TextContent);
+        var visibility = Label(harness.Tab, "Show Alpha in the menu");
+        Assert.True(visibility.HasAttribute("disabled"));
+        Assert.Contains("Keep at least one page visible", harness.Tab.Find($"#{visibility.GetAttribute("aria-describedby")}").TextContent);
+        var delete = Label(harness.Tab, "Delete Alpha");
+        Assert.True(delete.HasAttribute("disabled"));
+        Assert.Contains("Keep at least one page visible", harness.Tab.Find($"#{delete.GetAttribute("aria-describedby")}").TextContent);
     }
 
     [Fact]
-    public async Task DeletingTheLandingPageAsksFirstAndTheNextVisiblePageBecomesTheLandingPage()
+    public async Task CancellingADeleteConfirmationInTheDetailKeepsThePageAndItsDraft()
     {
+        // Arrange
+        var pages = new PagesFake(Page("a", "Alpha"), Page("b", "Beta"));
+        await using var context = CreateContext(pages);
+        var harness = Harness.Render(context, PagesPaneView.Page("a"));
+        await harness.Tab.Find("#pages-form-name").InputAsync("Mornings");
+        await Label(harness.Tab, "Delete Alpha").ClickAsync(new());
+        Assert.Contains("Delete Alpha?", harness.Tab.Find(".pane-layout__detail .custom-page-danger [data-state=pages-delete-confirm]").TextContent);
+        Assert.Empty(harness.Tab.FindAll(".pane-layout__main [data-state=pages-delete-confirm]"));
+
+        // Act
+        await Button(harness.Tab, "Keep page").ClickAsync(new());
+
+        // Assert
+        Assert.Equal(2, pages.Pages.Count);
+        Assert.Empty(harness.Tab.FindAll("[data-state=pages-delete-confirm]"));
+        Assert.Equal("Mornings", harness.Tab.Find("#pages-form-name").GetAttribute("value"));
+        Assert.Equal("Delete", Label(harness.Tab, "Delete Alpha").TextContent);
+    }
+
+    [Fact]
+    public async Task DeletingTheLandingPagePromotesTheNextVisiblePageAndReturnsToTheList()
+    {
+        // Arrange
         var pages = new PagesFake(Page("a", "Alpha"), Page("h", "Hidden", hidden: true), Page("b", "Beta"));
         await using var context = CreateContext(pages);
-        var tab = context.Render<CustomPagesSettingsTab>();
+        var harness = Harness.Render(context, PagesPaneView.Page("a"));
+        await Label(harness.Tab, "Delete Alpha").ClickAsync(new());
 
-        await Label(tab, "Delete Alpha").ClickAsync(new());
-        Assert.Contains("Delete Alpha?", tab.Find("[data-state=pages-delete-confirm]").TextContent);
-        await Button(tab, "Keep page").ClickAsync(new());
-        Assert.Equal(3, pages.Pages.Count);
+        // Act
+        await Button(harness.Tab, "Delete page").ClickAsync(new());
+        harness.Follow();
 
-        await Label(tab, "Delete Alpha").ClickAsync(new());
-        await Button(tab, "Delete page").ClickAsync(new());
-
+        // Assert
         Assert.Equal(["h", "b"], pages.Pages.Select(page => page.Id));
-        Assert.Contains("Deleted Alpha.", tab.Find("[data-state=pages-notice]").TextContent);
-        var rows = tab.FindAll("[aria-labelledby=pages-list-title] li");
-        Assert.Contains("Landing page", rows[1].TextContent);
-        Assert.True(Label(tab, "Delete Beta (keep at least one page visible)").HasAttribute("disabled"));
+        Assert.Equal(PagesPaneView.Destination, harness.Requested.Last());
+        Assert.Contains("Deleted Alpha.", harness.Tab.Find(".pane-controls__top [data-state=pages-notice]").TextContent);
+        Assert.Contains("Landing page", harness.Tab.Find(".pages-row[href='./pages/b']").TextContent);
+        Assert.Empty(harness.Tab.FindAll(".pane-layout__detail"));
+    }
+
+    [Fact]
+    public async Task ResetToDefaultRestoresATemplatePageAfterConfirmationInTheDetail()
+    {
+        // Arrange
+        var pages = new PagesFake(Page("a", "Alpha"), Page("today", "Mine") with { TemplateId = "today" }) { Templates = [Starter] };
+        await using var context = CreateContext(pages);
+        var harness = Harness.Render(context, PagesPaneView.Page("today"));
+        await Label(harness.Tab, "Reset Mine to the Today default").ClickAsync(new());
+        Assert.Contains("Reset Mine to the Today default?",
+            harness.Tab.Find(".pane-layout__detail [data-state=pages-reset-confirm]").TextContent);
+
+        // Act
+        await Button(harness.Tab, "Reset page").ClickAsync(new());
+
+        // Assert
+        Assert.Equal(["today"], pages.ResetPages);
+        Assert.Equal(("Today", "clock"), (pages.Pages[1].Title, pages.Pages[1].IconId));
+        Assert.Contains("Reset Mine to its default.", harness.Tab.Find("[data-state=pages-notice]").TextContent);
+        Assert.Empty(harness.Tab.FindAll("[data-state=pages-reset-confirm]"));
+        Assert.Equal("Today", harness.Tab.Find("#pages-form-name").GetAttribute("value"));
     }
 
     [Fact]
     public async Task AStoreRuleOrFailureIsReportedAndTheListReloads()
     {
+        // Arrange
         var pages = new PagesFake(Page("a", "Alpha"), Page("b", "Beta"));
         await using var context = CreateContext(pages);
-        var tab = context.Render<CustomPagesSettingsTab>();
-
+        var harness = Harness.Render(context, PagesPaneView.Page("a"));
         // Another session hid Beta after this list loaded, so Alpha is now the last visible page.
         pages.Pages[1] = pages.Pages[1] with { IsHidden = true };
-        await Label(tab, "Delete Alpha").ClickAsync(new());
-        await Button(tab, "Delete page").ClickAsync(new());
-        Assert.Contains("Keep at least one page visible.", tab.Find("[data-state=pages-write-error]").TextContent);
-        Assert.Equal(2, pages.Pages.Count);
-        Assert.True(Label(tab, "Delete Alpha (keep at least one page visible)").HasAttribute("disabled"));
+        await Label(harness.Tab, "Delete Alpha").ClickAsync(new());
 
-        pages.Failure = new TimeoutException();
-        await Label(tab, "Move Alpha down").ClickAsync(new());
-        Assert.Contains("Couldn't update your pages. Try again.", tab.Find("[data-state=pages-write-error]").TextContent);
+        // Act
+        await Button(harness.Tab, "Delete page").ClickAsync(new());
+
+        // Assert
+        Assert.Contains("Keep at least one page visible.", harness.Tab.Find(".pane-layout__detail [data-state=pages-write-error]").TextContent);
+        Assert.Equal(2, pages.Pages.Count);
+        Assert.Empty(harness.Requested);
+        Assert.True(Label(harness.Tab, "Delete Alpha").HasAttribute("disabled"));
+    }
+
+    [Fact]
+    public async Task AFailedWriteIsReported()
+    {
+        // Arrange
+        var pages = new PagesFake(Page("a", "Alpha"), Page("b", "Beta")) { Failure = new TimeoutException() };
+        await using var context = CreateContext(pages);
+        var harness = Harness.Render(context, PagesPaneView.Destination);
+
+        // Act
+        await Label(harness.Tab, "Move Alpha down").ClickAsync(new());
+
+        // Assert
+        Assert.Contains("Couldn't update your pages. Try again.", harness.Tab.Find("[data-state=pages-write-error]").TextContent);
+        Assert.Equal(["a", "b"], pages.Pages.Select(page => page.Id));
+    }
+
+    [Fact]
+    public async Task AnUnknownPageExplainsAndLeadsBackToTheList()
+    {
+        // Arrange
+        await using var context = CreateContext(new PagesFake(Page("a", "Alpha")));
+        var harness = Harness.Render(context, PagesPaneView.Page("gone"));
+
+        // Act
+        await Button(harness.Tab, "Back to pages").ClickAsync(new());
+
+        // Assert
+        Assert.Contains("This page doesn't exist.", harness.Tab.Find("[data-state=pages-missing]").TextContent);
+        Assert.Equal(PagesPaneView.Destination, harness.Requested.Single());
+    }
+
+    [Fact]
+    public async Task OnANarrowPaneTheDetailReplacesTheListWithABackAction()
+    {
+        // Arrange
+        await using var context = CreateContext(new PagesFake(Page("a", "Alpha"), Page("b", "Beta")));
+        var module = context.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js");
+        module.Setup<bool>("openDetail", _ => true).SetResult(true);
+        module.Setup<bool>("hasSelection", _ => true).SetResult(true);
+        module.SetupVoid("focusDetail", _ => true).SetVoidResult();
+        module.SetupVoid("restoreList", _ => true).SetVoidResult();
+        var harness = Harness.Render(context, PagesPaneView.Destination);
+        harness.Go(PagesPaneView.Page("b"));
+        Assert.Equal("detail", harness.Tab.Find(".pane-layout__grid").GetAttribute("data-view"));
+        Assert.Equal("Back to pages", harness.Tab.Find(".pane-layout__back").TextContent);
+
+        // Act
+        await harness.Tab.Find(".pane-layout__back").ClickAsync(new());
+        harness.Follow();
+
+        // Assert
+        Assert.Equal(PagesPaneView.Destination, harness.Requested.Single());
+        Assert.Equal("list", harness.Tab.Find(".pane-layout__grid").GetAttribute("data-view"));
+    }
+
+    [Theory]
+    [InlineData("pages", null, null)]
+    [InlineData("pages/new", "new", null)]
+    [InlineData("pages/a1b2", null, "a1b2")]
+    [InlineData("settings/pages", null, null)]
+    public void PagesLinksRoundTripAndTheOldSettingsLinkOpensTheList(string path, string? section, string? pageId)
+    {
+        // Arrange
+        var routes = new PaneRoutes([new PagesPaneView(), new CustomPagePaneView()]);
+
+        // Act
+        var destination = routes.Match(path);
+
+        // Assert
+        Assert.Equal(new PaneDestination(PagesPaneView.PaneId, section, ItemId: pageId), destination);
+        Assert.Equal("./" + (path == "settings/pages" ? "pages" : path), routes.Href(destination!));
     }
 
     private static CustomPage Page(string id, string title, bool hidden = false) =>
         new(id, title, "page", "grid", 0, hidden, PageLayout.Empty);
 
-    private static AngleSharp.Dom.IElement Button(IRenderedComponent<CustomPagesSettingsTab> tab, string text) =>
+    private static IElement Button(IRenderedComponent<IComponent> tab, string text) =>
         tab.FindAll("button, a").Single(button => button.TextContent.Trim() == text);
 
-    private static AngleSharp.Dom.IElement Label(IRenderedComponent<CustomPagesSettingsTab> tab, string label) =>
+    private static IElement Label(IRenderedComponent<IComponent> tab, string label) =>
         tab.Find($"[aria-label=\"{label}\"]");
+
+    // Renders Pages at a destination and records where it navigates; Follow applies the latest navigation, as the dashboard does.
+    private sealed class Harness
+    {
+        private static readonly PaneViewContext PaneContext = new([], null, default, default);
+        private IRenderedComponent<CascadingValue<PaneNavigation>> _host = default!;
+        private EventCallback<PaneDestination> _navigate;
+
+        public List<PaneDestination> Requested { get; } = [];
+        public IRenderedComponent<IComponent> Tab => _host;
+
+        public static Harness Render(BunitContext context, PaneDestination destination)
+        {
+            var harness = new Harness();
+            harness._navigate = EventCallback.Factory.Create<PaneDestination>(new object(), harness.Requested.Add);
+            harness._host = context.Render<CascadingValue<PaneNavigation>>(parameters => harness.At(parameters, destination));
+            return harness;
+        }
+
+        public void Go(PaneDestination destination) => _host.Render(parameters => At(parameters, destination));
+
+        private void At(ComponentParameterCollectionBuilder<CascadingValue<PaneNavigation>> parameters, PaneDestination destination) =>
+            parameters.Add(cascade => cascade.Value, new(destination, _navigate))
+                .AddChildContent<CustomPagesSettingsTab>(tab => tab
+                    .Add(component => component.Title, "Pages")
+                    .Add(component => component.Context, PaneContext));
+
+        public void Follow() => Go(Requested.Last());
+    }
 
     private static BunitContext CreateContext(PagesFake pages)
     {
@@ -200,7 +444,7 @@ public sealed class CustomPagesSettingsTabTests
         var failures = Substitute.For<IPaneFailures>();
         failures.IsTransient(Arg.Any<Exception>()).Returns(call => call.Arg<Exception>() is TimeoutException);
         context.Services.AddLogging().AddSingleton<IUserPages>(pages).AddSingleton(failures)
-            .AddSingleton(new PaneRoutes([new CustomPagePaneView()]))
+            .AddSingleton(new PaneRoutes([new PagesPaneView(), new CustomPagePaneView()]))
             .AddSingleton<IOwnerChanges>(new FakeOwnerChanges(OwnerId));
         context.AddCurrentUser(OwnerId);
         return context;

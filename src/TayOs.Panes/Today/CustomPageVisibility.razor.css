@@ -1,0 +1,67 @@
+.custom-page-visibility {
+    display: grid;
+    gap: var(--space-1);
+}
+
+.custom-page-visibility__switch {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    min-block-size: var(--touch-target);
+    font-weight: var(--subheading-weight);
+    cursor: pointer;
+}
+
+.custom-page-visibility__switch:has(input:disabled) {
+    cursor: not-allowed;
+}
+
+.custom-page-visibility__switch input {
+    appearance: none;
+    display: grid;
+    flex: none;
+    align-items: center;
+    box-sizing: border-box;
+    inline-size: 2.25rem;
+    block-size: 1.25rem;
+    margin: 0;
+    padding-inline: .15rem;
+    border: 1px solid currentColor;
+    border-radius: var(--radius-pill);
+    color: var(--text-muted);
+    cursor: inherit;
+}
+
+.custom-page-visibility__switch input::before {
+    content: "";
+    inline-size: .75rem;
+    block-size: .75rem;
+    border-radius: 50%;
+    background: currentColor;
+}
+
+.custom-page-visibility__switch input:checked {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--on-accent);
+}
+
+.custom-page-visibility__switch input:checked::before {
+    justify-self: end;
+}
+
+.custom-page-visibility__switch input:disabled {
+    opacity: 0.5;
+}
+
+.custom-page-visibility__switch input:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: 2px;
+}
+
+.custom-page-visibility__hint {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: 0.875rem;
+}
