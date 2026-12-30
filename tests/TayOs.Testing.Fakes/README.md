@@ -30,5 +30,11 @@ For system work such as a schedule, register `InMemoryOwnerScopes` as `IOwnerSco
 and resolve its `IScheduledWork` from `host.Services`, then call `RunOnceAsync` for one tick.
 Each owner added to it gets its own `InMemoryJobQueue` behind `user.Jobs`; opening any other owner
 fails as a removed owner. `InMemoryNewsRefreshDueOwners` stands in for the News due-owner query.
+News reads each owner's followed sources through `Func<ITayOsUser, T>` factories for
+`INewsFeedStore`, `INewsOpmlListStore` and `INewsFetchCredentials`; register them before
+`AddNews()` to use `InMemoryNewsFeedStore`, `InMemoryNewsOpmlListStore` and
+`InMemoryNewsFetchCredentials`, with one set per owner. They publish `ChangeTopic.FeedSources`
+on writes so the owner's feed sources rebind; `Seed` adds rows without publishing, so seed before
+opening the owner. `InMemoryNewsPublisherEntries` stands in for the shared publisher catalog.
 Use `ScriptedHttpHandler` for HTTP request snapshots and queued responses, and
 `ScriptedChatClient` to script non-streaming replies without contacting Copilot.

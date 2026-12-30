@@ -30,9 +30,9 @@ internal interface INewsOpmlSyncStore
 
 internal sealed class NewsOpmlListStore(IUserData contexts, TimeProvider time,
     IOwnerChangePublisher? changes = null, IJobStateStore? jobs = null, IEnumerable<IDbFeedStateCleanup>? feedState = null)
-    : INewsOpmlSyncStore
+    : INewsOpmlSyncStore, INewsOpmlListStore
 {
-    public Task<IReadOnlyList<NewsOpmlListView>> ListAsync(CancellationToken ct = default) =>
+    public Task<IReadOnlyList<NewsOpmlListView>> ListAsync(CancellationToken ct) =>
         WithDatabaseAsync<IReadOnlyList<NewsOpmlListView>>(ct, async db => await db.NewsOpmlLists.AsNoTracking()
             .OrderBy(list => list.Title).ThenBy(list => list.Id)
             .Select(list => new NewsOpmlListView(list.Id, list.Url, list.Title, list.LastSuccessfulSyncAtUtc, list.SyncError))
@@ -62,7 +62,7 @@ internal sealed class NewsOpmlListStore(IUserData contexts, TimeProvider time,
     });
 
     /// <summary>Unfollows the list. The database removes the feeds it added; saved digest entries are kept.</summary>
-    public Task<bool> RemoveAsync(Guid id, CancellationToken ct = default) => WithDatabaseAsync(ct, async db =>
+    public Task<bool> RemoveAsync(Guid id, CancellationToken ct) => WithDatabaseAsync(ct, async db =>
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
@@ -76,6 +76,13 @@ internal sealed class NewsOpmlListStore(IUserData contexts, TimeProvider time,
         changes?.Publish(db.RequiredOwnerId, ChangeTopic.FeedSources);
         return true;
     });
+
+    public async Task<IReadOnlyList<NewsFollowedList>> ListFollowedAsync(CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        return await db.NewsOpmlLists.AsNoTracking().OrderBy(list => list.Id)
+            .Select(list => new NewsFollowedList(list.Id, list.Url, list.Title)).ToListAsync(ct);
+    }
 
     public Task<NewsOpmlSyncState?> ReadForSyncAsync(Guid id, CancellationToken ct) => WithJobDatabaseAsync(ct, async db =>
     {
