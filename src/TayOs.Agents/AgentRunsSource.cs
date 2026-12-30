@@ -8,51 +8,43 @@ using TayOs.Services;
 
 namespace TayOs.Agents;
 
-internal sealed class AgentRunHistory(ITayOsUser user, Func<IJobStateStore> jobStateStore,
+internal sealed class AgentRunHistory(ITayOsUser user, IAgentRunRecordStore records,
     AgentWorkflows workflows, ILogger<AgentRunHistory> logger) : IAgentRunHistory
 {
     private const int PageSize = 50;
-    private IJobStateStore jobStates => jobStateStore();
     private SuccessLookup? _successLookup;
 
     public async Task<AgentRunPage> ListAsync(long? beforeSequence, CancellationToken ct)
     {
-        await using var db = await user.Data.CreateDbContextAsync(ct);
-        var query = Runs(db);
-        if (beforeSequence is { } cursor)
-        {
-            query = query.Where(job => job.Sequence < cursor);
-        }
-        var rows = await query.OrderByDescending(job => job.Sequence).Take(PageSize + 1).ToListAsync(ct);
-        return new([.. rows.Take(PageSize).Select(job => Summarize(job, AgentRunStore.ReadInput(job, jobStates)))],
+        var rows = await records.ListAsync(user, workflows.RunKinds, beforeSequence, PageSize + 1, ct);
+        return new([.. rows.Take(PageSize).Select(job => Summarize(job, AgentRunStore.ReadInput(job.InputJson)))],
             rows.Count > PageSize ? rows[PageSize - 1].Sequence : null);
     }
 
     public async Task<AgentRunDetail?> ReadAsync(Guid id, CancellationToken ct)
     {
-        await using var db = await user.Data.CreateDbContextAsync(ct);
-        var runs = Runs(db);
-        if (await runs.SingleOrDefaultAsync(job => job.Id == id, ct) is not { } current)
+        if (await records.FindAsync(user, id, workflows.RunKinds, ct) is not { } current)
         {
             return null;
         }
 
-        var input = AgentRunStore.ReadInput(current, jobStates);
+        var input = AgentRunStore.ReadInput(current.InputJson);
         var summary = Summarize(current, input);
-        var tree = await ReadTreeAsync(current, input, summary, ct);
+        var saved = current.Status == WorkItemStatus.Completed ? await ReadResultAsync(current, ct) : null;
+        var tree = await ReadTreeAsync(current, input, summary, saved, ct);
         if (current.Status == WorkItemStatus.Completed)
         {
-            return new(summary, Result(current, summary.Revision ?? "Unavailable"), null) { Tree = tree };
+            return new(summary, Result(current, saved, summary.Revision ?? "Unavailable"), null) { Tree = tree };
         }
 
         var previous = current.Kind != AgentJobKinds.Run
-            ? await FindLastSuccessfulWorkflowAsync(runs, current.Kind, ct)
-            : input is null ? null : await FindLastSuccessfulAsync(runs, input.Definition.Id, ct);
+            ? await FindLastSuccessfulWorkflowAsync(current.Kind, ct)
+            : input is null ? null : await FindLastSuccessfulAsync(input.Definition.Id, ct);
         return new(summary, null, previous) { Tree = tree };
     }
 
-    private async Task<AgentRunNode> ReadTreeAsync(JobState current, AgentRunInput? input, AgentRunSummary summary,
-        CancellationToken ct)
+    private async Task<AgentRunNode> ReadTreeAsync(AgentRunRecord current, AgentRunInput? input, AgentRunSummary summary,
+        SavedResult? saved, CancellationToken ct)
     {
         AgentRunStepProgress[]? progress = null;
         AgentRunStep[]? steps = null;
@@ -62,10 +54,7 @@ internal sealed class AgentRunHistory(ITayOsUser user, Func<IJobStateStore> jobS
             {
                 if (current.Status == WorkItemStatus.Completed)
                 {
-                    if (jobStates.TryReadResult(current, out var result))
-                    {
-                        steps = result?.GetSection<AgentRunStep[]>(AgentRunTurns.StepsSection);
-                    }
+                    steps = saved?.Result?.GetSection<AgentRunStep[]>(AgentRunTurns.StepsSection);
                 }
                 else if (input?.Definition.Subagents.Length > 0 &&
                          await user.Jobs.GetByIdAsync(current.Id.ToString(), ct) is { } work &&
@@ -89,33 +78,32 @@ internal sealed class AgentRunHistory(ITayOsUser user, Func<IJobStateStore> jobS
         return AgentRunTree.Build(summary, input?.Definition, progress ?? [], steps ?? [], current.Error);
     }
 
-    private async Task<AgentRunResult?> FindLastSuccessfulWorkflowAsync(IQueryable<JobState> runs, JobKind kind,
-        CancellationToken ct) =>
-        await runs.Where(job => job.Kind == kind && job.Status == WorkItemStatus.Completed)
-            .OrderByDescending(job => job.Sequence).FirstOrDefaultAsync(ct) is { } run
-                ? Result(run, WorkflowRevision(AgentRunStore.ReadInput(run, jobStates))) : null;
-
-    private async Task<AgentRunResult?> FindLastSuccessfulAsync(IQueryable<JobState> runs, string definitionId, CancellationToken ct)
+    private async Task<AgentRunResult?> FindLastSuccessfulWorkflowAsync(JobKind kind, CancellationToken ct)
     {
-        var successes = runs.Where(job => job.Kind == AgentJobKinds.Run && job.Status == WorkItemStatus.Completed)
-            .OrderByDescending(job => job.CompletedAt).ThenByDescending(job => job.Sequence);
+        foreach (var id in await records.ListCompletedAsync(user, kind, ct))
+        {
+            if (await records.FindAsync(user, id, [kind], ct) is { Status: WorkItemStatus.Completed } run)
+            {
+                return Result(run, await ReadResultAsync(run, ct), WorkflowRevision(AgentRunStore.ReadInput(run.InputJson)));
+            }
+        }
+        return null;
+    }
+
+    private async Task<AgentRunResult?> FindLastSuccessfulAsync(string definitionId, CancellationToken ct)
+    {
         // The ordered IDs invalidate both hits and misses on completion or pruning, without rereading snapshots or results.
-        var candidates = await successes.Select(job => job.Id).ToArrayAsync(ct);
+        var candidates = (await records.ListCompletedAsync(user, AgentJobKinds.Run, ct)).ToArray();
         var lookup = _successLookup;
         if (lookup is null || lookup.DefinitionId != definitionId || !candidates.AsSpan().SequenceEqual(lookup.Candidates))
         {
             SuccessMatch? match = null;
             if (candidates.Length > 0)
             {
-                var snapshots = successes.Where(job => candidates.Contains(job.Id))
-                    .Select(job => new JobState
-                    {
-                        Id = job.Id, OwnerId = job.OwnerId, ExecutionId = job.ExecutionId, ProtectedInput = job.ProtectedInput
-                    });
-                await foreach (var candidate in snapshots.AsAsyncEnumerable().WithCancellation(ct))
+                var order = candidates.Select((id, index) => (id, index)).ToDictionary(pair => pair.id, pair => pair.index);
+                foreach (var candidate in (await records.ReadAsync(user, candidates, ct)).OrderBy(run => order[run.Id]))
                 {
-                    if (AgentRunStore.ReadInput(candidate, jobStates)
-                        ?.Definition is { } definition && definition.Id == definitionId)
+                    if (AgentRunStore.ReadInput(candidate.InputJson)?.Definition is { } definition && definition.Id == definitionId)
                     {
                         match = new(candidate.Id, definition.Revision);
                         break;
@@ -125,29 +113,38 @@ internal sealed class AgentRunHistory(ITayOsUser user, Func<IJobStateStore> jobS
             _successLookup = lookup = new(definitionId, candidates, match);
         }
 
-        return lookup.Match is { } found && await successes.FirstOrDefaultAsync(job => job.Id == found.Id, ct) is { } job
-            ? Result(job, found.Revision)
+        return lookup.Match is { } found
+            && await records.FindAsync(user, found.Id, [AgentJobKinds.Run], ct) is { Status: WorkItemStatus.Completed } job
+            ? Result(job, await ReadResultAsync(job, ct), found.Revision)
             : null;
     }
 
-    public async Task<bool> CancelAsync(Guid id, CancellationToken ct)
-    {
-        await using var db = await user.Data.CreateDbContextAsync(ct);
-        return await Runs(db).AnyAsync(job => job.Id == id, ct) && await user.Jobs.CancelAsync(id.ToString(), ct);
-    }
+    public async Task<bool> CancelAsync(Guid id, CancellationToken ct) =>
+        await records.FindAsync(user, id, workflows.RunKinds, ct) is not null && await user.Jobs.CancelAsync(id.ToString(), ct);
 
-    private IQueryable<JobState> Runs(TayOsDbContextBase db)
+    // A result that can't be read, or whose JSON is invalid, is null; the caller shows the run without it.
+    private async Task<SavedResult> ReadResultAsync(AgentRunRecord job, CancellationToken ct)
     {
-        var kinds = workflows.RunKinds;
-        return jobStates.Query(db).Where(job => kinds.Contains(job.Kind));
+        if (await records.ReadResultAsync(user, job.Id, ct) is not { } json)
+        {
+            return new(null);
+        }
+        try
+        {
+            return new(JsonSerializer.Deserialize<JobResult>(json));
+        }
+        catch (JsonException)
+        {
+            return new(null);
+        }
     }
 
     private static string WorkflowRevision(AgentRunInput? input) => input?.Definition.Revision ?? "Unavailable";
 
-    private AgentRunSummary Summarize(JobState job, AgentRunInput? input) =>
+    private AgentRunSummary Summarize(AgentRunRecord job, AgentRunInput? input) =>
         Summarize(job, input, job.Kind == AgentJobKinds.Run ? null : workflows.ForKind(job.Kind));
 
-    private static AgentRunSummary Summarize(JobState job, AgentRunInput? input, AgentWorkflow? workflow) => new(job.Id,
+    private static AgentRunSummary Summarize(AgentRunRecord job, AgentRunInput? input, AgentWorkflow? workflow) => new(job.Id,
         input?.Definition.PrivateTitle ?? input?.Definition.BuiltInTitle ?? input?.Definition.Id
             ?? workflow?.Definition.Title,
         workflow is not null ? WorkflowRevision(input) : input?.Definition.Revision, input?.Trigger switch
@@ -161,12 +158,12 @@ internal sealed class AgentRunHistory(ITayOsUser user, Func<IJobStateStore> jobS
         job.Error == "handler_failed" ? "The run failed unexpectedly. Try again or ask the operator to check the job."
             : AiJobReplies.Clean(job.Message, 400));
 
-    private AgentRunResult Result(JobState job, string revision)
+    private AgentRunResult Result(AgentRunRecord job, SavedResult? saved, string revision)
     {
         var unreadable = new AgentRunResult(revision, job.CompletedAt, null, []);
         try
         {
-            if (jobStates.TryReadResult(job, out var result))
+            if (saved?.Result is { } result)
             {
                 if (job.Kind != AgentJobKinds.Run && workflows.ForKind(job.Kind)?.ResultProjector is { } project)
                 {
@@ -200,7 +197,7 @@ internal sealed class AgentRunHistory(ITayOsUser user, Func<IJobStateStore> jobS
         return unreadable;
     }
 
-    private (Card? Card, bool Unavailable) ReadCard(JobState job, JobResult result)
+    private (Card? Card, bool Unavailable) ReadCard(AgentRunRecord job, JobResult result)
     {
         if (result.Sections?.ContainsKey(AgentRunCards.Section) != true)
         {
@@ -221,6 +218,7 @@ internal sealed class AgentRunHistory(ITayOsUser user, Func<IJobStateStore> jobS
         return (null, true);
     }
 
+    private sealed record SavedResult(JobResult? Result);
     private sealed record SuccessMatch(Guid Id, string Revision);
     private sealed record SuccessLookup(string DefinitionId, Guid[] Candidates, SuccessMatch? Match);
 }

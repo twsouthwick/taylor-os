@@ -110,7 +110,7 @@ public sealed class AgentRunDeadlineTests
                 Id = Guid.NewGuid(), OwnerId = owner.Id, Attempts = 1, ReplaySafe = true,
                 Kind = AgentJobKinds.Run, Status = WorkItemStatus.Running, Payload = System.Text.Json.JsonSerializer.Serialize(Payload)
             };
-            _store.FindAsync(Claim.Id, Arg.Any<CancellationToken>()).Returns((new JobState { Id = Claim.Id, OwnerId = Claim.OwnerId }, input));
+            _store.FindAsync(Claim.Id, Arg.Any<CancellationToken>()).Returns((new AgentRunRecord(Claim.Id, AgentJobKinds.Run, 1, WorkItemStatus.Running, 1, "", default, default), input));
             _options.CurrentValue.Returns(new AgentRunOptions { AllowHostedInference = true, RunTimeout = Deadline });
         }
 

@@ -1,10 +1,12 @@
 using System.Collections.Immutable;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Time.Testing;
+using NSubstitute;
 using TayOs.Plugins;
 using TayOs.Services;
 using TayOs.Services.Agents;
 using TayOs.Testing.Fakes;
+using TayOs.Testing.Plugin;
 
 namespace TayOs.Tests.Unit;
 
@@ -21,25 +23,74 @@ internal sealed class AgentUnitHost
     public InMemoryAgentScheduleStore Schedules { get; init; } = new();
     public IPrivateAgentStore PrivateAgents { get; init; } = new InMemoryPrivateAgentStore();
     public InMemoryHiddenBuiltInAgentStore HiddenBuiltIns { get; } = new();
+    public InMemoryAgentRunRecordStore Runs { get; } = new();
+    public FakeTimeProvider Time { get; } = new(Now);
+    public BuiltInAgentDefinition[] BuiltIns { get; init; } = [Agent];
+    public Action<ITayOsBuilder>? ConfigureAgents { get; init; }
+
+    /// <summary>Synthetic sources for the test agent tools, which are added only when this is set.</summary>
+    public TestSources? Sources { get; init; }
+    public bool ImageTool { get; init; }
+
+    public AgentOwnerScopes Scopes => field ??= new(this);
     public bool AllowHostedInference { get; init; } = true;
 
-    public TayOsTestHost Build() =>
-        new TayOsTestHost()
+    public TayOsTestHost Build()
+    {
+        var host = (Sources is null ? new TayOsTestHost() : new TayOsTestHost().With<ITestAgentReadSource>(Sources))
             .With<IAgentScheduleStore>(Schedules)
+            .With<IDueAgentSchedules>(Schedules)
+            .With<IOwnerScopeFactory>(Scopes)
             .With(PrivateAgents)
             .With<IHiddenBuiltInAgentStore>(HiddenBuiltIns)
-            .With<TimeProvider>(new FakeTimeProvider(Now))
+            .With<IAgentRunRecordStore>(Runs)
+            // Admission reads job states only to retry a run, which PostgreSQL tests cover.
+            .With(Substitute.For<IJobStateStore>())
+            .With<TimeProvider>(Time)
             .With<IDataProtectionProvider>(new EphemeralDataProtectionProvider())
             .With<ITransientFailureDetector>(new NoTransientFailures())
             .Configure(tayOs =>
             {
                 tayOs.Builder.Configuration["AgentRuns:AllowHostedInference"] = AllowHostedInference ? "true" : "false";
-                tayOs.AddBuiltInAgent(Agent);
+                foreach (var agent in BuiltIns)
+                {
+                    tayOs.AddBuiltInAgent(agent);
+                }
+                if (Sources is not null)
+                {
+                    tayOs.AddTestAgentTools();
+                    if (ImageTool)
+                    {
+                        tayOs.AddTestAgentImageTool();
+                    }
+                }
+                ConfigureAgents?.Invoke(tayOs);
                 // This project also compiles the module's source, so name the entry point's type.
 #pragma warning disable CS0436
                 AgentsModule.AddAgents(tayOs);
 #pragma warning restore CS0436
             });
+        Scopes.Host = host;
+        return host;
+    }
+
+    /// <summary>Opens a user whose jobs queue to an <see cref="AgentJobs"/> and whose agents reply through <paramref name="chat"/>.</summary>
+    public async Task<(TayOsTestHost.OpenedUser User, AgentJobs Jobs)> OpenAsync(TayOsTestHost host, IChatClient? chat = null,
+        Guid? ownerId = null)
+    {
+        var owner = ownerId ?? Guid.NewGuid();
+        if (!Scopes.Jobs.TryGetValue(owner, out var jobs))
+        {
+            Scopes.Jobs[owner] = jobs = new AgentJobs(Runs, Time);
+        }
+        var user = await host.OpenUserAsync(owner, features =>
+        {
+            features.Set<IAgentOrchestratorService>(jobs);
+            features.Set(chat);
+        });
+        jobs.User = user;
+        return (user, jobs);
+    }
 
     private sealed class NoTransientFailures : ITransientFailureDetector
     {
