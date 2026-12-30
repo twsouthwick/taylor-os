@@ -72,6 +72,8 @@ internal sealed class ConnectedAccountResolver(
                 context = new AccountFeatureContext(account, grant, null, client, scopes, services, false);
                 if (grant.CredentialRejected)
                     account.Features.Set(new AccountCredentialUpdateRequired());
+                if (credential.ConfirmedAddress is not null && credential.Address.Scheme == "http")
+                    account.Features.Set(new AccountCredentialUsesHttp());
             }
             else
             {

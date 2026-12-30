@@ -44,7 +44,7 @@ internal sealed class CalDavAccountProvider : ICredentialAccountProvider
         if (!server.Contains("://", StringComparison.Ordinal))
             server = "https://" + server;
         username = username.Trim();
-        if (!Uri.TryCreate(server, UriKind.Absolute, out var address) || address.Scheme != Uri.UriSchemeHttps
+        if (!Uri.TryCreate(server, UriKind.Absolute, out var address) || address.Scheme is not ("http" or "https")
             || address.Host.Length == 0 || address.UserInfo.Length != 0 || address.Query.Length != 0 || address.Fragment.Length != 0
             || username.Length is 0 or > 256 || username.Contains(':') || username.Any(char.IsControl)
             || password.Length is 0 or > 1024 || password.Any(char.IsControl))

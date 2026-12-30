@@ -25,6 +25,10 @@
             {
                 <p class="account-card__warning" role="status">@warning</p>
             }
+            @if (Account.UsesUnencryptedHttp)
+            {
+                <p class="account-card__warning" role="status">This account sends credentials and data over unencrypted HTTP.</p>
+            }
         </div>
     </div>
     @if (Account.SavedSignInUnreadable)
