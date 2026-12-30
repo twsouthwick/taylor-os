@@ -147,6 +147,10 @@ own `calendar.__ef_migrations_calendar` history. Calendar events live only in th
 Providers implementing `ITaskReadFeature` return complete results or fail; a failed refresh keeps
 the last good data, while a revoked or replaced grant cannot serve it. The Tasks user link creates
 the module's stores for each user and sets them as `user.Tasks`; nothing resolves them from DI.
+Its persistence sits behind Core's owner-scoped `ITaskMutationStore`, which checks fences under the
+owner lock and saves, while the module's internal `TaskWritePolicy` decides each change's outcome.
+An `ITaskMutationStore` registered before `AddTasks()` replaces the PostgreSQL store, as
+`TayOs.Tasks.Tests` does with `InMemoryTaskMutationStore`.
 `user.Tasks.Snapshots` supplies the saved lists, last-good time and source status without making
 provider reads, and Tasks jobs read the same stores from `JobContext.User`. Watch
 `TaskChangeTopics.Sources()` and account changes when displaying that data.

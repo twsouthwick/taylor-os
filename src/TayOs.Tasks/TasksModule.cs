@@ -24,6 +24,8 @@ public static class TasksModule
                 .AddJob<DashboardJobPayload, TaskWriteJob>(TaskJobKinds.Write, connection: JobConnection.Required,
                     requestInputType: typeof(TaskWriteRequest), recordCopilotSessions: false)
                 .AddFeatureProvider<IUserFeatureContext, TasksUserLink>();
+            builder.Builder.Services.TryAddSingleton<Func<ITayOsUser, ITaskMutationStore>>(services =>
+                user => ActivatorUtilities.CreateInstance<TaskStore>(services, user));
             builder.Builder.Services.TryAddEnumerable(ServiceDescriptor.Scoped<IJobAdmissionPolicy, TaskRefreshAdmission>());
             builder.Builder.Services.TryAddEnumerable(ServiceDescriptor.Scoped<IJobAdmissionPolicy, TaskWriteAdmission>());
             builder.Builder.Services.TryAddEnumerable(ServiceDescriptor.Scoped<IAccountReconnectObserver, TaskReconnectObserver>());
