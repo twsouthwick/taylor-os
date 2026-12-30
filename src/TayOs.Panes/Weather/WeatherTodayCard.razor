@@ -7,7 +7,7 @@
 @inject IPaneFailures Failures
 @inject ILogger<WeatherTodayCard> Logger
 @inject PaneRoutes PaneRoutes
-@inject Microsoft.JSInterop.IJSRuntime Js
+@inject IBrowserLocalePreferences Locale
 
 @* Without a saved place, Today offers Weather setup instead of this card. *@
 @if (RendersNothing)
@@ -216,7 +216,7 @@
     private async Task ReadLocaleUnitAsync()
     {
         var ct = _lifetime.Token;
-        var unit = await WeatherUnits.ReadLocaleDefaultAsync(Js, Logger, ct);
+        var unit = await WeatherUnits.ReadLocaleDefaultAsync(Locale, ct);
         if (ct.IsCancellationRequested || unit == _localeUnit) return;
         _localeUnit = unit;
         await InvokeAsync(StateHasChanged);

@@ -13,6 +13,7 @@ public sealed class WeatherTab : ControlPane
     private IWeatherPaneInputs Inputs => RequireUserFeature<IWeatherPaneInputs>();
     private IAgentOrchestratorService Orchestrator => RequireUserFeature<IAgentOrchestratorService>();
     [Inject] private IJSRuntime Js { get; set; } = default!;
+    [Inject] private IBrowserLocalePreferences Locale { get; set; } = default!;
     [Inject] private TimeProvider Clock { get; set; } = default!;
     [Inject] private PaneRoutes Routes { get; set; } = default!;
     [Inject] private IPaneFailures Failures { get; set; } = default!;
@@ -585,7 +586,7 @@ public sealed class WeatherTab : ControlPane
 
     private async Task ReadLocaleUnitAsync()
     {
-        var unit = await WeatherUnits.ReadLocaleDefaultAsync(Js, Logger, Lifetime);
+        var unit = await WeatherUnits.ReadLocaleDefaultAsync(Locale, Lifetime);
         if (Lifetime.IsCancellationRequested || unit == _localeUnit) return;
         _localeUnit = unit;
         StateHasChanged();
@@ -595,7 +596,7 @@ public sealed class WeatherTab : ControlPane
     {
         try
         {
-            await using var module = await Js.InvokeAsync<IJSObjectReference>("import", Lifetime, WeatherUnits.DeviceModule);
+            await using var module = await Js.InvokeAsync<IJSObjectReference>("import", Lifetime, BrowserLocalePreferences.DeviceModule);
             if (await module.InvokeAsync<string?>("getTimeZone", Lifetime) is { Length: > 0 } id
                 && TimeZoneInfo.TryFindSystemTimeZoneById(id, out var zone) && !Lifetime.IsCancellationRequested)
             {

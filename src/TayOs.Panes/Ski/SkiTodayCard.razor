@@ -1,12 +1,11 @@
 @using Microsoft.Extensions.Logging
-@using Microsoft.JSInterop
 @using TayOs.Services
 @inherits PaneControlComponent
 @inject TimeProvider Clock
 @inject IPaneFailures Failures
 @inject ILogger<SkiTodayCard> Logger
 @inject PaneRoutes Routes
-@inject IJSRuntime Js
+@inject IBrowserLocalePreferences Locale
 
 @if (!RendersNothing)
 {
@@ -56,7 +55,7 @@
         if (!firstRender || User?.Features.Get<ISkiPaneInputs>() is null)
             return;
         var ct = _lifetime.Token;
-        var unit = await SkiUnits.ReadLocaleDefaultAsync(Js, Logger, ct);
+        var unit = await SkiUnits.ReadLocaleDefaultAsync(Locale, ct);
         if (ct.IsCancellationRequested || unit == _localeUnit)
             return;
         _localeUnit = unit;

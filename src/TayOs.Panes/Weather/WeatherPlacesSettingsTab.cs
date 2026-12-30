@@ -1,6 +1,5 @@
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.Logging;
-using Microsoft.JSInterop;
 using TayOs.Components.Panes.Layout;
 using TayOs.Models;
 using TayOs.Services;
@@ -14,7 +13,7 @@ public sealed class WeatherPlacesSettingsTab : ControlPane
     [Inject] private IPaneFailures Failures { get; set; } = default!;
     [Inject] private ILogger<WeatherPlacesSettingsTab> Logger { get; set; } = default!;
     [Inject] private PaneRoutes Routes { get; set; } = default!;
-    [Inject] private IJSRuntime Js { get; set; } = default!;
+    [Inject] private IBrowserLocalePreferences Locale { get; set; } = default!;
 
     private IReadOnlyList<SavedWeatherPlace>? _places;
     private IReadOnlyList<WeatherLocation>? _results;
@@ -43,7 +42,7 @@ public sealed class WeatherPlacesSettingsTab : ControlPane
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (!firstRender) return;
-        var unit = await WeatherUnits.ReadLocaleDefaultAsync(Js, Logger, Lifetime);
+        var unit = await WeatherUnits.ReadLocaleDefaultAsync(Locale, Lifetime);
         if (Lifetime.IsCancellationRequested || unit == _localeUnit) return;
         _localeUnit = unit;
         StateHasChanged();

@@ -1,6 +1,5 @@
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.Logging;
-using Microsoft.JSInterop;
 using TayOs.Components.Panes.Layout;
 using TayOs.Mountains;
 
@@ -17,7 +16,7 @@ public sealed class SkiTab : ControlPane
     [Inject] private IPaneFailures Failures { get; set; } = default!;
     [Inject] private ILogger<SkiTab> Logger { get; set; } = default!;
     [Inject] private PaneRoutes Routes { get; set; } = default!;
-    [Inject] private IJSRuntime Js { get; set; } = default!;
+    [Inject] private IBrowserLocalePreferences Locale { get; set; } = default!;
 
     private IReadOnlyList<ISkiResort>? _resorts;
     private SkiElevationUnit? _unitChoice, _localeUnit;
@@ -33,7 +32,7 @@ public sealed class SkiTab : ControlPane
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (!firstRender) return;
-        var unit = await SkiUnits.ReadLocaleDefaultAsync(Js, Logger, Lifetime);
+        var unit = await SkiUnits.ReadLocaleDefaultAsync(Locale, Lifetime);
         if (Lifetime.IsCancellationRequested || unit == _localeUnit) return;
         _localeUnit = unit;
         StateHasChanged();
