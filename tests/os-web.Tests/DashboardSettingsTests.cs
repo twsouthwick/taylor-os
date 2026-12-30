@@ -37,7 +37,7 @@ public sealed class DashboardSettingsTests
         Assert.Equal(text, link.TextContent.Trim());
         Assert.Equal(label, link.GetAttribute("aria-label"));
         Assert.Equal("./", layout.Find("header .brand").GetAttribute("href"));
-        Assert.Empty(layout.FindAll("header form, header theme-picker"));
+        Assert.Empty(layout.FindAll("header form, header .theme-picker"));
     }
 
     [Fact]
@@ -56,19 +56,25 @@ public sealed class DashboardSettingsTests
     [InlineData("0123456", false)]
     [InlineData("", false)]
     [InlineData(null, false)]
-    public void SettingsShowsTheSignedInAccountAppearanceAndOnlyValidFullRevisions(string? revision, bool visible)
+    public void SettingsShowsTheSignedInAccountAndOnlyValidShortRevisionsInAbout(string? revision, bool visible)
     {
+        // Arrange
         using var ui = CreateDashboardContext();
         ui.AddAuthorization().SetAuthorized("owner@example.test");
+        ui.Renderer.SetRendererInfo(new RendererInfo("Static", isInteractive: false));
+
+        // Act
         var settings = ui.Render(new SettingsPaneView(new(revision)).Content(new([], null, default, default)));
 
+        // Assert
         Assert.Equal("Account", settings.Find("#settings-account").TextContent);
         Assert.Contains("owner@example.test", settings.Markup);
         Assert.Equal("Appearance", settings.Find("[aria-label='Appearance'] h2").TextContent);
-        Assert.Single(settings.FindAll("theme-picker"));
         Assert.Equal("Sign out", settings.Find("form[method='post'][action='auth/sign-out'] button[type='submit']").TextContent);
         Assert.Empty(settings.FindAll("a[href*='connections'], a[href*='pages'], footer"));
-        Assert.Equal(visible ? [Assert.IsType<string>(revision)] : [], settings.FindAll(".settings-revision code").Select(code => code.TextContent));
+        Assert.Empty(settings.FindAll("[aria-labelledby='settings-account'] code"));
+        Assert.Equal(visible ? ["About"] : [], settings.FindAll("#settings-about").Select(heading => heading.TextContent));
+        Assert.Equal(visible ? [revision![..12]] : [], settings.FindAll(".settings-revision code").Select(code => code.TextContent));
     }
 
     [Fact]
@@ -80,7 +86,7 @@ public sealed class DashboardSettingsTests
         var settings = RenderAppearance(ui, DesignUser(designs, owner));
 
         var select = settings.Find(".appearance-pickers .design-picker select");
-        Assert.Single(settings.FindAll(".appearance-pickers theme-picker"));
+        Assert.Single(settings.FindAll(".appearance-pickers .theme-picker select"));
         Assert.Equal("Design", settings.Find(".design-picker span").TextContent);
         Assert.Equal(["Taylor", "Material", "Fluent", "Cupertino"], select.QuerySelectorAll("option").Select(option => option.TextContent));
         Assert.Equal(["taylor", "material", "fluent", "cupertino"], select.QuerySelectorAll("option").Select(option => option.GetAttribute("value")));
@@ -161,24 +167,24 @@ public sealed class DashboardSettingsTests
     {
         using var ui = new BunitContext();
         ui.Renderer.SetRendererInfo(new RendererInfo("Server", isInteractive: true));
-        var apply = ui.JSInterop.SetupVoid("taylorOs.applyDesign", _ => true);
+        var apply = ui.JSInterop.SetupVoid("taylorOs.applyAppearance", _ => true);
         apply.SetVoidResult();
         var designs = new FakeDesignStyles();
         var owner = Guid.NewGuid();
         var sync = ui.Render<CascadingValue<ITayOsUser>>(parameters => parameters
             .Add(cascade => cascade.Value, DesignUser(designs, owner))
-            .AddChildContent<DesignStyleSync>());
+            .AddChildContent<AppearanceSync>());
 
         designs.Save(Guid.NewGuid(), "material");
         Assert.Empty(apply.Invocations);
 
         designs.Save(owner, "material");
-        sync.WaitForAssertion(() => Assert.Equal(["material"], apply.Invocations.Select(call => call.Arguments.Single())));
+        sync.WaitForAssertion(() => Assert.Equal(["material"], apply.Invocations.Select(call => call.Arguments[0])));
 
         // A poll deadline without a change doesn't restyle the document again.
         designs.Poll(owner);
         designs.Save(owner, "taylor");
-        sync.WaitForAssertion(() => Assert.Equal(["material", "taylor"], apply.Invocations.Select(call => call.Arguments.Single())));
+        sync.WaitForAssertion(() => Assert.Equal(["material", "taylor"], apply.Invocations.Select(call => call.Arguments[0])));
     }
 
     [Fact]
@@ -231,6 +237,7 @@ public sealed class DashboardSettingsTests
     {
         var user = TestUsers.Features(owner);
         user.Features.Set(designs.For(owner));
+        user.Features.Set(designs.DisplayFor(owner));
         user.Features.Set(designs.Changes(owner));
         return user;
     }

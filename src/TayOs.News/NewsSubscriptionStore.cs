@@ -2,14 +2,14 @@
 namespace TayOs.News;
 
 internal sealed class NewsSubscriptionStore(IUserData contexts, IOwnerChangePublisher? changes = null,
-    IEnumerable<IDbFeedStateCleanup>? feedState = null)
+    IEnumerable<IDbFeedStateCleanup>? feedState = null) : INewsFeedStore
 {
     internal sealed record ModelArticleInput(string Key, string Text, string Label);
     internal sealed record ModelFeedExcerpt(string Key, string Title, string? Excerpt, DateTimeOffset Timestamp, string? Url);
 
-    public Task<IReadOnlyList<NewsSubscriptionView>> ListAsync(CancellationToken ct = default, Guid[]? localIds = null)
+    public Task<IReadOnlyList<NewsSubscriptionView>> ListAsync(IReadOnlyCollection<Guid> localIds, CancellationToken ct)
     {
-        var authorized = localIds ?? [];
+        var authorized = localIds.ToArray();
         return WithDatabaseAsync<IReadOnlyList<NewsSubscriptionView>>(ct, async db =>
         {
             return await db.NewsSubscriptions.AsNoTracking()
@@ -23,9 +23,9 @@ internal sealed class NewsSubscriptionStore(IUserData contexts, IOwnerChangePubl
 
     public Task<bool> AnyAsync(CancellationToken ct) => WithDatabaseAsync(ct, db => NewsLocalFeeds.WebSubscriptions(db).AnyAsync(ct));
 
-    public Task<IReadOnlyList<NewsDigestEntry>> ReadDigestAsync(CancellationToken ct, Guid[]? localIds = null)
+    public Task<IReadOnlyList<NewsDigestEntry>> ReadDigestAsync(IReadOnlyCollection<Guid> localIds, CancellationToken ct)
     {
-        var authorized = localIds ?? [];
+        var authorized = localIds.ToArray();
         return WithDatabaseAsync<IReadOnlyList<NewsDigestEntry>>(ct, async db => await db.NewsEntries.AsNoTracking()
             .Where(entry => authorized.Contains(entry.SubscriptionId)
                 || !db.Set<NewsSubscription>().Any(feed => feed.Id == entry.SubscriptionId && feed.FeedUrl.StartsWith(NewsLocalFeeds.Prefix)))
@@ -141,18 +141,16 @@ internal sealed class NewsSubscriptionStore(IUserData contexts, IOwnerChangePubl
         return true;
     });
 
-    public Task<HashSet<string>> ExistingAsync(string[] urls, CancellationToken ct) =>
-        WithDatabaseAsync(ct, db => ExistingQuery(db, urls).ToHashSetAsync(StringComparer.Ordinal, ct));
+    public Task<IReadOnlySet<string>> ExistingAsync(IReadOnlyCollection<string> urls, CancellationToken ct) =>
+        WithDatabaseAsync<IReadOnlySet<string>>(ct, async db =>
+            await ExistingQuery(db, [.. urls]).ToHashSetAsync(StringComparer.Ordinal, ct));
 
     private static IQueryable<string> ExistingQuery(TayOsDbContextBase db, string[] urls) =>
         db.NewsSubscriptions.Where(feed => urls.Contains(feed.FeedUrl)).Select(feed => feed.FeedUrl);
 
-    public async Task<int> InsertAsync((ValidatedFeed Feed, string? Group)[] candidates, CancellationToken ct) =>
-        (await InsertFeedsAsync(candidates, ct)).Length;
-
     // The owner lock serializes concurrent imports, so the duplicate check holds until the insert commits.
-    internal Task<Guid[]> InsertFeedsAsync((ValidatedFeed Feed, string? Group)[] candidates, CancellationToken ct) =>
-        candidates.Length == 0 ? Task.FromResult(Array.Empty<Guid>()) : PersistenceAccessException.TranslateAsync<Guid[]>(async () =>
+    public Task<IReadOnlyList<Guid>> InsertAsync(IReadOnlyList<NewsFeedToFollow> candidates, CancellationToken ct) =>
+        candidates.Count == 0 ? Task.FromResult<IReadOnlyList<Guid>>([]) : PersistenceAccessException.TranslateAsync<IReadOnlyList<Guid>>(async () =>
     {
         await using var locked = await contexts.CreateOwnerLockedAsync(ct);
         var db = locked.Db;
@@ -173,4 +171,23 @@ internal sealed class NewsSubscriptionStore(IUserData contexts, IOwnerChangePubl
             changes?.Publish(db.RequiredOwnerId, ChangeTopic.FeedSources);
         return [.. newFeeds.Select(feed => feed.Id)];
     });
+
+    // The feed chain reads these without translating failures, as it did before they moved behind the store.
+    public async Task<IReadOnlyList<NewsFollowedFeed>> ListFollowedAsync(CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        return await NewsLocalFeeds.WebSubscriptions(db).AsNoTracking().OrderBy(feed => feed.Id)
+            .Select(feed => new NewsFollowedFeed(feed.Id, feed.FeedUrl, feed.Title, feed.CredentialRevision,
+                feed.FeedSignInRequired, feed.IsPaused,
+                db.Set<NewsCredential>().Where(row => row.SubscriptionId == feed.Id && row.Use == NewsCredentialUse.Feed)
+                    .Select(row => row.Origin).FirstOrDefault()))
+            .ToListAsync(ct);
+    }
+
+    public async Task<bool> CanReadAsync(Guid id, Guid credentialRevision, CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        return await NewsLocalFeeds.ActiveWebSubscriptions(db).AnyAsync(feed =>
+            feed.Id == id && !feed.FeedSignInRequired && feed.CredentialRevision == credentialRevision, ct);
+    }
 }

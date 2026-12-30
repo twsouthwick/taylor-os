@@ -68,7 +68,7 @@ public sealed class NewsRefreshSchedulingTests(PostgresFixture postgres)
         {
             for (var attempt = 1; attempt <= 2; attempt++)
             {
-                var failed = await WaitAsync(orchestrator, work.Id,
+                var failed = await WaitAsync(user, work.Id,
                     item => item.Status == WorkItemStatus.Queued && item.Message.Contains("Waiting to retry")
                         && Volatile.Read(ref errorCalls) == attempt);
                 Assert.Equal((1, 1, 90), (failed.SuccessfulSteps, failed.FailedSteps, failed.PercentComplete));
@@ -85,7 +85,7 @@ public sealed class NewsRefreshSchedulingTests(PostgresFixture postgres)
                 await db.Jobs.ExecuteUpdateAsync(setters => setters.SetProperty(job => job.AvailableAt, DateTimeOffset.UtcNow));
             }
 
-            var completed = await WaitAsync(orchestrator, work.Id, item => item.IsTerminal);
+            var completed = await WaitAsync(user, work.Id, item => item.IsTerminal);
             Assert.Equal(WorkItemStatus.Completed, completed.Status);
             Assert.Equal((2, 0), (completed.SuccessfulSteps, completed.FailedSteps));
             Assert.Equal(1, healthyCalls);

@@ -210,7 +210,7 @@ internal sealed class AgentRunAdmission(BuiltInAgentCatalog definitions, IJobSta
         {
             try
             {
-                await PrivateAgentStore.RequireAvailableAsync(input.Definition, db, definitions, ct);
+                await PrivateAgentService.RequireAvailableAsync(input.Definition, db, definitions, ct);
             }
             catch (JobFailedException error) when (error.ErrorCode is "agent_definition_unavailable" or "agent_definition_stale"
                 or AgentSubagents.UnavailableCode)

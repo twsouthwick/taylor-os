@@ -374,8 +374,9 @@ description keeps that subagent's pinned agent, revision and sources.
 Saving appends an encrypted, owner-scoped revision. Starts verify the current active revision under the
 same owner lock as edits and archives, then queue an encrypted snapshot. Archiving blocks new starts
 from every trigger, including cron and explicit retry, but leaves queued runs and history intact. The worker still checks
-current grants for each run and read. Archiving also pauses the agent's schedules in the
-same owner-locked transaction instead of leaving them active to retry rejected starts.
+current grants for each run and read. Once the archive commits, it also pauses the agent's schedules, even if the
+request is cancelled, instead of leaving them active to retry rejected starts. Queue admission refuses a schedule
+whose agent is archived and pauses it, so a schedule that a failed pause leaves enabled never runs.
 
 Private definitions can store an ordered list of named subagent references, each with a description and a pin.
 A private pin uses the owner's `private:<id>` key and an exact revision. A built-in pin uses the exact ID,
@@ -390,7 +391,7 @@ The private agent list reports **Update available** when the same private defini
 stays **Current**; built-in version strings aren't ordered. An unavailable pin prevents start or retry.
 Admission checks the resolved tree against the owner's saved revision under the owner lock, and retry also
 requires the original root revision to still be current. Archiving a private agent pauses enabled schedules for
-the archived agent and for definitions that reference it directly or through pinned descendants, in the same transaction.
+the archived agent and for definitions that reference it directly or through pinned descendants.
 
 Manual and scheduled runs require hosted inference approval for all source selections in the resolved tree.
 The worker binds that approval to the owner and to every node path before running. It rechecks the whole tree

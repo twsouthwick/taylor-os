@@ -4,15 +4,8 @@ using Microsoft.AspNetCore.DataProtection;
 
 namespace TayOs.News;
 
-internal interface INewsFetchCredentials
-{
-    Task<NewsCredentialInput?> ReadForFetchAsync(Guid subscription, Guid revision,
-        NewsCredentialUse use, string origin, CancellationToken ct);
-    Task<bool> IsCurrentAsync(Guid subscription, Guid revision, NewsCredentialUse use, string origin, CancellationToken ct);
-}
-
 internal sealed class NewsCredentialStore(ITayOsUser user, IDataProtectionProvider protection,
-    IOwnerChangePublisher? changes = null) : INewsFetchCredentials, INewsCredentialReader
+    IOwnerChangePublisher? changes = null) : INewsFetchCredentials
 {
     internal const string SignInReason = "Sign-in required. Reconnect this source to resume fetching.";
     internal const string RevokedReason = "Access revoked. Reconnect this source to resume fetching.";
@@ -152,10 +145,10 @@ internal sealed class NewsCredentialStore(ITayOsUser user, IDataProtectionProvid
     /// Reads the connected feed credentials of these sources in one query. A credential that isn't connected for the
     /// source's current revision and origin, or can't be read, is left out, so the source needs sign-in.
     /// </summary>
-    internal async Task<Dictionary<Guid, NewsCredentialInput>> ReadFeedCredentialsAsync(
-        IReadOnlyCollection<(Guid Subscription, Guid Revision, string Origin)> sources, CancellationToken ct)
+    public async Task<IReadOnlyDictionary<Guid, NewsCredentialInput>> ReadFeedCredentialsAsync(
+        IReadOnlyCollection<NewsFeedCredentialRequest> sources, CancellationToken ct)
     {
-        var ids = sources.Select(source => source.Subscription).ToArray();
+        var ids = sources.Select(source => source.SubscriptionId).ToArray();
         await using var db = await user.Data.CreateDbContextAsync(ct);
         var rows = await db.NewsCredentials.Where(row => ids.Contains(row.SubscriptionId) && row.Use == NewsCredentialUse.Feed
                 && row.Status == NewsCredentialStatus.Connected && row.ProtectedCredential != null)
@@ -163,11 +156,11 @@ internal sealed class NewsCredentialStore(ITayOsUser user, IDataProtectionProvid
                 row => row.SubscriptionId, feed => feed.Id,
                 (row, feed) => new { row.SubscriptionId, row.Origin, row.ProtectedCredential, feed.CredentialRevision })
             .ToListAsync(ct);
-        var expected = sources.ToDictionary(source => source.Subscription);
+        var expected = sources.ToDictionary(source => source.SubscriptionId);
         var inputs = new Dictionary<Guid, NewsCredentialInput>();
         foreach (var row in rows)
         {
-            if (expected.TryGetValue(row.SubscriptionId, out var source) && source.Revision == row.CredentialRevision
+            if (expected.TryGetValue(row.SubscriptionId, out var source) && source.CredentialRevision == row.CredentialRevision
                 && source.Origin == row.Origin && Unprotect(row.SubscriptionId, NewsCredentialUse.Feed, row.Origin,
                     row.ProtectedCredential!) is { } input)
             {

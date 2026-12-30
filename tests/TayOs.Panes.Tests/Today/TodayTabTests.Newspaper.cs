@@ -1,5 +1,6 @@
 using Bunit;
 using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Today;
 using TayOs.Models;
@@ -89,6 +90,29 @@ public sealed partial class TodayTabTests
 
         today.WaitForAssertion(() => Assert.Single(today.FindAll(".page-layout .today-edition__section")));
         Assert.Single(paper.EditionReads);
+    }
+
+    [Fact]
+    public async Task TheEmbeddedPaperKeepsTheDeviceZoneWhenTodayUsesAnOverride()
+    {
+        // Arrange
+        var (context, layouts, _, _) = EditorContext();
+        await using var _ = context;
+        var paper = AddPaper(context);
+        paper.Edition = Edition(Now, lead: null);
+        layouts.Today = new([new PageRow([new PageColumn(["today-paper-edition"])])]);
+        var preferences = Substitute.For<IUserDisplayPreferences>();
+        preferences.GetAsync(Arg.Any<CancellationToken>()).Returns(
+            new DisplayPreferences("sage", TimeZoneInfo.FindSystemTimeZoneById("Pacific/Honolulu")));
+        context.Services.AddSingleton(preferences);
+
+        // Act
+        var today = Render(context, OwnerContext());
+
+        // Assert
+        today.WaitForAssertion(() => Assert.Single(today.FindAll(".page-layout .today-edition")));
+        Assert.Contains("Time zone: Pacific/Honolulu", today.Markup);
+        Assert.Equal(["UTC"], paper.EditionZones);
     }
 
     [Fact]
@@ -237,12 +261,14 @@ public sealed partial class TodayTabTests
         public TodayPaperCurationState Curation { get; set; } = new(null, null);
         public Exception? Failure { get; set; }
         public List<Guid> EditionReads { get; } = [];
+        public List<string> EditionZones { get; } = [];
         public List<Guid> CurationReads { get; } = [];
         public TaskCompletionSource? PendingEdition { get; set; }
 
         public async Task<TodayPaperEdition> ReadAsync(ITayOsUser user, TimeZoneInfo zone, string? zoneNotice, CancellationToken ct)
         {
             EditionReads.Add(user.Id);
+            EditionZones.Add(zone.Id);
             if (PendingEdition is { } pending)
                 await pending.Task;
             return Failure is { } failure ? throw failure : Edition!;

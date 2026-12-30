@@ -16,7 +16,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261229214110_DropSetupResumeFlags";
+    public override string LastMigrationId => "20261230072403_AddDisplayPreferences";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -170,6 +170,16 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.Property<string>("DesignStyle")
                     .HasMaxLength(64)
                     .HasColumnType("character varying(64)")
+                    .UseCollation("C");
+
+                b.Property<string>("DisplayTimeZone")
+                    .HasMaxLength(128)
+                    .HasColumnType("character varying(128)")
+                    .UseCollation("C");
+
+                b.Property<string>("Theme")
+                    .HasMaxLength(16)
+                    .HasColumnType("character varying(16)")
                     .UseCollation("C");
 
                 b.HasKey("OwnerId");

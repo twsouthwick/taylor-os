@@ -1,0 +1,87 @@
+@using TayOs.Pages
+@inherits PaneControlComponent<CustomPagesListData>
+
+<section class="pages-list" aria-labelledby="pages-list-title">
+    <div class="pages-list__head">
+        <h3 id="pages-list-title">Your pages</h3>
+        <span class="pages-list__count">@Model.Rows.Count of @IUserPages.MaxPages</span>
+        @if (Model.AtLimit)
+        {
+            <a class="pages-list__new" aria-disabled="true" aria-describedby="pages-list-limit"><span aria-hidden="true">+</span>New page</a>
+        }
+        else
+        {
+            <a class="pages-list__new" href="@Model.NewHref" aria-current="@(Model.Creating ? "page" : null)"><span aria-hidden="true">+</span>New page</a>
+        }
+    </div>
+    @if (Model.AtLimit)
+    {
+        <p id="pages-list-limit" class="pages-list__limit">You have @IUserPages.MaxPages pages, the most you can keep. Delete one to add another.</p>
+    }
+    @if (Model.Rows.Count == 0)
+    {
+        <PaneState Kind="PaneStateKind.Empty" State="pages-empty">You don't have any pages yet. Create one to add it to the dashboard menu.</PaneState>
+    }
+    else
+    {
+        <ol class="pages-list__rows" role="list" aria-labelledby="pages-list-title">
+            @foreach (var (row, index) in Model.Rows.Select((row, index) => (row, index)))
+            {
+                var first = index == 0;
+                var last = index == Model.Rows.Count - 1;
+                <li @key="row.Id" data-page="@row.Id">
+                    <a class="pages-row" href="@row.Href" aria-current="@(row.Id == Model.SelectedId ? "page" : null)"
+                       @ref="_links[row.Id]">
+                        <span class="pages-row__icon" aria-hidden="true">@row.Glyph</span>
+                        <span class="pages-row__title">@row.Title</span>
+                        @if (row.Badge is { } badge)
+                        {
+                            <StatusChip Tone="@badge.Tone">@badge.Text</StatusChip>
+                        }
+                    </a>
+                    <span class="pages-row__moves">
+                        <button type="button" class="pages-row__move" aria-label="@($"Move {row.Title} up")" title="Move up"
+                                disabled="@(Model.Busy || first)" @ref="_ups[row.Id]" @onclick="() => MoveAsync(row, up: true)">
+                            <span aria-hidden="true">↑</span>
+                        </button>
+                        <button type="button" class="pages-row__move" aria-label="@($"Move {row.Title} down")" title="Move down"
+                                disabled="@(Model.Busy || last)" @ref="_downs[row.Id]" @onclick="() => MoveAsync(row, up: false)">
+                            <span aria-hidden="true">↓</span>
+                        </button>
+                    </span>
+                </li>
+            }
+        </ol>
+    }
+</section>
+
+@code {
+    private readonly Dictionary<string, ElementReference> _links = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ElementReference> _ups = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ElementReference> _downs = new(StringComparer.Ordinal);
+    private (string Id, bool Up)? _focus;
+
+    // A move disables the buttons while it saves and moves the row, so focus returns to the moved row afterwards: to the
+    // same direction when the row can still move that way, otherwise to the other direction, otherwise to the row's link.
+    private async Task MoveAsync(CustomPagesListRow row, bool up)
+    {
+        await (up ? row.MoveUp : row.MoveDown).InvokeAsync();
+        _focus = (row.Id, up);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_focus is not { } focus || Model.Busy)
+            return;
+        _focus = null;
+        var index = Model.Rows.ToList().FindIndex(row => row.Id == focus.Id);
+        if (index < 0)
+            return;
+        var canUp = index > 0;
+        var canDown = index < Model.Rows.Count - 1;
+        var target = (focus.Up ? canUp : canDown) ? (focus.Up ? _ups : _downs)
+            : (focus.Up ? canDown : canUp) ? (focus.Up ? _downs : _ups) : _links;
+        if (target.TryGetValue(focus.Id, out var element))
+            await element.FocusAsync();
+    }
+}

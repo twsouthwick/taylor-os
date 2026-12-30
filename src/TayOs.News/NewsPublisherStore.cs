@@ -1,21 +1,6 @@
 
 namespace TayOs.News;
 
-/// <summary>A publisher the owner added to their supported sign-in list. Its values are already validated.</summary>
-/// <param name="NavigationOrigins">Other HTTPS sign-in origins, such as an identity provider, excluding <paramref name="Origin"/>.</param>
-internal sealed record NewsPublisherEntry(string Id, string Name, string Origin, string SignInUrl,
-    IReadOnlyList<string> NavigationOrigins);
-
-internal enum NewsPublisherChange { Saved, Missing, DuplicateOrigin, Limit }
-
-internal interface INewsPublisherEntries
-{
-    Task<List<NewsPublisherEntry>> ListAsync(CancellationToken ct);
-    Task<NewsPublisherChange> AddAsync(NewsPublisherEntry entry, CancellationToken ct);
-    Task<NewsPublisherChange> UpdateAsync(NewsPublisherEntry entry, CancellationToken ct);
-    Task<bool> RemoveAsync(string publisherId, CancellationToken ct);
-}
-
 /// <summary>
 /// Owner-scoped publishers added at runtime. Callers validate entries with the same rules as configured publishers
 /// before saving them.
@@ -24,8 +9,8 @@ internal sealed class NewsPublisherStore(IUserData contexts, TimeProvider time) 
 {
     internal const int MaxPublishers = 25;
 
-    public Task<List<NewsPublisherEntry>> ListAsync(CancellationToken ct) =>
-        PersistenceAccessException.TranslateAsync(async () =>
+    public Task<IReadOnlyList<NewsPublisherEntry>> ListAsync(CancellationToken ct) =>
+        PersistenceAccessException.TranslateAsync<IReadOnlyList<NewsPublisherEntry>>(async () =>
         {
             await using var db = await contexts.CreateDbContextAsync(ct);
             var rows = await db.NewsPublishers.AsNoTracking().OrderBy(row => row.Name).ThenBy(row => row.PublisherId)

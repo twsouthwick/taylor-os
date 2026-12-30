@@ -366,9 +366,13 @@ public sealed class DesignStyleBrowserTests
         var design = page.GetByLabel("Design");
         await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Account" })).ToBeVisibleAsync();
         var revision = page.Locator(".settings-revision code");
-        await Expect(revision).ToHaveTextAsync(FixtureRevision);
-        await Expect(revision).ToHaveCSSAsync("user-select", "text");
-        Assert.True(await revision.EvaluateAsync<bool>("code => code.getBoundingClientRect().right <= window.innerWidth"));
+        await Expect(revision).ToHaveTextAsync(FixtureRevision[..12]);
+        await page.Context.GrantPermissionsAsync(["clipboard-read", "clipboard-write"]);
+        var copyRevision = page.GetByRole(AriaRole.Button, new() { Name = "Copy full revision" });
+        await Expect(copyRevision).ToBeEnabledAsync();
+        await copyRevision.PressAsync("Enter");
+        await Expect(page.GetByRole(AriaRole.Status).Filter(new() { HasText = "Revision copied." })).ToBeVisibleAsync();
+        Assert.Equal(FixtureRevision, await page.EvaluateAsync<string>("navigator.clipboard.readText()"));
         await Expect(design).ToHaveValueAsync("taylor");
 
         // Act
@@ -379,6 +383,18 @@ public sealed class DesignStyleBrowserTests
         Assert.Equal(style, designs.Saved(Alice));
         Assert.Null(await page.EvaluateAsync<string?>("localStorage.getItem('taylor-os.design')"));
         await Expect(design).ToHaveCSSAsync("border-top-left-radius", fieldRadius);
+        Assert.True(await page.Locator(".settings-grid").EvaluateAsync<bool>(
+            """
+            (grid, desktop) => {
+                const [account, appearance, about] = [...grid.children].map(card => card.getBoundingClientRect());
+                const fits = document.documentElement.scrollWidth <= window.innerWidth;
+                return fits && (desktop
+                    ? account.right <= appearance.left && appearance.right <= about.left
+                        && account.top === appearance.top && appearance.top === about.top
+                    : account.bottom <= appearance.top && appearance.bottom <= about.top
+                        && appearance.top - account.bottom < 24 && about.top - appearance.bottom < 24);
+            }
+            """, width > 896));
 
         var dashboardNav = page.GetByRole(AriaRole.Navigation, new() { Name = "Dashboard navigation" });
         if (width <= 896)
@@ -417,6 +433,60 @@ public sealed class DesignStyleBrowserTests
         await Expect(other.Locator("html")).ToHaveAttributeAsync("data-design", "taylor");
         await Expect(other.GetByLabel("Design")).ToHaveValueAsync("taylor");
         Assert.Null(designs.Saved(Bob));
+    }
+
+    [BrowserTheory]
+    [InlineData(390)]
+    [InlineData(1280)]
+    public async Task ProfileThemeAndTimeZoneFollowTheOwnerToAnotherBrowserWithoutLegacyThemeLeakage(int width)
+    {
+        // Arrange
+        var designs = new FakeDesignStyles();
+        await using var app = await StartAsync(designs);
+        var origin = new Uri(app.Urls.Single());
+        var settings = new Uri(origin, "/settings").AbsoluteUri;
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
+        var viewport = new ViewportSize { Width = width, Height = 850 };
+        const string legacyTheme = "localStorage.setItem('taylor-os.theme', 'violet')";
+        var page = await OpenAsync(browser, origin, Alice, viewport, legacyTheme);
+        await page.EmulateMediaAsync(new() { ColorScheme = ColorScheme.Dark });
+        await page.GotoAsync(settings);
+        await page.WaitForDashboardNavigationReadyAsync();
+        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-theme", "sage");
+        await Expect(page.GetByLabel("Display time zone")).ToHaveValueAsync("");
+
+        // Act
+        await page.GetByLabel("Theme", new() { Exact = true }).SelectOptionAsync("system");
+        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-theme", "system");
+        var zonePicker = page.GetByLabel("Display time zone");
+        await Expect(zonePicker).ToBeVisibleAsync();
+        await zonePicker.SelectOptionAsync("Pacific/Auckland");
+        await Expect(page.GetByLabel("Display time zone")).ToHaveValueAsync("Pacific/Auckland");
+
+        // Assert
+        var elsewhere = await OpenAsync(browser, origin, Alice, viewport, legacyTheme);
+        await elsewhere.EmulateMediaAsync(new() { ColorScheme = ColorScheme.Light });
+        Assert.Contains("data-theme=\"system\"", await (await elsewhere.GotoAsync(settings))!.TextAsync());
+        await elsewhere.WaitForDashboardNavigationReadyAsync();
+        await Expect(elsewhere.GetByLabel("Theme", new() { Exact = true })).ToHaveValueAsync("system");
+        await Expect(elsewhere.GetByLabel("Display time zone")).ToHaveValueAsync("Pacific/Auckland");
+        Assert.NotEqual(await page.Locator("body").EvaluateAsync<string>("body => getComputedStyle(body).backgroundColor"),
+            await elsewhere.Locator("body").EvaluateAsync<string>("body => getComputedStyle(body).backgroundColor"));
+        await Expect(page.GetByLabel("Theme", new() { Exact = true })).ToHaveValueAsync("system");
+
+        // Switch profiles without clearing browser storage.
+        await elsewhere.Context.AddCookiesAsync([new() { Name = FixtureAuthentication.Cookie, Value = Bob.ToString("D"), Url = origin.AbsoluteUri }]);
+        await elsewhere.ReloadAsync();
+        await Expect(elsewhere.Locator("html")).ToHaveAttributeAsync("data-theme", "sage");
+        await Expect(elsewhere.GetByLabel("Display time zone")).ToHaveValueAsync("");
+
+        await page.GetByLabel("Display time zone").SelectOptionAsync("");
+        await Expect(page.GetByLabel("Display time zone")).ToHaveValueAsync("");
+        await Expect(page.GetByLabel("Display time zone")).ToBeEnabledAsync();
+        await page.ReloadAsync();
+        await Expect(page.GetByLabel("Display time zone")).ToHaveValueAsync("");
+        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-theme", "system");
     }
 
     [BrowserTheory]
@@ -680,6 +750,7 @@ public sealed class DesignStyleBrowserTests
         {
             var user = TestUsers.Features(owner.Id);
             user.Features.Set(designs.For(owner.Id));
+            user.Features.Set(designs.DisplayFor(owner.Id));
             user.Features.Set(designs.Changes(owner.Id));
             user.Features.Set(Substitute.For<IAgentOrchestratorService>());
             user.Features.Set(Substitute.For<IJobLogReader>());
