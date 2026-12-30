@@ -85,6 +85,11 @@ dotnet test tests/TayOs.Data.Tests/TayOs.Data.Tests.csproj
 dotnet test tests/TayOs.Panes.Tests/TayOs.Panes.Tests.csproj
 ```
 
+Run the same unit suite with the built-in collector using
+`dotnet test taylor-os.slnx --filter 'Category!=Integration' --collect 'Code Coverage'`.
+For file fixtures copied to the test output, resolve paths from `AppContext.BaseDirectory`,
+not from the working directory or the source checkout.
+
 To run just one pane's tests, add a namespace filter such as
 `--filter 'FullyQualifiedName~TayOs.Panes.Tests.Calendar'`. To run just the boundary checks,
 use `--filter 'FullyQualifiedName~PaneNamespaceBoundaryTests'` in the same project.

@@ -143,7 +143,7 @@ jobs:
               --filter 'Database!=Postgres' \
               --logger "trx;LogFileName=$(basename "$project" .csproj).trx" \
               --results-directory "$RUNNER_TEMP/TestResults/$project" \
-              --collect "XPlat Code Coverage"
+              --collect "Code Coverage"
           done <<< "$TEST_PROJECTS"
 
       - name: Test PostgreSQL via AppHost
@@ -160,7 +160,7 @@ jobs:
               --filter 'Database=Postgres' \
               --logger 'trx;LogFileName=postgres.trx' \
               --results-directory "$results/$project" \
-              --collect "XPlat Code Coverage" || status=$?
+              --collect "Code Coverage" || status=$?
           done <<< "$TEST_PROJECTS"
           python3 - "$results" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
           import sys

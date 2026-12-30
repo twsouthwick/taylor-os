@@ -49,8 +49,13 @@ public sealed partial class ProviderBoundaryTests
     [Fact]
     public void SharedCodeDoesNotNameModulesOrVendors()
     {
-        var report = CompareWithAllowlist(FindOwnershipViolations(SharedOwnershipScan()), KnownOwnershipViolations);
+        // Arrange
+        var scans = SharedOwnershipScan();
 
+        // Act
+        var report = CompareWithAllowlist(FindOwnershipViolations(scans), KnownOwnershipViolations);
+
+        // Assert
         Assert.True(report.Count == 0, string.Join(Environment.NewLine, report));
     }
 
@@ -139,9 +144,9 @@ public sealed partial class ProviderBoundaryTests
         var constants = core.GetTypes()
             .Where(type => AreaOf(type) is not null)
             .SelectMany(type => type.GetFields(BindingFlags.Public | BindingFlags.Static)
-                .Where(field => field.IsLiteral && field.GetRawConstantValue() is string)
-                .Select(field => (Value: (string)field.GetRawConstantValue()!, Area: AreaOf(type)!, Name: $"{type.FullName}.{field.Name}")))
-            .ToLookup(constant => constant.Value, StringComparer.Ordinal);
+                .Select(field => (Value: PaneNamespaceBoundary.ReadStringConstant(field), Area: AreaOf(type)!, Name: $"{type.FullName}.{field.Name}")))
+            .Where(constant => constant.Value is not null)
+            .ToLookup(constant => constant.Value!, StringComparer.Ordinal);
 
         var found = new List<(string Source, string Target, string Detail, string Via)>();
         foreach (var scan in scans)

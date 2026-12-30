@@ -231,8 +231,7 @@ public sealed class IcsProviderTests
 
     private static HttpResponseMessage Response() => new(HttpStatusCode.OK)
     {
-        Content = new StreamContent(typeof(IcsProviderTests).Assembly.GetManifestResourceStream(
-            "TayOs.Provider.Ics.Tests.Fixtures.School.ics")!)
+        Content = new StreamContent(File.OpenRead(Path.Combine(AppContext.BaseDirectory, "Fixtures", "School.ics")))
     };
 
     private sealed class Context(IServiceProvider services, HttpClient client, ProviderAccountRow row, bool allowed) : IAccountFeatureContext

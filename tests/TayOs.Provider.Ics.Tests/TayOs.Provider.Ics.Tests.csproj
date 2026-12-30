@@ -15,6 +15,6 @@
     </PackageReference>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="..\..\src\Providers\TayOs.Provider.Ics\TayOs.Provider.Ics.csproj" />
-    <EmbeddedResource Include="Fixtures/*.ics" />
+    <None Update="Fixtures/*.ics" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
