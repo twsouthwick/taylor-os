@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -474,6 +475,7 @@ public sealed class ConnectedAccountResolverTests
         });
         var builder = Host.CreateEmptyApplicationBuilder(null);
         var services = builder.Services.AddSingleton<TimeProvider>(_time).AddOptions();
+        services.AddSingleton<IDataProtectionProvider, EphemeralDataProtectionProvider>();
         builder.RegisterTestAccountProviders();
         builder.TayOs.AddAccountFeatures().AddAccountBindingClients();
         configure?.Invoke(builder.TayOs);
@@ -514,7 +516,7 @@ public sealed class ConnectedAccountResolverTests
         boundUser.Features.Set<IUserChanges>(new OwnerUserChanges(user, _changes));
         services.AddSingleton<IAccountBindingClients>(sp => new AccountBindingClients(settings,
             refresher ?? new DelegatedTokenRefresher(), http, sp.GetRequiredService<CredentialAccountHttp>(),
-            _time, NullLogger<ConnectedAccountResolver>.Instance));
+            _time, NullLogger<ConnectedAccountResolver>.Instance, sp.GetRequiredService<CredentialAccessTokens>()));
         var provider = services.BuildServiceProvider();
         var grants = new UserAccountGrants(boundUser, new AccountConnections(boundUser, provider.GetServices<AccountProviderDefinition>()), provider);
         boundUser.Features.Set<IUserAccountGrants>(grants);

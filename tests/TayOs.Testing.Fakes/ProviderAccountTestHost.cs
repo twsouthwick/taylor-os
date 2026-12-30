@@ -23,6 +23,7 @@ public sealed class ProviderAccountTestHost : IAsyncDisposable
     public ProviderAccountTestHost(Action<ITayOsBuilder> configure)
     {
         _host.With<IDataProtectionProvider>(new EphemeralDataProtectionProvider())
+            .With<IUserProviders>(new EnabledProviders())
             .With<IJobLifecycleStore>(new UnexpectedJobLifecycle())
             .Configure(tayOs =>
             {
@@ -83,6 +84,13 @@ public sealed class ProviderAccountTestHost : IAsyncDisposable
     }
 
     public ValueTask DisposeAsync() => _host.DisposeAsync();
+
+    private sealed class EnabledProviders : IUserProviders
+    {
+        public Task<IReadOnlyList<IntegrationProviderChoice>> ListAsync(CancellationToken ct) => throw new NotSupportedException();
+        public Task<bool> IsEnabledAsync(string providerId, CancellationToken ct) => Task.FromResult(true);
+        public Task SetEnabledAsync(string providerId, bool enabled, CancellationToken ct) => throw new NotSupportedException();
+    }
 
     private static async Task<AccountGrant> ReadSavedAsync(ITayOsUser user, string providerId, ConnectedAccountSave saved,
         CancellationToken ct)
