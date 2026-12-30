@@ -1,13 +1,16 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Npgsql;
 using NSubstitute;
+using TayOs.Accounts;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
@@ -58,6 +61,25 @@ public sealed class JobWorkerTests
         Assert.Equal(new Finished(WorkItemStatus.Completed, "Done.", null, Partial), test.Store.Final(alice.Id));
         Assert.Equal(new Finished(WorkItemStatus.Completed, "Done.", null, Partial), test.Store.Final(bob.Id));
         Assert.True(test.Store.ResolvedAsSystem);
+    }
+
+    [Fact]
+    public async Task AJobForAnUnreadableAccountRequiresReconnectWithoutRunningItsHandler()
+    {
+        // Arrange
+        const string alias = "saved-account";
+        var account = Substitute.For<IConnectedAccount>();
+        account.Alias.Returns(alias);
+        account.Features.Returns(new FeatureCollection { [typeof(AccountGrantUnreadable)] = new AccountGrantUnreadable(ConnectedAccountAccess.MailRead) });
+        await using var test = new Harness(job => job with { ConnectionAlias = alias }, account: account);
+
+        // Act
+        await test.RunAsync();
+
+        // Assert
+        Assert.Equal(0, test.Handler.Runs);
+        Assert.Equal(new Finished(WorkItemStatus.Reconnect,
+            "Reconnect required. Reconnect this account in Connections before retrying.", "reconnect", null), test.Store.Final(test.Job.Id));
     }
 
     [Fact]
@@ -402,7 +424,8 @@ public sealed class JobWorkerTests
 
         public Harness(Func<JobSnapshot, JobSnapshot>? configureJob = null, JobRunnerOptions? options = null,
             Func<DashboardJobPayload, JobContext, IServiceProvider, CancellationToken, Task<JobOutcome>>? run = null,
-            CopilotSessionJournal? journal = null, bool recordCopilotSessions = true, bool enqueue = true)
+            CopilotSessionJournal? journal = null, bool recordCopilotSessions = true, bool enqueue = true,
+            IConnectedAccount? account = null)
         {
             var job = new JobSnapshot
             {
@@ -412,7 +435,8 @@ public sealed class JobWorkerTests
             Job = configureJob?.Invoke(job) ?? job;
             if (enqueue)
                 Store.Add(Job);
-            var services = new ServiceCollection()
+            var host = Host.CreateEmptyApplicationBuilder(null);
+            var services = host.Services
                 .AddScoped<IJobHandler<DashboardJobPayload>>(sp => new CountingHandler(Handler, run, sp))
                 .AddJob<DashboardJobPayload, IJobHandler<DashboardJobPayload>>(Job.Kind)
                 .AddScoped<IJobClaimStore>(sp => Store.ResolvedIn(sp))
@@ -420,14 +444,29 @@ public sealed class JobWorkerTests
             // The worker opens each job's user through the user features.
             services.AddTayOsUserHost().AddLogging().TryAddSingleton(TimeProvider.System);
             services.AddTaylorOsExecutionScopes();
+            if (account is not null)
+            {
+                services.AddSingleton(account);
+                host.TayOs.AddFeatureProvider<IUserFeatureContext, JobAccountLink>();
+            }
             _services = services.BuildServiceProvider(validateScopes: true);
             var failures = Substitute.For<ITransientFailureDetector>();
             failures.IsTransient(Arg.Any<Exception>()).Returns(true);
             var runnerOptions = Options.Create(options ?? new());
             var cycle = new JobDispatchCycle(Signals, _services.GetRequiredService<IOwnerScopeFactory>(),
-                [JobRegistration.For<DashboardJobPayload>(Job.Kind) with { RecordCopilotSessions = recordCopilotSessions }],
+                [JobRegistration.For<DashboardJobPayload>(Job.Kind) with
+                    { RecordCopilotSessions = recordCopilotSessions, Connection = JobConnection.Required }],
                 runnerOptions, NullLogger<JobDispatchCycle>.Instance, Time, copilotSessions: journal);
             Worker = new JobWorker(cycle, Signals, runnerOptions, Time, NullLogger<JobWorker>.Instance, failures);
+        }
+
+        private sealed class JobAccountLink(IConnectedAccount account) : IFeatureProvider<IUserFeatureContext>
+        {
+            public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+            {
+                context.Host.Features.SetKeyed(account.Alias, account);
+                return next();
+            }
         }
 
         public Task<bool> RunAsync() => Worker.ClaimAndRunAsync(default);

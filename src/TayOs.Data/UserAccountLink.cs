@@ -103,7 +103,8 @@ internal sealed class UserAccountEntries(ITayOsUser user, AccountConnections con
             {
                 var alias = grant.ConnectionId;
                 if (_entries.TryGetValue(alias, out var existing) && !existing.Changed.HasChanged && existing.Revision == grant.Revision
-                    && (!choicesChanged || existing.Account is null && !existing.Disabled
+                    && existing.Unreadable == grant.IsUnreadable
+                    && (!choicesChanged || existing.Unreadable || existing.Account is null && !existing.Disabled
                         || existing.Disabled != await user.Providers.IsEnabledAsync(grant.Provider, ct)))
                 {
                     next.Add(alias, existing);
@@ -114,7 +115,7 @@ internal sealed class UserAccountEntries(ITayOsUser user, AccountConnections con
                 // The aggregate watch covers aliases that weren't known before the query.
                 if (changed.HasChanged)
                     accountChanged = new CompositeChangeToken([accountChanged, changed]);
-                // Hosts without readable grants don't need the binder or its OAuth settings.
+                // The binder creates metadata-only hosts for unreadable grants without running provider links.
                 var binder = services.GetRequiredService<IConnectedAccountBinder>();
                 IConnectedAccount? account = null;
                 string? disabledProvider = null;
@@ -130,7 +131,7 @@ internal sealed class UserAccountEntries(ITayOsUser user, AccountConnections con
                     ? new AccountProviderUnavailable(alias, grant.Provider, grant.DisplayName ?? grant.Provider, grant.Access)
                         { DisabledProviderName = disabledProvider }
                     : null;
-                next.Add(alias, new(grant.Revision, accountChanged, account, unavailable, disabledProvider is not null));
+                next.Add(alias, new(grant.Revision, accountChanged, account, unavailable, disabledProvider is not null, grant.IsUnreadable));
             }
 
             return next;
@@ -148,5 +149,5 @@ internal sealed class UserAccountEntries(ITayOsUser user, AccountConnections con
     }
 
     private sealed record Entry(Guid Revision, IChangeToken Changed, IConnectedAccount? Account, AccountProviderUnavailable? Unavailable,
-        bool Disabled);
+        bool Disabled, bool Unreadable);
 }

@@ -43,16 +43,22 @@ public sealed class AccountConnectionGroup(AccountPaneProviders providers) : ICo
     internal static ConnectionAttention UnavailableAttention { get; } =
         new("Provider unavailable", "This saved account's provider is unavailable.");
 
+    internal static ConnectionAttention UnreadableAttention { get; } =
+        new("Needs reconnect", "Taylor OS can't read this account's saved sign-in. Reconnect this account.");
+
     internal static AccountRecovery? Recovery(IConnectedAccount account, AccountPaneProviders providers) =>
-        providers.ById.TryGetValue(account.Provider.Id, out var provider)
+        account.Features.Get<AccountGrantUnreadable>() is not null
+            ? new(account.Alias, account.DisplayName, false, false, UnreadableAttention)
+            : providers.ById.TryGetValue(account.Provider.Id, out var provider)
             ? new(account.Alias, account.DisplayName, provider.CredentialFields is not null,
                 account.Features.Get<AccountCredentialUpdateRequired>() is not null) : null;
 
-    internal sealed record AccountRecovery(string Alias, string DisplayName, bool HasCredentialFields, bool RequiresCredentials)
+    internal sealed record AccountRecovery(string Alias, string DisplayName, bool HasCredentialFields, bool RequiresCredentials,
+        ConnectionAttention? Override = null)
     {
-        internal ConnectionAttention? Attention(IReadOnlyList<WorkItemProgress> jobs) => HasCredentialFields
+        internal ConnectionAttention? Attention(IReadOnlyList<WorkItemProgress> jobs) => Override ?? (HasCredentialFields
             ? RequiresCredentials ? new("Update credentials", "Update the saved credentials to use this account again.") : null
             : RequiresCredentials || AccountsTab.LatestJobRequiresReconnect(jobs, Alias)
-                ? new("Reconnect needed", "Sign in again to restore access to this account.") : null;
+                ? new("Reconnect needed", "Sign in again to restore access to this account.") : null);
     }
 }

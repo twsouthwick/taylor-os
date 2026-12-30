@@ -34,16 +34,16 @@ provider's links their row; the context exposes no grant.
 ## Read accounts on a user
 
 Use `user.Accounts` to enumerate and `user.Account(alias)` to look up a bound account. The platform
-loads the owner's readable grants once per provider when the scope opens; the binder and its OAuth
-settings aren't resolved if there are no readable grants. A later user link can use
+loads the owner's saved grants once per provider when the scope opens. An unreadable grant binds an
+`AccountGrantUnreadable` marker instead of running the capability chain. A later user link can use
 `AddKeyed<IConnectedAccount>` to contribute an account or `SetKeyedAsync<IConnectedAccount>` to replace one
 without moving it. In a long-lived scope use `ReadAccountsAsync(ct)` or `ReadAccountAsync(alias, ct)`
 to replace only invalidated bound accounts and reconcile newly added or removed aliases before reading.
 `user.IsAccountProviderUnavailable(alias)` distinguishes a readable grant with no binding provider
-from a missing or unreadable grant. `account.Access` is for display. Revision-fenced work uses
+from a missing grant or a bound account with `AccountGrantUnreadable`. `account.Access` is for display. Revision-fenced work uses
 `user.BindAccountAsync(alias, revision, ct)` to bind from the matching stored grant,
-not from a user entry. A changed revision is reported separately from a missing grant or unavailable
-provider. Use `user.ReadAccountRevisionAsync<TFeature>(alias, ct)` for admission checks that require
+not from a user entry. A changed revision is reported separately from a missing grant, unavailable
+provider or unreadable grant that requires reconnecting. Use `user.ReadAccountRevisionAsync<TFeature>(alias, ct)` for admission checks that require
 a currently granted feature.
 
 ## Add an account provider

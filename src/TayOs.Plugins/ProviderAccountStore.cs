@@ -18,7 +18,7 @@ public sealed record ConnectedAccountSave(string Outcome, Guid? Revision = null)
 
 public interface IProviderAccountStore
 {
-    /// <summary>Loads the current owner's readable grants in one query for this provider.</summary>
+    /// <summary>Loads the current owner's grants, including metadata for unreadable sign-ins, in one query.</summary>
     Task<AccountGrant[]> LoadAllAsync(CancellationToken ct);
     Task<ReconnectTarget?> GetReconnectTargetAsync(string id, CancellationToken ct);
     Task<ConnectedAccountSave> SaveGrantAsync(ReconnectTarget? target,
@@ -49,12 +49,14 @@ public sealed class ProviderAccountStore<TRow>(string provider,
     IEnumerable<IAccountRemovalObserver> removalObservers) : IProviderAccountStore, ICredentialAccountStore
     where TRow : ProviderAccountRow, new()
 {
+    internal UnreadableAccountWarnings ReadWarnings { private get; set; } = new();
+
     public async Task<AccountGrant[]> LoadAllAsync(CancellationToken ct)
     {
         await using var db = await user.Data.CreateDbContextAsync(ct);
         var rows = await db.Set<TRow>().AsNoTracking().Include(a => a.Connection)
             .OrderBy(a => a.Connection.DisplayName).ThenBy(a => a.Alias).ToArrayAsync(ct);
-        return rows.Select(ReadGrant).OfType<AccountGrant>().ToArray();
+        return rows.Select(ReadGrant).ToArray();
     }
 
     public async Task<ReconnectTarget?> GetReconnectTargetAsync(string id, CancellationToken ct)
@@ -228,7 +230,7 @@ public sealed class ProviderAccountStore<TRow>(string provider,
         await transaction.CommitAsync(ct);
     }
 
-    /// <summary>Reads the delegated grant for one owner's connection, or null when it is missing or unreadable.</summary>
+    /// <summary>Reads the grant for one owner's connection, or null when the connection is missing.</summary>
     public async Task<AccountGrant?> GetGrantAsync(string connectionId, CancellationToken ct)
     {
         await using var db = await user.Data.CreateDbContextAsync(ct);
@@ -237,7 +239,7 @@ public sealed class ProviderAccountStore<TRow>(string provider,
         return account is null ? null : ReadGrant(account);
     }
 
-    private AccountGrant? ReadGrant(TRow account)
+    private AccountGrant ReadGrant(TRow account)
     {
         try
         {
@@ -259,8 +261,9 @@ public sealed class ProviderAccountStore<TRow>(string provider,
         }
         catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or JsonException)
         {
-            logger.LogWarning("A stored {Provider} account grant could not be read.", provider);
-            return null;
+            if (ReadWarnings.FirstFailure(user.Id, account.Alias, account.Revision))
+                logger.LogWarning("The saved sign-in for account {AccountId} could not be read.", account.Alias);
+            return AccountGrant.Unreadable(account.Alias, provider, account.Revision, account.Access, account.Connection.DisplayName);
         }
     }
 
@@ -271,9 +274,9 @@ public sealed class ProviderAccountStore<TRow>(string provider,
     /// </summary>
     public async Task<AccountGrant?> SaveRefreshedTokensAsync(AccountGrant grant, DelegatedTokens tokens, CancellationToken ct)
     {
-        if (grant.Provider != provider)
+        if (grant.Provider != provider || grant.IsUnreadable)
         {
-            throw new ArgumentException("The grant belongs to another provider.", nameof(grant));
+            throw new ArgumentException("The grant must be readable and belong to this provider.", nameof(grant));
         }
         var ownerId = user.Id;
         await using var db = await user.Data.CreateDbContextAsync(ct);
@@ -288,6 +291,13 @@ public sealed class ProviderAccountStore<TRow>(string provider,
         await transaction.CommitAsync(ct);
         return saved ? grant with { Tokens = tokens, ProtectedTokens = ciphertext } : null;
     }
+}
+
+internal sealed class UnreadableAccountWarnings
+{
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(Guid Owner, string Alias, Guid Revision), byte> _failed = new();
+
+    public bool FirstFailure(Guid owner, string alias, Guid revision) => _failed.TryAdd((owner, alias, revision), 0);
 }
 
 public static class ConnectedAccountCacheGeneration
