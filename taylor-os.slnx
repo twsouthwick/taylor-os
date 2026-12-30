@@ -45,6 +45,7 @@
     <Project Path="tests/os-web.Tests/os-web.Tests.csproj" />
     <Project Path="tests/TayOs.Agents.Tests/TayOs.Agents.Tests.csproj" />
     <Project Path="tests/TayOs.AI.Tests/TayOs.AI.Tests.csproj" />
+    <Project Path="tests/TayOs.Calendar.Tests/TayOs.Calendar.Tests.csproj" />
     <Project Path="tests/TayOs.Core.Tests/TayOs.Core.Tests.csproj" />
     <Project Path="tests/TayOs.Provider.CalDav.Tests/TayOs.Provider.CalDav.Tests.csproj" />
     <Project Path="tests/TayOs.Provider.Google.Tests/TayOs.Provider.Google.Tests.csproj" />

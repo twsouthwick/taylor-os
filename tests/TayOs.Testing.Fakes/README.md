@@ -26,5 +26,8 @@ topics and can expire watches without recording a write. The connected-account
 doubles model revision fences and async state queries against an isolated EF
 in-memory store. The in-memory provider does not check relational translation;
 keep PostgreSQL tests for translation, transactions, and constraints.
+`InMemoryCalendarStore` holds one owner's calendar connections, selections and
+saved previews; tests connect, reconnect or disconnect accounts, complete previews
+and lose leases on it. `InMemorySharedCache` keeps cache entries in process.
 Use `ScriptedHttpHandler` for HTTP request snapshots and queued responses, and
 `ScriptedChatClient` to script non-streaming replies without contacting Copilot.
