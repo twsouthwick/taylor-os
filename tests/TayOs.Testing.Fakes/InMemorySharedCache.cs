@@ -18,7 +18,7 @@ public sealed class InMemorySharedCache : ISharedCache
         var key = (feature, scope, identifier);
         if (_entries.TryGetValue(key, out var cached) && cached is T value)
             return value;
-        var pending = _pending.GetOrAdd(key, _ => new(async () =>
+        var pending = _pending.GetOrAdd(key, missing => new(async () =>
         {
             try
             {
