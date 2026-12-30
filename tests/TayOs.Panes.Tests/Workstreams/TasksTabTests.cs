@@ -23,11 +23,13 @@ public sealed class TasksTabTests
 
         // Assert
         Assert.Equal("1 in flight", rendered.Shell().Badge);
-        Assert.Equal("Job filters", rendered.Find("[aria-label='Views and filters'] nav.pane-rail").GetAttribute("aria-label"));
-        Assert.NotNull(rendered.Find("[aria-label='Main content'] [aria-label=Jobs]"));
+        Assert.Equal(PaneRegion.Rail, rendered.RegionOf("job-filters"));
+        Assert.NotNull(rendered.Find("nav[aria-label='Job filters']"));
+        Assert.Equal(["jobs"], rendered.RegionControlIds(PaneRegion.Main));
         Assert.Equal(["Job queued", "Job done"], Titles(rendered));
-        Assert.NotNull(rendered.Find("[aria-label=Details] [data-state=no-selection]"));
-        Assert.Empty(rendered.FindAll(".pane-layout__main button:not(.job-row)"));
+        Assert.Empty(rendered.FindAll("[aria-label=Jobs] button:not(.job-row)"));
+        Assert.Equal(PaneRegion.Detail, rendered.RegionOf("job-detail"));
+        Assert.NotNull(rendered.Find("[data-state=no-selection]"));
     }
 
     [Fact]
@@ -62,6 +64,7 @@ public sealed class TasksTabTests
     [InlineData(5, new[] { "Retry" })]
     public async Task SelectingAJobShowsOnlyTheActionsItAllowsInTheDetail(int index, string[] actions)
     {
+        // Arrange
         await using var ui = new BunitContext();
         WorkItemProgress[] items =
         [
@@ -74,124 +77,182 @@ public sealed class TasksTabTests
         ];
         var rendered = Render(ui, items);
 
+        // Act
         await rendered.FindAll(".job-row")[index].ClickAsync(new());
 
+        // Assert
         Assert.Equal("true", rendered.FindAll(".job-row")[index].GetAttribute("aria-current"));
-        Assert.Equal(items[index].Title, rendered.Find(".pane-detail h3").TextContent);
-        Assert.Equal(actions, rendered.FindAll(".pane-detail__actions button, .action-confirmation button")
+        Assert.Equal(items[index].Title, rendered.DetailHeading().TextContent);
+        Assert.Equal(actions, rendered.FindAll(JobActions + " button, .action-confirmation button")
             .Select(button => button.TextContent).ToArray());
+        Assert.Equal(1, rendered.Shell().DetailRequest);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task NarrowJobLinkOpensItsDetailAndBackKeepsTheSelectedJob(bool initiallyLoaded)
+    [Fact]
+    public async Task AJobLinkOpensTheLinkedJobsDetailWithItsProgress()
     {
+        // Arrange
         await using var ui = new BunitContext();
-        var layout = ui.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js");
-        layout.Setup<bool>("openDetail", _ => true).SetResult(true);
-        layout.Setup<bool>("hasSelection", _ => true).SetResult(true);
-        layout.SetupVoid("focusDetail", _ => true).SetVoidResult();
-        layout.SetupVoid("restoreList", _ => true).SetVoidResult();
-        var queued = Job("queued", WorkItemStatus.Queued);
-        var running = Job("running", WorkItemStatus.Running, percent: 45);
-        var context = new PaneViewContext(initiallyLoaded ? [queued, running] : [queued], null, default, default);
-        var tab = ui.Render<TasksTab>(parameters => parameters
-            .Add(t => t.Title, "Queue")
-            .Add(t => t.Context, context)
-            .AddCascadingValue(new PaneNavigation(new PaneDestination("workstreams", ItemId: running.Id), default)));
 
-        if (!initiallyLoaded)
-        {
-            Assert.Contains("This job is unavailable.", tab.Markup);
-            tab.Render(parameters => parameters.Add(t => t.Context, context with { WorkItems = [queued, running] }));
-        }
+        // Act
+        var tab = RenderLinked(ui, [LinkQueued, LinkRunning], LinkRunning.Id);
 
-        Assert.Equal("detail", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
-        Assert.Equal(running.Title, tab.Find(".pane-detail h3").TextContent);
-        Assert.Contains("45% complete", tab.Find(".pane-detail__meta").TextContent);
-        tab.Find(".pane-layout__back").Click();
+        // Assert
+        Assert.Equal(1, tab.Shell().DetailRequest);
+        Assert.Equal("Back to jobs", tab.Shell().BackLabel);
+        Assert.Equal(LinkRunning.Title, tab.DetailHeading().TextContent);
+        Assert.Contains("45% complete", tab.DetailHeader().TextContent);
+        Assert.Equal(LinkRunning.Title, tab.Find(".job-row[aria-current=true] .job-row__title").TextContent);
+    }
 
-        Assert.Equal("list", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
-        Assert.Equal(running.Title, tab.Find(".job-row[aria-current=true] .job-row__title").TextContent);
-        Assert.Single(layout.Invocations, call => call.Identifier == "restoreList");
+    [Fact]
+    public async Task AJobLinkToAJobThatHasNotLoadedYetShowsItAsUnavailable()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
 
-        tab.Render(parameters => parameters.Add(t => t.Context, context with { WorkItems = [queued, running with { PercentComplete = 50 }] }));
-        Assert.Equal("list", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
+        // Act
+        var tab = RenderLinked(ui, [LinkQueued], LinkRunning.Id);
+
+        // Assert
+        Assert.Contains("This job is unavailable.", tab.Markup);
+        Assert.Equal(1, tab.Shell().DetailRequest);
+    }
+
+    [Fact]
+    public async Task AJobLinkShowsItsJobOnceItLoads()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
+        var tab = RenderLinked(ui, [LinkQueued], LinkRunning.Id);
+
+        // Act
+        tab.Render(parameters => parameters.Add(t => t.Context, new PaneViewContext([LinkQueued, LinkRunning], null, default, default)));
+
+        // Assert
+        Assert.Equal(1, tab.Shell().DetailRequest);
+        Assert.Equal(LinkRunning.Title, tab.DetailHeading().TextContent);
+        Assert.Contains("45% complete", tab.DetailHeader().TextContent);
+    }
+
+    [Fact]
+    public async Task LaterJobUpdatesKeepTheLinkedJobSelectedWithoutReopeningItsDetail()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
+        var tab = RenderLinked(ui, [LinkQueued, LinkRunning], LinkRunning.Id);
+        await tab.GoBackAsync();
+
+        // Act
+        tab.Render(parameters => parameters.Add(t => t.Context,
+            new PaneViewContext([LinkQueued, LinkRunning with { PercentComplete = 50 }], null, default, default)));
+
+        // Assert
+        Assert.Equal(1, tab.Shell().DetailRequest);
+        Assert.Equal(LinkRunning.Title, tab.Find(".job-row[aria-current=true] .job-row__title").TextContent);
     }
 
     [Fact]
     public async Task SelectingAnotherJobSupersedesAPendingJobLink()
     {
+        // Arrange
         await using var ui = new BunitContext();
-        var layout = ui.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js");
-        layout.Setup<bool>("openDetail", _ => true).SetResult(true);
-        layout.Setup<bool>("hasSelection", _ => true).SetResult(true);
-        layout.SetupVoid("focusDetail", _ => true).SetVoidResult();
-        layout.SetupVoid("restoreList", _ => true).SetVoidResult();
-        var queued = Job("queued", WorkItemStatus.Queued);
         var linked = Job("linked", WorkItemStatus.Running);
-        var context = new PaneViewContext([queued], null, default, default);
-        var tab = ui.Render<TasksTab>(parameters => parameters
-            .Add(t => t.Context, context)
-            .AddCascadingValue(new PaneNavigation(new PaneDestination("workstreams", ItemId: linked.Id), default)));
-
+        var tab = RenderLinked(ui, [LinkQueued], linked.Id);
         tab.Find(".job-row").Click();
-        Assert.Equal(queued.Title, tab.Find(".pane-detail h3").TextContent);
-        tab.Find(".pane-layout__back").Click();
-        tab.Render(parameters => parameters.Add(t => t.Context, context with { WorkItems = [queued, linked] }));
+        var request = tab.Shell().DetailRequest;
+        await tab.GoBackAsync();
 
-        Assert.Equal("list", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
-        Assert.Equal(queued.Title, tab.Find(".job-row[aria-current=true] .job-row__title").TextContent);
+        // Act
+        tab.Render(parameters => parameters.Add(t => t.Context, new PaneViewContext([LinkQueued, linked], null, default, default)));
+
+        // Assert
+        Assert.Equal(request, tab.Shell().DetailRequest);
+        Assert.Equal(LinkQueued.Title, tab.Find(".job-row[aria-current=true] .job-row__title").TextContent);
+        Assert.Equal(LinkQueued.Title, tab.DetailHeading().TextContent);
     }
 
     [Fact]
-    public async Task DeepLinkReadsOutsideTheListAndDiscardsAnObsoleteRead()
+    public async Task ADeepLinkShowsThatItIsLoadingTheJob()
     {
+        // Arrange
         await using var ui = new BunitContext();
-        var layout = ui.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js");
-        layout.Setup<bool>("openDetail", _ => true).SetResult(false);
-        var first = Job("first", WorkItemStatus.Completed);
-        var saved = Job("saved", WorkItemStatus.Completed);
-        var late = new TaskCompletionSource<WorkItemProgress?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var firstRead = CancellationToken.None;
-        var context = new PaneViewContext([], null, default, default)
-        {
-            ReadJob = (id, ct) =>
-            {
-                if (id != first.Id)
-                    return Task.FromResult(id == saved.Id ? saved : null);
-                firstRead = ct;
-                return late.Task;
-            }
-        };
+        var reads = new DeepLinkReads();
 
-        var tab = ui.Render<CascadingValue<PaneNavigation>>(p => SetSelection(p, first.Id));
+        // Act
+        var tab = reads.Render(ui, reads.First.Id);
+
+        // Assert
         Assert.Contains("Loading job", tab.Markup);
+    }
 
-        tab.Render(p => SetSelection(p, saved.Id));
-        Assert.True(firstRead.IsCancellationRequested);
-        Assert.Equal(saved.Title, tab.Find(".pane-detail h3").TextContent);
+    [Fact]
+    public async Task ADeepLinkReadsAJobOutsideTheListAndCancelsTheObsoleteRead()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
+        var reads = new DeepLinkReads();
+        var tab = reads.Render(ui, reads.First.Id);
+
+        // Act
+        tab.Render(p => reads.Select(p, reads.Saved.Id));
+
+        // Assert
+        Assert.True(reads.FirstRead.IsCancellationRequested);
+        Assert.Equal(reads.Saved.Title, tab.DetailHeading().TextContent);
         Assert.Contains("No jobs yet.", tab.Markup);
+    }
 
+    [Fact]
+    public async Task AnObsoleteDeepLinkReadThatFinishesLateIsDiscarded()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
+        var reads = new DeepLinkReads();
+        var tab = reads.Render(ui, reads.First.Id);
+        tab.Render(p => reads.Select(p, reads.Saved.Id));
         var controller = tab.FindComponent<TasksTab>();
         var renderCount = controller.RenderCount;
-        late.SetResult(first);
+
+        // Act
+        reads.Late.SetResult(reads.First);
+
+        // Assert
         controller.WaitForState(() => controller.RenderCount > renderCount);
-        Assert.Equal(saved.Title, tab.Find(".pane-detail h3").TextContent);
+        Assert.Equal(reads.Saved.Title, tab.DetailHeading().TextContent);
+    }
 
-        tab.Render(p => SetSelection(p, "missing"));
+    [Fact]
+    public async Task ADeepLinkToAMissingJobShowsItAsUnavailableWithoutActions()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
+        var reads = new DeepLinkReads();
+        var tab = reads.Render(ui, reads.Saved.Id);
+
+        // Act
+        tab.Render(p => reads.Select(p, "missing"));
+
+        // Assert
         Assert.Contains("This job is unavailable.", tab.Markup);
-        Assert.Empty(tab.FindAll(".pane-detail__actions button, .action-confirmation button"));
-        Assert.DoesNotContain(saved.Title, tab.Markup);
+        Assert.Empty(tab.FindAll(JobActions + " button, .action-confirmation button"));
+        Assert.DoesNotContain(reads.Saved.Title, tab.Markup);
+    }
 
-        tab.Render(p => SetSelection(p, null));
+    [Fact]
+    public async Task ClearingTheDeepLinkAsksForASelection()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
+        var reads = new DeepLinkReads();
+        var tab = reads.Render(ui, reads.Saved.Id);
+
+        // Act
+        tab.Render(p => reads.Select(p, null));
+
+        // Assert
         Assert.NotNull(tab.Find("[data-state=no-selection]"));
-
-        void SetSelection(
-            ComponentParameterCollectionBuilder<CascadingValue<PaneNavigation>> parameters, string? id) =>
-            parameters.Add(c => c.Value, new PaneNavigation(new PaneDestination("workstreams", ItemId: id), default))
-                .AddChildContent<TasksTab>(child => child.Add(t => t.Context, context));
+        Assert.Equal(0, tab.FindComponent<TasksTab>().Shell().DetailRequest);
     }
 
     [Fact]
@@ -349,53 +410,99 @@ public sealed class TasksTabTests
     }
 
     [Fact]
-    public async Task CancelAndRetryInvokeTheSuppliedCallbacksWithTheirJob()
+    public async Task CancellingAJobAsksForConfirmationBeforeInvokingTheCallback()
     {
+        // Arrange
         await using var ui = new BunitContext();
-        var cancelled = new List<string>();
-        var retried = new List<string>();
-        var receiver = new object();
-        var context = new PaneViewContext(
-            [Job("q1", WorkItemStatus.Queued), Job("f1", WorkItemStatus.Failed) with { ReplaySafe = true }],
-            null,
-            EventCallback.Factory.Create<WorkItemProgress>(receiver, item => cancelled.Add(item.Id)),
-            EventCallback.Factory.Create<WorkItemProgress>(receiver, item => retried.Add(item.Id)));
-        var rendered = Render(ui, context);
+        var (rendered, cancelled, _) = RenderCancellable(ui);
+        await rendered.FindAll(".job-row")[0].ClickAsync(new());
 
+        // Act
+        await rendered.Find(".action-confirmation button").ClickAsync(new());
+
+        // Assert
+        Assert.Empty(cancelled);
+        Assert.NotNull(rendered.Find(".action-confirmation__actions button[data-action=destructive]"));
+    }
+
+    [Fact]
+    public async Task ConfirmingCancellationInvokesTheCancelCallbackWithItsJob()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
+        var (rendered, cancelled, retried) = RenderCancellable(ui);
         await rendered.FindAll(".job-row")[0].ClickAsync(new());
         await rendered.Find(".action-confirmation button").ClickAsync(new());
-        Assert.Empty(cancelled);
-        await rendered.Find(".action-confirmation__actions button[data-action=destructive]").ClickAsync(new());
-        await rendered.FindAll(".job-row")[1].ClickAsync(new());
-        await rendered.Find(".pane-detail__actions button").ClickAsync(new());
 
+        // Act
+        await rendered.Find(".action-confirmation__actions button[data-action=destructive]").ClickAsync(new());
+
+        // Assert
         Assert.Equal(["q1"], cancelled);
+        Assert.Empty(retried);
+    }
+
+    [Fact]
+    public async Task RetryingAFailedJobInvokesTheRetryCallbackWithItsJob()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
+        var (rendered, cancelled, retried) = RenderCancellable(ui);
+        await rendered.FindAll(".job-row")[1].ClickAsync(new());
+
+        // Act
+        await rendered.Find(JobActions + " button").ClickAsync(new());
+
+        // Assert
         Assert.Equal(["f1"], retried);
+        Assert.Empty(cancelled);
+    }
+
+    [Fact]
+    public async Task RailCountsTheJobsInEachFilter()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
+
+        // Act
+        var rendered = RenderEveryStatus(ui);
+
+        // Assert
+        Assert.Equal(
+            [("All jobs", "6"), ("Active", "2"), ("Needs attention", "2"), ("Finished", "2")],
+            rendered.RailItems().Select(item => (item.RailText(), item.RailCount())).ToArray());
+        Assert.Equal("All jobs", rendered.Shell().RailSummary);
     }
 
     [Fact]
     public async Task RailFiltersTheListWithoutClearingTheSelectedJob()
     {
+        // Arrange
         await using var ui = new BunitContext();
-        var rendered = Render(ui,
-        [
-            Job("q", WorkItemStatus.Queued), Job("r", WorkItemStatus.Running), Job("f", WorkItemStatus.Failed),
-            Job("x", WorkItemStatus.Reconnect), Job("c", WorkItemStatus.Completed), Job("k", WorkItemStatus.Cancelled),
-        ]);
-        Assert.Equal(
-            [("All jobs", "6"), ("Active", "2"), ("Needs attention", "2"), ("Finished", "2")],
-            rendered.FindAll(".pane-rail-item").Select(item => (
-                item.QuerySelector(".pane-rail-item__text")!.TextContent,
-                item.QuerySelector(".pane-rail-item__count")!.TextContent)).ToArray());
+        var rendered = RenderEveryStatus(ui);
         await rendered.FindAll(".job-row")[0].ClickAsync(new());
 
-        await Rail(rendered, "Needs attention").ClickAsync(new());
+        // Act
+        await rendered.RailItem("Needs attention").ClickAsync(new());
 
-        Assert.Equal("page", Rail(rendered, "Needs attention").GetAttribute("aria-current"));
+        // Assert
+        Assert.Equal("page", rendered.RailItem("Needs attention").GetAttribute("aria-current"));
+        Assert.Equal("Needs attention", rendered.Shell().RailSummary);
         Assert.Equal(["Job f", "Job x"], Titles(rendered));
-        Assert.Equal("Job q", rendered.Find(".pane-detail h3").TextContent);
+        Assert.Equal("Job q", rendered.DetailHeading().TextContent);
+    }
 
-        await Rail(rendered, "Finished").ClickAsync(new());
+    [Fact]
+    public async Task TheFinishedFilterListsCompletedAndCancelledJobs()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
+        var rendered = RenderEveryStatus(ui);
+
+        // Act
+        await rendered.RailItem("Finished").ClickAsync(new());
+
+        // Assert
         Assert.Equal(["Job c", "Job k"], Titles(rendered));
     }
 
@@ -407,7 +514,7 @@ public sealed class TasksTabTests
         var rendered = Render(ui, [Job("c", WorkItemStatus.Completed)]);
 
         // Act
-        await Rail(rendered, "Active").ClickAsync(new());
+        await rendered.RailItem("Active").ClickAsync(new());
 
         // Assert
         Assert.Equal("No jobs in Active.", rendered.Find("[data-state=no-jobs]").TextContent.Trim());
@@ -448,18 +555,78 @@ public sealed class TasksTabTests
     private static IRenderedComponent<TasksTab> Render(BunitContext ui, WorkItemProgress[] items) =>
         Render(ui, new PaneViewContext(items, null, default, default));
 
+    private const string JobActions = "[role=toolbar][aria-label='Job actions']";
+    private static readonly WorkItemProgress LinkQueued = Job("queued", WorkItemStatus.Queued);
+    private static readonly WorkItemProgress LinkRunning = Job("running", WorkItemStatus.Running, percent: 45);
+
     private static IRenderedComponent<TasksTab> Render(BunitContext ui, PaneViewContext context)
     {
-        // A wide pane: list and detail stay side by side.
-        ui.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js").Setup<bool>("openDetail", _ => true).SetResult(false);
+        // The shell's layout script answers as a wide pane, so the list and detail stay side by side.
+        ui.JSInterop.Mode = JSRuntimeMode.Loose;
         return ui.Render<TasksTab>(parameters => parameters.Add(tab => tab.Title, "Queue").Add(tab => tab.Context, context));
+    }
+
+    private static IRenderedComponent<TasksTab> RenderLinked(BunitContext ui, WorkItemProgress[] items, string id)
+    {
+        ui.JSInterop.Mode = JSRuntimeMode.Loose;
+        return ui.Render<TasksTab>(parameters => parameters
+            .Add(t => t.Title, "Queue")
+            .Add(t => t.Context, new PaneViewContext(items, null, default, default))
+            .AddCascadingValue(new PaneNavigation(new PaneDestination("workstreams", ItemId: id), default)));
+    }
+
+    private static IRenderedComponent<TasksTab> RenderEveryStatus(BunitContext ui) => Render(ui,
+    [
+        Job("q", WorkItemStatus.Queued), Job("r", WorkItemStatus.Running), Job("f", WorkItemStatus.Failed),
+        Job("x", WorkItemStatus.Reconnect), Job("c", WorkItemStatus.Completed), Job("k", WorkItemStatus.Cancelled),
+    ]);
+
+    private static (IRenderedComponent<TasksTab> Rendered, List<string> Cancelled, List<string> Retried) RenderCancellable(BunitContext ui)
+    {
+        var cancelled = new List<string>();
+        var retried = new List<string>();
+        var receiver = new object();
+        var context = new PaneViewContext(
+            [Job("q1", WorkItemStatus.Queued), Job("f1", WorkItemStatus.Failed) with { ReplaySafe = true }],
+            null,
+            EventCallback.Factory.Create<WorkItemProgress>(receiver, item => cancelled.Add(item.Id)),
+            EventCallback.Factory.Create<WorkItemProgress>(receiver, item => retried.Add(item.Id)));
+        return (Render(ui, context), cancelled, retried);
     }
 
     private static string[] Titles(IRenderedComponent<TasksTab> rendered) =>
         rendered.FindAll(".job-row__title").Select(title => title.TextContent).ToArray();
 
-    private static AngleSharp.Dom.IElement Rail(IRenderedComponent<TasksTab> rendered, string text) =>
-        rendered.FindAll(".pane-rail-item").Single(item => item.QuerySelector(".pane-rail-item__text")!.TextContent == text);
+    private sealed class DeepLinkReads
+    {
+        public WorkItemProgress First { get; } = Job("first", WorkItemStatus.Completed);
+        public WorkItemProgress Saved { get; } = Job("saved", WorkItemStatus.Completed);
+        public TaskCompletionSource<WorkItemProgress?> Late { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public CancellationToken FirstRead { get; private set; }
+
+        private readonly PaneViewContext _context;
+
+        public DeepLinkReads() => _context = new([], null, default, default)
+        {
+            ReadJob = (id, ct) =>
+            {
+                if (id != First.Id)
+                    return Task.FromResult(id == Saved.Id ? Saved : null);
+                FirstRead = ct;
+                return Late.Task;
+            }
+        };
+
+        public IRenderedComponent<CascadingValue<PaneNavigation>> Render(BunitContext ui, string? id)
+        {
+            ui.JSInterop.Mode = JSRuntimeMode.Loose;
+            return ui.Render<CascadingValue<PaneNavigation>>(p => Select(p, id));
+        }
+
+        public void Select(ComponentParameterCollectionBuilder<CascadingValue<PaneNavigation>> parameters, string? id) =>
+            parameters.Add(c => c.Value, new PaneNavigation(new PaneDestination("workstreams", ItemId: id), default))
+                .AddChildContent<TasksTab>(child => child.Add(t => t.Context, _context));
+    }
 
     internal static WorkItemProgress Job(string id, WorkItemStatus status, int percent = 0) =>
         new(id, "test", $"Job {id}", status, percent, $"Message {id}", DateTimeOffset.UnixEpoch, [], []);

@@ -66,35 +66,67 @@ public sealed class JobComponentTests
     }
 
     [Fact]
-    public async Task RailListsEveryFilterWithCountsAndReportsChanges()
+    public async Task RailListsEveryFilterWithCounts()
     {
+        // Arrange
+        await using var ui = new BunitContext();
+
+        // Act
+        var rail = RenderRail(ui, _ => { });
+
+        // Assert
+        Assert.Equal(["2", "1", "1", "0"], rail.RailItems().Select(item => item.RailCount()).ToArray());
+        Assert.Equal("Active", rail.SelectedRailItem().RailText());
+    }
+
+    [Fact]
+    public async Task ChoosingAFilterInTheRailReportsIt()
+    {
+        // Arrange
         await using var ui = new BunitContext();
         JobFilter? chosen = null;
+        var rail = RenderRail(ui, filter => chosen = filter);
 
-        var select = EventCallback.Factory.Create<JobFilter>(this, filter => chosen = filter);
-        var rail = ui.Render<JobRail>(parameters => parameters.Add(r => r.Model,
-            new JobRailData([Job("q", WorkItemStatus.Queued), Job("f", WorkItemStatus.Failed)], JobFilter.Active, select)));
+        // Act
+        await rail.RailItems()[2].ClickAsync(new());
 
-        Assert.Equal(["2", "1", "1", "0"], rail.FindAll(".pane-rail-item__count").Select(count => count.TextContent).ToArray());
-        Assert.Equal("Active", rail.Find("[aria-current=page] .pane-rail-item__text").TextContent);
-        await rail.FindAll(".pane-rail-item")[2].ClickAsync(new());
+        // Assert
         Assert.Equal(JobFilter.Attention, chosen);
     }
 
     [Fact]
     public async Task DetailOmitsTheActionsToolbarWhenNoActionIsAllowed()
     {
+        // Arrange
         await using var ui = new BunitContext();
 
+        // Act
         var detail = ui.Render<JobDetail>(parameters => parameters.Add(d => d.Model,
             new JobDetailData(Job("c", WorkItemStatus.Completed), default, default, null)));
 
+        // Assert
         Assert.Equal("Job c", detail.Find("h3").TextContent);
-        Assert.Equal("Completed", detail.Find(".pane-detail__meta .status-chip").TextContent);
-        Assert.Empty(detail.FindAll(".pane-detail__actions"));
+        Assert.Equal("Completed", detail.Find("header .status-chip").TextContent);
+        Assert.Empty(detail.FindAll("[role=toolbar]"));
         Assert.Empty(detail.FindAll(".job-detail__steps, [aria-label=Summaries], [aria-label=Recommendations]"));
-
-        var none = ui.Render<JobDetail>(parameters => parameters.Add(d => d.Model, new JobDetailData(null, default, default, null)));
-        Assert.NotNull(none.Find("[data-state=no-selection]"));
     }
+
+    [Fact]
+    public async Task DetailAsksForASelectionWhenNoJobIsSelected()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
+
+        // Act
+        var detail = ui.Render<JobDetail>(parameters => parameters.Add(d => d.Model, new JobDetailData(null, default, default, null)));
+
+        // Assert
+        Assert.NotNull(detail.Find("[data-state=no-selection]"));
+    }
+
+    private static IRenderedComponent<JobRail> RenderRail(BunitContext ui, Action<JobFilter> chosen) =>
+        ui.Render<JobRail>(parameters => parameters.Add(r => r.Model,
+            new JobRailData([Job("q", WorkItemStatus.Queued), Job("f", WorkItemStatus.Failed)], JobFilter.Active,
+                EventCallback.Factory.Create(new object(), chosen))));
+
 }

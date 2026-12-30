@@ -258,11 +258,10 @@ public sealed class AccountsComponentTests
         // Assert
         Assert.Equal("2 connected", tab.Shell().Badge);
         Assert.DoesNotContain(tab.Shell().Controls, control => control.Region is PaneRegion.CommandInfo or PaneRegion.CommandActions && control is not PaneButtonControl);
-        var main = tab.Find("[aria-label='Main content']");
-        Assert.Collection(main.Children,
-            connect => Assert.NotNull(connect.QuerySelector("form[action='/fake/connect/gmail']")),
-            list => Assert.Equal(2, list.QuerySelectorAll("li.account-card").Length),
-            about => Assert.Equal("About connections, permissions and cleanup", about.QuerySelector("summary")?.TextContent));
+        Assert.Equal(["connect-providers", "connected-accounts", "about-connections"], tab.RegionControlIds(PaneRegion.Main));
+        Assert.NotNull(tab.Find("form[action='/fake/connect/gmail']"));
+        Assert.Equal(2, tab.FindAll("li.account-card").Count);
+        Assert.Equal("About connections, permissions and cleanup", tab.Find(".accounts-about summary").TextContent);
     }
 
     private static IRenderedComponent<AccountCard> RenderCard(BunitContext context, PaneAccount account) =>
