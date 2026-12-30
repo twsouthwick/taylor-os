@@ -90,6 +90,11 @@ must not need PostgreSQL or Aspire:
   Blazor reconnect flow with a dropped WebSocket and simulated restart responses, and checks the recovery dialog
   in Material, Fluent, and Cupertino at phone and desktop widths.
 
+For live Blazor browser tests, register `ServeSubresourcesAsync` on the browser context before the
+first navigation so Chromium network changes cannot interrupt delivery of the bootstrap scripts.
+Use `WaitForDashboardNavigationReadyAsync` after loading an interactive page; the route does not
+replace the shared readiness wait.
+
 Unit tests in a class that also has PostgreSQL tests carry the `Unit` trait on the method.
 Prefer a separate unit class when the tests don't need the fixture, as in
 [`NewsSubscriptionUnitTests`](../TayOs.News.Tests/Unit/NewsSubscriptionUnitTests.cs) in `TayOs.News.Tests`.

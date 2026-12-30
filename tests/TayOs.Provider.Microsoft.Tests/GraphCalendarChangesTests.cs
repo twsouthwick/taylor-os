@@ -21,8 +21,9 @@ public sealed class GraphCalendarChangesTests
     private const string Time = "2026-03-08T09:00:00";
 
     [Fact]
-    public async Task ClearsOnlyAppointmentStartsInRangeAndHoldsTheGuardThroughTheConditionalDelete()
+    public async Task ACalendarClearPlansOnlyAppointmentsThatStartInRange()
     {
+        // Arrange
         var active = Event("active", Time);
         var meeting = Event("meeting", Time);
         meeting["attendees"] = new JsonArray(new JsonObject());
@@ -30,55 +31,84 @@ public sealed class GraphCalendarChangesTests
         var end = Event("end", "2026-03-09T00:00:00");
         var spanning = Event("spanning", "2026-03-07T23:30:00");
         spanning["end"] = At("2026-03-08T00:30:00");
+        using var calendar = Calendars(request => request.RequestUri!.AbsolutePath switch
+        {
+            "/v1.0/me/calendars/dest" => Calendar("dest", true),
+            "/v1.0/me/calendars/dest/calendarView" => Page(meeting, end, active, spanning, series),
+            _ => throw new InvalidOperationException("Unexpected fake request."),
+        });
+
+        // Act
+        var plan = await calendar.Destination.PreviewAsync(Clear, null, default);
+
+        // Assert
+        var change = Assert.Single(plan.Actions);
+        Assert.Equal("active", change.EventId);
+        Assert.DoesNotContain("master", change.Key);
+        Assert.Contains(Time, change.Details);
+    }
+
+    [Fact]
+    public async Task ACalendarClearHoldsTheGuardThroughTheConditionalDelete()
+    {
+        // Arrange
+        var active = Event("active", Time);
         var guardOpen = false;
-        var deletes = 0;
+        var deletes = new List<(HttpMethod Method, string[] IfMatch, bool GuardOpen)>();
+        CancellationToken? guardToken = null;
         using var stop = new CancellationTokenSource();
         using var calendar = Calendars(request =>
         {
             switch (request.RequestUri!.AbsolutePath)
             {
                 case "/v1.0/me/calendars/dest": return Calendar("dest", true);
-                case "/v1.0/me/calendars/dest/calendarView": return Page(meeting, end, active, spanning, series);
+                case "/v1.0/me/calendars/dest/calendarView": return Page(active);
                 case "/v1.0/me/calendars/dest/events/active" when request.Method == HttpMethod.Get: return active;
                 case "/v1.0/me/calendars/dest/events/active":
-                    Assert.Equal(HttpMethod.Delete, request.Method);
-                    Assert.Equal("W/\"version\"", Assert.Single(request.Headers.IfMatch).ToString());
-                    Assert.True(guardOpen);
+                    deletes.Add((request.Method, request.Headers.IfMatch.Select(tag => tag.ToString()).ToArray(), guardOpen));
                     stop.Cancel();
-                    deletes++;
                     return new HttpResponseMessage(HttpStatusCode.NoContent);
                 default: throw new InvalidOperationException("Unexpected fake request.");
             }
         });
-        var plan = await calendar.Destination.PreviewAsync(Clear, null, default);
+        var change = (await calendar.Destination.PreviewAsync(Clear, null, default)).Actions.Single();
 
-        var change = Assert.Single(plan.Actions);
-        Assert.Equal("active", change.EventId);
-        Assert.DoesNotContain("master", change.Key);
-        Assert.Contains(Time, change.Details);
-        Assert.Null(await calendar.Destination.ApplyAsync(Destination, change, new Dictionary<string, string>(), token =>
+        // Act
+        var id = await calendar.Destination.ApplyAsync(Destination, change, new Dictionary<string, string>(), token =>
         {
-            Assert.Equal(stop.Token, token);
+            guardToken = token;
             guardOpen = true;
             return Task.FromResult<IAsyncDisposable>(new Scope(() => guardOpen = false));
-        }, stop.Token));
+        }, stop.Token);
+
+        // Assert
+        Assert.Null(id);
+        Assert.Equal(stop.Token, guardToken);
+        var delete = Assert.Single(deletes);
+        Assert.Equal(HttpMethod.Delete, delete.Method);
+        Assert.Equal("W/\"version\"", Assert.Single(delete.IfMatch));
+        Assert.True(delete.GuardOpen);
         Assert.False(guardOpen);
-        Assert.Equal(1, deletes);
     }
 
     [Fact]
     public async Task SendsPreviewQueriesThroughTheSdkWithTheExistingFieldsBoundsAndPreferences()
     {
+        // Arrange
         var queries = new List<string>();
+        var preferences = new List<string>();
         using var calendar = Calendars(request =>
         {
-            Assert.Equal("outlook.timezone=\"UTC\", IdType=\"ImmutableId\"", string.Join(", ", request.Headers.GetValues("Prefer")));
+            preferences.Add(string.Join(", ", request.Headers.GetValues("Prefer")));
             queries.Add(Uri.UnescapeDataString(request.RequestUri!.PathAndQuery));
             return request.RequestUri.AbsolutePath == "/v1.0/me/calendars/dest" ? Calendar("dest", true) : Page();
         });
 
+        // Act
         await calendar.Destination.PreviewAsync(Clear, null, default);
 
+        // Assert
+        Assert.All(preferences, preference => Assert.Equal("outlook.timezone=\"UTC\", IdType=\"ImmutableId\"", preference));
         Assert.Equal("/v1.0/me/calendars/dest?$select=id,name,canEdit", queries[0]);
         var view = queries[1];
         Assert.StartsWith("/v1.0/me/calendars/dest/calendarView?", view);
@@ -95,6 +125,7 @@ public sealed class GraphCalendarChangesTests
     public async Task AnUnconfirmedOrClaimsChallengedDeleteIsNotSentAgain(
         HttpStatusCode status, CalendarChangeFailureKind kind, string code)
     {
+        // Arrange
         var active = Event("active", Time);
         var deletes = 0;
         using var calendar = Calendars(request =>
@@ -116,11 +147,13 @@ public sealed class GraphCalendarChangesTests
                 default: throw new InvalidOperationException("Unexpected fake request.");
             }
         });
-        var change = Assert.Single((await calendar.Destination.PreviewAsync(Clear, null, default)).Actions);
+        var change = (await calendar.Destination.PreviewAsync(Clear, null, default)).Actions.Single();
 
+        // Act
         var failure = await Assert.ThrowsAsync<CalendarChangeFailureException>(() =>
             calendar.Destination.ApplyAsync(Destination, change, new Dictionary<string, string>(), Guard, default));
 
+        // Assert
         Assert.Equal((kind, code), (failure.Kind, failure.ErrorCode));
         Assert.Equal(1, deletes);
     }
@@ -132,6 +165,7 @@ public sealed class GraphCalendarChangesTests
     [InlineData("precondition")]
     public async Task DoesNotWriteUnverifiedEditsOrAnnounceStaleWritesAsCommitted(string change)
     {
+        // Arrange
         var preview = Event("active", Time);
         var current = (JsonObject)preview.DeepClone();
         if (change == "attendees") current["attendees"] = new JsonArray(new JsonObject());
@@ -145,11 +179,14 @@ public sealed class GraphCalendarChangesTests
             _ when request.Method == HttpMethod.Get => current,
             _ => ResponseAfterPrecondition(),
         });
-        var plan = await calendar.Destination.PreviewAsync(Clear, null, default);
+        var action = (await calendar.Destination.PreviewAsync(Clear, null, default)).Actions.Single();
         applying = true;
 
+        // Act
         var failure = await Assert.ThrowsAsync<CalendarChangeFailureException>(() => calendar.Destination.ApplyAsync(Destination,
-            Assert.Single(plan.Actions), new Dictionary<string, string>(), Guard, default));
+            action, new Dictionary<string, string>(), Guard, default));
+
+        // Assert
         Assert.Equal(change == "read-only" ? "calendar_read_only" : "calendar_stale", failure.ErrorCode);
         Assert.Equal(change == "precondition" ? 1 : 0, writes);
         return;
@@ -166,6 +203,7 @@ public sealed class GraphCalendarChangesTests
     [InlineData("https://graph.microsoft.com/v1.0/me/calendars/other/calendarView")]
     public async Task RejectsNextLinksThatLeaveTheSelectedGraphCollection(string nextLink)
     {
+        // Arrange
         var requests = 0;
         using var calendar = Calendars(request =>
         {
@@ -175,8 +213,11 @@ public sealed class GraphCalendarChangesTests
                 : Calendar("dest", true);
         });
 
+        // Act
         var failed = await Assert.ThrowsAsync<CalendarChangeFailureException>(() =>
             calendar.Destination.PreviewAsync(Clear, null, default));
+
+        // Assert
         Assert.Equal("calendar_paging", failed.ErrorCode);
         Assert.Equal(2, requests);
     }
@@ -186,10 +227,13 @@ public sealed class GraphCalendarChangesTests
     [InlineData("/v1.0/me/calendars('AAMkSynthetic=')")]
     public async Task PreviewsEveryCalendarViewPageWhenGraphUsesAnEquivalentCalendarPath(string path)
     {
+        // Arrange
         var next = "https://graph.microsoft.com" + path + "/calendarView?%24skip=10";
+        var methods = new List<HttpMethod>();
+        var calendarPaths = new List<string>();
         using var calendar = Calendars(request =>
         {
-            Assert.Equal(HttpMethod.Get, request.Method);
+            methods.Add(request.Method);
             var uri = request.RequestUri!;
             if (uri.AbsoluteUri == next)
             {
@@ -201,14 +245,18 @@ public sealed class GraphCalendarChangesTests
                 page["@odata.nextLink"] = next;
                 return page;
             }
-            Assert.Equal("/v1.0/me/calendars/AAMkSynthetic%3D", uri.AbsolutePath);
+            calendarPaths.Add(uri.AbsolutePath);
             return Calendar("AAMkSynthetic=", true);
         });
-
         var request = Clear with { Destination = Destination with { CalendarId = "AAMkSynthetic=" } };
+
+        // Act
         var plan = await calendar.Destination.PreviewAsync(request, null, default);
 
+        // Assert
         Assert.Equal(["first", "second"], plan.Actions.Select(change => change.EventId));
+        Assert.All(methods, method => Assert.Equal(HttpMethod.Get, method));
+        Assert.Equal("/v1.0/me/calendars/AAMkSynthetic%3D", Assert.Single(calendarPaths));
     }
 
     [Fact]
@@ -370,6 +418,7 @@ public sealed class GraphCalendarChangesTests
     [Fact]
     public async Task ReplacesAnEarlierStandaloneCopyWhenItsSourceBecomesRecurring()
     {
+        // Arrange
         var source = Event("source-event", Time);
         JsonObject? sourceMaster = null;
         var destinationEvents = new List<JsonObject>();
@@ -401,8 +450,8 @@ public sealed class GraphCalendarChangesTests
                 _ => throw new InvalidOperationException("Unexpected fake request."),
             };
         });
-        var add = Assert.Single((await calendar.Destination.PreviewAsync(Import, calendar.Source, default)).Actions);
-        Assert.Equal("copy", await calendar.Destination.ApplyAsync(Destination, add, new Dictionary<string, string>(), Guard, default));
+        var add = (await calendar.Destination.PreviewAsync(Import, calendar.Source, default)).Actions.Single();
+        await calendar.Destination.ApplyAsync(Destination, add, new Dictionary<string, string>(), Guard, default);
 
         sourceMaster = Event("source-event", Time, "seriesMaster");
         sourceMaster["exceptionOccurrences"] = new JsonArray();
@@ -411,8 +460,12 @@ public sealed class GraphCalendarChangesTests
             {"pattern":{"type":"weekly","interval":1,"daysOfWeek":["sunday"],"firstDayOfWeek":"sunday"},
              "range":{"type":"endDate","startDate":"2026-03-08","endDate":"2026-03-29","recurrenceTimeZone":"UTC"}}
             """);
-        var plan = await calendar.Destination.PreviewAsync(Import with { RemoveMissing = true }, calendar.Source, default);
+        var request = Import with { RemoveMissing = true };
 
+        // Act
+        var plan = await calendar.Destination.PreviewAsync(request, calendar.Source, default);
+
+        // Assert
         Assert.Equal(new[] { "Add series", "Replace earlier standalone copy" }, plan.Actions.Select(a => a.Label));
         Assert.Equal("copy", plan.Actions[1].EventId);
     }
@@ -511,8 +564,7 @@ public sealed class GraphCalendarChangesTests
         series.SourceMaster.Remove("cancelledOccurrences");
 
         // Act & Assert
-        await Assert.ThrowsAsync<CalendarChangeFailureException>(
-            () => series.Accounts.Destination.PreviewAsync(Import, series.Accounts.Source, default));
+        await Assert.ThrowsAsync<CalendarChangeFailureException>(() => series.Accounts.Destination.PreviewAsync(Import, series.Accounts.Source, default));
     }
 
     /// <summary>

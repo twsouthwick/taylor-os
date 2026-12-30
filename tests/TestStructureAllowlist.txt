@@ -88,14 +88,6 @@ TayOs.Panes.Tests/Weather/WeatherTodayCardTests.cs
 TayOs.Panes.Tests/Workstreams/JobComponentTests.cs
 TayOs.Panes.Tests/Workstreams/JobLogStateTests.cs
 TayOs.Panes.Tests/Workstreams/TasksTabTests.cs
-TayOs.Provider.Microsoft.Tests/GraphCalendarChangesTests.cs
-TayOs.Provider.Microsoft.Tests/GraphCalendarProviderTests.cs
-TayOs.Provider.Microsoft.Tests/GraphConfigurationTests.cs
-TayOs.Provider.Microsoft.Tests/GraphInboxReaderTests.cs
-TayOs.Provider.Microsoft.Tests/GraphMailFoldersFeatureTests.cs
-TayOs.Provider.Microsoft.Tests/GraphMailboxCleanupWriterTests.cs
-TayOs.Provider.Microsoft.Tests/GraphRawMessageFeatureTests.cs
-TayOs.Provider.Microsoft.Tests/GraphTasksTests.cs
 TayOs.Provider.Rss.Tests/FeedXmlTests.Rss.cs
 TayOs.Provider.Rss.Tests/FeedXmlTests.Wsdot.cs
 TayOs.Provider.Rss.Tests/FeedXmlTests.YouTube.cs
