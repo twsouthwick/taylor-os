@@ -15,21 +15,49 @@ public sealed class GoogleTaskFeaturesTests
     private const string Etag = "\"etag-1\"";
 
     [Fact]
-    public async Task ReadsEveryPageOfEveryListAndSkipsDeletedAndHiddenTasks()
+    public async Task ReadsEveryPageOfEveryTaskListWithGetRequestsOnly()
     {
+        // Arrange
         var requests = new List<Uri>();
+        var sent = new List<(HttpMethod Method, string Host, string? Token)>();
         using var reads = new StubTransport(request =>
         {
-            Assert.Equal(HttpMethod.Get, request.Method);
-            Assert.Equal("tasks.googleapis.com", request.RequestUri!.Host);
-            Assert.Equal("synthetic-access", request.Headers.Authorization?.Parameter);
+            sent.Add((request.Method, request.RequestUri!.Host, request.Headers.Authorization?.Parameter));
             requests.Add(request.RequestUri);
             return (HttpStatusCode.OK, requests.Count switch
             {
                 1 => """{"items":[{"id":"list-1","title":"Mine"}],"nextPageToken":"lists2"}""",
                 2 => """{"items":[{"id":"list/2","title":"Shared"}]}""",
-                3 => """{"items":[{"id":"t1","etag":"\"e1\"","title":"Pay rent","notes":"Online","due":"2026-03-09T00:00:00.000Z","status":"needsAction"}],"nextPageToken":"tasks2"}""",
-                4 => """
+                _ => throw new InvalidOperationException("Unexpected provider request.")
+            });
+        });
+        using var host = Host(reads, Unexpected());
+        var feature = Bind<ITaskReadFeature>(host);
+
+        // Act
+        var lists = await feature.ListListsAsync(default);
+
+        // Assert
+        Assert.Equal([new TaskListInfo(List, "Mine"), new TaskListInfo(new("alias", "list/2"), "Shared")], lists);
+        Assert.All(sent, request => Assert.Equal((HttpMethod.Get, "tasks.googleapis.com", "synthetic-access"), request));
+        Assert.Equal("/tasks/v1/users/@me/lists", requests[0].AbsolutePath);
+        Assert.Equal("lists2", QueryHelpers.ParseQuery(requests[1].Query)["pageToken"].ToString());
+    }
+
+    [Fact]
+    public async Task ReadsEveryPageOfAListAndSkipsDeletedAndHiddenTasks()
+    {
+        // Arrange
+        var requests = new List<Uri>();
+        var sent = new List<(HttpMethod Method, string Host, string? Token)>();
+        using var reads = new StubTransport(request =>
+        {
+            sent.Add((request.Method, request.RequestUri!.Host, request.Headers.Authorization?.Parameter));
+            requests.Add(request.RequestUri);
+            return (HttpStatusCode.OK, requests.Count switch
+            {
+                1 => """{"items":[{"id":"t1","etag":"\"e1\"","title":"Pay rent","notes":"Online","due":"2026-03-09T00:00:00.000Z","status":"needsAction"}],"nextPageToken":"tasks2"}""",
+                2 => """
                      {"items":[{"id":"t2","etag":"\"e2\"","title":"Done","status":"completed"},
                      {"id":"t3","etag":"\"e3\"","title":"Gone","status":"needsAction","deleted":true},
                      {"id":"t4","etag":"\"e4\"","title":"Cleared","status":"completed","hidden":true}]}
@@ -40,17 +68,16 @@ public sealed class GoogleTaskFeaturesTests
         using var host = Host(reads, Unexpected());
         var feature = Bind<ITaskReadFeature>(host);
 
-        var lists = await feature.ListListsAsync(default);
+        // Act
         var tasks = await feature.ListTasksAsync(List, default);
 
-        Assert.Equal([new TaskListInfo(List, "Mine"), new TaskListInfo(new("alias", "list/2"), "Shared")], lists);
-        Assert.Equal("/tasks/v1/users/@me/lists", requests[0].AbsolutePath);
-        Assert.Equal("lists2", QueryHelpers.ParseQuery(requests[1].Query)["pageToken"].ToString());
-        Assert.Equal("/tasks/v1/lists/list-1/tasks", requests[2].AbsolutePath);
-        var query = QueryHelpers.ParseQuery(requests[2].Query);
+        // Assert
+        Assert.All(sent, request => Assert.Equal((HttpMethod.Get, "tasks.googleapis.com", "synthetic-access"), request));
+        Assert.Equal("/tasks/v1/lists/list-1/tasks", requests[0].AbsolutePath);
+        var query = QueryHelpers.ParseQuery(requests[0].Query);
         Assert.Equal(("false", "false", "true", "true"), (query["showDeleted"].ToString(), query["showHidden"].ToString(),
             query["showCompleted"].ToString(), query["showAssigned"].ToString()));
-        Assert.Equal("tasks2", QueryHelpers.ParseQuery(requests[3].Query)["pageToken"].ToString());
+        Assert.Equal("tasks2", QueryHelpers.ParseQuery(requests[1].Query)["pageToken"].ToString());
         Assert.Equal(
             [
                 new TaskItem(new(List, "t1"), new("Pay rent", "Online", new DateDue(new(2026, 3, 9))), false, "\"e1\""),
@@ -63,8 +90,14 @@ public sealed class GoogleTaskFeaturesTests
     [InlineData("2026-03-09T23:30:00-05:00", 9)]
     public async Task MapsDueAsTheWrittenDate(string due, int day)
     {
-        var item = Assert.Single(await ReadTasksAsync($$"""{"items":[{"id":"t","etag":"e","title":"x","status":"needsAction","due":"{{due}}"}]}"""));
+        // Arrange
+        var json = $$"""{"items":[{"id":"t","etag":"e","title":"x","status":"needsAction","due":"{{due}}"}]}""";
 
+        // Act
+        var tasks = await ReadTasksAsync(json);
+
+        // Assert
+        var item = Assert.Single(tasks);
         Assert.True(item.Fields.Due is DateDue date && date.Date == new DateOnly(2026, 3, day));
     }
 
@@ -73,12 +106,24 @@ public sealed class GoogleTaskFeaturesTests
     [InlineData("""{"items":[{"id":"t","etag":"e","title":"x","status":"unknown"}]}""")]
     [InlineData("""{"items":[{"id":"t","title":"x","status":"needsAction"}]}""")]
     [InlineData("""{"items":null}""")]
-    public async Task RejectsMalformedTasks(string json) =>
-        await Assert.ThrowsAnyAsync<JsonException>(() => ReadTasksAsync(json));
+    public async Task RejectsMalformedTasks(string json)
+    {
+        // Arrange
+        var read = () => ReadTasksAsync(json);
+
+        // Act & Assert
+        await Assert.ThrowsAnyAsync<JsonException>(read);
+    }
 
     [Fact]
-    public async Task RejectsRepeatedPageTokens() =>
-        await Assert.ThrowsAnyAsync<JsonException>(() => ReadTasksAsync("""{"items":[],"nextPageToken":"same"}"""));
+    public async Task RejectsRepeatedPageTokens()
+    {
+        // Arrange
+        var read = () => ReadTasksAsync("""{"items":[],"nextPageToken":"same"}""");
+
+        // Act & Assert
+        await Assert.ThrowsAnyAsync<JsonException>(read);
+    }
 
     [Theory]
     [InlineData(HttpStatusCode.Unauthorized, "{}", AccountProviderFailure.ReconnectRequired)]
@@ -87,28 +132,50 @@ public sealed class GoogleTaskFeaturesTests
     [InlineData(HttpStatusCode.NotFound, "{}", AccountProviderFailure.Transient)]
     public async Task MapsReadFailures(HttpStatusCode status, string body, AccountProviderFailure failure)
     {
+        // Arrange
         using var reads = new StubTransport(_ => (status, body));
         using var host = Host(reads, Unexpected());
+        var feature = Bind<ITaskReadFeature>(host);
 
-        var error = await Assert.ThrowsAsync<AccountProviderException>(() => Bind<ITaskReadFeature>(host).ListListsAsync(default));
+        // Act
+        var error = await Assert.ThrowsAsync<AccountProviderException>(() => feature.ListListsAsync(default));
+
+        // Assert
         Assert.Equal(failure, error.Failure);
     }
 
     [Fact]
-    public async Task AGrantFromAnEarlierAppRegistrationMustReconnect()
+    public async Task AReadGrantFromAnEarlierAppRegistrationMustReconnect()
     {
+        // Arrange
         using var host = Host(Unexpected(), Unexpected());
+        var feature = Bind<ITaskReadFeature>(host, isCurrentClient: false);
 
-        var read = await Assert.ThrowsAsync<AccountProviderException>(() =>
-            Bind<ITaskReadFeature>(host, isCurrentClient: false).ListListsAsync(default));
-        var write = await Assert.ThrowsAsync<AccountProviderException>(() =>
-            Bind<ITaskWriteFeature>(host, isCurrentClient: false).PrepareAsync(default));
-        Assert.Equal((AccountProviderFailure.ReconnectRequired, AccountProviderFailure.ReconnectRequired), (read.Failure, write.Failure));
+        // Act
+        var read = await Assert.ThrowsAsync<AccountProviderException>(() => feature.ListListsAsync(default));
+
+        // Assert
+        Assert.Equal(AccountProviderFailure.ReconnectRequired, read.Failure);
+    }
+
+    [Fact]
+    public async Task AWriteGrantFromAnEarlierAppRegistrationMustReconnect()
+    {
+        // Arrange
+        using var host = Host(Unexpected(), Unexpected());
+        var feature = Bind<ITaskWriteFeature>(host, isCurrentClient: false);
+
+        // Act
+        var write = await Assert.ThrowsAsync<AccountProviderException>(() => feature.PrepareAsync(default));
+
+        // Assert
+        Assert.Equal(AccountProviderFailure.ReconnectRequired, write.Failure);
     }
 
     [Fact]
     public async Task CreatesATaskWithADateOnlyDueDate()
     {
+        // Arrange
         HttpRequestMessage? sent = null;
         string? body = null;
         using var writes = new StubTransport(async (request, _) =>
@@ -120,8 +187,10 @@ public sealed class GoogleTaskFeaturesTests
         using var host = Host(Unexpected(), writes);
         var write = await Bind<ITaskWriteFeature>(host).PrepareAsync(default);
 
+        // Act
         var result = await write.CreateAsync(List, new("Call", null, new DateDue(new(2026, 4, 1))), default);
 
+        // Assert
         Assert.Equal((HttpMethod.Post, "/tasks/v1/lists/list-1/tasks"), (sent!.Method, sent.RequestUri!.AbsolutePath));
         Assert.False(sent.Headers.Contains("If-Match"));
         Assert.Equal("""{"title":"Call","due":"2026-04-01T00:00:00.000Z"}""", body);
@@ -133,6 +202,7 @@ public sealed class GoogleTaskFeaturesTests
     [InlineData("Title", null, """{"notes":null}""")]
     public async Task EditsOnlyChangedFieldsWithTheEtagAsAPrecondition(string title, string? notes, string expected)
     {
+        // Arrange
         HttpRequestMessage? sent = null;
         string? body = null;
         using var writes = new StubTransport(async (request, _) =>
@@ -143,8 +213,10 @@ public sealed class GoogleTaskFeaturesTests
         using var host = Host(Unexpected(), writes);
         var write = await Bind<ITaskWriteFeature>(host).PrepareAsync(default);
 
+        // Act
         var result = await write.EditAsync(Current(), new(title, notes, new DateDue(new(2026, 3, 9))), default);
 
+        // Assert
         Assert.Equal((HttpMethod.Patch, "/tasks/v1/lists/list-1/tasks/t"), (sent!.Method, sent.RequestUri!.AbsolutePath));
         Assert.Equal(Etag, Assert.Single(sent.Headers.GetValues("If-Match")));
         // Parent, links, assignment, deadline and position are never sent, so Google keeps them.
@@ -153,21 +225,35 @@ public sealed class GoogleTaskFeaturesTests
     }
 
     [Fact]
-    public async Task ClearsTheDueDateAndSkipsAnUnchangedEdit()
+    public async Task AnUnchangedEditSendsNothingAndKeepsTheCurrentTask()
     {
+        // Arrange
         var bodies = new List<string>();
-        using var writes = new StubTransport(async (request, _) =>
-        {
-            bodies.Add(await request.Content!.ReadAsStringAsync());
-            return Response(HttpStatusCode.OK, """{"id":"t","etag":"\"e2\"","title":"Title","notes":"Notes","status":"needsAction"}""");
-        });
+        using var writes = RecordingWrites(bodies);
         using var host = Host(Unexpected(), writes);
         var write = await Bind<ITaskWriteFeature>(host).PrepareAsync(default);
 
+        // Act
         var unchanged = await write.EditAsync(Current(), Current().Fields, default);
+
+        // Assert
+        Assert.True(unchanged is TaskItem item && item == Current());
+        Assert.Empty(bodies);
+    }
+
+    [Fact]
+    public async Task ClearsTheDueDate()
+    {
+        // Arrange
+        var bodies = new List<string>();
+        using var writes = RecordingWrites(bodies);
+        using var host = Host(Unexpected(), writes);
+        var write = await Bind<ITaskWriteFeature>(host).PrepareAsync(default);
+
+        // Act
         await write.EditAsync(Current(), Current().Fields with { Due = null }, default);
 
-        Assert.True(unchanged is TaskItem item && item == Current());
+        // Assert
         Assert.Equal(["""{"due":null}"""], bodies);
     }
 
@@ -176,6 +262,7 @@ public sealed class GoogleTaskFeaturesTests
     [InlineData(true, false, """{"status":"needsAction","completed":null}""")]
     public async Task CompletesAndReopens(bool wasCompleted, bool completed, string expected)
     {
+        // Arrange
         string? body = null;
         using var writes = new StubTransport(async (request, _) =>
         {
@@ -185,8 +272,10 @@ public sealed class GoogleTaskFeaturesTests
         using var host = Host(Unexpected(), writes);
         var write = await Bind<ITaskWriteFeature>(host).PrepareAsync(default);
 
+        // Act
         var result = await write.SetCompletedAsync(Current() with { IsCompleted = wasCompleted }, completed, default);
 
+        // Assert
         Assert.Equal(expected, body);
         Assert.True(result is TaskItem item && item.IsCompleted == completed);
     }
@@ -196,6 +285,7 @@ public sealed class GoogleTaskFeaturesTests
     [InlineData(HttpStatusCode.Conflict)]
     public async Task AStaleEtagReturnsTheCurrentTaskAsAConflict(HttpStatusCode status)
     {
+        // Arrange
         var requests = new List<HttpMethod>();
         using var writes = new StubTransport(request =>
         {
@@ -207,8 +297,10 @@ public sealed class GoogleTaskFeaturesTests
         using var host = Host(Unexpected(), writes);
         var write = await Bind<ITaskWriteFeature>(host).PrepareAsync(default);
 
+        // Act
         var result = await write.EditAsync(Current(), Current().Fields with { Title = "Mine" }, default);
 
+        // Assert
         Assert.Equal([HttpMethod.Patch, HttpMethod.Get], requests);
         Assert.True(result is TaskConflict conflict && conflict.Current ==
             new TaskItem(new(List, "t"), new("Changed elsewhere", null, null), false, "\"e9\""));
@@ -219,14 +311,17 @@ public sealed class GoogleTaskFeaturesTests
     [InlineData(HttpStatusCode.Forbidden, false)]
     public async Task AConflictWhoseReReadIsRejectedLosesAccess(HttpStatusCode status, bool reconnect)
     {
+        // Arrange
         using var writes = new StubTransport(request => request.Method == HttpMethod.Get
             ? (status, """{"error":{"errors":[{"reason":"authError"}]}}""")
             : (HttpStatusCode.PreconditionFailed, "{}"));
         using var host = Host(Unexpected(), writes);
         var write = await Bind<ITaskWriteFeature>(host).PrepareAsync(default);
 
+        // Act
         var result = await write.SetCompletedAsync(Current(), true, default);
 
+        // Assert
         Assert.True(result is TaskAccessLost lost && lost.Reconnect == reconnect);
     }
 
@@ -235,6 +330,7 @@ public sealed class GoogleTaskFeaturesTests
     [InlineData(HttpStatusCode.Forbidden, false)]
     public async Task ARevokedOrMissingGrantLosesAccessWithoutRetrying(HttpStatusCode status, bool reconnect)
     {
+        // Arrange
         var count = 0;
         using var writes = new StubTransport(_ =>
         {
@@ -244,8 +340,10 @@ public sealed class GoogleTaskFeaturesTests
         using var host = Host(Unexpected(), writes);
         var write = await Bind<ITaskWriteFeature>(host).PrepareAsync(default);
 
+        // Act
         var result = await write.SetCompletedAsync(Current(), true, default);
 
+        // Assert
         Assert.Equal(1, count);
         Assert.True(result is TaskAccessLost lost && lost.Reconnect == reconnect);
     }
@@ -253,6 +351,7 @@ public sealed class GoogleTaskFeaturesTests
     [Fact]
     public async Task AServerFailureIsNotConfirmedOrRetried()
     {
+        // Arrange
         var count = 0;
         using var writes = new StubTransport(_ =>
         {
@@ -262,9 +361,19 @@ public sealed class GoogleTaskFeaturesTests
         using var host = Host(Unexpected(), writes);
         var write = await Bind<ITaskWriteFeature>(host).PrepareAsync(default);
 
-        await Assert.ThrowsAsync<AccountProviderException>(() => write.CreateAsync(List, new("x", null, null), default));
+        // Act
+        var error = await Record.ExceptionAsync(() => write.CreateAsync(List, new("x", null, null), default));
+
+        // Assert
+        Assert.IsType<AccountProviderException>(error);
         Assert.Equal(1, count);
     }
+
+    private static StubTransport RecordingWrites(List<string> bodies) => new(async (request, _) =>
+    {
+        bodies.Add(await request.Content!.ReadAsStringAsync());
+        return Response(HttpStatusCode.OK, """{"id":"t","etag":"\"e2\"","title":"Title","notes":"Notes","status":"needsAction"}""");
+    });
 
     private static TaskItem Current() =>
         new(new(List, "t"), new("Title", "Notes", new DateDue(new(2026, 3, 9))), false, Etag);
