@@ -50,19 +50,18 @@ public sealed partial class AgentsTabTests
     private static readonly DateTimeOffset Now = new(2026, 12, 20, 12, 0, 0, TimeSpan.Zero);
 
     [Fact]
-    public async Task StartsInActivityAndOnlyShowsTheSelectedViewsControls()
+    public async Task AgentsOpensOnAnEmptyActivityViewWithItsSectionsAndFilters()
     {
+        // Arrange
         var owner = Guid.NewGuid();
-        var history = Substitute.For<IAgentRunHistory>();
-        history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
-        await using var ui = CreateContext(history, owner, out _);
-        var sessions = Substitute.For<ICopilotSessionsPaneSource>();
-        sessions.ListAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<CopilotSessionSummary>());
-        ui.Services.AddSingleton(sessions);
+        await using var ui = CreateEmptyActivityContext(owner);
+
+        // Act
         var tab = Render(ui, owner);
 
+        // Assert
         AssertView(tab, "Run history");
-        Assert.Equal("Agents", tab.Find(".pane-command-bar h2").TextContent);
+        Assert.Equal("Agents", tab.Shell().CommandTitle ?? tab.Shell().Title);
         Assert.Equal(["Activity", "My agents", "Schedules"],
             tab.FindAll("[aria-label='Agents sections'] button").Select(button => button.TextContent));
         Assert.Empty(tab.FindAll("[aria-label='Activity views']"));
@@ -74,24 +73,72 @@ public sealed partial class AgentsTabTests
         Assert.Contains("No agent activity yet.", tab.Find(".pane-layout__main [data-state='no-activity']").TextContent);
         Assert.Empty(tab.FindAll("[data-state='activity-loading']"));
         Assert.NotNull(tab.Find(".pane-layout__detail [data-state='no-selection']"));
+    }
 
+    [Fact]
+    public async Task ChoosingAnActivityFilterSelectsItAndKeepsTheEmptyState()
+    {
+        // Arrange
+        var owner = Guid.NewGuid();
+        await using var ui = CreateEmptyActivityContext(owner);
+        var tab = Render(ui, owner);
+
+        // Act
         Button(tab.Find(".activity-filter"), "Sessions").Click();
+
+        // Assert
         Assert.Equal("true", Button(tab.Find(".activity-filter"), "Sessions").GetAttribute("aria-pressed"));
         Assert.Contains("No agent activity yet.", tab.Find("[data-state='no-activity']").TextContent);
+    }
 
-        foreach (var view in new[] { "My agents", "Schedules" })
-        {
-            Show(tab, view);
-            AssertView(tab, view);
-            Assert.Empty(tab.FindAll("[aria-label='My agents views']"));
-            Assert.Empty(tab.FindAll(".pane-layout__detail, .activity-summary"));
-            Assert.Equal(view, Assert.Single(tab.FindAll(".pane-layout__main section.agent-runs-view")).QuerySelector("h3")!.TextContent);
-        }
+    [Theory]
+    [InlineData("My agents")]
+    [InlineData("Schedules")]
+    public async Task OtherAgentsSectionsShowOnlyTheirOwnViewWithoutTheActivityDetail(string view)
+    {
+        // Arrange
+        var owner = Guid.NewGuid();
+        await using var ui = CreateEmptyActivityContext(owner);
+        var tab = Render(ui, owner);
 
+        // Act
+        Show(tab, view);
+
+        // Assert
+        AssertView(tab, view);
+        Assert.Empty(tab.FindAll("[aria-label='My agents views']"));
+        Assert.Empty(tab.FindAll(".pane-layout__detail, .activity-summary"));
+        Assert.Equal(view, Assert.Single(tab.FindAll(".pane-layout__main section.agent-runs-view")).QuerySelector("h3")!.TextContent);
+    }
+
+    [Fact]
+    public async Task ReturningToActivityKeepsTheChosenFilterAndTheDetail()
+    {
+        // Arrange
+        var owner = Guid.NewGuid();
+        await using var ui = CreateEmptyActivityContext(owner);
+        var tab = Render(ui, owner);
+        Button(tab.Find(".activity-filter"), "Sessions").Click();
+        Show(tab, "Schedules");
+
+        // Act
         Show(tab, "Run history");
+
+        // Assert
         AssertView(tab, "Run history");
         Assert.Equal("true", Button(tab.Find(".activity-filter"), "Sessions").GetAttribute("aria-pressed"));
         Assert.NotNull(tab.Find(".pane-layout__detail"));
+    }
+
+    private static BunitContext CreateEmptyActivityContext(Guid owner)
+    {
+        var history = Substitute.For<IAgentRunHistory>();
+        history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
+        var ui = CreateContext(history, owner, out _);
+        var sessions = Substitute.For<ICopilotSessionsPaneSource>();
+        sessions.ListAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<CopilotSessionSummary>());
+        ui.Services.AddSingleton(sessions);
+        return ui;
     }
 
     [Fact]

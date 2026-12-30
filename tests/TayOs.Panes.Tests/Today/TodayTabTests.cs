@@ -330,7 +330,7 @@ public sealed partial class TodayTabTests
         var tab = Render(context);
 
         // Assert
-        tab.WaitForAssertion(() => Assert.Equal("Sun, Mar 8", tab.Find(".pane-command-bar__badge").TextContent));
+        tab.WaitForAssertion(() => Assert.Equal("Sun, Mar 8", tab.Shell().Badge));
         Assert.Contains("Time zone: Pacific/Honolulu", tab.Markup);
         Assert.Contains("Late call", tab.Find(".page-layout .agenda-day").TextContent);
     }
@@ -353,38 +353,55 @@ public sealed partial class TodayTabTests
         var tab = Render(context, OwnerContext());
 
         // Assert
-        tab.WaitForAssertion(() => Assert.Equal("Mon, Mar 9", tab.Find(".pane-command-bar__badge").TextContent));
+        tab.WaitForAssertion(() => Assert.Equal("Mon, Mar 9", tab.Shell().Badge));
         Assert.Contains("Time zone: UTC", tab.Markup);
     }
 
     [Fact]
     public async Task AgendaShowsOwnedEventsConflictsAndFreeTimeInTheDeviceTimeZone()
     {
-        var calendars = new FakeCalendars(Account(
-            ("work", "Work", [Event("Early call", 7, 7.5), Event("Standup", 10, 11), Event("Design review", 10.5, 11.5)]),
-            ("home", "Home", [Event("Dentist", 14, 15)])));
+        // Arrange
+        var calendars = AgendaCalendars();
         await using var context = CreateContext(calendars);
 
+        // Act
         var tab = Render(context);
 
+        // Assert
         Assert.Single(calendars.Reads);
         Assert.Single(context.JSInterop.Invocations, invocation =>
             invocation.Identifier == "import" && Equals(invocation.Arguments[0], ModulePath));
         Assert.Contains("Time zone: UTC", tab.Markup);
         Assert.Contains("Standup", tab.Markup);
         Assert.DoesNotContain("Dentist", tab.Find(".agenda-day").TextContent);
-        await tab.Find(".agenda-day .pane-card-list__toggle").ClickAsync(new());
-        Assert.Contains("Dentist", tab.Markup);
         Assert.Contains("Standup · in 2 h", tab.Find(".now-next").TextContent);
         Assert.Contains("Overlaps Design review", tab.Find(".now-next").TextContent);
         Assert.Contains(Now.AddHours(1).ToString("t"), tab.Find(".now-next").TextContent);
-        Assert.Equal("Mon, Mar 9", tab.Find(".pane-command-bar__badge").TextContent);
+        Assert.Equal("Mon, Mar 9", tab.Shell().Badge);
         var today = tab.Find(".page-layout .agenda-day");
         Assert.Contains("Early call", today.QuerySelector(".agenda-event[data-past]")!.TextContent);
         Assert.Contains("Now", today.QuerySelector(".agenda-now")!.TextContent);
         Assert.Equal(2, today.QuerySelector(".agenda-overlap")!.QuerySelectorAll(".agenda-event").Length);
         Assert.Contains("Free", today.QuerySelector(".agenda-free")!.TextContent);
     }
+
+    [Fact]
+    public async Task ExpandingTheAgendaShowsTheRestOfTodaysEvents()
+    {
+        // Arrange
+        await using var context = CreateContext(AgendaCalendars());
+        var tab = Render(context);
+
+        // Act
+        await tab.Find(".agenda-day .pane-card-list__toggle").ClickAsync(new());
+
+        // Assert
+        Assert.Contains("Dentist", tab.Find(".agenda-day").TextContent);
+    }
+
+    private static FakeCalendars AgendaCalendars() => new(Account(
+        ("work", "Work", [Event("Early call", 7, 7.5), Event("Standup", 10, 11), Event("Design review", 10.5, 11.5)]),
+        ("home", "Home", [Event("Dentist", 14, 15)])));
 
     [Fact]
     public async Task AfterTodaysLastEventNowNextDoesNotPromoteALaterDayAndOpensCalendar()
@@ -1026,12 +1043,16 @@ public sealed partial class TodayTabTests
     [Fact]
     public async Task TransientFailuresAreReportedAsUnavailable()
     {
+        // Arrange
         await using var context = CreateContext(new FakeCalendars(null, new TimeoutException()),
             new FakeInbox(null, new TimeoutException()));
 
+        // Act
         var tab = Render(context);
 
-        var recovery = tab.Find(".pane-controls__top [data-state=today-recovery]");
+        // Assert
+        Assert.Equal(PaneRegion.Top, tab.RegionOf("today-recovery"));
+        var recovery = tab.Find("[data-state=today-recovery]");
         Assert.Contains("Calendar data is temporarily unavailable.", recovery.TextContent);
         Assert.Contains("Inbox data is temporarily unavailable.", recovery.TextContent);
         Assert.Empty(tab.FindAll("#today-agenda-heading, #today-needs-you-heading"));

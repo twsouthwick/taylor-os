@@ -39,6 +39,9 @@ internal sealed class AgentUnitHost
     public AgentOwnerScopes Scopes => field ??= new(this);
     public bool AllowHostedInference { get; init; } = true;
 
+    /// <summary>The keys that protect saved agents, which hosts share to read the same owner's saved data.</summary>
+    public IDataProtectionProvider Protection { get; init; } = new EphemeralDataProtectionProvider();
+
     /// <summary>Which exceptions the host treats as a transient database failure. None by default.</summary>
     public Func<Exception, bool> IsTransient { get; init; } = _ => false;
 
@@ -54,7 +57,7 @@ internal sealed class AgentUnitHost
             // Admission reads job states only to retry a run, which PostgreSQL tests cover.
             .With(Substitute.For<IJobStateStore>())
             .With<TimeProvider>(Time)
-            .With<IDataProtectionProvider>(new EphemeralDataProtectionProvider())
+            .With(Protection)
             .With<ITransientFailureDetector>(new TransientFailures(IsTransient))
             .Configure(tayOs =>
             {

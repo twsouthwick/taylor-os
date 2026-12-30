@@ -7,6 +7,7 @@ using TayOs.Provider.Google;
 using TayOs.Plugins;
 using TayOs.Provider.Microsoft;
 using TayOs.Services;
+using TayOs.Testing.Fakes;
 
 namespace TayOs.Tests.Infrastructure;
 
@@ -58,25 +59,20 @@ internal static class TestAccountProviders
     }
 
     /// <summary>
-    /// A row of the real provider's own type for <paramref name="provider"/>, which is internal to the provider, or null
-    /// for a provider that isn't Google or Microsoft.
+    /// A row of the real provider's own type for <paramref name="provider"/>, saved through its public registration, or
+    /// null for a provider that isn't Google or Microsoft.
     /// </summary>
     public static ProviderAccountRow? Row(string provider, string providerAccountId)
     {
-        var (assembly, name) = provider switch
+        Action<ITayOsBuilder>? register = provider switch
         {
-            ConnectedAccountProviders.Google => (typeof(GoogleExtensions).Assembly, "TayOs.Provider.Google.GoogleAccountRow"),
-            ConnectedAccountProviders.Graph => (typeof(MicrosoftExtensions).Assembly, "TayOs.Provider.Microsoft.MicrosoftAccountRow"),
-            _ => (null, null),
+            ConnectedAccountProviders.Google => tayOs => tayOs.AddGoogle(),
+            ConnectedAccountProviders.Graph => tayOs => tayOs.AddMicrosoft(),
+            _ => null,
         };
-        if (assembly is null)
-        {
-            return null;
-        }
-        var type = assembly.GetType(name!, throwOnError: true)!;
-        var row = (ProviderAccountRow)Activator.CreateInstance(type)!;
-        type.GetProperty(nameof(ProviderAccountRow.ProviderAccountId))!.SetValue(row, providerAccountId);
-        return row;
+        return register is null
+            ? null
+            : (ProviderAccountRow)ProviderAccountTestHost.DelegatedRow(register, provider, providerAccountId);
     }
 
     // A real provider link's registration is an instance whose type names the context and the link it runs.
