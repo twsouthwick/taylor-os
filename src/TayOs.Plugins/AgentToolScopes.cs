@@ -14,6 +14,9 @@ public abstract class AgentToolScopeProvider
     public virtual string? ToolLabel => null;
     public virtual string Missing => "Check the source key and its permissions.";
 
+    /// <summary>Trusted, owner-facing guidance when an approved source becomes unavailable at run time.</summary>
+    public virtual string? AccessChangedGuidance => null;
+
     /// <summary>Accept a source key instead of presenting listed options. This does not determine the saved target format.</summary>
     public virtual bool IsNamed => false;
     public virtual Task<IReadOnlyList<AgentToolScopeOption>> ListAsync(CancellationToken ct) =>
