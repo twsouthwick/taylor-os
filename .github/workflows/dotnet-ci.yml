@@ -142,8 +142,7 @@ jobs:
             dotnet test "$project" --configuration Release --no-build \
               --filter 'Database!=Postgres' \
               --logger "trx;LogFileName=$(basename "$project" .csproj).trx" \
-              --results-directory "$RUNNER_TEMP/TestResults/$project" \
-              --collect "XPlat Code Coverage"
+              --results-directory "$RUNNER_TEMP/TestResults/$project"
           done <<< "$TEST_PROJECTS"
 
       - name: Test PostgreSQL via AppHost
@@ -159,8 +158,7 @@ jobs:
             dotnet test "$project" --configuration Release --no-build \
               --filter 'Database=Postgres' \
               --logger 'trx;LogFileName=postgres.trx' \
-              --results-directory "$results/$project" \
-              --collect "XPlat Code Coverage" || status=$?
+              --results-directory "$results/$project" || status=$?
           done <<< "$TEST_PROJECTS"
           python3 - "$results" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
           import sys
@@ -178,6 +176,15 @@ jobs:
           sys.exit(executed < 56 or skipped != 0 or passed != executed)
           PY
           exit "$status"
+
+      - name: Report line coverage
+        if: steps.discover.outputs.found == 'true'
+        continue-on-error: true
+        run: |
+          if ! python3 scripts/test-coverage.py --configuration Release --no-build --postgres >> "$GITHUB_STEP_SUMMARY"; then
+            echo "Coverage report unavailable; see the coverage step log." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
 
       - name: Upload test results
         if: always() && steps.discover.outputs.found == 'true'
