@@ -14,23 +14,29 @@ public sealed class DatabaseMigratorTests
     [Fact]
     public async Task AppliesThePlatformThenContributionsInDependencyOrderUnderTheLock()
     {
+        // Arrange
         var log = new ConcurrentQueue<string>();
         await using var services = Build(log, new Platform(log),
             new Contribution("c", ["b"], log), new Contribution("a", [], log), new Contribution("b", ["a"], log));
 
+        // Act
         await Migrator(services).StartingAsync(default);
 
+        // Assert
         Assert.Equal(["lock", "platform", "a", "b", "c", "unlock"], log);
     }
 
     [Fact]
     public async Task MigratesOnlyThePlatformWithoutContributions()
     {
+        // Arrange
         var log = new ConcurrentQueue<string>();
         await using var services = Build(log, new Platform(log));
 
+        // Act
         await Migrator(services).StartingAsync(default);
 
+        // Assert
         Assert.Equal(["lock", "platform", "unlock"], log);
     }
 
@@ -39,24 +45,31 @@ public sealed class DatabaseMigratorTests
     [InlineData("missing", "Database migration 'a' depends on 'missing', which isn't registered.")]
     public async Task CycleOrMissingDependencyFailsBeforeAnythingMigrates(string dependency, string message)
     {
+        // Arrange
         var log = new ConcurrentQueue<string>();
         await using var services = Build(log, new Platform(log),
             new Contribution("a", [dependency], log), new Contribution("b", ["a"], log));
 
+        // Act
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Migrator(services).StartingAsync(default));
 
+        // Assert
         Assert.Equal(message, error.Message);
         Assert.Empty(log);
     }
 
     [Fact]
-    public void RegistersAheadOfHostedServicesAddedEarlier()
+    public void RegisteringTwiceKeepsOneMigratorAheadOfOtherHostedServices()
     {
+        // Arrange
         var services = new ServiceCollection();
         services.AddHostedService<RecordingService>();
         services.AddDatabaseMigrator();
+
+        // Act
         services.AddDatabaseMigrator();
 
+        // Assert
         Assert.Equal([typeof(DatabaseMigrator), typeof(RecordingService)], services
             .Where(d => d.ServiceType == typeof(IHostedService))
             .Select(d => d.ImplementationType ?? d.ImplementationFactory?.Method.ReturnType));
@@ -65,16 +78,21 @@ public sealed class DatabaseMigratorTests
     [Fact]
     public async Task HostedServicesStartOnlyAfterMigrationFinishes()
     {
+        // Arrange
         var log = new ConcurrentQueue<string>();
         var platform = new Platform(log) { Release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously) };
         using var host = BuildHost(log, platform);
 
         var starting = host.StartAsync();
         await platform.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        Assert.DoesNotContain("service started", log);
+        var eventsBeforeRelease = log.ToArray();
 
+        // Act
         platform.Release.SetResult();
         await starting.WaitAsync(TimeSpan.FromSeconds(10));
+
+        // Assert
+        Assert.DoesNotContain("service started", eventsBeforeRelease);
         Assert.Equal(["lock", "platform", "unlock", "service started"], log);
         await host.StopAsync();
     }
@@ -82,12 +100,16 @@ public sealed class DatabaseMigratorTests
     [Fact]
     public async Task FailedMigrationLogsAndStopsTheHostBeforeOtherServicesStart()
     {
+        // Arrange
         var log = new ConcurrentQueue<string>();
         var logs = new RecordingLoggerProvider();
         using var host = BuildHost(log, new Platform(log) { Failure = new InvalidOperationException("synthetic failure") }, logs);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => host.StartAsync());
+        // Act
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => host.StartAsync());
 
+        // Assert
+        Assert.Equal("synthetic failure", error.Message);
         Assert.Equal(["lock", "unlock"], log);
         Assert.Contains(logs.Entries, entry => entry.Level == LogLevel.Critical
             && entry.Category == typeof(DatabaseMigrator).FullName

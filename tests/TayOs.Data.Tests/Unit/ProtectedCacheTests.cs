@@ -12,19 +12,71 @@ namespace TayOs.Tests;
 public sealed class ProtectedCacheTests
 {
     [Fact]
-    public void SavedJobResultCanBeRestoredOnlyByTheSameOwnerAndExecution()
+    public void SealingAJobResultHidesThePlainText()
     {
-        var cache = new ProtectedJobData(new EphemeralDataProtectionProvider());
+        // Arrange
+        using var cache = new ProtectedJobData(new EphemeralDataProtectionProvider());
         var owner = Guid.NewGuid();
         var execution = Guid.NewGuid();
-        var result = new JobResult([new("synthetic", "Summary", "Synthetic job output")], [], 1, 0);
-        var ciphertext = cache.SealResult(owner, execution, JsonSerializer.Serialize(result));
+        var json = JobResultJson();
 
+        // Act
+        var ciphertext = cache.SealResult(owner, execution, json);
+
+        // Assert
         Assert.DoesNotContain("Synthetic job output", ciphertext);
-        var restored = Assert.IsType<JobResult>(cache.ReadResult(new JobSnapshot { OwnerId = owner, ExecutionId = execution, Result = ciphertext }));
-        Assert.Equal("Synthetic job output", Assert.Single(restored.Summaries).Value);
-        Assert.False(cache.TryReadResult(new JobSnapshot { OwnerId = Guid.NewGuid(), ExecutionId = execution, Result = ciphertext }, out _));
-        Assert.ThrowsAny<CryptographicException>(() =>
-            cache.ReadResult(new JobSnapshot { OwnerId = owner, ExecutionId = Guid.NewGuid(), Result = ciphertext }));
     }
+
+    [Fact]
+    public void TheOriginalOwnerAndExecutionCanRestoreAJobResult()
+    {
+        // Arrange
+        using var cache = new ProtectedJobData(new EphemeralDataProtectionProvider());
+        var job = SealJobResult(cache);
+
+        // Act
+        var restored = cache.ReadResult(job);
+
+        // Assert
+        Assert.Equal("Synthetic job output", Assert.Single(Assert.IsType<JobResult>(restored).Summaries).Value);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AJobResultCannotBeReadWithADifferentOwnerOrExecution(bool changeOwner)
+    {
+        // Arrange
+        using var cache = new ProtectedJobData(new EphemeralDataProtectionProvider());
+        var job = SealJobResult(cache);
+        job = changeOwner ? job with { OwnerId = Guid.NewGuid() } : job with { ExecutionId = Guid.NewGuid() };
+
+        // Act
+        var restored = cache.TryReadResult(job, out var result);
+
+        // Assert
+        Assert.False(restored);
+        Assert.Null(result);
+    }
+
+    [Fact]
+    public void ReadingAJobResultForADifferentExecutionThrows()
+    {
+        // Arrange
+        using var cache = new ProtectedJobData(new EphemeralDataProtectionProvider());
+        var job = SealJobResult(cache) with { ExecutionId = Guid.NewGuid() };
+
+        // Act & Assert
+        Assert.ThrowsAny<CryptographicException>(() => cache.ReadResult(job));
+    }
+
+    private static JobSnapshot SealJobResult(ProtectedJobData cache)
+    {
+        var owner = Guid.NewGuid();
+        var execution = Guid.NewGuid();
+        return new JobSnapshot { OwnerId = owner, ExecutionId = execution, Result = cache.SealResult(owner, execution, JobResultJson()) };
+    }
+
+    private static string JobResultJson() =>
+        JsonSerializer.Serialize(new JobResult([new("synthetic", "Summary", "Synthetic job output")], [], 1, 0));
 }
