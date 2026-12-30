@@ -97,8 +97,8 @@ registered calendar write scopes that the grant doesn't allow, and otherwise rep
 provider's calendars can't be changed. A feature's presence is a snapshot, not an authorization
 check: keep the commit-time checks, such as the Mail module's check of the grant revision, write access and confirmed preview before a move.
 
-In **Manage → Connections**, choose **+ Add connection → Connect an account** or use the Accounts group's
-**Connect an account** shortcut. Both open the provider and access chooser at `/settings/connections/accounts/add`, the
+In **Connections**, choose **+ Add connection → Connect an account** or use the Accounts group's
+**Connect an account** shortcut. Both open the provider and access chooser at `/connections/accounts/add`, the
 same destination as **Connect an account** on Today. A feature pane can contribute typed read-access
 guidance through `IPaneView.AccountSetup` and link to it with `AccountSetupLinks` using its pane ID.
 Contextual setup lists only providers that support the read access, suggests only that
@@ -134,7 +134,7 @@ provider ID.
 
 ### Adding a provider assembly
 
-In **Manage → Connections**, owners manage a provider in the group that uses it. Set
+In **Connections**, owners manage a provider in the group that uses it. Set
 `IntegrationProvider.RequiresSetup` only for services that need a separate opt-in. Their detail can
 show additional keyed `IIntegrationProviderFeatures`, including features that must be resumed.
 These switches do not change connected-account permissions, credentials or server configuration.

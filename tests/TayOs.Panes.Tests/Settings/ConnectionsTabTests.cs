@@ -36,16 +36,16 @@ public sealed class ConnectionsTabTests
         var tab = Render(ui, ConnectionRoutes.List);
 
         Assert.Equal(["Home", "Cabin"], tab.FindAll(".connections-attention li .connection-row__title").Select(title => title.TextContent));
-        Assert.Equal(["./settings/connections/accounts/home", "./settings/connections/places/7"],
+        Assert.Equal(["./connections/accounts/home", "./connections/places/7"],
             tab.FindAll(".connections-attention a").Select(link => link.GetAttribute("href")));
         Assert.Contains("Sign in again to restore access.", tab.Find(".connections-attention").TextContent);
         Assert.Equal(["accounts", "places"], tab.FindAll(".connections-group").Select(group => group.GetAttribute("data-group")));
         Assert.Equal(["2 saved", "1 saved"], tab.FindAll(".connections-group__count").Select(count => count.TextContent));
         Assert.Equal(["Work mail", "Home"],
             tab.FindAll("[data-group=accounts] .connections-group__rows .connection-row__title").Select(title => title.TextContent));
-        Assert.Equal(["./settings/connections/accounts/add", "./settings/connections/places/add"],
+        Assert.Equal(["./connections/accounts/add", "./connections/places/add"],
             tab.FindAll(".connections-group__add").Select(link => link.GetAttribute("href")));
-        Assert.Equal("./settings/connections/accounts", tab.Find("[data-group=accounts] h3 a").GetAttribute("href"));
+        Assert.Equal("./connections/accounts", tab.Find("[data-group=accounts] h3 a").GetAttribute("href"));
         Assert.Empty(tab.FindAll("[data-group=places] h3 a"));
         Assert.Empty(tab.FindAll("[aria-current], .connection-detail-head"));
     }
@@ -70,9 +70,9 @@ public sealed class ConnectionsTabTests
         await using var ui = CreateContext(accounts, services, places);
         var routes = ui.Services.GetRequiredService<PaneRoutes>();
         var list = Render(ui, ConnectionRoutes.List);
-        var start = list.Find("a[href='./settings/connections/add']");
+        var start = list.Find("a[href='./connections/add']");
         Assert.Contains("Add connection", start.TextContent);
-        Assert.Empty(list.FindAll("a[href='./settings/connections/services/add']"));
+        Assert.Empty(list.FindAll("a[href='./connections/services/add']"));
         var tab = Render(ui, routes.Match(start.GetAttribute("href")![2..])!);
 
         var chooser = tab.Find("[aria-labelledby=connection-chooser-title]");
@@ -91,7 +91,7 @@ public sealed class ConnectionsTabTests
 
         Assert.Contains("Saved Cabin.", detail.QuerySelector("[role=status]")?.TextContent);
         Assert.Equal("Row 7", detail.QuerySelector("[data-owner]")?.TextContent);
-        Assert.Equal("./settings/connections/places/7", tab.Find("a[aria-current=true]").GetAttribute("href"));
+        Assert.Equal("./connections/places/7", tab.Find("a[aria-current=true]").GetAttribute("href"));
     }
 
     [Fact]
@@ -105,7 +105,7 @@ public sealed class ConnectionsTabTests
         var empty = tab.Find(".connections-empty");
         Assert.Equal("Nothing connected yet", empty.QuerySelector("h3")!.TextContent);
         Assert.Contains("Each kind of connection is optional.", empty.TextContent);
-        Assert.Equal(["./settings/connections/accounts", "./settings/connections/accounts/add", "./settings/connections/places/add"],
+        Assert.Equal(["./connections/accounts", "./connections/accounts/add", "./connections/places/add"],
             empty.QuerySelectorAll("a").Select(link => link.GetAttribute("href")));
         Assert.Equal("Account settings", tab.Find(".connections-empty__settings").TextContent);
         Assert.Empty(tab.FindAll(".connections-group"));
@@ -161,7 +161,7 @@ public sealed class ConnectionsTabTests
         Assert.Equal("Accounts", tab.Find(".connection-detail-head__group").TextContent);
         Assert.Contains("Sign in again to restore access.", tab.Find(".connection-detail-head").TextContent);
         Assert.Equal("Row home", detail.QuerySelector("[data-owner]")!.TextContent);
-        Assert.All(tab.FindAll("a[aria-current=true]"), link => Assert.Equal("./settings/connections/accounts/home", link.GetAttribute("href")));
+        Assert.All(tab.FindAll("a[aria-current=true]"), link => Assert.Equal("./connections/accounts/home", link.GetAttribute("href")));
         Assert.Equal(2, tab.FindAll("a[aria-current=true]").Count);
     }
 
@@ -178,7 +178,7 @@ public sealed class ConnectionsTabTests
         var detail = tab.Find(".pane-layout__detail");
         Assert.Equal(label, detail.GetAttribute("aria-label"));
         Assert.Equal(content, detail.QuerySelector("[data-owner]")!.TextContent);
-        Assert.Equal(kind == ConnectionDetailKind.Add ? "./settings/connections/accounts/add" : "./settings/connections/accounts",
+        Assert.Equal(kind == ConnectionDetailKind.Add ? "./connections/accounts/add" : "./connections/accounts",
             tab.Find("a[aria-current=true]").GetAttribute("href"));
     }
 
@@ -318,7 +318,7 @@ public sealed class ConnectionsTabTests
         {
             var item = tab.Find(".connections-attention a");
             Assert.Contains("Radar is unavailable for saved weather places.", item.TextContent);
-            Assert.Equal("./settings/connections/weather/~s~radar", item.GetAttribute("href"));
+            Assert.Equal("./connections/weather/~s~radar", item.GetAttribute("href"));
         }
         else
             Assert.Empty(tab.FindAll(".connections-attention"));
@@ -406,16 +406,16 @@ public sealed class ConnectionsTabTests
     }
 
     [Theory]
-    [InlineData("settings/connections", null, null, false)]
-    [InlineData("settings/connections/add", null, null, true)]
-    [InlineData("settings/connections/accounts", "accounts", null, false)]
-    [InlineData("settings/connections/accounts/work", "accounts", "work", false)]
-    [InlineData("settings/connections/accounts/add", "accounts", null, true)]
-    [InlineData("settings/connections/accounts/~YWRk", "accounts", "add", false)]
-    [InlineData("settings/connections/accounts/~QURE", "accounts", "ADD", false)]
-    public void ConnectionRoutesRoundTripThroughPaneRoutes(string path, string? group, string? item, bool add)
+    [InlineData("connections", null, null, false)]
+    [InlineData("connections/add", null, null, true)]
+    [InlineData("connections/accounts", "accounts", null, false)]
+    [InlineData("connections/accounts/work", "accounts", "work", false)]
+    [InlineData("connections/accounts/add", "accounts", null, true)]
+    [InlineData("connections/accounts/~YWRk", "accounts", "add", false)]
+    [InlineData("connections/accounts/~QURE", "accounts", "ADD", false)]
+    public void ConnectionRoutesRoundTripThroughPaneRoutesAndKeepTheirSettingsPaths(string path, string? group, string? item, bool add)
     {
-        var routes = new PaneRoutes([new ManagePaneView([new ConnectionsSection()])]);
+        var routes = new PaneRoutes([new ConnectionsPaneView(), new SettingsPaneView()]);
         var destination = group is null ? add ? ConnectionRoutes.Chooser : ConnectionRoutes.List
             : add ? ConnectionRoutes.Add(group)
             : item is null ? ConnectionRoutes.Group(group)
@@ -424,25 +424,29 @@ public sealed class ConnectionsTabTests
         Assert.Equal("./" + path, routes.Href(destination));
         Assert.Equal(destination, routes.Match(path));
         Assert.Equal("./" + path, ConnectionRoutes.Href(destination));
+        Assert.Equal(destination, routes.Match("settings/" + path + "?accounts=connected"));
     }
 
     [Fact]
-    public void AnEncodedAccountAliasRoundTripsAndTheOldSettingsRoutesAreGone()
+    public void AnEncodedAccountAliasRoundTripsAndOnlyConnectionsPathsMatch()
     {
-        var routes = new PaneRoutes([new ManagePaneView([new ConnectionsSection()])]);
+        var routes = new PaneRoutes([new ConnectionsPaneView(), new SettingsPaneView()]);
         var alias = ConnectionRoutes.Item("accounts", "a b/ü");
 
         var href = routes.Href(alias)!;
 
-        Assert.StartsWith("./settings/connections/accounts/~", href);
+        Assert.StartsWith("./connections/accounts/~", href);
         Assert.Equal(alias, routes.Match(href[2..]));
+        Assert.Equal(alias, routes.Match("settings/" + href[2..]));
         Assert.Equal(ConnectionRoutes.Read(alias), ("accounts", new ConnectionSelection(ConnectionDetailKind.Row, "a b/ü")));
         foreach (var old in new[] { "settings/accounts", "settings/accounts/add", "settings/news", "settings/weather", "settings/weather/7",
-            "settings/traffic-cameras", "settings/providers" })
+            "settings/traffic-cameras", "settings/providers", "manage/connections", "manage/accounts" })
             Assert.Null(routes.Match(old));
+        Assert.Equal(ConnectionRoutes.List, routes.Match("manage"));
         var service = ConnectionRoutes.Service("accounts", "fixture");
+        Assert.Equal(service, routes.Match("connections/accounts/~s~fixture"));
         Assert.Equal(service, routes.Match("settings/connections/accounts/~s~fixture"));
-        Assert.Equal("fixture", routes.Match("settings/connections/accounts/fixture")?.ItemId);
+        Assert.Equal("fixture", routes.Match("connections/accounts/fixture")?.ItemId);
     }
 
     private static BunitContext CreateContext(params FakeGroup[] groups) => CreateContext(groups, null);
@@ -452,14 +456,12 @@ public sealed class ConnectionsTabTests
     {
         var ui = new BunitContext();
         ui.JSInterop.Mode = JSRuntimeMode.Loose;
-        ISettingsSection[] sections = [new ConnectionsSection()];
         var host = Substitute.For<IHostEnvironment>();
         host.EnvironmentName.Returns(environment);
         var failures = Substitute.For<IPaneFailures>();
         failures.IsTransient(Arg.Any<Exception>()).Returns(call => call.Arg<Exception>() is TimeoutException);
         ui.Services.AddLogging()
-            .AddSingleton(new PaneRoutes([new ManagePaneView(sections)]))
-            .AddSingleton<IEnumerable<ISettingsSection>>(sections)
+            .AddSingleton(new PaneRoutes([new ConnectionsPaneView()]))
             .AddSingleton(failures)
             .AddSingleton(host)
             .AddSingleton(new ConnectionGroups(groups))

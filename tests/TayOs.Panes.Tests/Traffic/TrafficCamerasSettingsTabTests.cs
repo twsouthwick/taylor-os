@@ -30,7 +30,7 @@ public sealed class TrafficCamerasSettingsTabTests
         Assert.Contains("The WSDOT camera catalog isn't available on this server.", off.TextContent);
         var link = tab.Find("[data-state=traffic-source-off-wsdot] a");
         Assert.Equal("Manage WSDOT", link.TextContent.Trim());
-        Assert.Equal("./settings/connections/traffic-cameras/~s~wsdot", link.GetAttribute("href"));
+        Assert.Equal("./connections/traffic-cameras/~s~wsdot", link.GetAttribute("href"));
         Assert.Empty(tab.FindAll("#traffic-query"));
         Assert.DoesNotContain("Browse by route", tab.Markup);
         Assert.DoesNotContain(">Map<", tab.Markup);
@@ -477,7 +477,7 @@ public sealed class TrafficCamerasSettingsTabTests
         context.JSInterop.Mode = JSRuntimeMode.Loose;
         context.Services.AddLogging().AddSingleton<ITrafficSettingsInputs>(inputs)
             .AddSingleton(Failures())
-            .AddSingleton(new PaneRoutes([new ManagePaneView([new TayOs.Components.Panes.Settings.ConnectionsSection(), new TrafficCamerasSection()])]))
+            .AddSingleton(new PaneRoutes([new TayOs.Components.Panes.Settings.ConnectionsPaneView()]))
             .AddSingleton<IOwnerChanges>(new FakeOwnerChanges(OwnerId));
         context.AddCurrentUser(OwnerId);
         return context;

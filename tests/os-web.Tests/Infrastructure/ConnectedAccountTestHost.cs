@@ -101,7 +101,7 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
         builder.Services.AddAuthorizationBuilder().AddPolicy(OwnerIdentity.Policy,
             policy => policy.RequireAuthenticatedUser().RequireAssertion(c => OwnerIdentity.GetOwnerId(c.User) is not null));
         builder.Services.AddAntiforgery();
-        builder.Services.AddSettingsSection<TayOs.Components.Panes.Settings.ConnectionsSection>().AddAccountsPaneInputs().AddPaneView<ManagePaneView>()
+        builder.Services.AddPaneView<TayOs.Components.Panes.Settings.ConnectionsPaneView>().AddAccountsPaneInputs()
             .AddPaneView<CalendarPaneView>().AddPaneView<MailPaneView>().AddPaneView<TasksPaneView>().AddPaneView<TodayPaneView>();
         builder.Services.AddOptions<OAuthOptions>(registration.Scheme).Configure<FakeMailProvider>((options, provider) =>
         {
