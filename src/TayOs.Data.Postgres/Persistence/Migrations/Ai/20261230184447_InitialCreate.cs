@@ -96,6 +96,17 @@ internal partial class _20261230184447_InitialCreate : Migration
             schema: "ai",
             table: "copilot_sessions",
             columns: new[] { "OwnerId", "StartedAtUtc" });
+
+        // Jobs owns the principal table, outside this context's model.
+        migrationBuilder.AddForeignKey(
+            name: "FK_copilot_sessions_jobs_OwnerId_JobId",
+            schema: "ai",
+            table: "copilot_sessions",
+            columns: new[] { "OwnerId", "JobId" },
+            principalSchema: "jobs",
+            principalTable: "jobs",
+            principalColumns: new[] { "OwnerId", "Id" },
+            onDelete: ReferentialAction.Cascade);
     }
 
     /// <inheritdoc />
