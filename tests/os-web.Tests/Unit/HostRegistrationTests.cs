@@ -17,8 +17,11 @@ using TayOs.Components.Panes;
 using TayOs.Models;
 using TayOs.Services;
 using TayOs.News;
+using TayOs.Mail;
+using TayOs.Calendar;
 using TayOs.Services.News;
 using TayOs.Tests.Infrastructure;
+using TayOs.Testing.Fakes;
 using TayOs.Tasks;
 using TayOs.Today;
 using TayOs.Weather;
@@ -51,6 +54,7 @@ public sealed class HostRegistrationTests
     [InlineData(true)]
     public async Task ConnectedAccountsDontDependOnWhenProvidersAreRegistered(bool configured)
     {
+        // Arrange
         Dictionary<string, string?> settings = configured ? new()
         {
             ["GRAPH_CLIENT_ID"] = "5fbae74a-af4a-4a65-a481-941aaf461bf8",
@@ -60,13 +64,16 @@ public sealed class HostRegistrationTests
             ["GOOGLE_CLIENT_ID"] = "synthetic.apps.googleusercontent.com",
             ["TAYOS_CONNECTED_ACCOUNTS_ORIGIN"] = "https://accounts.example.test"
         } : [];
-        var before = NewBuilder(settings);
+        var before = Host.CreateEmptyApplicationBuilder(null).UseSettings(settings);
         AddBuiltInProviders(before.TayOs);
+        var after = Host.CreateEmptyApplicationBuilder(null).UseSettings(settings);
+
+        // Act
         before.AddConnectedAccounts();
-        var after = NewBuilder(settings);
         after.AddConnectedAccounts();
         AddBuiltInProviders(after.TayOs);
 
+        // Assert
         Assert.Equal(Describe(before.Services).Order(), Describe(after.Services).Order());
         await using var first = before.Services.BuildServiceProvider();
         await using var second = after.Services.BuildServiceProvider();
@@ -94,7 +101,7 @@ public sealed class HostRegistrationTests
     [InlineData(true)]
     public async Task ConnectedAccountSettingsKeepTheValuesTheSchemesWereRegisteredWith(bool providersFirst)
     {
-        var builder = NewBuilder(new()
+        var builder = Host.CreateEmptyApplicationBuilder(null).UseSettings(new Dictionary<string, string?>
         {
             ["GOOGLE_CLIENT_ID"] = "synthetic.apps.googleusercontent.com",
             ["GOOGLE_CLIENT_SECRET"] = "synthetic-secret",
@@ -180,10 +187,16 @@ public sealed class HostRegistrationTests
     }
 
     [Fact]
-    public async Task TheHostRegistersEachKindsAdmissionRulesAndAccountSyncSchedules()
+    public async Task ThePlatformAndModulesSupplyJobAdmissionRulesAndAccountSyncSchedules()
     {
-        await using var app = DashboardHost.Build(NewBuilder());
-        var registrations = app.Services.GetServices<JobRegistration>().ToArray();
+        // Arrange
+        await using var host = new TayOsTestHost();
+
+        // Act
+        host.Configure(os => os.AddPlatform().AddNews().AddCalendar().AddMail().AddWeather().AddTasks().AddToday().AddAgents());
+
+        // Assert
+        var registrations = host.Services.GetServices<JobRegistration>().ToArray();
 
         // The queue tests construct JobQueue with these rules, so they must match what the host registers.
         Assert.Equal(registrations.Length, registrations.Select(r => r.Kind).Distinct().Count());
@@ -223,7 +236,7 @@ public sealed class HostRegistrationTests
 
         Assert.Equal([(TaskJobKinds.Refresh, typeof(ITaskReadFeature)), (CalendarJobKinds.SyncCalendar, typeof(ICalendarReadFeature)),
                 (MailJobKinds.SyncInbox, typeof(IInboxChangesFeature))],
-            app.Services.GetServices<AccountSyncSchedule>().Select(s => (s.Kind, s.Feature)).OrderBy(s => s.Kind.Name));
+            host.Services.GetServices<AccountSyncSchedule>().Select(s => (s.Kind, s.Feature)).OrderBy(s => s.Kind.Name));
     }
 
     [Fact]
