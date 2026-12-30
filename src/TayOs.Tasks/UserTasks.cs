@@ -9,17 +9,20 @@ internal sealed class TasksUserLink : IFeatureProvider<IUserFeatureContext>
 {
     public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {
-        var store = ActivatorUtilities.CreateInstance<TaskStore>(context.Services, context.Host);
-        context.Host.Features.Set<IUserTasks>(new UserTasks(store,
-            ActivatorUtilities.CreateInstance<TaskSnapshots>(context.Services, store),
-            ActivatorUtilities.CreateInstance<TaskMutations>(context.Services, store)));
+        var user = context.Host;
+        var services = context.Services;
+        // An override can supply a test store; the default receives the opened owner explicitly, never from DI.
+        var store = services.GetService<ITaskMutationStore>() ?? services.GetRequiredService<Func<ITayOsUser, ITaskMutationStore>>()(user);
+        user.Features.Set<IUserTasks>(new UserTasks(store,
+            ActivatorUtilities.CreateInstance<TaskSnapshots>(services, user, store),
+            ActivatorUtilities.CreateInstance<TaskMutations>(services, user, store)));
         return next();
     }
 }
 
-internal sealed class UserTasks(TaskStore store, TaskSnapshots snapshots, TaskMutations writes) : IUserTasks
+internal sealed class UserTasks(ITaskMutationStore store, TaskSnapshots snapshots, TaskMutations writes) : IUserTasks
 {
-    internal TaskStore Store => store;
+    internal ITaskMutationStore Store => store;
     internal TaskMutations Writes => writes;
 
     public ITaskSnapshots Snapshots => snapshots;

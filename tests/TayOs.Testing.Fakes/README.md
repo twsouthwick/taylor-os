@@ -36,5 +36,8 @@ fails as a removed owner. `InMemoryNewsRefreshDueOwners` stands in for the News 
 `InMemoryCalendarStore` holds one owner's calendar connections, selections and
 saved previews; tests connect, reconnect or disconnect accounts, complete previews
 and lose leases on it. `InMemorySharedCache` keeps cache entries in process.
+`InMemoryTaskMutationStore` holds one owner's Tasks connections, saved sources and
+queued writes; tests connect or reconnect accounts, queue writes, lose leases and
+fail the next write receipt on it.
 Use `ScriptedHttpHandler` for HTTP request snapshots and queued responses, and
 `ScriptedChatClient` to script non-streaming replies without contacting Copilot.
