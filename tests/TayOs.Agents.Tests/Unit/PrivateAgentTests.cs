@@ -246,6 +246,24 @@ public sealed class PrivateAgentTests
         Assert.Contains((alice.Id, ChangeTopic.AgentDefinitions), host.Changes.Published);
     }
 
+    [Fact]
+    public async Task APrivateAgentsCardOutputChoiceIsSavedWithEachRevision()
+    {
+        // Arrange
+        await using var host = new AgentUnitHost().Build();
+        await using var user = await host.OpenUserAsync();
+        await user.Agents.PrivateAgents.SaveAsync(Draft("Cards") with { CardOutput = true }, default);
+        var carded = Assert.Single((await user.Agents.PrivateAgents.LoadAsync(default)).Agents).Draft;
+
+        // Act
+        await user.Agents.PrivateAgents.SaveAsync(carded with { CardOutput = false }, default);
+
+        // Assert
+        var plain = Assert.Single((await user.Agents.PrivateAgents.LoadAsync(default)).Agents).Draft;
+        Assert.Equal((1, true), (carded.Revision, carded.CardOutput));
+        Assert.Equal((2, false), (plain.Revision, plain.CardOutput));
+    }
+
     private static PrivateAgentDraft Draft(string title) => new(null, null, title, "Read nothing.", []);
 
     private static async Task<PrivateAgentDraft> SaveAsync(TayOsTestHost.OpenedUser user, string title)

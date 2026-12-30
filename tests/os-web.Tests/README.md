@@ -10,12 +10,13 @@ New to the repository? Start with the [developer quick start](../../DEVELOPER.md
 
 | Project | Contents | Needs |
 |---|---|---|
-| `os-web.Tests` | Host DI and tab order, dashboard shell and sign-in, startup migrations, host-owned providers, adapters, durable job wiring, and the Tasks module's snapshots, refreshes and fenced writes. Pane-to-host tests here exercise production inputs or jobs, not isolated component behavior. | Unit tests: nothing. Integration tests: Aspire and a container runtime. |
+| `os-web.Tests` | Host DI and tab order, dashboard shell and sign-in, startup migrations, host-owned providers, adapters, durable job wiring, and the Tasks module's scheduled refresh, write-and-refresh lock race and queued-write admission on PostgreSQL. Pane-to-host tests here exercise production inputs or jobs, not isolated component behavior. | Unit tests: nothing. Integration tests: Aspire and a container runtime. |
 | `TayOs.AI.Tests` | Copilot SDK adapter, agent and tool policies, embedding registration and generation, and Copilot session journaling and export. | Unit tests: nothing. Database cases: Aspire and a container runtime. |
 | `TayOs.Data.Tests` | Database-free tests for `TayOs.Data`: store input checks, fences, protected payloads and model plugin boundaries. Offline PostgreSQL implementation tests run in `os-web.Tests`. | Nothing. |
 | `TayOs.Data.IntegrationTests` | PostgreSQL persistence tests: migrations, owner isolation, concurrency, queues and persisted keys. Uses `[PostgresFact]` and `[PostgresTheory]` for database cases; the fixture model test inspects Aspire resource wiring without starting a database. | Aspire and a container runtime. |
 | `TayOs.Agents.Tests` | The Agents module: run admission, replay and lease recovery, deadlines, read tools, cards, the built-in catalog, private agents, cron schedules and run history. It compiles `src/TayOs.Agents` into the test assembly instead of referencing it; it must not reference `os-web` or `TayOs.Agents`. | Unit tests: nothing. Database cases: Aspire and a container runtime. |
 | `TayOs.Calendar.Tests` | The Calendar module through `AddCalendar()` and `TayOsTestHost`, with `InMemoryCalendarStore` replacing `ICalendarStore`: refreshes and the cached agenda, calendar selection and agent grants, and change previews and applies with their approval rules. | Nothing. |
+| `TayOs.Tasks.Tests` | The Tasks module through `AddTasks()` and `TayOsTestHost`, with `InMemoryTaskMutationStore` replacing `ITaskMutationStore`: refreshes and their stale, unavailable and reconnect states, snapshot reads, and fenced writes and queued write jobs with their checkpoint and receipt rules. | Nothing. |
 | `TayOs.Provider.Google.Tests` | Google configuration and Gmail, Calendar and Tasks provider adapters tested with fake HTTP responses. | Nothing. |
 | `TayOs.Provider.Microsoft.Tests` | Microsoft configuration and Outlook mail, calendar and To Do provider adapters tested with fake HTTP responses. | Nothing. |
 | `TayOs.News.Tests` | The News module: fetching and the SSRF policy, robots handling, refresh and its schedule, OPML, subscriptions, publishers, the digest agent, the news stores and the News pane over the module's real inputs. It compiles `src/TayOs.News` into the test assembly instead of referencing it, because modules can't grant friend access; it must not reference `os-web` or `TayOs.News`. `RssFeedStateTests` cover the RSS provider's migrations, credential fencing, atomic state writes and cleanup. | Unit tests: nothing. Database cases: Aspire and a container runtime. |
@@ -285,17 +286,19 @@ Tests must not contact real providers or use real accounts.
   accounts get Inbox reads and cleanup moves through the real `InboxChangesFeature` base and
   `MailMoveFeature`, so the account's token source runs as it does in production.
   `TayOs.Mail.Tests` composes `AddMail()` through `TayOsTestHost`, runs registered jobs as an
-  opened owner, and replaces `IInboxStore` and `IMailFolderStore` before module registration.
-  It covers Inbox and watched-folder sync, Sent cursor recovery, briefing output validation,
-  and mailbox operation validation without PostgreSQL. Mail tab interactions use fake inputs in
+  opened owner, and replaces `IInboxStore`, `IMailFolderStore` and the cleanup contracts before
+  module registration. It covers Inbox and watched-folder sync, Sent cursor recovery, briefing
+  output validation, mailbox operation validation, and the cleanup preview, apply, unsubscribe
+  and agentic cleanup turn handlers (`CleanupJobTests` and `CleanupAgentTests`) without PostgreSQL. Mail tab interactions use fake inputs in
   `TayOs.Panes.Tests/Mail`. Tests for SQL behavior compose `AddMail()` in `Infrastructure/InboxDatabaseTest`;
   `Fakes/UserMailOverrides` is a decorator link that replaces a user's Mail content,
   classifications or threads, and `MailJobHost` uses it for the fakes a test registers.
   `InboxSyncScenarioTests` cover token persistence, grant and lease fences, and atomic saves;
   `InboxStoreScenarioTests` cover owner isolation, paging and rollback.
   `MessageEmbeddingScenarioTests` cover indexing and vector invalidation, and
-  `CleanupScenarioTests`, `CleanupAgentScenarioTests` and `InboxBriefingScenarioTests` cover
-  previews, confirmation and apply. The PostgreSQL `MailModuleTests` cover approval ownership
+  `CleanupScenarioTests`, `CleanupAgentScenarioTests`, `CleanupUnsubscribeScenarioTests` and
+  `InboxBriefingScenarioTests` cover the real store's preview eligibility, confirmation, owner
+  isolation and the fences before each move and unsubscribe request. The PostgreSQL `MailModuleTests` cover approval ownership
   and scoped vector search. `EndpointEmbeddingGenerator` tests use `Fakes/FakeEmbeddingEndpoint`. Neither the OAuth unit tests nor the hosted flow access live
   mailboxes or require provider credentials. The fake is not registered by the web app or AppHost.
 - **Messages digest:** `MessagesPaneSourceTests` uses the real pane inputs and digest job with a

@@ -2,41 +2,12 @@
 namespace TayOs.Mail;
 
 /// <summary>
-/// Turns on meaning-based grouping and neighbour protection for a preview. <paramref name="Threshold"/> is the cosine
-/// similarity at or above which mail counts as similar. Without options a preview uses exact patterns only.
-/// </summary>
-internal sealed record SemanticCleanupOptions(string Model, double Threshold)
-{
-    public double MaxDistance => 1 - Threshold;
-}
-
-/// <summary>One group of an agent's cleanup proposal: what to do with which of the owner's messages, and why.</summary>
-internal sealed record CleanupProposalGroup(MailSuggestion Action, string Reason, IReadOnlyList<string> MessageIds);
-
-internal enum CleanupBuildResult { Saved, ConnectionChanged, CleanupNotEnabled, CancelRequested, LeaseLost, BriefingChanged }
-
-internal enum CleanupStartResult { Started, NotConfirmed, ConnectionChanged, CancelRequested, LeaseLost, Skipped }
-
-/// <summary>
-/// One message an ApplyCleanupPlan job may move after revalidation. <paramref name="UnsubscribeSelected"/> marks the message
-/// whose group's approved one-click unsubscribe is sent first.
-/// </summary>
-internal sealed record CleanupApplyItem(string MessageId, string DestinationId, string GroupKey, bool UnsubscribeSelected,
-    string? SourceFolderId, MailCleanupCacheEffect CacheEffect)
-{
-    public bool ChangesFolderMembership => SourceFolderId is not null || CacheEffect == MailCleanupCacheEffect.RemoveAll;
-}
-
-internal sealed record CleanupApplyStart(CleanupStartResult Result, Guid PlanId = default, string Provider = "",
-    Guid GrantRevision = default, IReadOnlyList<CleanupApplyItem>? Items = null, int Skipped = 0);
-
-/// <summary>
 /// Owner-scoped cleanup previews, their confirmation and their outcomes, plus per-mailbox sender keep rules. Only
 /// <see cref="BeginApplyAsync"/>, <see cref="MarkAttemptingAsync"/> and <see cref="RecordOutcomeAsync"/> sit on the path
 /// to a provider write, and each one rechecks the plan, its confirming job and the connection's grant.
 /// </summary>
 internal sealed partial class CleanupPlanStore(ITayOsUser user, TimeProvider time, MailPlatform platform,
-    ProtectedCache? cache = null) : ICleanupPlans
+    ProtectedCache? cache = null) : ICleanupPlans, ICleanupPlanRuns
 {
     internal static readonly TimeSpan PreviewLifetime = TimeSpan.FromMinutes(10);
     internal const int MaxItems = 200;
@@ -47,7 +18,7 @@ internal sealed partial class CleanupPlanStore(ITayOsUser user, TimeProvider tim
     /// groups that are similar in meaning are joined, and mail close to a kept sender's learned vectors is protected.
     /// </summary>
     public async Task<(CleanupBuildResult Result, CleanupPlanView? Plan)> BuildAsync(string alias, Guid planId,
-        Guid grantRevision, JobLease lease, CancellationToken ct, SemanticCleanupOptions? semantic = null)
+        Guid grantRevision, CleanupLease lease, SemanticCleanupOptions? semantic, CancellationToken ct)
     {
         await using var db = await user.Data.CreateDbContextAsync(ct);
         var ownerId = db.RequiredOwnerId;
@@ -93,17 +64,17 @@ internal sealed partial class CleanupPlanStore(ITayOsUser user, TimeProvider tim
     /// and delete, which map to the same allowlisted destinations. Nothing is written to the provider.
     /// </summary>
     public Task<(CleanupBuildResult Result, CleanupPlanView? Plan, int Dropped)> SaveProposalAsync(string alias,
-        Guid planId, Guid grantRevision, JobLease lease, IReadOnlyList<CleanupProposalGroup> groups, CancellationToken ct,
-        SemanticCleanupOptions? semantic = null) =>
+        Guid planId, Guid grantRevision, CleanupLease lease, IReadOnlyList<CleanupProposalGroup> groups,
+        SemanticCleanupOptions? semantic, CancellationToken ct) =>
         SaveSelectedAsync(alias, planId, grantRevision, lease, groups, ct, semantic, null);
 
     public Task<(CleanupBuildResult Result, CleanupPlanView? Plan, int Dropped)> SaveBriefingAsync(string alias,
-        Guid planId, Guid grantRevision, JobLease lease, BriefingCleanupRequest request, CancellationToken ct,
+        Guid planId, Guid grantRevision, CleanupLease lease, BriefingCleanupRequest request, CancellationToken ct,
         SemanticCleanupOptions? semantic = null) =>
         SaveSelectedAsync(alias, planId, grantRevision, lease, [], ct, semantic, request);
 
     private async Task<(CleanupBuildResult Result, CleanupPlanView? Plan, int Dropped)> SaveSelectedAsync(string alias,
-        Guid planId, Guid grantRevision, JobLease lease, IReadOnlyList<CleanupProposalGroup> groups, CancellationToken ct,
+        Guid planId, Guid grantRevision, CleanupLease lease, IReadOnlyList<CleanupProposalGroup> groups, CancellationToken ct,
         SemanticCleanupOptions? semantic, BriefingCleanupRequest? briefingRequest)
     {
         await using var db = await user.Data.CreateDbContextAsync(ct);
@@ -149,7 +120,7 @@ internal sealed partial class CleanupPlanStore(ITayOsUser user, TimeProvider tim
 
     // Under the owner lock: the grant must be the one the job read, cleanup enabled and the lease held. A retried attempt
     // returns the plan it already saved. Otherwise any older unconfirmed plan for the mailbox expires.
-    private async Task<(CleanupBuildResult? Stop, CleanupPlanView? Existing, string? Provider)> BeginPlanAsync(TayOsDbContextBase db, string alias, Guid planId, Guid grantRevision, JobLease lease, DateTimeOffset now, CancellationToken ct)
+    private async Task<(CleanupBuildResult? Stop, CleanupPlanView? Existing, string? Provider)> BeginPlanAsync(TayOsDbContextBase db, string alias, Guid planId, Guid grantRevision, CleanupLease lease, DateTimeOffset now, CancellationToken ct)
     {
         await db.LockUserAsync(ct);
         var account = await platform.Grants(db).Where(a => a.Alias == alias).SingleOrDefaultAsync(ct);

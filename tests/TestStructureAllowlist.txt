@@ -14,8 +14,6 @@ TayOs.AI.Tests/Unit/EmbeddingRegistrationTests.cs
 TayOs.AI.Tests/Unit/EndpointEmbeddingGeneratorTests.cs
 TayOs.AI.Tests/Unit/UserCopilotLinkTests.cs
 TayOs.Agents.Tests/AgentRunCardLiveTests.cs
-TayOs.Agents.Tests/AgentRunTests.Cards.cs
-TayOs.Agents.Tests/AgentRunTests.Reviews.cs
 TayOs.Agents.Tests/AgentRunTests.Schedules.cs
 TayOs.Agents.Tests/AgentRunTests.Subagents.cs
 TayOs.Agents.Tests/AgentRunTests.cs
@@ -124,7 +122,6 @@ TayOs.Panes.Tests/Ski/SkiResortsSettingsTabTests.cs
 TayOs.Panes.Tests/Ski/SkiTabTests.cs
 TayOs.Panes.Tests/Tasks/TasksTabTests.cs
 TayOs.Panes.Tests/Tasks/TasksTodayCardTests.cs
-TayOs.Panes.Tests/Today/CustomPagesSettingsTabTests.cs
 TayOs.Panes.Tests/Today/TodayComponentTests.cs
 TayOs.Panes.Tests/Today/TodayTabTests.CustomPages.cs
 TayOs.Panes.Tests/Today/TodayTabTests.LayoutEditor.cs

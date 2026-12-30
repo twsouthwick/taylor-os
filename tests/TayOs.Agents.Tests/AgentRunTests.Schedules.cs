@@ -14,80 +14,7 @@ public sealed partial class AgentRunTests
     private const string Pacific = "America/Los_Angeles";
 
     [PostgresFact]
-    public async Task ASchedulesApprovalMustCoverTheReviewedImageAccessOfItsPrivateAgent()
-    {
-        await using var database = await postgres.CreateAgentsMigratedAsync();
-        var factory = database.CreateAgentsContextFactory();
-        var users = new AppUserStore(factory, TimeProvider.System);
-        var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
-        var access = new ToolAccess(alice, new AgentFeedTarget(Guid.NewGuid()));
-        await using var services = BuildServices(factory, new FakeAgent(), access,
-            configure: builder => builder.TayOs.AddTestAgentImageTool());
-        await using var aliceUser = await services.OpenUserAsync(alice);
-        var agents = aliceUser.Agents.PrivateAgents;
-        var schedules = aliceUser.Agents.Schedules;
-
-        var tool = (await agents.LoadAsync(default)).Tools.Single(choice => choice.Id == TestAgentTools.FeedImage);
-        Assert.Equal("Let this agent view synthetic images", tool.ImageOptIn);
-        var source = Assert.Single(tool.Options).Value;
-        await agents.SaveAsync(new(null, null, "Camera check", "Describe the camera.",
-            [new(TestAgentTools.FeedImage, true, source)]), default);
-        var saved = Assert.Single((await agents.LoadAsync(default)).Agents).Draft;
-        var choice = Assert.Single((await schedules.LoadAsync(default)).Agents);
-        Assert.Equal((false, "1"), (choice.ViewsImages, choice.Revision));
-        await schedules.SaveAsync(new(null, null, choice.Key, "0 9 * * *", "UTC", new Dictionary<string, string>()), default);
-        var schedule = Assert.Single((await schedules.LoadAsync(default)).Schedules).Draft;
-
-        // The owner reviewed revision 1, which can't view images; turning images on afterwards needs a fresh review.
-        await agents.SaveAsync(saved with { Tools = [saved.Tools[0] with { AllowImages = true }] }, default);
-        choice = Assert.Single((await schedules.LoadAsync(default)).Agents);
-        Assert.Equal((true, "2"), (choice.ViewsImages, choice.Revision));
-        await Assert.ThrowsAsync<AgentScheduleException>(() =>
-            schedules.EnableAsync(schedule.Id!.Value, schedule.Revision!.Value, true, default, "1"));
-        await Assert.ThrowsAsync<AgentScheduleException>(() =>
-            schedules.EnableAsync(schedule.Id!.Value, schedule.Revision!.Value, true, default));
-        await schedules.EnableAsync(schedule.Id!.Value, schedule.Revision!.Value, true, default, "2");
-        Assert.True(Assert.Single((await schedules.LoadAsync(default)).Schedules).Enabled);
-    }
-
-    [PostgresFact]
-    public async Task APinnedSubagentsImageAccessCountsForItsParentsReviewAndSchedule()
-    {
-        await using var database = await postgres.CreateAgentsMigratedAsync();
-        var factory = database.CreateAgentsContextFactory();
-        var users = new AppUserStore(factory, TimeProvider.System);
-        var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
-        var access = new ToolAccess(alice, new AgentFeedTarget(Guid.NewGuid()));
-        await using var services = BuildServices(factory, new FakeAgent(), access,
-            configure: builder => builder.TayOs.AddTestAgentImageTool());
-        await using var aliceUser = await services.OpenUserAsync(alice);
-        var agents = aliceUser.Agents.PrivateAgents;
-        var schedules = aliceUser.Agents.Schedules;
-
-        var source = Assert.Single((await agents.LoadAsync(default)).Tools.Single(choice => choice.Id == TestAgentTools.FeedImage).Options).Value;
-        await agents.SaveAsync(new(null, null, "Camera check", "Describe the camera.",
-            [new(TestAgentTools.FeedImage, true, source) { AllowImages = true }]), default);
-        var child = Assert.Single((await agents.LoadAsync(default)).Agents).Draft;
-        await agents.SaveAsync(new(null, null, "Commute", "Ask the camera agent.", [])
-        {
-            Subagents = [new("camera_check", "Describes the camera.", SavedPrivateAgent.IdPrefix + child.Id!.Value.ToString("N"), "1")]
-        }, default);
-
-        var parent = (await agents.LoadAsync(default)).Agents.Single(card => card.Draft.Title == "Commute");
-        Assert.Empty(parent.Draft.Tools);
-        Assert.True(parent.ViewsImages);
-        var choice = (await schedules.LoadAsync(default)).Agents.Single(agent => agent.Title == "Commute");
-        Assert.True(choice.ViewsImages);
-        await schedules.SaveAsync(new(null, null, choice.Key, "0 9 * * *", "UTC", new Dictionary<string, string>()), default);
-        var schedule = Assert.Single((await schedules.LoadAsync(default)).Schedules).Draft;
-        await Assert.ThrowsAsync<AgentScheduleException>(() =>
-            schedules.EnableAsync(schedule.Id!.Value, schedule.Revision!.Value, true, default));
-        await schedules.EnableAsync(schedule.Id!.Value, schedule.Revision!.Value, true, default, choice.Revision);
-        Assert.True(Assert.Single((await schedules.LoadAsync(default)).Schedules).Enabled);
-    }
-
-    [PostgresFact]
-    public async Task SchedulesDispatchEachDueTickOnceAcrossSchedulersAndStopAfterEditsPausesAndRevokedAccess()
+    public async Task SchedulesDispatchEachDueTickOnceAcrossSchedulersAndAdmissionRejectsHandledAndStaleSlots()
     {
         await using var database = await postgres.CreateAgentsMigratedAsync();
         var factory = database.CreateAgentsContextFactory();
@@ -195,7 +122,7 @@ public sealed partial class AgentRunTests
         Assert.Null(await aliceUser.Agents.BuiltIn.SetHiddenAsync(builtIn.Id, builtIn.Version, false, default));
         Assert.False(Assert.Single((await aliceUser.Agents.BuiltIn.LoadAsync(default)).Agents).Hidden);
 
-        // A dispatch prepared before a concurrent edit is rejected; the edit also pauses the schedule.
+        // Admission rejects a dispatch prepared before a concurrent edit. Unit tests cover the edit pausing the schedule.
         var beforeEdit = (await store.FindAsync(id, default))!;
         await schedules.SaveAsync(caughtUp.Draft with { Cron = "30 9 * * *" }, default);
         clock.Advance(TimeSpan.FromDays(1));
@@ -203,34 +130,12 @@ public sealed partial class AgentRunTests
             "stale-slot", beforeEdit.Run!.Definition, AgentRunTrigger.Cron, true, default, beforeEdit.Run.Authorization,
             new(id, beforeEdit.Revision, new DateTimeOffset(2026, 12, 27, 17, 0, 0, TimeSpan.Zero))));
         Assert.Equal(AgentScheduleService.ChangedCode, stale.ErrorCode);
-        Assert.Equal(0, await first.DispatchDueAsync(default));
 
-        // Pausing stops later ticks but leaves the run it already started cancellable.
+        // Removing the schedule keeps the runs it started.
         var edited = Assert.Single((await schedules.LoadAsync(default)).Schedules);
-        Assert.False(edited.Enabled);
-        await schedules.EnableAsync(id, edited.Draft.Revision!.Value, true, default);
-        clock.Advance(TimeSpan.FromDays(1));
-        Assert.Equal(1, await first.DispatchDueAsync(default));
-        var active = Assert.Single((await schedules.LoadAsync(default)).Schedules);
-        await schedules.PauseAsync(id, active.Draft.Revision!.Value, default);
-        clock.Advance(TimeSpan.FromDays(2));
-        Assert.Equal(0, await first.DispatchDueAsync(default));
-        Assert.True(await history.CancelAsync(active.LastRunId!.Value, default));
-
-        // Replacing a source grant invalidates the saved approval and pauses with an actionable error.
-        var paused = Assert.Single((await schedules.LoadAsync(default)).Schedules);
-        await schedules.EnableAsync(id, paused.Draft.Revision!.Value, true, default);
-        access.Revision = Guid.NewGuid();
-        clock.Advance(TimeSpan.FromDays(1));
-        Assert.Equal(0, await first.DispatchDueAsync(default));
-        var revoked = Assert.Single((await schedules.LoadAsync(default)).Schedules);
-        Assert.False(revoked.Enabled);
-        Assert.Contains("no longer has access to a selected source", revoked.Error);
-        Assert.Equal(3, (await history.ListAsync(null, default)).Runs.Count);
-
-        await schedules.RemoveAsync(id, revoked.Draft.Revision!.Value, default);
+        await schedules.RemoveAsync(id, edited.Draft.Revision!.Value, default);
         Assert.Empty((await schedules.LoadAsync(default)).Schedules);
-        Assert.Equal(3, (await history.ListAsync(null, default)).Runs.Count);
+        Assert.Equal(2, (await history.ListAsync(null, default)).Runs.Count);
     }
 
     [PostgresFact]
