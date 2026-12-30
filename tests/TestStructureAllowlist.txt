@@ -21,7 +21,6 @@ TayOs.Core.Tests/BoundedContentTests.cs
 TayOs.Core.Tests/CalendarAgendaTests.cs
 TayOs.Core.Tests/CardParserTests.cs
 TayOs.Core.Tests/CardWriterTests.cs
-TayOs.Core.Tests/CoreContractTests.cs
 TayOs.Core.Tests/JobStateTests.cs
 TayOs.Core.Tests/KeyedFeatureCollectionTests.cs
 TayOs.Core.Tests/NewsPreferencesTests.cs
@@ -153,7 +152,6 @@ os-web.Tests/AutheliaDevelopmentTests.cs
 os-web.Tests/AutheliaSignInTests.cs
 os-web.Tests/CalendarModuleTests.cs
 os-web.Tests/CalendarSyncTests.cs
-os-web.Tests/CardImageOptionsTests.cs
 os-web.Tests/CleanupAgentScenarioTests.cs
 os-web.Tests/CleanupScenarioTests.cs
 os-web.Tests/CleanupUnsubscribeScenarioTests.cs
@@ -163,7 +161,6 @@ os-web.Tests/CredentialAccountFlowTests.cs
 os-web.Tests/DashboardSettingsTests.cs
 os-web.Tests/DashboardShellLayoutTests.cs
 os-web.Tests/DesignStyleBrowserTests.cs
-os-web.Tests/DesignTokenStyleTests.cs
 os-web.Tests/InboxBriefingScenarioTests.cs
 os-web.Tests/InboxStoreScenarioTests.cs
 os-web.Tests/InboxSyncScenarioTests.cs
@@ -207,12 +204,11 @@ os-web.Tests/Unit/DatabaseDataProtectionTests.cs
 os-web.Tests/Unit/DatabaseRetentionTests.cs
 os-web.Tests/Unit/DatabaseXmlRepositoryTests.cs
 os-web.Tests/Unit/DelegatedTokenRefresherTests.cs
-os-web.Tests/Unit/DeploymentFooterTests.cs
 os-web.Tests/Unit/FeatureChainTests.cs
 os-web.Tests/Unit/HomeTests.cs
 os-web.Tests/Unit/HostRegistrationTests.cs
 os-web.Tests/Unit/JobContextTests.cs
-os-web.Tests/Unit/JobHandlerRegistrationTests.cs
+os-web.Tests/Unit/JobRegistrationTests.cs
 os-web.Tests/Unit/JobLogStoreTests.cs
 os-web.Tests/Unit/JobWorkerTests.cs
 os-web.Tests/Unit/MailAgentRunnerTests.cs
@@ -227,8 +223,8 @@ os-web.Tests/Unit/OwnerCircuitFilterTests.cs
 os-web.Tests/Unit/OwnerSessionsTests.cs
 os-web.Tests/Unit/PaneRoutesTests.cs
 os-web.Tests/Unit/PersistenceBoundaryTests.cs
-os-web.Tests/Unit/PostgresAgentOrchestratorTests.cs
-os-web.Tests/Unit/PostgresTextQueriesTests.cs
+os-web.Tests/Unit/AgentOrchestratorTests.cs
+os-web.Tests/Unit/TextQuerySqlTests.cs
 os-web.Tests/Unit/ProviderBoundaryTests.FeatureChains.cs
 os-web.Tests/Unit/ProviderBoundaryTests.HandedUser.cs
 os-web.Tests/Unit/ProviderBoundaryTests.ModuleOwnership.cs

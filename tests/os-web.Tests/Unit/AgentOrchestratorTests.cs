@@ -13,7 +13,7 @@ using Xunit;
 namespace TayOs.Tests;
 
 [Trait("Category", "Unit")]
-public sealed class PostgresAgentOrchestratorTests : IDisposable
+public sealed class AgentOrchestratorTests : IDisposable
 {
     private readonly IJobQueue _queue = Substitute.For<IJobQueue>();
     private readonly IDataProtector _protector = Substitute.For<IDataProtector>();
@@ -22,7 +22,7 @@ public sealed class PostgresAgentOrchestratorTests : IDisposable
     private readonly ProtectedJobData _jobData;
     private JobSnapshot[] _listedJobs = [];
 
-    public PostgresAgentOrchestratorTests()
+    public AgentOrchestratorTests()
     {
         var protector = new EphemeralDataProtectionProvider().CreateProtector("dashboard-test");
         _protector.CreateProtector(Arg.Any<string>()).Returns(_protector);

@@ -5,7 +5,7 @@ using Xunit;
 namespace TayOs.Tests;
 
 [Trait("Category", "Unit")]
-public sealed class PostgresTextQueriesTests
+public sealed class TextQuerySqlTests
 {
     private readonly IDatabaseTextQueries _text = new PostgresTextQueries();
 
