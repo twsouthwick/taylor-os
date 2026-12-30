@@ -48,7 +48,7 @@ public sealed class WeatherAgentToolTests
         await using var weather = await WeatherAsync(reads, TemperatureUnit.Fahrenheit);
         var grant = await weather.ResolveAsync(ForecastTool, "2");
 
-        var result = await weather.Tool(ForecastTool).ReadAsync(weather.User.Services, weather.User, grant!.Resource,
+        var result = await weather.Tool(ForecastTool).ReadAsync(weather.Handlers, weather.User, grant!.Resource,
             JsonSerializer.SerializeToElement(new { days = 2 }), default);
 
         Assert.Equal(new[] { Paris.Id }, reads.Places);
@@ -67,12 +67,12 @@ public sealed class WeatherAgentToolTests
         Assert.Equal("CC BY 4.0", result.GetProperty("attribution").GetProperty("licence").GetString());
         Assert.Equal("https://creativecommons.org/licenses/by/4.0/",
             result.GetProperty("attribution").GetProperty("licenceLink").GetString());
-        await Assert.ThrowsAsync<AgentToolContractException>(() => weather.Tool(ForecastTool).ReadAsync(weather.User.Services,
+        await Assert.ThrowsAsync<AgentToolContractException>(() => weather.Tool(ForecastTool).ReadAsync(weather.Handlers,
             weather.User, grant.Resource, JsonSerializer.SerializeToElement(new { days = 8 }), default));
-        await Assert.ThrowsAsync<AgentToolContractException>(() => weather.Tool(ForecastTool).ReadAsync(weather.User.Services,
+        await Assert.ThrowsAsync<AgentToolContractException>(() => weather.Tool(ForecastTool).ReadAsync(weather.Handlers,
             weather.User, grant.Resource, JsonSerializer.SerializeToElement(new { placeId = 1 }), default));
 
-        var briefing = Assert.Single(await weather.Tool(ForecastTool).ReadBriefingAsync(weather.User.Services, weather.User,
+        var briefing = Assert.Single(await weather.Tool(ForecastTool).ReadBriefingAsync(weather.Handlers, weather.User,
             grant.Resource, default));
         Assert.Equal("Forecast for Paris", briefing.Excerpt.Title);
         Assert.Equal("https://weather.example.com/", briefing.Link);
@@ -86,12 +86,12 @@ public sealed class WeatherAgentToolTests
         await using var weather = await WeatherAsync(new FakeReads { Alerts = new(Now, AlertCoverage.Covered, [alert]) });
         var grant = await weather.ResolveAsync(AlertTool, "1");
 
-        var result = await weather.Tool(AlertTool).ReadAsync(weather.User.Services, weather.User, grant!.Resource,
+        var result = await weather.Tool(AlertTool).ReadAsync(weather.Handlers, weather.User, grant!.Resource,
             JsonSerializer.SerializeToElement(new { }), default);
 
         Assert.Equal(159, result.GetProperty("alerts")[0].GetProperty("event").GetString()!.Length);
         Assert.Equal(399, result.GetProperty("alerts")[0].GetProperty("headline").GetString()!.Length);
-        var excerpt = Assert.Single(await weather.Tool(AlertTool).ReadBriefingAsync(weather.User.Services, weather.User,
+        var excerpt = Assert.Single(await weather.Tool(AlertTool).ReadBriefingAsync(weather.Handlers, weather.User,
             grant.Resource, default)).Excerpt.Excerpt;
         Assert.StartsWith("Severity: severe. Until 2026-12-21 20:00 UTC. Issued by NWS Seattle WA. hhh", excerpt);
     }
@@ -135,7 +135,7 @@ public sealed class WeatherAgentToolTests
         await using var weather = await WeatherAsync(reads);
         var grant = await weather.ResolveAsync(AlertTool, "1");
 
-        var result = await weather.Tool(AlertTool).ReadAsync(weather.User.Services, weather.User, grant!.Resource,
+        var result = await weather.Tool(AlertTool).ReadAsync(weather.Handlers, weather.User, grant!.Resource,
             JsonSerializer.SerializeToElement(new { }), default);
 
         Assert.Equal(status, result.GetProperty("status").GetString());
@@ -147,7 +147,7 @@ public sealed class WeatherAgentToolTests
             Assert.Equal("NWS Seattle WA", issuer.GetProperty("text").GetString());
             Assert.Equal("https://alerts.example.gov/seattle", issuer.GetProperty("link").GetString());
         }
-        var briefing = await weather.Tool(AlertTool).ReadBriefingAsync(weather.User.Services, weather.User, grant.Resource, default);
+        var briefing = await weather.Tool(AlertTool).ReadBriefingAsync(weather.Handlers, weather.User, grant.Resource, default);
         Assert.NotEmpty(briefing);
         Assert.All(briefing, item => Assert.Contains("Home", item.Excerpt.Title));
     }
@@ -182,15 +182,15 @@ public sealed class WeatherAgentToolTests
         var alerts = (await weather.ResolveAsync(AlertTool, "1"))!.Resource;
 
         reads.Disabled = true;
-        await Assert.ThrowsAsync<AgentToolAccessException>(() => weather.Tool(ForecastTool).ReadAsync(weather.User.Services,
+        await Assert.ThrowsAsync<AgentToolAccessException>(() => weather.Tool(ForecastTool).ReadAsync(weather.Handlers,
             weather.User, forecast, JsonSerializer.SerializeToElement(new { }), default));
-        await Assert.ThrowsAsync<AgentToolAccessException>(() => weather.Tool(AlertTool).ReadAsync(weather.User.Services,
+        await Assert.ThrowsAsync<AgentToolAccessException>(() => weather.Tool(AlertTool).ReadAsync(weather.Handlers,
             weather.User, alerts, JsonSerializer.SerializeToElement(new { }), default));
 
         reads.Disabled = false;
         weather.Places.Places = [weather.Places.Places[1]];
         weather.Owner.PlacesChanged();
-        await Assert.ThrowsAsync<AgentToolAccessException>(() => weather.Tool(ForecastTool).ReadAsync(weather.User.Services,
+        await Assert.ThrowsAsync<AgentToolAccessException>(() => weather.Tool(ForecastTool).ReadAsync(weather.Handlers,
             weather.User, forecast, JsonSerializer.SerializeToElement(new { }), default));
         Assert.Empty(reads.Places);
     }
@@ -224,6 +224,7 @@ public sealed class WeatherAgentToolTests
         public Choices Providers => providers;
 
         public AgentToolRegistration Tool(string id) => services.GetRequiredKeyedService<AgentToolRegistration>(id);
+        public IAgentToolHandlerResolver Handlers => User.Services.GetRequiredService<IAgentToolHandlerResolver>();
 
         public AgentToolScopeProvider Scope(string id) => user.GetAgentToolScope(Tool(id).ResourceType)
             ?? throw new InvalidOperationException("The Weather owner link didn't set the scope.");

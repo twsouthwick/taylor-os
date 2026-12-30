@@ -224,7 +224,7 @@ internal sealed class InboxDatabaseTest(PostgresTestDatabase database) : IAsyncD
     {
         var entry = Assert.Single(Services.GetServices<JobRegistration>(), registration => registration.Kind == job.Kind);
         await using var scope = await Services.OpenUserAsync(job.OwnerId);
-        return await entry.RunAsync(scope.ServiceProvider, job.Payload,
+        return await entry.RunAsync(scope.ServiceProvider.GetRequiredService<IJobHandlerResolver>(), job.Payload,
             TestUsers.Execution(job, System.GetRequiredService<IJobLeaseStore>(), user: scope, connection: entry.Connection), ct);
     }
 

@@ -1,5 +1,6 @@
 using Bunit;
 using Microsoft.Extensions.Hosting;
+using TayOs.Components.Panes;
 using TayOs.Provider.Rss;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using TayOs.Tests;
@@ -68,7 +69,7 @@ internal static class NewsPaneTestServices
     internal static void UseNewsUser(this BunitContext context, ITayOsUser user)
     {
         user.Features.Set<TayOs.Components.Panes.News.INewsDigestRuns>(new UnexpectedNewsDigestStart());
-        context.Services.AddCascadingValue(_ => user);
+        context.Services.AddCardActionHandlerResolver().AddCascadingValue(_ => user);
         context.Services.TryAddSingleton<TayOs.Components.Panes.IPaneFailures, TestPaneFailures>();
     }
 

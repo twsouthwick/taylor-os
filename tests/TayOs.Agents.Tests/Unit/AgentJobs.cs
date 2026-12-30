@@ -97,7 +97,8 @@ internal sealed class AgentJobs(InMemoryAgentRunRecordStore records, TimeProvide
         var context = new Attempt(this, User, job.Kind, id, attempt);
         try
         {
-            var outcome = await Registration(job.Kind).RunAsync(User.Services, payload, context, ct);
+            var outcome = await Registration(job.Kind).RunAsync(User.Services.GetRequiredService<IJobHandlerResolver>(),
+                payload, context, ct);
             return Finish(running with { Status = WorkItemStatus.Completed, Message = outcome.Message },
                 JsonSerializer.Serialize(outcome.Result));
         }

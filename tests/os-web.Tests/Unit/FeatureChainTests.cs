@@ -13,10 +13,12 @@ namespace TayOs.Tests;
 public sealed class FeatureChainTests
 {
     [Fact]
-    public async Task RunsCompatibleLinksInOrderUsingTheContextScope()
+    public async Task TheChainRunsCompatibleLinksInOrderUsingTheContextScope()
     {
+        // Arrange
         var builder = CreateBuilder();
         builder.Services.AddScoped<ScopedValue>();
+        builder.Services.AddScoped<Seed>();
         builder.TayOs
             .AddFeatureProvider<ITestContext, Decorate>(order: 10)
             .AddFeatureProvider<IFeatureContext<IFeatureHost>, Seed>()
@@ -31,14 +33,34 @@ public sealed class FeatureChainTests
         var chain = otherScope.ServiceProvider.GetRequiredService<IFeatureChain<ITestContext>>();
         var context = new TestFeatureContext(scope.ServiceProvider);
 
+        // Act
         await chain.AddFeaturesAsync(context, CancellationToken.None);
 
+        // Assert
         var outer = Assert.IsType<Outer>(context.Host.Features.Get<IFeature>());
         var decorator = Assert.IsType<Wrapped>(outer.Inner);
         var original = Assert.IsType<Original>(decorator.Inner);
         Assert.Same(scope.ServiceProvider.GetRequiredService<ScopedValue>(), original.Value);
         Assert.Null(context.Host.Features.Get<Marker>());
         Assert.Same(scope.ServiceProvider.GetRequiredService<Decorate>(), otherScope.ServiceProvider.GetRequiredService<Decorate>());
+    }
+
+    [Fact]
+    public async Task AProviderThatStopsTheChainDoesNotResolveLaterProviders()
+    {
+        // Arrange
+        var builder = CreateBuilder();
+        builder.Services.AddSingleton<IFeatureProviderResolver, StopAfterFirstResolver>();
+        builder.TayOs.AddFeatureProvider<ITestContext, Stop>().AddFeatureProvider<ITestContext, Fail>();
+        using var services = builder.Services.BuildServiceProvider();
+        var chain = services.GetRequiredService<IFeatureChain<ITestContext>>();
+        var context = new TestFeatureContext(null!);
+
+        // Act
+        await chain.AddFeaturesAsync(context, CancellationToken.None);
+
+        // Assert
+        Assert.NotNull(context.Host.Features.Get<Marker>());
     }
 
     [Fact]
@@ -155,16 +177,33 @@ public sealed class FeatureChainTests
 
     private sealed class ScopedValue;
     private sealed class Marker;
+
+    private sealed class Stop : IFeatureProvider<ITestContext>
+    {
+        public ValueTask AddFeaturesAsync(ITestContext context, Func<ValueTask> next, CancellationToken ct)
+        {
+            context.Host.Features.Set(new Marker());
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class StopAfterFirstResolver : IFeatureProviderResolver
+    {
+        public TProvider Resolve<TContext, TProvider>(TContext context)
+            where TContext : IFeatureContext<IFeatureHost>
+            where TProvider : class, IFeatureProvider<TContext> =>
+            new Stop() is TProvider provider ? provider : throw new InvalidOperationException("A later provider was resolved.");
+    }
     private interface IFeature;
     private sealed record Original(ScopedValue Value) : IFeature;
     private sealed record Wrapped(IFeature Inner) : IFeature;
     private sealed record Outer(IFeature Inner) : IFeature;
 
-    private sealed class Seed : IFeatureProvider<IFeatureContext<IFeatureHost>>
+    private sealed class Seed(ScopedValue value) : IFeatureProvider<IFeatureContext<IFeatureHost>>
     {
         public ValueTask AddFeaturesAsync(IFeatureContext<IFeatureHost> context, Func<ValueTask> next, CancellationToken ct)
         {
-            context.Host.Features.Set<IFeature>(new Original(context.Services.GetRequiredService<ScopedValue>()));
+            context.Host.Features.Set<IFeature>(new Original(value));
             context.Host.Features.Set(new Marker());
             return next();
         }

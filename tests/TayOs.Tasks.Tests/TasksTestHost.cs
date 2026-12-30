@@ -119,7 +119,7 @@ internal sealed class TasksTestHost : IAsyncDisposable
         var payload = JsonSerializer.Serialize(new DashboardJobPayload("Tasks", "Tasks", null));
         var attempt = new Attempt(new(id, Guid.NewGuid(), kind, 1, alias, new(_user.Id, id, Guid.NewGuid())), _user,
             registration.Connection);
-        return await registration.RunAsync(_user.Services, payload, attempt, ct);
+        return await registration.RunAsync(_user.Services.GetRequiredService<IJobHandlerResolver>(), payload, attempt, ct);
     }
 
     public ValueTask DisposeAsync() => _host.DisposeAsync();

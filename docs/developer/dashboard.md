@@ -260,6 +260,9 @@ Cards support `Action.OpenUrl`, `Action.Submit` and `Action.Execute`, with `titl
 
 A pane enables submit actions by passing its dispatch to the control: `new PaneCardControl(id, region, card) { Actions = CardActions }`. `ControlPane.CardActions` runs each action through the pane's `Handle(...)`, in the circuit's user scope, with the pane's `Lifetime` token, so actions are cancelled when the pane is disposed. Actions captured for a previous owner are refused. A verb with no registered handler, or a card without `Actions`, renders its submit buttons disabled. Links don't need a handler.
 
+`AddPaneView` registers the circuit's `ICardActionHandlerResolver`. Hosts rendering a control pane
+directly register it with `AddCardActionHandlerResolver`.
+
 Register one scoped handler per verb, next to the feature that owns it. A module uses
 `builder.TayOs.AddCardActionHandler<T>()` from `TayOs.Plugins`:
 

@@ -62,6 +62,8 @@ Provider links decide whether the host applies to them; shared code does not bra
 provider, module or feature IDs. Links are singletons: don't keep per-host state on the link or
 inject scoped dependencies into it. Resolve scoped dependencies from `context.Services`.
 Compatible base-context links also run, including links for `IFeatureContext<IFeatureHost>`.
+The singleton chain resolves each link through `IFeatureProviderResolver` from the current context's
+scope only when execution reaches that link.
 Links run in ascending order, preserving registration order for ties. The first registration
 of a context/provider pair wins. At order `0` the owner binds before calling `next()`. A positive-order
 decorator reads the earlier feature with `Features.Get<T>()`, wraps, replaces or removes it, then
