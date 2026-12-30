@@ -113,13 +113,13 @@ public sealed class PrivateAgentTests
     {
         // Arrange
         var schedules = new InMemoryAgentScheduleStore();
-        var agents = new CancelAfterWrite(new InMemoryPrivateAgentStore());
+        var agents = new AfterNextWrite(new InMemoryPrivateAgentStore());
         await using var host = new AgentUnitHost { Schedules = schedules, PrivateAgents = agents }.Build();
         await using var user = await host.OpenUserAsync();
         var saved = await SaveAsync(user, "Mine");
         var schedule = await EnableScheduleAsync(user, schedules, $"private:{saved.Id:N}");
         using var request = new CancellationTokenSource();
-        agents.Cancel = request;
+        agents.Then = () => request.CancelAsync();
 
         // Act
         await user.Agents.PrivateAgents.ArchiveAsync(saved.Id!.Value, saved.Revision!.Value, request.Token);
@@ -155,6 +155,37 @@ public sealed class PrivateAgentTests
         var row = Assert.Single(schedules.Rows).Row;
         Assert.Equal((false, schedule.Revision + 1), (row.Enabled, row.Revision));
         Assert.StartsWith("Paused because a pinned subagent was archived.", row.LastError, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AScheduleRepairedAndEnabledAgainWhileAnArchiveFinishesStaysEnabled()
+    {
+        // Arrange
+        var schedules = new InMemoryAgentScheduleStore();
+        var agents = new AfterNextWrite(new InMemoryPrivateAgentStore());
+        await using var host = new AgentUnitHost { Schedules = schedules, PrivateAgents = agents }.Build();
+        await using var user = await host.OpenUserAsync();
+        var helper = await SaveAsync(user, "Helper");
+        await user.Agents.PrivateAgents.SaveAsync(Draft("Lead") with
+        {
+            Subagents = [new("helper", "Helps the lead.", $"private:{helper.Id:N}", "1")]
+        }, default);
+        var lead = (await user.Agents.PrivateAgents.LoadAsync(default)).Agents.Single(card => card.Draft.Title == "Lead").Draft;
+        var schedule = await EnableScheduleAsync(user, schedules, $"private:{lead.Id:N}");
+        // Once the archive commits, the owner removes the pin and enables the schedule again before its schedules pause.
+        agents.Then = async () =>
+        {
+            await user.Agents.PrivateAgents.SaveAsync(lead with { Subagents = [] }, default);
+            await user.Agents.Schedules.PauseAsync(schedule.Id, schedule.Revision, default);
+            await user.Agents.Schedules.EnableAsync(schedule.Id, schedule.Revision + 1, approved: true, default);
+        };
+
+        // Act
+        await user.Agents.PrivateAgents.ArchiveAsync(helper.Id!.Value, helper.Revision!.Value, default);
+
+        // Assert
+        var row = Assert.Single(schedules.Rows).Row;
+        Assert.Equal((true, schedule.Revision + 2, (string?)null), (row.Enabled, row.Revision, row.LastError));
     }
 
     [Fact]
@@ -234,10 +265,10 @@ public sealed class PrivateAgentTests
         return enabled;
     }
 
-    /// <summary>Cancels the request once a write has committed, as if the owner left right after it.</summary>
-    private sealed class CancelAfterWrite(IPrivateAgentStore inner) : IPrivateAgentStore
+    /// <summary>Runs an action once the next write has committed, as if the owner acted right after it.</summary>
+    private sealed class AfterNextWrite(IPrivateAgentStore inner) : IPrivateAgentStore
     {
-        public CancellationTokenSource? Cancel { get; set; }
+        public Func<Task>? Then { get; set; }
 
         public Task<T> ReadAsync<T>(ITayOsUser user, Func<IPrivateAgentReader, CancellationToken, Task<T>> read,
             CancellationToken ct) => inner.ReadAsync(user, read, ct);
@@ -246,9 +277,10 @@ public sealed class PrivateAgentTests
             CancellationToken ct)
         {
             await inner.WriteAsync(user, change, ct);
-            if (Cancel is { } request)
+            if (Then is { } then)
             {
-                await request.CancelAsync();
+                Then = null;
+                await then();
             }
         }
     }

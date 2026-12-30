@@ -92,6 +92,7 @@ internal sealed class PrivateAgentService(ITayOsUser user, IPrivateAgentStore st
     {
         var key = SavedPrivateAgent.IdPrefix + id.ToString("N");
         HashSet<string> referencing = [];
+        IReadOnlyDictionary<Guid, int> scheduleRevisions = new Dictionary<Guid, int>();
         await store.WriteAsync(user, async (reader, token) =>
         {
             var definition = await reader.FindActiveAsync(id, token) ?? throw Unavailable();
@@ -103,12 +104,13 @@ internal sealed class PrivateAgentService(ITayOsUser user, IPrivateAgentStore st
             var tree = await LoadTreeAsync(reader, active, token);
             referencing = active.Where(agent => tree.References(agent, key)).Select(agent => agent.Key)
                 .ToHashSet(StringComparer.Ordinal);
+            scheduleRevisions = await schedules.ReadRevisionsAsync(token);
             return new ArchivePrivateAgent(id);
         }, ct);
         changes.Publish(user.Id, ChangeTopic.AgentDefinitions);
         // The archive has committed, so pause its schedules even if the request is cancelled. Admission refuses any run
         // of an archived agent in the meantime.
-        await schedules.PauseForArchivedAgentAsync(key, referencing, CancellationToken.None);
+        await schedules.PauseForArchivedAgentAsync(key, referencing, scheduleRevisions, CancellationToken.None);
     }
 
     public Task<AgentDefinitionSnapshot> ReadForStartAsync(Guid id, CancellationToken ct) =>

@@ -227,11 +227,18 @@ internal sealed class AgentScheduleService(ITayOsUser user, IAgentScheduleStore 
         schedule.LastErrorCode = schedule.LastError = null;
     }
 
-    /// <summary>Pauses an archived agent's schedules in the archive's owner transaction.</summary>
+    /// <summary>Each schedule's revision. The archive reads them under its owner lock, which schedule changes also take.</summary>
+    internal async Task<IReadOnlyDictionary<Guid, int>> ReadRevisionsAsync(CancellationToken ct) =>
+        (await store.ListAsync(user, ct)).ToDictionary(schedule => schedule.Id, schedule => schedule.Revision);
+
     /// <summary>
-    /// Pauses the enabled, unpinned schedules that run an archived private agent, directly or as a subagent.
+    /// Pauses the enabled, unpinned schedules that run an archived private agent, directly or as a subagent. This runs
+    /// after the archive commits, so <paramref name="referencingAgents"/> only pauses a schedule still at its revision in
+    /// <paramref name="archivedRevisions"/>, read with it under the archive's lock. A schedule repaired and enabled again
+    /// in between stays enabled unless its saved run still uses the agent.
     /// </summary>
-    internal async Task PauseForArchivedAgentAsync(string agentId, IReadOnlySet<string> referencingAgents, CancellationToken ct)
+    internal async Task PauseForArchivedAgentAsync(string agentId, IReadOnlySet<string> referencingAgents,
+        IReadOnlyDictionary<Guid, int> archivedRevisions, CancellationToken ct)
     {
         var paused = false;
         foreach (var schedule in await store.ListAsync(user, ct))
@@ -266,7 +273,9 @@ internal sealed class AgentScheduleService(ITayOsUser user, IAgentScheduleStore 
 
         bool RunsArchivedAgent(AgentScheduleRow schedule) =>
             schedule.Enabled && schedule.AgentVersion is null
-            && (schedule.AgentId == agentId || referencingAgents.Contains(schedule.AgentId)
+            && (schedule.AgentId == agentId
+                || (archivedRevisions.TryGetValue(schedule.Id, out var revision) && revision == schedule.Revision
+                    && referencingAgents.Contains(schedule.AgentId))
                 || TryRead(schedule.Id, schedule.ProtectedConfiguration)?.Run?.Definition.Descendants()
                     .Any(node => node.Definition.Id == agentId) == true);
     }
