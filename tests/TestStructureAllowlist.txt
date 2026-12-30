@@ -17,13 +17,6 @@ TayOs.Agents.Tests/AgentRunCardLiveTests.cs
 TayOs.Agents.Tests/AgentRunTests.Schedules.cs
 TayOs.Agents.Tests/AgentRunTests.Subagents.cs
 TayOs.Agents.Tests/AgentRunTests.cs
-TayOs.Agents.Tests/Unit/AgentDefinitionReviewTests.cs
-TayOs.Agents.Tests/Unit/AgentRunAdmissionTests.cs
-TayOs.Agents.Tests/Unit/AgentRunCardTests.cs
-TayOs.Agents.Tests/Unit/AgentRunViewTests.cs
-TayOs.Agents.Tests/Unit/BuiltInAgentTests.cs
-TayOs.Agents.Tests/Unit/CronScheduleTests.cs
-TayOs.Agents.Tests/Unit/PrivateAgentTreeTests.cs
 TayOs.Core.Tests/BoundedContentTests.cs
 TayOs.Core.Tests/CalendarAgendaTests.cs
 TayOs.Core.Tests/CardParserTests.cs
