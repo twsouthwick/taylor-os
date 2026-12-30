@@ -14,6 +14,7 @@ public static class TasksModule
     {
         public ITayOsBuilder AddTasks()
         {
+            builder.Builder.Services.AddOptions<ConnectedAccountScopeOptions>();
             builder.AddDbModelPlugin<TaskModel>()
                 .AddTodayAccountSource<ITaskReadFeature>()
                 .AddTodayPaperContributor<TasksPaperContributor>()

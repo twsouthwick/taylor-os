@@ -79,6 +79,8 @@ internal sealed class ConnectedAccountResolver(
                     account.Features.Set(new AccountKeyCredential(credential.ExpiresAtUtc, time));
                 if (grant.CredentialRejected || credential.ExpiresAtUtc <= time.GetUtcNow())
                     account.Features.Set(new AccountCredentialUpdateRequired());
+                if (credential.ConfirmedAddress is not null && credential.Address.Scheme == "http")
+                    account.Features.Set(new AccountCredentialUsesHttp());
             }
             else
             {

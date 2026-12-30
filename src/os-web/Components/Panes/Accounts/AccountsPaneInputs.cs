@@ -101,7 +101,8 @@ internal static class AccountsPaneInputs
                     ProviderId = account.Provider.Id,
                     NeedsReconnect = unreadable is not null || account.Features.Get<AccountCredentialUpdateRequired>() is not null,
                     KeyCredential = account.Features.Get<AccountKeyCredential>(),
-                    SavedSignInUnreadable = unreadable is not null
+                    SavedSignInUnreadable = unreadable is not null,
+                    UsesUnencryptedHttp = account.Features.Get<AccountCredentialUsesHttp>() is not null
                 };
             });
             var unavailable = user.Features.GetAll<AccountProviderUnavailable>()

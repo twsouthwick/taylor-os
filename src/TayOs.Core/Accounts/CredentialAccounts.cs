@@ -11,10 +11,12 @@ public sealed record AccountCredentialField(string Name, string Label, AccountCr
     public string FormName => $"credential.{Name}";
 }
 
-/// <summary>An HTTPS address (which may itself be secret) and an optional HTTP Authorization header.</summary>
+/// <summary>A server address (which may itself be secret) and an optional HTTP Authorization header.</summary>
 public sealed record ServerAccountCredential(Uri Address, string? Authorization = null)
 {
     public DateTimeOffset? ExpiresAtUtc { get; init; }
+    /// <summary>The host-confirmed private IP, stored with the protected credential. Providers do not set it.</summary>
+    public string? ConfirmedAddress { get; init; }
 
     public override string ToString() => nameof(ServerAccountCredential);
 }
@@ -49,6 +51,8 @@ public abstract record CredentialVerification
     public sealed record Refused(string Reason) : CredentialVerification;
     public sealed record Confirm(ProviderAccount Profile, string Warning, DateTimeOffset? ExpiresAtUtc = null) : CredentialVerification;
 }
+/// <summary>Safe Settings marker for a private credential connection that uses unencrypted HTTP.</summary>
+public sealed record AccountCredentialUsesHttp;
 
 public interface ICredentialAccountProvider : IAccountProvider
 {

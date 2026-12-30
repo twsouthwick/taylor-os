@@ -437,25 +437,27 @@ public sealed class CalDavProviderTests
         Assert.Empty(server.Requests);
     }
 
-    [Fact]
-    public async Task AValidServerGetsBasicAuthorizationWithoutPrintingTheCredential()
+    [Theory]
+    [InlineData("caldav.example.test/dav/", "https://caldav.example.test/dav/")]
+    [InlineData("http://calendar.lan/dav/", "http://calendar.lan/dav/")]
+    public async Task AValidServerGetsBasicAuthorizationWithoutPrintingTheCredential(string server, string expectedAddress)
     {
         // Arrange
         await using var host = CreateHost();
         var provider = CredentialProvider(host);
 
         // Act
-        var credential = provider.Validate(Fields("caldav.example.test/dav/", "taylor@example.test", "app-secret"));
+        var credential = provider.Validate(Fields(server, "taylor@example.test", "app-secret"));
 
         // Assert
-        Assert.Equal("https://caldav.example.test/dav/", credential?.Address.AbsoluteUri);
+        Assert.Equal(expectedAddress, credential?.Address.AbsoluteUri);
         Assert.Equal("Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes("taylor@example.test:app-secret")),
             credential!.Authorization);
         Assert.DoesNotContain("secret", credential.ToString(), StringComparison.Ordinal);
     }
 
     [Theory]
-    [InlineData("http://caldav.example.test/", "taylor", "secret")]
+    [InlineData("ftp://caldav.example.test/", "taylor", "secret")]
     [InlineData("https://user@caldav.example.test/", "taylor", "secret")]
     [InlineData("https://caldav.example.test/", "tay:lor", "secret")]
     [InlineData("https://caldav.example.test/", "taylor", "")]

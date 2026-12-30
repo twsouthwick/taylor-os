@@ -90,6 +90,11 @@ internal static class AccountBindingClientsExtensions
             services.TryAddSingleton<CredentialAccountHttp>();
             services.TryAddSingleton<CredentialAccessTokens>();
             services.TryAddSingleton<CredentialConfirmations>();
+            services.TryAddSingleton<CredentialPrivateNetwork>();
+            services.TryAddSingleton<CredentialAccountConfirmation>();
+            services.AddOptions<CredentialPrivateNetworkOptions>().BindConfiguration(CredentialPrivateNetwork.Section)
+                .Validate(CredentialPrivateNetwork.IsValid, "Private account ranges must be inside an enabled private address family.")
+                .ValidateOnStart();
             services.AddHttpClient(CredentialAccountHttp.ClientName)
                 .ConfigurePrimaryHttpMessageHandler(CredentialAccountHttp.CreateTransport)
                 .RemoveAllLoggers();
