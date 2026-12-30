@@ -44,6 +44,12 @@ News reads each owner's followed sources through `Func<ITayOsUser, T>` factories
 `InMemoryNewsFetchCredentials`, with one set per owner. They publish `ChangeTopic.FeedSources`
 on writes so the owner's feed sources rebind; `Seed` adds rows without publishing, so seed before
 opening the owner. `InMemoryNewsPublisherEntries` stands in for the shared publisher catalog.
+`InMemoryNewsRefreshStore` backs `INewsRefreshStore` for the same owner: build it over that owner's
+feed store and credentials, and it saves refreshed entries, serves them as the feed store's digest,
+and expires rejected sign-ins, returning their saved articles to the feed excerpt. A retryable
+article is due again an hour after it's saved, so advance the clock you pass the store. Set `LeaseHeld` to lose the job lease, `NextSaveFailure` to fail one
+save, and read `Saves` for what each attempt saved. Saves ignore conditional-request state, so keep
+validator and content-hash checks in the RSS and PostgreSQL tests.
 `InMemoryCalendarStore` holds one owner's calendar connections, selections and
 saved previews; tests connect, reconnect or disconnect accounts, complete previews
 and lose leases on it. `InMemorySharedCache` keeps cache entries in process.

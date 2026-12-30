@@ -76,8 +76,8 @@ public sealed class RssFeedStateTests(PostgresFixture postgres)
         Assert.Null(await user.ReadFeedAsync(id, default));
         Assert.Same(unrelated, user.Features.Get<object>());
 
-        Task<NewsRefreshOutcome?> SaveAsync(FeedItem item) => store.SaveAsync(new(owner, job.Id, job.LeaseToken),
-            job.ExecutionId, id, read.StateUpdate, [item], new Dictionary<string, SourceArticle>(), null, false, default);
+        Task<NewsRefreshOutcome?> SaveAsync(FeedItem item) => store.SaveAsync(new(owner, job.Id, job.LeaseToken, job.ExecutionId),
+            id, new(read.StateUpdate, [item], new Dictionary<string, SourceArticle>(), null, false), default);
     }
 
     [PostgresFact]

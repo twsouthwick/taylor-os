@@ -24,6 +24,24 @@ public sealed class InMemoryNewsFetchCredentials : INewsFetchCredentials
         }
     }
 
+    internal NewsCredentialView? View(Guid subscription, NewsCredentialUse use)
+    {
+        lock (_gate)
+            return _saved.SingleOrDefault(saved => saved.View.SubscriptionId == subscription && saved.View.Use == use)?.View;
+    }
+
+    /// <summary>Marks a connected sign-in for the origin as needing sign-in again, as a rejected credential does.</summary>
+    internal void Expire(Guid subscription, NewsCredentialUse use, string? origin)
+    {
+        lock (_gate)
+        {
+            var index = _saved.FindIndex(saved => saved.View.SubscriptionId == subscription && saved.View.Use == use
+                && (origin is null || saved.View.Origin == origin) && saved.View.Status == NewsCredentialStatus.Connected);
+            if (index >= 0)
+                _saved[index] = _saved[index] with { View = _saved[index].View with { Status = NewsCredentialStatus.SignInRequired } };
+        }
+    }
+
     public Task<IReadOnlyList<NewsCredentialView>> ListAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();

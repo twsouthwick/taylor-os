@@ -16,8 +16,19 @@ public sealed class InMemoryNewsFeedStore(Guid ownerId, IOwnerChangePublisher ch
     private readonly List<NewsSubscriptionView> _feeds = [];
     private readonly Dictionary<Guid, (Guid Revision, string? Origin)> _access = [];
 
-    /// <summary>The saved entries <see cref="ReadDigestAsync"/> returns.</summary>
-    public IReadOnlyList<NewsDigestEntry> Digest { get; set; } = [];
+    private IReadOnlyList<NewsDigestEntry>? _digest;
+
+    /// <summary>
+    /// The saved entries <see cref="ReadDigestAsync"/> returns: those set here, or else those an
+    /// <see cref="InMemoryNewsRefreshStore"/> saved.
+    /// </summary>
+    public IReadOnlyList<NewsDigestEntry> Digest
+    {
+        get => _digest ?? DigestSource?.Invoke() ?? [];
+        set => _digest = value;
+    }
+
+    internal Func<IReadOnlyList<NewsDigestEntry>>? DigestSource { get; set; }
 
     /// <summary>Follows a feed without publishing a change, as if it was followed before the test.</summary>
     public Guid Seed(string feedUrl, string title, string? group = null, bool paused = false, Guid? opmlListId = null,
@@ -27,7 +38,8 @@ public sealed class InMemoryNewsFeedStore(Guid ownerId, IOwnerChangePublisher ch
         lock (_gate)
         {
             _feeds.Add(new(id, feedUrl, title, null, group, paused, null, null, 1, OpmlListId: opmlListId));
-            _access[id] = (Guid.NewGuid(), feedCredentialOrigin);
+            // Like a saved row, a feed's revision is empty until a sign-in is saved for it or it's paused or resumed.
+            _access[id] = (feedCredentialOrigin is null ? Guid.Empty : Guid.NewGuid(), feedCredentialOrigin);
         }
         return id;
     }
@@ -37,6 +49,49 @@ public sealed class InMemoryNewsFeedStore(Guid ownerId, IOwnerChangePublisher ch
     {
         lock (_gate)
             return _access[id].Revision;
+    }
+
+    /// <summary>
+    /// Gives the feed a new credential revision without publishing a change, as a reconnect saved on another instance
+    /// whose change hasn't arrived yet.
+    /// </summary>
+    public Guid Reconnect(Guid id)
+    {
+        var revision = Guid.NewGuid();
+        lock (_gate)
+            _access[id] = (revision, _access[id].Origin);
+        return revision;
+    }
+
+    /// <summary>The followed feed and its credential revision, or null when the owner doesn't follow it.</summary>
+    internal (NewsSubscriptionView Feed, Guid Revision)? Find(Guid id)
+    {
+        lock (_gate)
+            return _feeds.FirstOrDefault(feed => feed.Id == id) is { } feed ? (feed, _access[id].Revision) : null;
+    }
+
+    /// <summary>Records that the feed needs sign-in, as a refresh does when the publisher rejects its credential.</summary>
+    internal void RequireSignIn(Guid id)
+    {
+        lock (_gate)
+        {
+            var index = _feeds.FindIndex(feed => feed.Id == id);
+            _feeds[index] = _feeds[index] with { FeedSignInRequired = true };
+        }
+    }
+
+    /// <summary>Records a refresh's outcome on the feed's row.</summary>
+    internal void Refreshed(Guid id, string? error, DateTimeOffset? succeededAt)
+    {
+        lock (_gate)
+        {
+            var index = _feeds.FindIndex(feed => feed.Id == id);
+            _feeds[index] = _feeds[index] with
+            {
+                RefreshError = error,
+                LastSuccessfulRefreshAtUtc = succeededAt ?? _feeds[index].LastSuccessfulRefreshAtUtc
+            };
+        }
     }
 
     /// <summary>Removes the feeds a list added, as unfollowing the list does.</summary>
@@ -94,7 +149,7 @@ public sealed class InMemoryNewsFeedStore(Guid ownerId, IOwnerChangePublisher ch
                 var id = Guid.NewGuid();
                 _feeds.Add(new(id, candidate.Feed.Url, candidate.Feed.Metadata.Title, candidate.Feed.Metadata.SiteUrl,
                     candidate.Group, false, null, null, 1));
-                _access[id] = (Guid.NewGuid(), null);
+                _access[id] = (Guid.Empty, null);
                 added.Add(id);
             }
         }
