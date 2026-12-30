@@ -1874,6 +1874,154 @@ public sealed partial class AgentsTabTests
     }
 
     [Fact]
+    public async Task EditingAPrivateAgentFlagsASubagentWithAnAvailableUpdate()
+    {
+        // Arrange
+        var fixture = new SubagentFixture();
+        await using var ui = CreateContext(fixture.History, fixture.Owner, out _, agents: fixture.Agents);
+        var tab = Render(ui, fixture.Owner);
+        OpenPrivateAgent(tab);
+
+        // Act
+        Button(tab.Find("section[aria-label='My agents']"), "Edit").Click();
+
+        // Assert
+        Assert.Contains("Update available", SubagentRow(tab, 0).TextContent);
+        Assert.Contains("Helper", DraftTree(tab).TextContent);
+        Assert.Contains("Private agent, Revision 1", DraftTree(tab).TextContent);
+    }
+
+    [Fact]
+    public async Task UpdatingASubagentPinsItsNewRevisionInTheDraft()
+    {
+        // Arrange
+        var fixture = new SubagentFixture();
+        await using var ui = CreateContext(fixture.History, fixture.Owner, out _, agents: fixture.Agents);
+        var tab = Render(ui, fixture.Owner);
+        OpenPrivateAgentEditor(tab);
+
+        // Act
+        Button(SubagentRow(tab, 0), "Update").Click();
+
+        // Assert
+        Assert.Contains("New helper", DraftTree(tab).TextContent);
+        Assert.DoesNotContain("Update available", SubagentRow(tab, 0).TextContent);
+    }
+
+    [Fact]
+    public async Task ChoosingASourceForANewSubagentShowsItInTheDraftWithoutSaving()
+    {
+        // Arrange
+        var fixture = new SubagentFixture();
+        await using var ui = CreateContext(fixture.History, fixture.Owner, out _, agents: fixture.Agents);
+        var tab = Render(ui, fixture.Owner);
+        OpenPrivateAgentEditor(tab);
+        Button(SubagentRow(tab, 0), "Update").Click();
+        Button(tab.Find("section[aria-label='My agents']"), "Add subagent").Click();
+        SubagentRow(tab, 1).QuerySelector("select")!.Change(Option(SubagentRow(tab, 1), "Brief (built-in, version v2)"));
+        SubagentRow(tab, 1).QuerySelector("input[maxlength='64']")!.Change("brief");
+        SubagentRow(tab, 1).QuerySelector("input[maxlength='512']")!.Change("Summarize the selected feed.");
+
+        // Act
+        SubagentRow(tab, 1).QuerySelectorAll("select")[1].Change("feed-1");
+
+        // Assert
+        Assert.Contains("Feed reader: Selected feed", DraftTree(tab).TextContent);
+        await fixture.Agents.DidNotReceive().SaveAsync(Arg.Any<PrivateAgentDraft>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task MovingASubagentUpReordersTheDraft()
+    {
+        // Arrange
+        var fixture = new SubagentFixture();
+        await using var ui = CreateContext(fixture.History, fixture.Owner, out _, agents: fixture.Agents);
+        var tab = Render(ui, fixture.Owner);
+        AddBriefSubagent(tab);
+
+        // Act
+        tab.Find("button[aria-label='Move subagent 2 up']").Click();
+
+        // Assert
+        Assert.Contains("Brief", SubagentRow(tab, 0).TextContent);
+        Assert.Contains("New helper", SubagentRow(tab, 1).TextContent);
+        await fixture.Agents.DidNotReceive().SaveAsync(Arg.Any<PrivateAgentDraft>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task RemovingAnUnchosenSubagentDropsItFromTheDraft()
+    {
+        // Arrange
+        var fixture = new SubagentFixture();
+        await using var ui = CreateContext(fixture.History, fixture.Owner, out _, agents: fixture.Agents);
+        var tab = Render(ui, fixture.Owner);
+        AddBriefSubagent(tab);
+        Button(tab.Find("section[aria-label='My agents']"), "Add subagent").Click();
+        Assert.Contains("Choose an agent", DraftTree(tab).TextContent);
+
+        // Act
+        tab.Find("button[aria-label='Remove subagent 3']").Click();
+
+        // Assert
+        Assert.DoesNotContain("Choose an agent", DraftTree(tab).TextContent);
+        await fixture.Agents.DidNotReceive().SaveAsync(Arg.Any<PrivateAgentDraft>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task SavingTheEditedDraftSavesTheOrderedPinsAndTheirSources()
+    {
+        // Arrange
+        var fixture = new SubagentFixture();
+        await using var ui = CreateContext(fixture.History, fixture.Owner, out _, agents: fixture.Agents);
+        var tab = Render(ui, fixture.Owner);
+        AddBriefSubagent(tab);
+        tab.Find("button[aria-label='Move subagent 2 up']").Click();
+        Button(tab.Find("section[aria-label='My agents']"), "Add subagent").Click();
+        tab.Find("button[aria-label='Remove subagent 3']").Click();
+
+        // Act
+        Button(tab.Find("section[aria-label='My agents']"), "Save agent").Click();
+
+        // Assert
+        await fixture.Agents.Received(1).SaveAsync(Arg.Is<PrivateAgentDraft>(draft =>
+            draft.Subagents.Count == 2 && draft.Subagents[0].AgentId == "plugin.brief"
+            && draft.Subagents[0].Revision == "v2" && draft.Subagents[0].BuiltInFingerprint == "fingerprint-v2"
+            && draft.Subagents[0].FunctionName == "brief" && draft.Subagents[0].Description == "Summarize the selected feed."
+            && draft.Subagents[0].Sources["plugin.feed"] == "feed-1"
+            && draft.Subagents[1].FunctionName == "helper" && draft.Subagents[1].Revision == "2"), Arg.Any<CancellationToken>());
+    }
+
+    private static void OpenPrivateAgent(IRenderedComponent<AgentsTab> tab)
+    {
+        Show(tab, "My agents");
+        tab.Find("ul[aria-label='Agent definitions'] button").Click();
+    }
+
+    private static void OpenPrivateAgentEditor(IRenderedComponent<AgentsTab> tab)
+    {
+        OpenPrivateAgent(tab);
+        Button(tab.Find("section[aria-label='My agents']"), "Edit").Click();
+    }
+
+    // Updates the helper pin, then adds the Brief built-in reading feed-1 as the second subagent.
+    private static void AddBriefSubagent(IRenderedComponent<AgentsTab> tab)
+    {
+        OpenPrivateAgentEditor(tab);
+        Button(SubagentRow(tab, 0), "Update").Click();
+        Button(tab.Find("section[aria-label='My agents']"), "Add subagent").Click();
+        SubagentRow(tab, 1).QuerySelector("select")!.Change(Option(SubagentRow(tab, 1), "Brief (built-in, version v2)"));
+        SubagentRow(tab, 1).QuerySelector("input[maxlength='64']")!.Change("brief");
+        SubagentRow(tab, 1).QuerySelector("input[maxlength='512']")!.Change("Summarize the selected feed.");
+        SubagentRow(tab, 1).QuerySelectorAll("select")[1].Change("feed-1");
+    }
+
+    private static AngleSharp.Dom.IElement SubagentRow(IRenderedComponent<AgentsTab> tab, int index) =>
+        tab.FindAll(".private-subagent")[index];
+
+    private static AngleSharp.Dom.IElement DraftTree(IRenderedComponent<AgentsTab> tab) =>
+        tab.Find("section[aria-label='Draft agent tree for Weekly review']");
+
+    [Fact]
     public async Task RemovedBuiltInVersionRequiresExplicitReplacementAndKeepsCompatibleSources()
     {
         var fixture = new SubagentFixture(missingBuiltIn: true);
