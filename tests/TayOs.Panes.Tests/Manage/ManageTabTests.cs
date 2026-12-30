@@ -15,10 +15,14 @@ public sealed class ManageTabTests
     [Fact]
     public void IndexListsSectionsInRegistrationOrderWithTheirOwnIconsAndOptionalSummaries()
     {
+        // Arrange
         using var ui = CreateContext();
-        var tab = Render(ui, new("manage"));
         const string Index = "nav[aria-label='Manage sections']";
 
+        // Act
+        var tab = Render(ui, new("manage"));
+
+        // Assert
         Assert.Equal("Manage", tab.Find($"{Index} h2").TextContent);
         Assert.Equal(["./settings/second", "./settings/first"],
             tab.FindAll($"{Index} ul > li > a").Select(link => link.GetAttribute("href")));
@@ -34,9 +38,13 @@ public sealed class ManageTabTests
     [Fact]
     public void DetailRouteMarksItsSectionAndPlacesTheBackLinkBeforeTheSectionControls()
     {
+        // Arrange
         using var ui = CreateContext();
+
+        // Act
         var tab = Render(ui, new("manage", "first", ItemId: "edit"));
 
+        // Assert
         var current = Assert.Single(tab.FindAll("nav[aria-label='Manage sections'] a[aria-current=page]"));
         Assert.Equal("./settings/first", current.GetAttribute("href"));
         var back = tab.Find(".settings-page > a:first-child");
@@ -49,11 +57,15 @@ public sealed class ManageTabTests
     [Fact]
     public void SectionShownInConnectionsHasNoIndexEntryOrRoute()
     {
+        // Arrange
         ISettingsSection[] sections = [new ConnectionsFixture(), new FirstSection { Group = "places" }, new SecondSection()];
         using var ui = CreateContext(sections);
+
+        // Act
         var tab = Render(ui, new("manage"), sections);
         var routes = ui.Services.GetRequiredService<PaneRoutes>();
 
+        // Assert
         Assert.Equal(["./settings/connections", "./settings/second"],
             tab.FindAll("nav[aria-label='Manage sections'] a").Select(link => link.GetAttribute("href")));
         Assert.Null(routes.Match("settings/first"));
@@ -64,14 +76,17 @@ public sealed class ManageTabTests
     [Fact]
     public void SelectedConnectionTakesTheWholeWidthWithABreadcrumbBackToTheList()
     {
+        // Arrange
         ISettingsSection[] sections = [new ConnectionsFixture(), new SecondSection()];
         using var ui = CreateContext(sections);
 
+        // Act
         var list = Render(ui, ConnectionRoutes.List, sections);
+        var selected = Render(ui, ConnectionRoutes.Item("accounts", "work"), sections);
+
+        // Assert
         Assert.DoesNotContain("settings-layout--focused", list.Find(".settings-layout").ClassList);
         Assert.Empty(list.FindAll("nav[aria-label='Breadcrumb']"));
-
-        var selected = Render(ui, ConnectionRoutes.Item("accounts", "work"), sections);
         Assert.Contains("settings-layout--focused", selected.Find(".settings-layout").ClassList);
         var breadcrumb = selected.Find(".settings-page nav[aria-label='Breadcrumb']");
         Assert.Equal("Manage › Connections", string.Join(" ", breadcrumb.TextContent.Split(default(char[]),
