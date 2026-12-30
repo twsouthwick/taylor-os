@@ -1,11 +1,8 @@
 namespace TayOs.News;
 
-internal sealed record ReadableArticle(string Title, string Text, string? Author, DateTimeOffset? PublishedAtUtc);
-
-/// <param name="AccessDenied">The publisher asked for sign-in or a subscription. Not stored; the article uses the feed excerpt.</param>
-internal sealed record SourceArticle(ArticleAvailability Availability, string Reason, ReadableArticle? Article,
-    bool Retryable = false, string? CredentialOrigin = null, bool FromPrivateFeed = false, bool AccessDenied = false)
+internal static class SourceArticleExtensions
 {
-    internal string? SummaryInput(string? excerpt) =>
-        FromPrivateFeed ? null : CredentialOrigin is null ? Article?.Text ?? excerpt : excerpt;
+    /// <summary>The text a summary may use: none for private feeds, and only the excerpt for signed-in articles.</summary>
+    internal static string? SummaryInput(this SourceArticle article, string? excerpt) =>
+        article.FromPrivateFeed ? null : article.CredentialOrigin is null ? article.Article?.Text ?? excerpt : excerpt;
 }
