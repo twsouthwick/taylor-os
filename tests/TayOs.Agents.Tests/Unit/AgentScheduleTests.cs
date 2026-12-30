@@ -239,6 +239,44 @@ public sealed class AgentScheduleTests
         Assert.NotNull(preview.Error);
     }
 
+    [Fact]
+    public async Task AnArchiveThatRacesAnEnablePausesTheScheduleEvenIfTheRequestIsCancelled()
+    {
+        // Arrange
+        // Private agents have no public store contract yet, so this drives the schedule rules directly.
+        var store = new InMemoryAgentScheduleStore();
+        await using var host = CreateHost(store);
+        await using var user = await host.OpenUserAsync();
+        var agentId = $"private:{Guid.NewGuid():N}";
+        var schedules = new AgentScheduleService(user, store, new EphemeralDataProtectionProvider(), host.Changes,
+            new FakeTimeProvider(Now), Microsoft.Extensions.Logging.Abstractions.NullLogger<AgentScheduleService>.Instance);
+        var saved = await schedules.SaveAsync(null, null, agentId, null, [], "*/5 * * * *", "UTC", default);
+        var definition = new AgentDefinitionSnapshot(agentId, "1", "Read nothing.", []) { PrivateTitle = "Mine" };
+        var run = new AgentScheduleRun(definition, new(user.Id, [new(AgentSubagents.RootPath, [])]));
+        using var request = new CancellationTokenSource();
+        var checks = 0;
+        Task RequireAvailableAsync(AgentDefinitionSnapshot _, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (++checks == 1)
+                return Task.CompletedTask;
+            // The archive commits after the first check, and the owner leaves before the second finishes.
+            request.Cancel();
+            throw new JobFailedException("agent_definition_unavailable", "This agent was archived.");
+        }
+
+        // Act
+        var error = await Record.ExceptionAsync(() =>
+            schedules.EnableAsync(saved.Id, saved.Revision, run, RequireAvailableAsync, request.Token));
+
+        // Assert
+        Assert.Equal("agent_definition_unavailable", Assert.IsType<JobFailedException>(error).ErrorCode);
+        var row = Assert.Single(store.Rows).Row;
+        Assert.Equal((false, 3, (DateTimeOffset?)null), (row.Enabled, row.Revision, row.NextDueUtc));
+        Assert.Equal(("agent_definition_unavailable", "Paused: This agent was archived."), (row.LastErrorCode, row.LastError));
+        Assert.Empty(await store.ReadDueAsync(Now.AddDays(1), 10, default));
+    }
+
     private static async Task<AgentScheduleRow> SaveAsync(TayOsTestHost.OpenedUser user, InMemoryAgentScheduleStore store)
     {
         await user.Agents.Schedules.SaveAsync(Draft("*/5 * * * *"), default);
@@ -259,7 +297,9 @@ public sealed class AgentScheduleTests
                 tayOs.Builder.Configuration["AgentRuns:AllowHostedInference"] = allowHostedInference ? "true" : "false";
                 tayOs.AddBuiltInAgent(Agent);
                 // This project also compiles the module's source, so name the entry point's type.
+#pragma warning disable CS0436
                 AgentsModule.AddAgents(tayOs);
+#pragma warning restore CS0436
             });
 
     private sealed class NoTransientFailures : ITransientFailureDetector

@@ -104,13 +104,15 @@ internal sealed class AgentScheduleService(ITayOsUser user, IAgentScheduleStore 
         {
             try
             {
-                // An archive that committed before the enable couldn't pause it, so check again.
-                await requireAvailable(run.Definition, ct);
+                // An archive that committed before the enable couldn't pause it, so check again. The enable has
+                // committed, so finish the check and any pause even if the request is cancelled.
+                await requireAvailable(run.Definition, CancellationToken.None);
             }
             catch (JobFailedException error)
             {
                 await store.UpdateAsync(user, id, schedule => schedule.Enabled && schedule.Revision == saved.Revision
-                    ? Pause(schedule, Read(schedule).Sources, error.ErrorCode, $"Paused: {error.UserMessage}") : null, ct);
+                    ? Pause(schedule, Read(schedule).Sources, error.ErrorCode, $"Paused: {error.UserMessage}") : null,
+                    CancellationToken.None);
                 Publish();
                 throw;
             }

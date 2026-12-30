@@ -297,7 +297,7 @@ public sealed partial class AgentRunTests
     }
 
     [PostgresFact]
-    public async Task ArchivingAPrivateAgentPausesItsSchedulesInTheArchiveTransaction()
+    public async Task ArchivingAPrivateAgentPausesItsSchedulesAndAdmissionRefusesAnyLeftEnabled()
     {
         await using var database = await postgres.CreateAgentsMigratedAsync();
         var factory = database.CreateAgentsContextFactory();
@@ -323,6 +323,17 @@ public sealed partial class AgentRunTests
         var store = stores.ScheduleService;
         var snapshot = await stores.PrivateStore.ReadForStartAsync(agent.Id!.Value, default);
         var prepared = new AgentScheduleRun(snapshot, await stores.Runs.AuthorizeAsync(snapshot, default));
+        // Another agent is archived without the archive's schedule pause, as if the archive raced its enable.
+        await agents.SaveAsync(new(null, null, "Other", "Read my feed.", [new(TestAgentTools.Feed, true, feed.ToString())]), default);
+        var other = (await agents.LoadAsync(default)).Agents.Single(card => card.Draft.Title == "Other").Draft;
+        var otherKey = (await schedules.LoadAsync(default)).Agents.Single(choice => choice.Title == "Other").Key;
+        await schedules.SaveAsync(new(null, null, otherKey, "*/5 * * * *", "UTC", new Dictionary<string, string>()), default);
+        var otherSchedule = (await schedules.LoadAsync(default)).Schedules.Single(card => card.AgentTitle == "Other").Draft;
+        await schedules.EnableAsync(otherSchedule.Id!.Value, otherSchedule.Revision!.Value, true, default);
+        await using (var db = new OwnerContexts(factory).CreateDbContext(alice))
+        {
+            await db.Database.ExecuteSqlAsync($"""UPDATE agents.private_agent_definitions SET "Archived" = true WHERE "Id" = {other.Id!.Value}""");
+        }
 
         await agents.ArchiveAsync(agent.Id!.Value, agent.Revision!.Value, default);
         clock.Advance(TimeSpan.FromMinutes(10));
@@ -335,6 +346,9 @@ public sealed partial class AgentRunTests
         Assert.False(archived.Enabled);
         Assert.Equal("Paused because the agent was archived.", archived.Error);
         Assert.Equal("Mine (archived)", archived.AgentTitle);
+        var refused = (await schedules.LoadAsync(default)).Schedules.Single(card => card.Draft.Id == otherSchedule.Id);
+        Assert.False(refused.Enabled);
+        Assert.Equal("Paused because the agent is archived or no longer available.", refused.Error);
         await Assert.ThrowsAsync<AgentScheduleException>(() =>
             schedules.EnableAsync(archived.Draft.Id!.Value, archived.Draft.Revision!.Value, true, default));
         Assert.Empty((await user.Agents.History.ListAsync(null, default)).Runs);
