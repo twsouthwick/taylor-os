@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.WebUtilities;
 using Xunit;
+using TayOs.Testing.Fakes;
 
 namespace TayOs.Provider.Google.Tests;
 
@@ -11,7 +12,7 @@ public sealed class GmailMailFoldersFeatureTests
     [Fact]
     public async Task ListsLabelsAsAFolderTreeNestedBySlash()
     {
-        var transport = new Transport(_ => Json(new
+        var transport = new ScriptedHttpHandler(_ => Json(new
         {
             labels = new object[]
             {
@@ -51,7 +52,7 @@ public sealed class GmailMailFoldersFeatureTests
     [Fact]
     public async Task ColdTreeSnapshotLoadsAllLevelsInOneLabelRequest()
     {
-        var transport = new Transport(_ => Json(new
+        var transport = new ScriptedHttpHandler(_ => Json(new
         {
             labels = new[]
             {
@@ -77,7 +78,7 @@ public sealed class GmailMailFoldersFeatureTests
     [Fact]
     public async Task ReadsALabelSnapshotThenHistoryFilteredByThatLabel()
     {
-        var transport = new Transport(request =>
+        HttpResponseMessage Respond(HttpRequestMessage request)
         {
             var path = request.RequestUri!.AbsolutePath[("/gmail/v1/users/me/".Length)..];
             var query = QueryHelpers.ParseQuery(request.RequestUri.Query);
@@ -102,7 +103,9 @@ public sealed class GmailMailFoldersFeatureTests
                 "messages/g3" => Json(Metadata("g3", "Label_1", "Label_2")),
                 _ => new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent("{}") }
             };
-        });
+        }
+
+        var transport = new ScriptedHttpHandler(Respond);
         using var client = new HttpClient(transport);
         using var host = GoogleTestServices.CreateBuilder().Build();
         var feature = GoogleTestServices.Bind<IMailFoldersFeature>(host.Services, client);
@@ -118,8 +121,8 @@ public sealed class GmailMailFoldersFeatureTests
         Assert.Equal(("100", false), (second.NextCursor, second.HasMore));
 
         // g1 lost the label, so history reports it removed from this folder; g3 gained it.
-        var archived = new Transport(request => request.RequestUri!.AbsolutePath.EndsWith("/messages/g1", StringComparison.Ordinal)
-            ? Json(Metadata("g1", "INBOX")) : transport.Respond(request));
+        var archived = new ScriptedHttpHandler(request => request.RequestUri!.AbsolutePath.EndsWith("/messages/g1", StringComparison.Ordinal)
+            ? Json(Metadata("g1", "INBOX")) : Respond(request));
         using var historyClient = new HttpClient(archived);
         var historyFeature = GoogleTestServices.Bind<IMailFoldersFeature>(host.Services, historyClient);
         var history = await historyFeature.ReadChangesAsync("Label_1", second.NextCursor, default);
@@ -133,7 +136,7 @@ public sealed class GmailMailFoldersFeatureTests
     [Fact]
     public async Task AMissingLabelFailsAsNotFoundAndTheInboxHistoryStaysUnfiltered()
     {
-        var transport = new Transport(request => request.RequestUri!.AbsolutePath switch
+        var transport = new ScriptedHttpHandler(request => request.RequestUri!.AbsolutePath switch
         {
             "/gmail/v1/users/me/history" => Json(new { historyId = "101" }),
             _ => new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent("{}") }
@@ -155,7 +158,7 @@ public sealed class GmailMailFoldersFeatureTests
     [InlineData("SPAM")]
     public async Task HistoryDoesNotRestoreExcludedMailThatRetainsWatchedLabels(string excludedLabel)
     {
-        var transport = new Transport(request => request.RequestUri!.AbsolutePath switch
+        var transport = new ScriptedHttpHandler(request => request.RequestUri!.AbsolutePath switch
         {
             "/gmail/v1/users/me/history" => Json(new
             {
@@ -190,15 +193,4 @@ public sealed class GmailMailFoldersFeatureTests
     private static HttpResponseMessage Json(object value) =>
         new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(value), System.Text.Encoding.UTF8, "application/json") };
 
-    private sealed class Transport(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
-    {
-        public Func<HttpRequestMessage, HttpResponseMessage> Respond { get; } = respond;
-        public List<HttpRequestMessage> Requests { get; } = [];
-
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
-        {
-            Requests.Add(request);
-            return Task.FromResult(Respond(request));
-        }
-    }
 }

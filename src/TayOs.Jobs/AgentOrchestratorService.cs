@@ -14,7 +14,8 @@ internal sealed class AgentOrchestrator(
     ProtectedJobData jobData,
     IEnumerable<JobRegistration> handlers,
     IEnumerable<AgentWorkflow>? workflows = null,
-    IEnumerable<IWorkItemViewSource>? views = null) : IAgentOrchestratorService
+    IEnumerable<IWorkItemViewSource>? views = null,
+    Services.IJobQueue? enqueue = null) : IAgentOrchestratorService, Services.IJobQueue
 {
     private readonly IWorkItemViewSource[] _views = [.. views ?? []];
     private static readonly Encoding PayloadEncoding = new UTF8Encoding(false, true);
@@ -34,8 +35,13 @@ internal sealed class AgentOrchestrator(
             throw new ArgumentException("Queue a registered job kind with a request ID of at most 120 characters.", nameof(request));
         }
 
-        return ToProgress(await queue.EnqueueAsync(request, handler.ReplaySafe, cancellationToken));
+        return await ((Services.IJobQueue)this).EnqueueAsync(request, handler.ReplaySafe, cancellationToken);
     }
+
+    async Task<WorkItemProgress> Services.IJobQueue.EnqueueAsync(TabWorkRequest request, bool replaySafe, CancellationToken ct) =>
+        enqueue is null
+            ? ToProgress(await queue.EnqueueAsync(request, replaySafe, ct))
+            : await enqueue.EnqueueAsync(request, replaySafe, ct);
 
     public Task<IReadOnlyList<WorkItemProgress>> GetAllAsync(CancellationToken cancellationToken = default) =>
         queue.ListAsync(ToProgress, cancellationToken);

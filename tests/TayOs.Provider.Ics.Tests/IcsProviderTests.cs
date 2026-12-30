@@ -10,6 +10,7 @@ using TayOs.Data;
 using TayOs.Plugins;
 using TayOs.Services;
 using Xunit;
+using TayOs.Testing.Fakes;
 
 namespace TayOs.Provider.Ics.Tests;
 
@@ -227,7 +228,7 @@ public sealed class IcsProviderTests
     }
 
     private static HttpClient Client(Func<HttpRequestMessage, HttpResponseMessage> send) =>
-        new(new StubHandler(send)) { BaseAddress = new(Link) };
+        new(new ScriptedHttpHandler(send)) { BaseAddress = new(Link) };
 
     private static HttpResponseMessage Response() => new(HttpStatusCode.OK)
     {
@@ -260,12 +261,6 @@ public sealed class IcsProviderTests
     private sealed class TestClock : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => Day(28);
-    }
-
-    private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> send) : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(send(request));
     }
 
     private sealed class NonSeekableStream(byte[] bytes) : MemoryStream(bytes)
