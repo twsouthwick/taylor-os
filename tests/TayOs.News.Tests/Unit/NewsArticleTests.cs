@@ -4,6 +4,7 @@ using System.Threading.Channels;
 using Microsoft.Extensions.Time.Testing;
 using TayOs.Services;
 using TayOs.Services.News;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -20,7 +21,7 @@ public sealed class NewsArticleTests
     {
         const string origin = "https://article.example";
         var credential = new NewsRequestCredential(origin, new(NewsCredentialScheme.Bearer, null, "synthetic-article-grant"));
-        using var fetcher = NewsFeedTests.FakeFetcher((request, _) =>
+        using var fetcher = TestFetchers.FakeFetcher((request, _) =>
         {
             Assert.Equal("synthetic-article-grant", request.Headers.Authorization?.Parameter);
             return Task.FromResult(Html($"<meta itemprop='isAccessibleForFree' content='false'><article><p>{Body}</p></article>"));
@@ -44,7 +45,7 @@ public sealed class NewsArticleTests
         const string origin = "https://article.example";
         const string password = "fixture&grant";
         var credential = new NewsRequestCredential(origin, new(NewsCredentialScheme.Basic, "fixture", password));
-        using var fetcher = NewsFeedTests.FakeFetcher(_ => Html($"{metadata}<article><p>{Body}{paragraph}</p></article>"));
+        using var fetcher = TestFetchers.FakeFetcher(_ => Html($"{metadata}<article><p>{Body}{paragraph}</p></article>"));
 
         var result = await new ArticleReader(fetcher).ReadAsync(origin + "/story", Lead, credential, default);
 
@@ -59,7 +60,7 @@ public sealed class NewsArticleTests
     public async Task ExtractsMainTextAndMetadataWithoutRequestingPageResources()
     {
         var requests = new List<string>();
-        using var fetcher = NewsFeedTests.FakeFetcher(uri =>
+        using var fetcher = TestFetchers.FakeFetcher(uri =>
         {
             requests.Add(uri.AbsoluteUri);
             return Html($"""
@@ -92,7 +93,7 @@ public sealed class NewsArticleTests
     [InlineData("<div role=dialog aria-modal=true>Sign in to read the comments<form><input type=password></form></div>")]
     public async Task HiddenOrOptionalLoginUiDoesNotBlockAReadableArticle(string optionalLogin)
     {
-        using var fetcher = NewsFeedTests.FakeFetcher(_ => Html($"{optionalLogin}<article><p>{Body}</p></article>"));
+        using var fetcher = TestFetchers.FakeFetcher(_ => Html($"{optionalLogin}<article><p>{Body}</p></article>"));
 
         var result = await new ArticleReader(fetcher).ReadAsync(Url, Lead, default);
 
@@ -103,7 +104,7 @@ public sealed class NewsArticleTests
     [Fact]
     public async Task ExtractsTextWhenTheArticleBodyIsItselfAParagraph()
     {
-        using var fetcher = NewsFeedTests.FakeFetcher(_ => Html($"<p itemprop='articleBody'>{Body}</p>"));
+        using var fetcher = TestFetchers.FakeFetcher(_ => Html($"<p itemprop='articleBody'>{Body}</p>"));
 
         var result = await new ArticleReader(fetcher).ReadAsync(Url, Lead, default);
 
@@ -114,7 +115,7 @@ public sealed class NewsArticleTests
     [Fact]
     public async Task KeepsDirectContainerProseAndNestedBlocksInOrderWithoutDuplicates()
     {
-        using var fetcher = NewsFeedTests.FakeFetcher(_ => Html($"""
+        using var fetcher = TestFetchers.FakeFetcher(_ => Html($"""
             <div itemprop="articleBody"><p>{Lead}</p>
             <div>The coast has <a href="/not-the-entry">changed</a> considerably.<p>Several more sites are open this season.</p>Counts will continue next year.</div>
             <section>No impact on surrounding areas was reported.</section></div>
@@ -132,7 +133,7 @@ public sealed class NewsArticleTests
     public async Task CleansWhitespaceAcrossInlineNodesAndOmitsOversizedLinkOnlyBlocks()
     {
         var longLink = new string('x', ArticleReader.MaxTextLength + 1);
-        using var fetcher = NewsFeedTests.FakeFetcher(_ => Html(
+        using var fetcher = TestFetchers.FakeFetcher(_ => Html(
             $"<article><p>{Body}</p><p> \t<a>{longLink}</a>&nbsp;</p>"
             + "<p>&nbsp; <a>Field</a><span>work</span>\t<em>&nbsp;</em> resumed\n <a>today</a>.\t</p></article>"));
 
@@ -148,7 +149,7 @@ public sealed class NewsArticleTests
     public async Task CountsCleanedTextAndBlockSeparatorsTowardStorageLimit(int excess)
     {
         var secondBlock = new string('x', ArticleReader.MaxTextLength - Body.Length - 2 + excess);
-        using var fetcher = NewsFeedTests.FakeFetcher(_ => Html(
+        using var fetcher = TestFetchers.FakeFetcher(_ => Html(
             $"<article><p>{Body}</p><p> <strong>{secondBlock}</strong>&nbsp; </p></article>"));
 
         var result = await new ArticleReader(fetcher).ReadAsync(Url, Lead, default);
@@ -174,7 +175,7 @@ public sealed class NewsArticleTests
     [InlineData("<template></div></template>")]
     public async Task NestedClosingTagsAndMarkupTextDoNotCompleteATruncatedArticleBody(string fakeClose)
     {
-        using var fetcher = NewsFeedTests.FakeFetcher(_ => Html(
+        using var fetcher = TestFetchers.FakeFetcher(_ => Html(
             $"<div itemprop='articleBody'><div><p>{Body}</p></div>{fakeClose}<p>Reporting from the coast"));
 
         var result = await new ArticleReader(fetcher).ReadAsync(Url, Lead, default);
@@ -196,7 +197,7 @@ public sealed class NewsArticleTests
     [InlineData("<article><p>" + Body + "</p><a rel=next>Part 2</a></article>", false)]
     public async Task WallsAndTruncatedArticlesNeverSupplySummaryText(string html, bool signIn)
     {
-        using var fetcher = NewsFeedTests.FakeFetcher(_ => Html(html));
+        using var fetcher = TestFetchers.FakeFetcher(_ => Html(html));
         var reader = new ArticleReader(fetcher);
 
         // Without saved article credentials there is nothing to sign in to, so a sign-in wall uses the feed excerpt.
@@ -220,7 +221,7 @@ public sealed class NewsArticleTests
     [InlineData(HttpStatusCode.Forbidden)]
     public async Task AGatedArticleWithoutCredentialsUsesTheFeedExcerpt(HttpStatusCode status)
     {
-        using var fetcher = NewsFeedTests.FakeFetcher(_ => new HttpResponseMessage(status));
+        using var fetcher = TestFetchers.FakeFetcher(_ => new HttpResponseMessage(status));
         var reader = new ArticleReader(fetcher);
 
         var gated = await reader.ReadAsync(Url, Lead, default);
@@ -231,7 +232,7 @@ public sealed class NewsArticleTests
     [Fact]
     public async Task OversizedAndPartialArticleTextIsNotStored()
     {
-        using var fetcher = NewsFeedTests.FakeFetcher(uri => uri.AbsolutePath == "/partial"
+        using var fetcher = TestFetchers.FakeFetcher(uri => uri.AbsolutePath == "/partial"
             ? Html($"<article><p>{Body}</p></article>", HttpStatusCode.PartialContent)
             : Html($"<article><p>{new string('x', ArticleReader.MaxTextLength + 1)}</p></article>"));
 
@@ -248,7 +249,7 @@ public sealed class NewsArticleTests
     public async Task CrossOriginRedirectChecksTargetCrawlPolicyWithoutForwardingValidators()
     {
         var requests = new List<(string Host, string Path)>();
-        using var fetcher = NewsFeedTests.FakeFetcher((request, _) =>
+        using var fetcher = TestFetchers.FakeFetcher((request, _) =>
         {
             var uri = request.RequestUri!;
             requests.Add((uri.Host, uri.AbsolutePath));
@@ -303,7 +304,7 @@ public sealed class NewsArticleTests
     public async Task RetryAfterPausesOnlyTheOriginThatRequestedIt()
     {
         var requests = new List<string>();
-        using var fetcher = NewsFeedTests.FakeFetcher(uri =>
+        using var fetcher = TestFetchers.FakeFetcher(uri =>
         {
             requests.Add(uri.Host);
             return uri.Host == "article.example"
@@ -331,7 +332,7 @@ public sealed class NewsArticleTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var started = Channel.CreateUnbounded<DateTimeOffset>();
-        using var fetcher = NewsFeedTests.FakeFetcher(async (_, ct) =>
+        using var fetcher = TestFetchers.FakeFetcher(async (_, ct) =>
         {
             started.Writer.TryWrite(clock.GetUtcNow());
             await release.Task.WaitAsync(ct);

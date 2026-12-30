@@ -23,7 +23,14 @@ internal sealed class BuildCleanupPreviewJobHandler(MailEmbeddings embeddings) :
             throw new JobFailedException("cleanup_not_enabled", "Add move mail access for this account in Accounts before preparing a preview.");
         }
 
-        var (result, plan) = await plans.BuildAsync(alias, context.Job.Id, grant.Revision, lease, embeddings.Settings?.Cleanup, ct);
+        var semantic = embeddings.Settings?.Cleanup;
+        var (result, candidates) = await plans.ReadCandidatesAsync(alias, grant.Revision, semantic, CleanupPlanner.MaxItems, ct);
+        CleanupPlanView? plan = null;
+        if (candidates is not null)
+        {
+            (result, plan, _) = await plans.SavePlanAsync(alias, context.Job.Id, grant.Revision, lease,
+                CleanupPlanner.Preview(candidates, semantic), semantic, ct);
+        }
         switch (result)
         {
             case CleanupBuildResult.ConnectionChanged:

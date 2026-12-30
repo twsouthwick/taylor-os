@@ -22,7 +22,7 @@ public sealed class CleanupJobTests
         // Arrange
         var mover = new ScriptedMover();
         await using var test = await CreateAsync(access: ConnectedAccountAccess.MailRead, mover: mover);
-        test.Cleanup.Suggest("n1", "news", "archive");
+        test.Cleanup.Suggest("n1");
         var preview = Guid.NewGuid();
 
         // Act
@@ -41,9 +41,9 @@ public sealed class CleanupJobTests
         // Arrange
         var mover = new ScriptedMover();
         await using var test = await CreateAsync(access: CanMove, mover: mover);
-        test.Cleanup.Suggest("n1", "news", "archive");
-        test.Cleanup.Suggest("n2", "news", "archive");
-        test.Cleanup.Suggest("p1", "promo", "trash", "deals@example.test", "Sale", delete: true);
+        test.Cleanup.Suggest("n1");
+        test.Cleanup.Suggest("n2");
+        test.Cleanup.Suggest("p1", "deals@example.test", "Sale", MailSuggestion.Delete);
 
         // Act
         var outcome = await test.RunAsync(MailJobKinds.BuildCleanupPreview, Payload, Guid.NewGuid());
@@ -59,7 +59,7 @@ public sealed class CleanupJobTests
     {
         // Arrange
         await using var test = await CreateAsync(access: CanMove);
-        test.Cleanup.Suggest("n1", "news", "archive");
+        test.Cleanup.Suggest("n1");
         test.Cleanup.Grant = Guid.NewGuid();
         var preview = Guid.NewGuid();
 
@@ -78,8 +78,8 @@ public sealed class CleanupJobTests
         // Arrange
         var verifier = new ScriptedVerifier(_ => new(OneClickUnsubscribeStatus.Available, Endpoint, "news.example.test"));
         await using var test = await CreateAsync(access: CanMove, raw: Substitute.For<IRawMessageFeature>(), verifier: verifier);
-        test.Cleanup.Suggest("p1", "promo", "trash", delete: true);
-        test.Cleanup.Suggest("n1", "news", "archive");
+        test.Cleanup.Suggest("p1", suggestion: MailSuggestion.Delete);
+        test.Cleanup.Suggest("n1");
         var preview = Guid.NewGuid();
 
         // Act
@@ -88,8 +88,8 @@ public sealed class CleanupJobTests
         // Assert
         var plan = Assert.IsType<CleanupPlanView>(await test.Mail.CleanupPlans.GetAsync(preview, default));
         Assert.Equal(new CleanupUnsubscribeView(OneClickUnsubscribeStatus.Available, "news.example.test", false, null),
-            plan.Groups.Single(g => g.Key == "promo").Unsubscribe);
-        Assert.Null(plan.Groups.Single(g => g.Key == "news").Unsubscribe);
+            plan.Groups.Single(g => g.DestinationId == "trash").Unsubscribe);
+        Assert.Null(plan.Groups.Single(g => g.DestinationId == "archive").Unsubscribe);
         Assert.Equal(0, plan.UnsubscribeSelected);
         AssertNoEndpoint(outcome.Result.Summaries, outcome.Message);
     }
@@ -101,7 +101,7 @@ public sealed class CleanupJobTests
         var verifier = new ScriptedVerifier(_ => new(OneClickUnsubscribeStatus.Available, Endpoint, "news.example.test"));
         await using var test = await CreateAsync(access: CanMove, raw: Substitute.For<IRawMessageFeature>(), verifier: verifier);
         verifier.BeforeRead = () => test.Cleanup.Grant = Guid.NewGuid();
-        test.Cleanup.Suggest("p1", "promo", "trash", delete: true);
+        test.Cleanup.Suggest("p1", suggestion: MailSuggestion.Delete);
         var preview = Guid.NewGuid();
 
         // Act
@@ -118,9 +118,9 @@ public sealed class CleanupJobTests
         // Arrange
         var mover = new ScriptedMover { Results = { ["p1"] = CleanupWriteResult.Failed } };
         await using var test = await CreateAsync(access: CanMove, mover: mover);
-        test.Cleanup.Suggest("n1", "news", "archive");
-        test.Cleanup.Suggest("n2", "news", "archive");
-        test.Cleanup.Suggest("p1", "promo", "trash", delete: true);
+        test.Cleanup.Suggest("n1");
+        test.Cleanup.Suggest("n2");
+        test.Cleanup.Suggest("p1", suggestion: MailSuggestion.Delete);
         var (plan, apply) = await ConfirmAsync(test);
         test.Cleanup.MakeIneligible("n2");
 
@@ -132,7 +132,7 @@ public sealed class CleanupJobTests
         Assert.Equal([("n1", "archive"), ("p1", "trash")], mover.Sent);
         var finished = Assert.IsType<CleanupPlanView>(await test.Mail.CleanupPlans.GetAsync(plan.Id, default));
         Assert.Equal(CleanupPlanStatus.Applied, finished.Status);
-        Assert.Equal((1, 1, 0), finished.Groups.Single(g => g.Key == "news") is var news ? (news.Moved, news.Skipped, news.Failed) : default);
+        Assert.Equal((1, 1, 0), finished.Groups.Single(g => g.DestinationId == "archive") is var news ? (news.Moved, news.Skipped, news.Failed) : default);
         Assert.Equal([MailChangeTopics.Inbox(Alias)], test.Published.Where(p => p.Owner == test.OwnerId).Select(p => p.Topic));
         Assert.Equal(1, outcome.Result.SuccessfulSteps);
     }
@@ -143,7 +143,7 @@ public sealed class CleanupJobTests
         // Arrange
         var mover = new ScriptedMover();
         await using var test = await CreateAsync(access: CanMove, mover: mover);
-        test.Cleanup.Suggest("n1", "news", "archive");
+        test.Cleanup.Suggest("n1");
         await ConfirmAsync(test);
 
         // Act
@@ -161,7 +161,7 @@ public sealed class CleanupJobTests
         // Arrange
         var mover = new ScriptedMover();
         await using var test = await CreateAsync(access: CanMove, mover: mover);
-        test.Cleanup.Suggest("n1", "news", "archive");
+        test.Cleanup.Suggest("n1");
         var (plan, apply) = await ConfirmAsync(test);
         test.Cleanup.Grant = Guid.NewGuid();
 
@@ -186,8 +186,8 @@ public sealed class CleanupJobTests
             if (id == "n1")
                 test.Cleanup.MakeIneligible("n2");
         };
-        test.Cleanup.Suggest("n1", "news", "archive");
-        test.Cleanup.Suggest("n2", "news", "archive");
+        test.Cleanup.Suggest("n1");
+        test.Cleanup.Suggest("n2");
         var (_, apply) = await ConfirmAsync(test);
 
         // Act
@@ -208,8 +208,8 @@ public sealed class CleanupJobTests
         // Arrange
         var mover = new ScriptedMover { Results = { ["n1"] = result } };
         await using var test = await CreateAsync(access: CanMove, mover: mover);
-        test.Cleanup.Suggest("n1", "news", "archive");
-        test.Cleanup.Suggest("p1", "promo", "trash", delete: true);
+        test.Cleanup.Suggest("n1");
+        test.Cleanup.Suggest("p1", suggestion: MailSuggestion.Delete);
         var (plan, apply) = await ConfirmAsync(test);
 
         // Act
@@ -219,8 +219,8 @@ public sealed class CleanupJobTests
         Assert.StartsWith("Cleanup stopped early: " + reason, outcome.Message, StringComparison.Ordinal);
         Assert.Equal([("n1", "archive")], mover.Sent);
         var groups = (await test.Mail.CleanupPlans.GetAsync(plan.Id, default))!.Groups;
-        Assert.Equal((0, failed, unknown), groups.Single(g => g.Key == "news") is var news ? (news.Moved, news.Failed, news.Unknown) : default);
-        Assert.Equal(1, groups.Single(g => g.Key == "promo").Skipped);
+        Assert.Equal((0, failed, unknown), groups.Single(g => g.DestinationId == "archive") is var news ? (news.Moved, news.Failed, news.Unknown) : default);
+        Assert.Equal(1, groups.Single(g => g.DestinationId == "trash").Skipped);
         Assert.True(outcome.Result.FailedSteps > 0);
     }
 
@@ -231,8 +231,8 @@ public sealed class CleanupJobTests
         var mover = new ScriptedMover { RejectFirstToken = true };
         await using var test = await CreateAsync(access: CanMove, mover: mover);
         mover.BeforeRetry = () => test.Cleanup.Grant = Guid.NewGuid();
-        test.Cleanup.Suggest("n1", "news", "archive");
-        test.Cleanup.Suggest("n2", "news", "archive");
+        test.Cleanup.Suggest("n1");
+        test.Cleanup.Suggest("n2");
         var (plan, apply) = await ConfirmAsync(test);
 
         // Act
@@ -253,7 +253,7 @@ public sealed class CleanupJobTests
         // Arrange
         var mover = new ScriptedMover { RenewalFailure = new AccountProviderException(failure) };
         await using var test = await CreateAsync(access: CanMove, mover: mover);
-        test.Cleanup.Suggest("n1", "news", "archive");
+        test.Cleanup.Suggest("n1");
         var (_, apply) = await ConfirmAsync(test);
 
         // Act
@@ -316,13 +316,13 @@ public sealed class CleanupJobTests
         var verifier = new ScriptedVerifier(_ => OneClickUnsubscribeResult.Unavailable(OneClickUnsubscribeStatus.NotSigned));
         await using var test = await CreateAsync(access: CanMove, mover: new ScriptedMover(), raw: Substitute.For<IRawMessageFeature>(),
             verifier: verifier, sender: sender);
-        test.Cleanup.Suggest("p1", "promo", "trash", delete: true);
+        test.Cleanup.Suggest("p1", suggestion: MailSuggestion.Delete);
         var preview = Guid.NewGuid();
         await test.RunAsync(MailJobKinds.BuildCleanupPreview, Payload, preview);
         var plan = (await test.Mail.CleanupPlans.GetAsync(preview, default))!;
 
         // Act
-        var chosen = await test.Mail.CleanupPlans.SetUnsubscribeSelectedAsync(Alias, preview, "promo", true, default);
+        var chosen = await test.Mail.CleanupPlans.SetUnsubscribeSelectedAsync(Alias, preview, plan.Groups[0].Key, true, default);
 
         // Assert
         Assert.Null(chosen);
@@ -408,7 +408,7 @@ public sealed class CleanupJobTests
         var verifier = new ScriptedVerifier(_ => new(OneClickUnsubscribeStatus.Available, Endpoint, "news.example.test"));
         var test = await CreateAsync(access: CanMove, mover: mover, raw: Substitute.For<IRawMessageFeature>(), verifier: verifier,
             sender: sender, time: time);
-        test.Cleanup.Suggest("p1", "promo", "trash", "deals@example.test", "Sale", delete: true);
+        test.Cleanup.Suggest("p1", "deals@example.test", "Sale", MailSuggestion.Delete);
         return test;
     }
 
@@ -419,7 +419,7 @@ public sealed class CleanupJobTests
         await test.RunAsync(MailJobKinds.BuildCleanupPreview, Payload, preview);
         var plan = (await test.Mail.CleanupPlans.GetAsync(preview, default))!;
         if (approve)
-            plan = (await test.Mail.CleanupPlans.SetUnsubscribeSelectedAsync(Alias, preview, "promo", true, default))!;
+            plan = (await test.Mail.CleanupPlans.SetUnsubscribeSelectedAsync(Alias, preview, plan.Groups[0].Key, true, default))!;
         var apply = Guid.NewGuid();
         test.Cleanup.Confirm(preview, apply);
         return (plan, apply);

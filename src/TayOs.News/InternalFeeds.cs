@@ -19,8 +19,7 @@ internal sealed class InternalFeeds : IDisposable
 {
     private readonly Dictionary<(Guid OwnerId, string Url), HttpClient> _clients;
 
-    internal InternalFeeds(InternalFeedsOptions options,
-        Func<IPEndPoint, CancellationToken, ValueTask<Stream>>? dial = null)
+    internal InternalFeeds(InternalFeedsOptions options, IInternalFeedDialer dialer)
     {
         var entries = Parse(options) ?? throw new InvalidOperationException("News:InternalFeeds contains an invalid entry.");
         _clients = entries.ToDictionary(pair => pair.Key, pair =>
@@ -28,7 +27,7 @@ internal sealed class InternalFeeds : IDisposable
             var handler = PublicHttpFetcher.CreateHandler();
             handler.ConnectCallback = (context, ct) =>
                 string.Equals(context.InitialRequestMessage.RequestUri?.AbsoluteUri, pair.Key.Url, StringComparison.Ordinal)
-                    ? (dial ?? PublicDestinationPolicy.DialAsync)(pair.Value, ct)
+                    ? dialer.DialAsync(pair.Value, ct)
                     : throw new FeedInputException("The request does not match the configured internal feed URL.");
             return new HttpClient(handler);
         });
@@ -87,4 +86,10 @@ internal sealed class InternalFeeds : IDisposable
             client.Dispose();
         }
     }
+}
+
+/// <summary>Dials an internal feed's pinned LAN endpoint directly.</summary>
+internal sealed class PinnedEndpointDialer : IInternalFeedDialer
+{
+    public ValueTask<Stream> DialAsync(IPEndPoint pinned, CancellationToken ct) => PublicDestinationPolicy.DialAsync(pinned, ct);
 }

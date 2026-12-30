@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace TayOs.News;
 
-internal sealed record NewsDigestCandidate(Uri Url, string Text, bool ExcerptOnly, DateTimeOffset CoverageUtc)
+internal static class NewsDigestCandidates
 {
     internal static NewsDigestCandidate? Create(string url, string? excerpt, SourceArticle article, DateTimeOffset coverage)
     {
@@ -17,13 +17,6 @@ internal sealed record NewsDigestCandidate(Uri Url, string Text, bool ExcerptOnl
 
         return new(uri, text, article.CredentialOrigin is not null || article.Article is null, coverage);
     }
-}
-
-internal interface INewsGroupedDigestStore
-{
-    Task<IReadOnlyList<NewsDigestCandidate>> ReadInputsAsync(DateTimeOffset start, DateTimeOffset end,
-        string[] excludedFeeds, int limit, CancellationToken ct);
-    Task<NewsGroupedDigest?> ReadLatestAsync(CancellationToken ct);
 }
 
 internal sealed class NewsGroupedDigestStore(IUserData contexts, IJobStateStore jobs) : INewsGroupedDigestStore
@@ -46,7 +39,7 @@ internal sealed class NewsGroupedDigestStore(IUserData contexts, IJobStateStore 
             var urls = new HashSet<string>(StringComparer.Ordinal);
             await foreach (var row in rows.AsAsyncEnumerable().WithCancellation(ct))
             {
-                var candidate = NewsDigestCandidate.Create(row.Entry.Url!, row.Entry.Excerpt, row.Entry.ReadArticle(), row.Coverage);
+                var candidate = NewsDigestCandidates.Create(row.Entry.Url!, row.Entry.Excerpt, row.Entry.ReadArticle(), row.Coverage);
                 if (candidate is not null && urls.Add(candidate.Url.AbsoluteUri))
                 {
                     candidates.Add(candidate);

@@ -128,7 +128,7 @@ internal sealed class NewsRefresh(
         {
             // Only provider-contributed sources already bound in this job scope need local reauthorization.
             return context.User.Feed(id) is { } local && NewsLocalFeeds.IsLocal(local)
-                ? await store.RefreshLocalAsync(Fence(context), id, ct) : null;
+                ? await store.RefreshLocalAsync(context.Fence(), id, ct) : null;
         }
         if (previous.FeedSignInRequired)
         {
@@ -197,7 +197,7 @@ internal sealed class NewsRefresh(
         var fromInternalFeed = response?.FromInternalFeed == true;
         var access = revision != Guid.Empty || feedSignInRequired || fromInternalFeed
             ? new NewsRefreshAccess(revision, feedSignInRequired, feedOrigin, expiredOrigin, fromInternalFeed) : null;
-        return await store.SaveAsync(Fence(context), id, new NewsRefreshSave(response?.StateUpdate,
+        return await store.SaveAsync(context.Fence(), id, new NewsRefreshSave(response?.StateUpdate,
             response?.Entries, articles, error?.Message, error?.IsTransient ?? false, access), ct);
     }
 
@@ -281,9 +281,6 @@ internal sealed class NewsRefresh(
         });
         return (articles, expired);
     }
-
-    private static NewsRefreshFence Fence(JobContext context) =>
-        new(context.Job.Lease.OwnerId, context.Job.Lease.JobId, context.Job.Lease.Token, context.Job.ExecutionId);
 
     private static SourceArticle Excerpt(NewsArticleCandidate candidate, string reason) => new(
         string.IsNullOrWhiteSpace(candidate.Excerpt) ? ArticleAvailability.Unavailable : ArticleAvailability.FeedExcerptOnly,

@@ -23,7 +23,7 @@ public sealed class NewsSubscriptionUnitTests
     {
         var factory = Substitute.For<IDbContextFactory<TayOsDbContext>>();
         var contexts = new OwnerContexts(factory);
-        using var fetcher = NewsFeedTests.FakeFetcher(_ => throw new InvalidOperationException("Confirming a preview must not fetch feeds."));
+        using var fetcher = TestFetchers.FakeFetcher(_ => throw new InvalidOperationException("Confirming a preview must not fetch feeds."));
         var user = contexts.User(Guid.NewGuid());
         using var services = TestFeedSources.Services();
         var subscriptions = new NewsSubscriptions(new NewsSubscriptionStore(user.Data),
@@ -45,7 +45,7 @@ public sealed class NewsSubscriptionUnitTests
         // EF surfaces this shape when a transient provider failure has no retry strategy.
         factory.CreateDbContextAsync(Arg.Any<CancellationToken>()).ThrowsAsync(new InvalidOperationException(
             "An exception has been raised that is likely due to a transient failure.", new SyntheticDbException()));
-        using var fetcher = NewsFeedTests.FakeFetcher(_ => throw new InvalidOperationException("Loading subscriptions must not fetch feeds."));
+        using var fetcher = TestFetchers.FakeFetcher(_ => throw new InvalidOperationException("Loading subscriptions must not fetch feeds."));
         context.Services.AddSingleton(Substitute.For<IAgentOrchestratorService>());
         var owner = Guid.NewGuid();
         context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));

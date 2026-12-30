@@ -24,10 +24,16 @@ public sealed class CleanupAgentScenarioTests(PostgresFixture postgres)
     {
         string? listed = null;
         string? rejected = null;
+        var searches = new List<string>();
+        var embeddings = new KeywordEmbeddings(("digest 12", Axis(0)), ("review this", [0.99f, 0.1f]), ("digest 13", [0.9f, 0.4f]),
+            ("Sale", Axis(1)));
         await using var turn = await TurnHost.CreateAsync(postgres, async (host, ct) =>
         {
             listed = await host.InvokeAsync("list_group", new { sender = "@example.test" }, ct);
             var ids = Refs(listed);
+            // Search needs an id from this turn rather than a provider id, and skips mail that needs the owner even when it is nearest.
+            searches.Add(await host.InvokeAsync("search_similar", new { id = "n1" }, ct));
+            searches.Add(await host.InvokeAsync("search_similar", new { id = ids["Re: Weekly digest 12"], limit = 1 }, ct));
             rejected = await host.InvokeAsync("propose_plan",
                 new { groups = new[] { new { action = "archive", reason = "x", ids = new[] { "n1" } } } }, ct);
             // The owner handles n2 while Copilot works, so it must not be part of the preview.
@@ -41,8 +47,9 @@ public sealed class CleanupAgentScenarioTests(PostgresFixture postgres)
                 }
             }, ct);
             return "Proposed cleaning up 3 messages.";
-        });
+        }, services => services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(embeddings));
         var (alias, _) = await turn.ConnectAsync();
+        await EmbedAsync(turn.Test, turn.Test.OwnerId);
 
         var (outcome, jobId) = await turn.RunAsync(alias, new CleanupChatTurn("Delete newsletters, archive promotions."));
 
@@ -53,6 +60,10 @@ public sealed class CleanupAgentScenarioTests(PostgresFixture postgres)
         Assert.Contains("\"sender\":\"news@example.test\"", listed, StringComparison.Ordinal);
         Assert.DoesNotContain("News <", listed, StringComparison.Ordinal);
         Assert.StartsWith("Error:", rejected, StringComparison.Ordinal);
+        Assert.StartsWith("Error:", searches[0], StringComparison.Ordinal);
+        var similar = Assert.Single(JsonDocument.Parse(searches[1]).RootElement.GetProperty("messages").EnumerateArray());
+        Assert.Equal("Weekly digest 13", similar.GetProperty("subject").GetString());
+        Assert.InRange(similar.GetProperty("similarity").GetDouble(), 0.85, 1);
 
         var plan = Assert.IsType<CleanupPlanView>(await Plans(turn.Test).GetAsync(jobId, default));
         Assert.Equal((CleanupPlanSource.Agent, CleanupPlanStatus.Prepared, 2), (plan.Source, plan.Status, plan.Included));
@@ -66,14 +77,15 @@ public sealed class CleanupAgentScenarioTests(PostgresFixture postgres)
         Assert.Equal(["Copilot", "Ask Copilot"], outcome.Result.Summaries.Take(2).Select(s => s.Title));
         Assert.Equal("2 messages in 2 groups. 1 proposed messages were left out because they need you, are kept or changed.",
             outcome.Result.Summaries[1].Value);
-        Assert.Equal(["list_group", "propose_plan", "propose_plan"], outcome.Result.Summaries.Skip(2).Select(s => s.Title));
+        Assert.Equal(["list_group", "search_similar", "search_similar", "propose_plan", "propose_plan"],
+            outcome.Result.Summaries.Skip(2).Select(s => s.Title));
         Assert.DoesNotContain(outcome.Result.Summaries.Skip(2), s => s.Value.Contains("news", StringComparison.OrdinalIgnoreCase));
         // Only the reply becomes a card, with facts and no actions; the preview stays the typed cleanup review.
         var card = Assert.IsType<TayOs.Cards.CardParseResult.Success>(TayOs.Cards.CardParser.Parse(outcome.Result.CardJson!)).Card;
         Assert.Collection(card.Body,
             reply => Assert.Equal("Proposed cleaning up 3 messages.", Assert.IsType<TayOs.Cards.TextBlock>(reply).Text),
             facts => Assert.Equal(
-                [new("Proposed", "2 messages in 2 groups, ready for you to review"), new TayOs.Cards.Fact("Lookups", "3 read-only tool calls")],
+                [new("Proposed", "2 messages in 2 groups, ready for you to review"), new TayOs.Cards.Fact("Lookups", "5 read-only tool calls")],
                 Assert.IsType<TayOs.Cards.FactSet>(facts).Facts.ToArray()));
         Assert.Empty(turn.Test.Provider.AttemptedWrites);
 
@@ -85,31 +97,6 @@ public sealed class CleanupAgentScenarioTests(PostgresFixture postgres)
         await turn.Test.RunAsync(Guid.Parse(apply.Id));
         var write = Assert.Single(turn.Test.Provider.AttemptedWrites);
         Assert.Equal(("n1", GmailCleanupDestination.Trash), (write.MessageId, write.Destination));
-    }
-
-    [PostgresFact]
-    public async Task SearchNeedsATurnIdAndSkipsMailThatNeedsTheOwner()
-    {
-        var results = new List<string>();
-        var embeddings = new KeywordEmbeddings(("digest 12", Axis(0)), ("review this", [0.99f, 0.1f]), ("digest 13", [0.9f, 0.4f]),
-            ("Sale", Axis(1)));
-        await using var turn = await TurnHost.CreateAsync(postgres, async (host, ct) =>
-        {
-            results.Add(await host.InvokeAsync("search_similar", new { id = "m1" }, ct));
-            var ids = Refs(await host.InvokeAsync("list_group", new { subjectContains = "digest 12" }, ct));
-            results.Add(await host.InvokeAsync("search_similar", new { id = ids["Re: Weekly digest 12"], limit = 1 }, ct));
-            return "Done.";
-        }, services => services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(embeddings));
-        var (alias, _) = await turn.ConnectAsync();
-        await EmbedAsync(turn.Test, turn.Test.OwnerId);
-
-        await turn.RunAsync(alias, new CleanupChatTurn("Find similar."));
-
-        Assert.StartsWith("Error:", results[0], StringComparison.Ordinal);
-        // r1 is nearest to n1 but needs the owner, so the one result is the nearest eligible message instead.
-        var similar = Assert.Single(JsonDocument.Parse(results[1]).RootElement.GetProperty("messages").EnumerateArray());
-        Assert.Equal("Weekly digest 13", similar.GetProperty("subject").GetString());
-        Assert.InRange(similar.GetProperty("similarity").GetDouble(), 0.85, 1);
     }
 
     [PostgresFact]
