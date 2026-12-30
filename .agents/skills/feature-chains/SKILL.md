@@ -75,9 +75,9 @@ a currently granted feature.
   stable, non-secret account identity and a safe default display name. Never include the
   address, payload or secret in diagnostics.
 - Match `context.ProviderRow<TRow>()` before binding. Capture `context.Http`, which is already
-  authenticated and origin-bound; do not read `context.Tokens`. The host handles public HTTPS
-  checks, bounded reads, and revision-fenced credential rejection. Never put an address with a
-  secret path or query, or any other credential, on a feature contract or in outputs.
+  authenticated and origin-bound; do not read `context.Tokens`. The host handles destination
+  checks, owner-confirmed private IP pins, bounded reads, and revision-fenced credential rejection.
+  Never put an address with a secret path or query, or any other credential, on a feature contract or in outputs.
 
 ## Override an account feature
 

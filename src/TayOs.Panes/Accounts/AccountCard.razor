@@ -16,6 +16,10 @@
             {
                 <p class="account-card__warning" role="status">@warning</p>
             }
+            @if (Account.UsesUnencryptedHttp)
+            {
+                <p class="account-card__warning" role="status">This account sends credentials and data over unencrypted HTTP.</p>
+            }
         </div>
     </div>
     @if ((Account.ChangeAccessAction is not null && Account.Provider is not null) || Calendars is not null || ShowFolders)

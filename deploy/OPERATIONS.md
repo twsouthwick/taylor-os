@@ -29,6 +29,7 @@ unset.
 | Copilot | `COPILOT_GITHUB_TOKEN` | Classify, summarize, the Messages digest and agentic cleanup, all under one server token | Those jobs fail with "Copilot isn't configured"; nothing falls back to sample output. |
 | Embeddings | `EMBEDDINGS_ENDPOINT`, `EMBEDDINGS_MODEL`, `EMBEDDINGS_KEY`, optional `EMBEDDINGS_DIMENSIONS` and `EMBEDDINGS_SIMILARITY_THRESHOLD` | The semantic Inbox index, **More like this** and grouping cleanup by meaning | Cleanup groups by exact sender and subject only. See [optional integrations](../docs/developer/development.md#configure-optional-integrations). |
 | Private News feeds | `News__InternalFeeds__<n>__OwnerId`, `__Url`, `__Address` | One exact LAN feed URL for one owner | News fetches only public addresses. See [News subscriptions](../src/os-web/Data/README.md#news-subscriptions). |
+| Private credential accounts | `Accounts__PrivateNetwork__Enabled` and optional range settings | Owner-confirmed connections to LAN services | Credential accounts can connect only over public HTTPS. |
 | Keyed providers | `Providers__<provider-id>__ApiKey` (AppHost parameter `<provider-id>-api-key`) | One shared API key for a provider that needs one, used for every owner | Connections lists the provider as not configured, and it makes no requests. |
 
 For Traffic cameras, configure `idaho-511-api-key` and `udot-traffic-api-key` independently with keys
@@ -49,6 +50,34 @@ When running with the Aspire AppHost instead, set the matching AppHost parameter
 the AppHost forwards secrets as secret parameters. See
 [Connected Outlook and Gmail accounts](../src/os-web/Data/README.md#connected-outlook-and-gmail-accounts)
 and [Copilot job handlers](../src/os-web/Data/README.md#copilot-job-handlers).
+
+## Private credential accounts
+
+Set `Accounts__PrivateNetwork__Enabled=true` in the Taylor OS process environment and restart
+the app. For Docker Compose, pass these settings to the `taylor-os` container's `environment`
+(an `.env` entry by itself does not pass through). Leave this disabled unless owners should be
+able to connect to services on the server's private network.
+
+- With no explicit ranges, the feature allows the three RFC 1918 ranges. Set
+  `Accounts__PrivateNetwork__AllowedRanges__0=192.168.10.15/32` (and additional numbered
+  entries if needed) to **replace** those defaults with specific hosts or subnets. Prefer the
+  smallest ranges you need, and keep administrative services off the allowed network.
+- `Accounts__PrivateNetwork__AllowCarrierGradeNat=true` opts into `100.64.0.0/10`;
+  `Accounts__PrivateNetwork__AllowIpv6UniqueLocal=true` opts into `fc00::/7`. When you supply
+  explicit ranges, these flags only permit entries in those families; they do not add ranges.
+  Loopback, link-local and known cloud metadata addresses remain disallowed.
+- In **Connections**, the owner reviews the origin (`scheme://host:port`) and one resolved IP
+  before Taylor OS contacts the service. Confirmations expire after five minutes. Mixed public
+  and private DNS answers, or any answer outside the allowed private ranges for a private
+  connection, are refused. Requests never follow redirects or resolve the hostname again;
+  update the credentials and confirm again if the service's IP changes.
+- Use HTTPS with a certificate trusted by the Taylor OS host or container and valid for the
+  submitted name or IP. Taylor OS does not ignore certificate errors. Plain HTTP is permitted
+  only for a confirmed, allowlisted private endpoint and shows an account warning because it
+  sends credentials and data without encryption.
+
+Removing a range or disabling the feature blocks existing connections to those addresses after
+restart. This setting does not affect public outbound HTTP policy or `News:InternalFeeds`.
 
 ## OAuth redirect URLs and consent
 

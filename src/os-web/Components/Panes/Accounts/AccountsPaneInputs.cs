@@ -96,7 +96,11 @@ internal static class AccountsPaneInputs
                 var changeAccess = provider is null ? null : $"{prefix}/{account.Provider.Id}/reconnect/{account.Alias}";
                 return new PaneAccount(account.Alias, account.DisplayName, account.Provider.Label, changeAccess,
                     $"{ConnectedAccountOAuth.RoutePrefix}/remove/{account.Alias}", account.Access, provider)
-                    { ProviderId = account.Provider.Id, NeedsReconnect = account.Features.Get<AccountCredentialUpdateRequired>() is not null };
+                    {
+                        ProviderId = account.Provider.Id,
+                        NeedsReconnect = account.Features.Get<AccountCredentialUpdateRequired>() is not null,
+                        UsesUnencryptedHttp = account.Features.Get<AccountCredentialUsesHttp>() is not null
+                    };
             });
             var unavailable = user.Features.GetAll<AccountProviderUnavailable>()
                 .Where(account => user.Account(account.Alias) is null)
