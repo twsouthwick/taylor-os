@@ -15,14 +15,17 @@ SOURCE_ROOT = ROOT / "src"
 Line = tuple[Path, int]
 
 
+def project_assembly(project: Path):
+    return ET.parse(project).findtext("./PropertyGroup/AssemblyName") or project.stem
+
+
 @cache
 def source_owner(directory: Path):
     if not directory.is_relative_to(SOURCE_ROOT):
         return None
     projects = sorted(directory.glob("*.csproj"))
     if len(projects) == 1:
-        project = projects[0]
-        return ET.parse(project).findtext("./PropertyGroup/AssemblyName") or project.stem
+        return project_assembly(projects[0])
     if projects:
         raise ValueError(f"Ambiguous project under {directory.relative_to(ROOT)}")
     return source_owner(directory.parent)
@@ -30,22 +33,30 @@ def source_owner(directory: Path):
 
 def read_coverage(directory: Path):
     assemblies: dict[str, dict[Line, bool]] = defaultdict(dict)
+    production_assemblies = {project_assembly(project) for project in SOURCE_ROOT.rglob("*.csproj")}
     for report in sorted(directory.rglob("*.cobertura.xml")):
         coverage = ET.parse(report).getroot()
         sources = [ROOT, *(ROOT / source.text for source in coverage.findall("./sources/source") if source.text)]
-        for cls in coverage.findall("./packages/package/classes/class"):
-            filename = cls.attrib["filename"].replace("\\", "/")
-            for source in sources:
-                path = (source / filename).resolve()
-                assembly = source_owner(path.parent) if path.is_relative_to(SOURCE_ROOT) and path.is_file() else None
-                if assembly:
-                    break
-            else:
-                continue
-            for line in cls.findall("./lines/line"):
-                lines = assemblies[assembly]
-                key = (path, int(line.attrib["number"]))
-                lines[key] = lines.get(key, False) or int(line.attrib["hits"]) > 0
+        for package in coverage.findall("./packages/package"):
+            package_assembly = package.attrib["name"]
+            for cls in package.findall("./classes/class"):
+                filename = cls.attrib["filename"].replace("\\", "/")
+                for source in sources:
+                    path = (source / filename).resolve()
+                    if path.is_relative_to(SOURCE_ROOT) and path.is_file():
+                        break
+                else:
+                    continue
+                # Linked files without a project of their own belong to the production assembly that compiled them.
+                assembly = source_owner(path.parent)
+                if assembly is None:
+                    if package_assembly not in production_assemblies:
+                        continue
+                    assembly = package_assembly
+                for line in cls.findall("./lines/line"):
+                    lines = assemblies[assembly]
+                    key = (path, int(line.attrib["number"]))
+                    lines[key] = lines.get(key, False) or int(line.attrib["hits"]) > 0
     if not any(assemblies.values()):
         raise ValueError(f"No Taylor OS source lines found in Cobertura results in {directory}")
     return assemblies
@@ -55,7 +66,7 @@ def format_summary(unit, postgres):
     rows = [
         "### Taylor OS line coverage",
         "",
-        "Counts use distinct repository source paths and line numbers. Unit percentages use lines"
+        "Each assembly counts distinct repository source paths and line numbers. Unit percentages use lines"
         " instrumented by either collected run.",
         "",
     ]
