@@ -38,9 +38,27 @@ under the owner, provider and account identity. Renewal resets the reconnect mar
 the same grant revision that jobs check. Register each feature with `AddCredentialAccountAccess`
 and bind it from `context.Http`, not `context.Tokens`. That client uses public HTTPS, pins the dial
 to an approved address, keeps authentication on the account's origin (including on checked
-redirects, which it follows for GET, HEAD and WebDAV PROPFIND), and bounds response size and request time. A 401 marks that revision for a credential
-update and raises `ReconnectRequired`; it does not remove the connection. A 403 is returned to the
+redirects, which it follows for GET, HEAD and WebDAV PROPFIND), and bounds response size and request time.
+A 401 for a saved credential marks that revision for a credential update and raises `ReconnectRequired`;
+it does not remove the connection. A 403 is returned to the
 provider to interpret because it can mean valid credentials lack access to just one resource.
+
+Implement `ICredentialAccountExchange` when the submitted password must be exchanged at setup.
+Return only the credential issued by the server, never the password. Use
+`ICredentialAccountTokenSource` when a saved key must be exchanged for a short-lived authorization
+header. The host caches that header encrypted in memory per owner, account and grant revision,
+then requests a new one when it expires. A rejected short-lived token is evicted without replaying
+the request; rejection of the saved key during exchange instead marks the account for a key update.
+Exchange clients allow same-origin HTTPS GET, HEAD and POST; POST responses cannot redirect.
+Verification still uses a separate, read-only client.
+
+Set `ServerAccountCredential.ExpiresAtUtc` when the saved credential itself expires. Settings
+shows the days remaining and an **Update key** action; an expired key cannot make requests.
+Static, non-expiring key providers can opt into that label with `UsesKey`. Override `CheckAsync`
+to refuse over-privileged keys or require confirmation after a successful read. Return only
+provider-authored, non-secret explanation text. Confirmation saves the exact verified credential
+and access selection; it expires after five minutes and is bound to the initiating owner session
+and grant revision. No submitted fields are rendered in the confirmation form.
 
 ## Connected accounts and features
 

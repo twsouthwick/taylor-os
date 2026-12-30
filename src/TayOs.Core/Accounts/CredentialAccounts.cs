@@ -14,14 +14,37 @@ public sealed record AccountCredentialField(string Name, string Label, AccountCr
 /// <summary>An HTTPS address (which may itself be secret) and an optional HTTP Authorization header.</summary>
 public sealed record ServerAccountCredential(Uri Address, string? Authorization = null)
 {
+    public DateTimeOffset? ExpiresAtUtc { get; init; }
+
     public override string ToString() => nameof(ServerAccountCredential);
 }
 
 /// <summary>Safe marker for Settings; carries no credential or endpoint details.</summary>
 public sealed record AccountCredentialUpdateRequired;
 
+/// <summary>Expiry metadata only; contains no credential or endpoint details.</summary>
+public sealed class AccountKeyCredential(DateTimeOffset? expiresAtUtc, TimeProvider time)
+{
+    public bool IsExpired => expiresAtUtc <= time.GetUtcNow();
+    public int? DaysRemaining => expiresAtUtc is { } expiry
+        ? Math.Max(0, (int)Math.Ceiling((expiry - time.GetUtcNow()).TotalDays)) : null;
+}
+
+/// <summary>Provider-authored feedback must be safe to show to the owner and must never include submitted values.</summary>
+public abstract record CredentialVerification
+{
+    private CredentialVerification() { }
+
+    public sealed record Accepted(ProviderAccount Profile) : CredentialVerification;
+    public sealed record Refused(string Reason) : CredentialVerification;
+    public sealed record Confirm(ProviderAccount Profile, string Warning) : CredentialVerification;
+}
+
 public interface ICredentialAccountProvider : IAccountProvider
 {
+    /// <summary>Use key-specific Settings labels, including for keys with no expiry.</summary>
+    bool UsesKey => this is ICredentialAccountExchange or ICredentialAccountTokenSource;
+
     /// <summary>Validates and normalizes submitted values. Return null for invalid input; never include it in errors.</summary>
     ServerAccountCredential? Validate(IReadOnlyDictionary<string, string> fields);
 
@@ -30,4 +53,26 @@ public interface ICredentialAccountProvider : IAccountProvider
     /// Return a stable, non-secret identity and safe default display name, or null if verification failed.
     /// </summary>
     Task<ProviderAccount?> VerifyAsync(HttpClient client, ConnectedAccountAccess access, CancellationToken ct);
+
+    /// <summary>Verify access and optionally refuse a key or require owner confirmation.</summary>
+    async Task<CredentialVerification?> CheckAsync(HttpClient client, ConnectedAccountAccess access, CancellationToken ct) =>
+        await VerifyAsync(client, access, ct) is { } profile ? new CredentialVerification.Accepted(profile) : null;
+}
+
+/// <summary>Exchange submitted values for a storable credential. Never return the submitted password.</summary>
+public interface ICredentialAccountExchange : ICredentialAccountProvider
+{
+    Task<ServerAccountCredential?> ExchangeAsync(HttpClient client, IReadOnlyDictionary<string, string> fields,
+        CancellationToken ct);
+}
+
+/// <summary>Exchange a saved key for authorization for the same origin. The supplied client authenticates with the key.</summary>
+public interface ICredentialAccountTokenSource : ICredentialAccountProvider
+{
+    Task<CredentialAccessToken> GetAccessTokenAsync(HttpClient client, CancellationToken ct);
+}
+
+public sealed record CredentialAccessToken(string Authorization, DateTimeOffset ExpiresAtUtc)
+{
+    public override string ToString() => nameof(CredentialAccessToken);
 }

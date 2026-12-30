@@ -80,7 +80,7 @@
         <button type="submit" class="button-primary" disabled="@(_selected == ConnectedAccountAccess.None)">@SubmitLabel</button>
         @if (AddingAccount)
         {
-            <span class="account-access__note">You can change this later under <strong>@(Provider.CredentialFields is null ? "Change access" : "Update credentials")</strong>.</span>
+            <span class="account-access__note">You can change this later @(Provider.CredentialFields is null ? "under" : "in") <strong>@(Provider.CredentialFields is null ? "Change access" : "Accounts")</strong>.</span>
         }
     </div>
 </form>

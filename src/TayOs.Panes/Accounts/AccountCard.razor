@@ -21,6 +21,10 @@
                     @ReconnectMessage
                 </p>
             }
+            else if (Account.KeyDaysRemaining is { } days)
+            {
+                <p class="account-card__warning" role="status">Key expires in @days @(days == 1 ? "day" : "days").</p>
+            }
             else if (Account.CalendarSyncWarning is { } warning)
             {
                 <p class="account-card__warning" role="status">@warning</p>
@@ -50,7 +54,7 @@
         <div class="account-card__sections">
             @if (Account.ChangeAccessAction is { } changeAction && Account.Provider is { } accountProvider)
             {
-                <AccountCardSection Alias="@Account.Alias" Section="access" Title="@(UsesCredentials ? "Update credentials" : "Change access")"
+                <AccountCardSection Alias="@Account.Alias" Section="access" Title="@(Account.UsesKey ? "Update key" : UsesCredentials ? "Update credentials" : "Change access")"
                                     Summary="@AccessSummary"
                                     Attention="@(Account.AddAccess.HasValue || Account.NeedsReconnect)" FocusOnOpen="@(Account.Setup is not null)">
                     <AccountAccessChooser @key="(Account.Access, Account.AddAccess, Account.Setup)" Provider="accountProvider" Action="@changeAction"
@@ -96,7 +100,8 @@
 
     private bool ShowFolders => FolderContext is not null && Account.Access.HasFlag(ConnectedAccountAccess.MailRead);
     private bool UsesCredentials => Account.Provider?.CredentialFields is not null;
-    private string ReconnectMessage => Account.ChangeAccessAction is null ? "Reconnect required."
+    private string ReconnectMessage => Account.UsesKey ? "Update your key to use this account again."
+        : Account.ChangeAccessAction is null ? "Reconnect required."
         : UsesCredentials ? "Reconnect required. Update your credentials." : "Reconnect required. Use Change access to sign in again.";
 
     private ConnectedAccountAccess SuggestedRead => Account.AddAccess is
@@ -104,7 +109,7 @@
         ? Account.AddAccess.Value : ConnectedAccountAccess.None;
 
     // The card header already states the current access, so this section only flags what needs action.
-    private string? AccessSummary => Account.NeedsReconnect ? "Reconnect required"
+    private string? AccessSummary => Account.NeedsReconnect ? Account.UsesKey ? "Key update required" : "Reconnect required"
         : Account.AddAccess.HasValue ? "More access requested" : null;
 
     private string CalendarSummary(CalendarAccount calendars) => CalendarError is not null

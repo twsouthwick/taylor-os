@@ -31,6 +31,8 @@ public sealed record PaneAccount(string Alias, string DisplayName, string Provid
 
     /// <summary>The saved credential was rejected, or the account's latest job asked the owner to reconnect it.</summary>
     public bool NeedsReconnect { get; init; }
+    public bool UsesKey { get; init; }
+    public int? KeyDaysRemaining { get; init; }
     public bool SavedSignInUnreadable { get; init; }
     public string? CalendarSyncWarning { get; init; }
 }

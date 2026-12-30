@@ -134,6 +134,25 @@ public sealed class AccountsComponentTests
         AccountsTabTests.AssertPost(card, "/fake/remove/work", "Confirm removal");
     }
 
+    [Theory]
+    [InlineData(3, false, "Key expires in 3 days.")]
+    [InlineData(0, true, "Update your key to use this account again.")]
+    public async Task TheAccountCardExplainsKeyExpiryAndOffersAnUpdate(int days, bool expired, string warning)
+    {
+        // Arrange
+        await using var context = CreateContext();
+        var provider = AccountsTabTests.Outlook with { CredentialFields = [] };
+        var account = new PaneAccount("work", "Calendar", "Server", "/fake/reconnect/work", "/fake/remove/work",
+            ConnectedAccountAccess.CalendarRead, provider) { UsesKey = true, KeyDaysRemaining = days, NeedsReconnect = expired };
+
+        // Act
+        var card = RenderCard(context, account);
+
+        // Assert
+        Assert.Equal(warning, card.Find(".account-card__warning").TextContent.Trim());
+        Assert.Equal("Update key", card.Find("[data-section=access] .account-section__title").TextContent);
+    }
+
     [Fact]
     public async Task CardHeaderShowsTheNameProviderAndAccessAboveCollapsedSections()
     {
