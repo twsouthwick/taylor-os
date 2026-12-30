@@ -77,6 +77,7 @@ internal static class TestCurrentUserExtensions
         Add<IWeatherPaneInputs>();
         Add<IWeatherSettingsInputs>();
         Add<IUserProviders>();
+        Add<IUserDisplayPreferences>();
         Add<ITrafficSettingsInputs>();
         Add<ITrafficPaneInputs>();
         Add<ISkiSettingsInputs>();

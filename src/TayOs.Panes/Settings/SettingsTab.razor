@@ -1,27 +1,77 @@
 @namespace TayOs.Components.Panes.Settings
 @using Microsoft.AspNetCore.Components.Authorization
 @using Microsoft.AspNetCore.Components.Forms
+@using Microsoft.AspNetCore.Components.Web
+@using Microsoft.Extensions.Logging
+@using Microsoft.JSInterop
 @using TayOs.Components.Panes.Layout
+@inject IJSRuntime JS
+@inject ILogger<SettingsTab> Logger
 
-<PaneCard Title="Account" HeadingId="settings-account">
-    <AuthorizeView>
-        <Authorized>
-            <p>@(string.IsNullOrWhiteSpace(context.User.Identity?.Name) ? "Signed in" : context.User.Identity.Name)</p>
-            <form method="post" action="auth/sign-out">
-                <AntiforgeryToken />
-                <button type="submit">Sign out</button>
-            </form>
-        </Authorized>
-    </AuthorizeView>
-    @if (Revision is { Length: 40 or 64 } revision && revision.All(char.IsAsciiHexDigit))
-    {
-        <p class="settings-revision">Git revision: <code>@revision</code></p>
-    }
-</PaneCard>
+<div class="settings-layout">
+    <div class="settings-grid">
+        <PaneCard Title="Account" HeadingId="settings-account">
+            <AuthorizeView>
+                <Authorized>
+                    <p class="settings-identity">@(string.IsNullOrWhiteSpace(context.User.Identity?.Name) ? "Signed in" : context.User.Identity.Name)</p>
+                    <form method="post" action="auth/sign-out">
+                        <AntiforgeryToken />
+                        <button type="submit">Sign out</button>
+                    </form>
+                </Authorized>
+            </AuthorizeView>
+        </PaneCard>
 
-@Appearance
+        <div class="settings-appearance">@Appearance</div>
+
+        @if (ValidatedRevision is { } revision)
+        {
+            <PaneCard Title="About" HeadingId="settings-about">
+                <div class="settings-revision">
+                    <span>Git revision: <code>@revision[..12]</code></span>
+                    <button type="button" disabled="@(!RendererInfo.IsInteractive)" @onclick="CopyRevisionAsync">Copy full revision</button>
+                </div>
+                <div role="status">
+                    @if (_copied)
+                    {
+                        <span>Revision copied.</span>
+                    }
+                    else if (_copyFailed)
+                    {
+                        <p class="settings-full-revision">Could not copy automatically. Copy this revision: <code>@revision</code></p>
+                    }
+                </div>
+            </PaneCard>
+        }
+    </div>
+</div>
 
 @code {
     [Parameter] public string? Revision { get; set; }
     [Parameter, EditorRequired] public RenderFragment Appearance { get; set; } = default!;
+
+    private string? ValidatedRevision => Revision is { Length: 40 or 64 } revision && revision.All(char.IsAsciiHexDigit)
+        ? revision : null;
+    private bool _copied;
+    private bool _copyFailed;
+
+    private async Task CopyRevisionAsync()
+    {
+        if (ValidatedRevision is not { } revision) return;
+        try
+        {
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", revision);
+            _copied = true;
+            _copyFailed = false;
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+        catch (JSException ex)
+        {
+            Logger.LogWarning("Could not copy the deployed revision ({FailureType}).", ex.GetType().Name);
+            _copied = false;
+            _copyFailed = true;
+        }
+    }
 }

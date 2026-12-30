@@ -46,7 +46,7 @@ internal sealed partial class CleanupPlanStore
     /// Starts applying the plan this job confirmed, exactly once. Each item is revalidated against the synced Inbox:
     /// anything changed, handled, kept or now needing the owner is skipped and recorded.
     /// </summary>
-    public async Task<CleanupApplyStart> BeginApplyAsync(Guid applyJobId, JobLease lease, CancellationToken ct)
+    public async Task<CleanupApplyStart> BeginApplyAsync(Guid applyJobId, CleanupLease lease, CancellationToken ct)
     {
         await using var db = await user.Data.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
@@ -121,8 +121,8 @@ internal sealed partial class CleanupPlanStore
     /// Records that one provider write is about to start, only while this job still holds its lease and the grant
     /// the plan was confirmed for is current. An attempt left in this state after a failure reads as unknown.
     /// </summary>
-    public async Task<CleanupStartResult> MarkAttemptingAsync(Guid planId, string messageId, JobLease lease, CancellationToken ct,
-        bool retry = false) =>
+    public async Task<CleanupStartResult> MarkAttemptingAsync(Guid planId, string messageId, CleanupLease lease, bool retry,
+        CancellationToken ct) =>
         (await AuthorizeAttemptAsync(planId, messageId, lease, retry, unsubscribe: false, ct)).Result;
 
     /// <summary>
@@ -131,11 +131,11 @@ internal sealed partial class CleanupPlanStore
     /// also still be unexpired. Each approval is started at most once, so a sent request is never replayed. Anything that
     /// fails a check is recorded as skipped.
     /// </summary>
-    public Task<(CleanupStartResult Result, Uri? Endpoint)> BeginUnsubscribeAsync(Guid planId, string messageId, JobLease lease,
+    public Task<(CleanupStartResult Result, Uri? Endpoint)> BeginUnsubscribeAsync(Guid planId, string messageId, CleanupLease lease,
         CancellationToken ct) =>
         AuthorizeAttemptAsync(planId, messageId, lease, retry: false, unsubscribe: true, ct);
 
-    private async Task<(CleanupStartResult Result, Uri? Endpoint)> AuthorizeAttemptAsync(Guid planId, string messageId, JobLease lease,
+    private async Task<(CleanupStartResult Result, Uri? Endpoint)> AuthorizeAttemptAsync(Guid planId, string messageId, CleanupLease lease,
         bool retry, bool unsubscribe, CancellationToken ct)
     {
         await using var db = await user.Data.CreateDbContextAsync(ct);

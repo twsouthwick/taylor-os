@@ -19,6 +19,57 @@ public sealed class UserDesignTests(PostgresFixture postgres)
     private static readonly DesignStyleCatalog Catalog = new([new("first", "First"), new("second", "Second")]);
 
     [PostgresFact]
+    public async Task UpgradedProfilesKeepDesignAndPersistDisplayPreferencesOnlyForTheirOwner()
+    {
+        // Arrange
+        await using var database = await postgres.CreateEmptyAsync();
+        var factory = database.CreateContextFactory();
+        await using (var db = factory.CreateDbContext())
+        {
+            var beforeDesign = db.GetService<IMigrator>().GenerateScript(toMigration: "20261225201442_AddProviderOptIns");
+            await db.Database.ExecuteSqlRawAsync(beforeDesign);
+        }
+        var owners = new AppUserStore(factory, new FakeTimeProvider());
+        var alice = await owners.ResolveAsync("https://login.example.test", "alice", null, default);
+        var bob = await owners.ResolveAsync("https://login.example.test", "bob", null, default);
+        await using (var db = factory.CreateDbContext())
+        {
+            var beforeDisplayPreferences = db.GetService<IMigrator>().GenerateScript(
+                fromMigration: "20261225201442_AddProviderOptIns", toMigration: "20261229214110_DropSetupResumeFlags");
+            await db.Database.ExecuteSqlRawAsync(beforeDisplayPreferences);
+            Assert.False(await db.DashboardPreferences.AnyAsync());
+            await db.Database.ExecuteSqlAsync(
+                $"""INSERT INTO dashboard_preferences ("OwnerId", "DesignStyle") VALUES ({alice}, 'second')""");
+        }
+        await PostgresTestDatabase.ApplyMigrationsAsync(factory);
+        var published = new Published(factory);
+        await using var services = UserServices(database, published);
+        await using var aliceUser = await OpenAsync(services, alice);
+        var prefs = aliceUser.Features.Get<IUserDisplayPreferences>()!;
+        Assert.Equal(new DisplayPreferences("sage", null), await prefs.GetAsync(default));
+        await prefs.SetThemeAsync("system", default);
+        await prefs.SetTimeZoneAsync("Pacific/Auckland", default);
+        Assert.Equal("Pacific/Auckland", (await prefs.GetAsync(default)).TimeZone?.Id);
+
+        // Act
+        await prefs.SetTimeZoneAsync(null, default);
+
+        // Assert
+        await using (var db = factory.CreateDbContext())
+        {
+            Assert.Empty(await db.Database.GetPendingMigrationsAsync());
+            Assert.False(db.Database.HasPendingModelChanges());
+        }
+        await using var reopened = await OpenAsync(services, alice);
+        await using var bobUser = await OpenAsync(services, bob);
+        Assert.Equal("second", (await reopened.Design.GetAsync(default)).Id);
+        Assert.Equal(new DisplayPreferences("system", null), await reopened.Features.Get<IUserDisplayPreferences>()!.GetAsync(default));
+        Assert.Equal(new DisplayPreferences("sage", null), await bobUser.Features.Get<IUserDisplayPreferences>()!.GetAsync(default));
+        Assert.Equal(3, published.Changes.Count);
+        Assert.All(published.Changes, change => Assert.Equal((alice, IUserDisplayPreferences.Changed, "second"), change));
+    }
+
+    [PostgresFact]
     public async Task DesignStyleIsSavedPerOwnerAndPublishedAfterCommit()
     {
         await using var database = await postgres.CreateEmptyAsync();
@@ -72,35 +123,6 @@ public sealed class UserDesignTests(PostgresFixture postgres)
         await using var services = UserServices(database, new Published(factory));
         await using var user = await OpenAsync(services, alice);
 
-        Assert.Equal("first", (await user.Design.GetAsync(default)).Id);
-        await user.Design.SetAsync("second", default);
-        Assert.Equal("second", (await user.Design.GetAsync(default)).Id);
-    }
-
-    [PostgresFact]
-    public async Task UpgradeAddsDesignStorageWithoutBackfillingExistingOwners()
-    {
-        await using var database = await postgres.CreateEmptyAsync();
-        var factory = database.CreateContextFactory();
-        await using (var db = factory.CreateDbContext())
-        {
-            // The schema the previous release shipped, before DatabaseMigrator upgrades it.
-            var previous = db.GetService<IMigrator>().GenerateScript(toMigration: "20261225201442_AddProviderOptIns");
-            await db.Database.ExecuteSqlRawAsync(previous);
-        }
-        var alice = await new AppUserStore(factory, new FakeTimeProvider())
-            .ResolveAsync("https://login.example.test", "alice", null, default);
-
-        await PostgresTestDatabase.ApplyMigrationsAsync(factory);
-
-        await using (var db = factory.CreateDbContext())
-        {
-            Assert.Empty(await db.Database.GetPendingMigrationsAsync());
-            Assert.False(db.Database.HasPendingModelChanges());
-            Assert.Equal(0, await db.Database.SqlQuery<int>($"""SELECT count(*)::int AS "Value" FROM dashboard_preferences""").SingleAsync());
-        }
-        await using var services = UserServices(database, new Published(factory));
-        await using var user = await OpenAsync(services, alice);
         Assert.Equal("first", (await user.Design.GetAsync(default)).Id);
         await user.Design.SetAsync("second", default);
         Assert.Equal("second", (await user.Design.GetAsync(default)).Id);

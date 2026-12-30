@@ -77,46 +77,39 @@ internal sealed class UserFeedEntries(ITayOsUser user) : IUserFeedRefresh
 
     private async Task<List<IFeedSource>> BindAllAsync(IChangeToken changed, CancellationToken ct)
     {
-        await using var db = await user.Data.CreateDbContextAsync(ct);
-        var opmlLists = db.NewsOpmlLists;
-        var feeds = await NewsLocalFeeds.WebSubscriptions(db).AsNoTracking().OrderBy(feed => feed.Id)
-            .Select(feed => new
-            {
-                feed.Id, feed.FeedUrl, feed.Title, feed.CredentialRevision, feed.FeedSignInRequired,
-                feed.IsPaused,
-                Origin = db.Set<NewsCredential>().Where(row => row.SubscriptionId == feed.Id && row.Use == NewsCredentialUse.Feed)
-                    .Select(row => row.Origin).FirstOrDefault()
-            }).ToListAsync(ct);
-        var lists = await opmlLists.AsNoTracking().OrderBy(list => list.Id)
-            .Select(list => new { list.Id, list.Url, list.Title }).ToListAsync(ct);
+        var news = UserNews.Of(user);
+        var feedStore = news.FeedStore;
+        var listStore = news.OpmlListStore;
+        var feeds = await feedStore.ListFollowedAsync(ct);
+        var lists = await listStore.ListFollowedAsync(ct);
 
         if (feeds.Count + lists.Count == 0)
             return [];
 
-        var news = UserNews.Of(user);
         var binder = news.Binder;
-        var needed = feeds.Where(feed => !feed.IsPaused && !feed.FeedSignInRequired && feed.Origin is not null)
-            .Select(feed => (feed.Id, feed.CredentialRevision, feed.Origin!)).ToArray();
+        var needed = feeds.Where(feed => !feed.IsPaused && !feed.FeedSignInRequired && feed.FeedCredentialOrigin is not null)
+            .Select(feed => new NewsFeedCredentialRequest(feed.Id, feed.CredentialRevision, feed.FeedCredentialOrigin!)).ToArray();
         // The credential store and its data protection are resolved only when a source has a feed credential.
-        var store = needed.Length == 0 ? null : news.CredentialStore;
-        var inputs = store is null ? new Dictionary<Guid, NewsCredentialInput>() : await store.ReadFeedCredentialsAsync(needed, ct);
+        var store = needed.Length == 0 ? null : news.FetchCredentials;
+        IReadOnlyDictionary<Guid, NewsCredentialInput> inputs = store is null
+            ? new Dictionary<Guid, NewsCredentialInput>() : await store.ReadFeedCredentialsAsync(needed, ct);
 
         var sources = new List<IFeedSource>(feeds.Count + lists.Count);
         try
         {
             foreach (var feed in feeds)
             {
-                var credential = store is not null && feed.Origin is { } origin && inputs.TryGetValue(feed.Id, out var input)
+                var credential = store is not null && feed.FeedCredentialOrigin is { } origin && inputs.TryGetValue(feed.Id, out var input)
                     ? new NewsRequestCredential(origin, input, token =>
                         store.IsCurrentAsync(feed.Id, feed.CredentialRevision, NewsCredentialUse.Feed, origin, token))
                     : null;
                 sources.Add(await binder.BindAsync(FeedSourceKind.Feed, FeedAddress.Parse(feed.FeedUrl), feed.Id, feed.Title,
-                    changed, ct, feed.CredentialRevision, feed.FeedSignInRequired || feed.Origin is not null, credential, feed.IsPaused,
-                    token => CanReadAsync(feed.Id, feed.CredentialRevision, token)));
+                    changed, ct, feed.CredentialRevision, feed.FeedSignInRequired || feed.FeedCredentialOrigin is not null, credential,
+                    feed.IsPaused, token => feedStore.CanReadAsync(feed.Id, feed.CredentialRevision, token)));
             }
             foreach (var list in lists)
                 sources.Add(await binder.BindAsync(FeedSourceKind.Opml, FeedAddress.Parse(list.Url), list.Id, list.Title, changed, ct,
-                    canRead: token => CanReadAsync(list.Id, null, token)));
+                    canRead: token => listStore.IsActiveAsync(list.Id, token)));
             return sources;
         }
         catch
@@ -125,14 +118,5 @@ internal sealed class UserFeedEntries(ITayOsUser user) : IUserFeedRefresh
                 await FeatureHostLifetime.ReleaseAsync(source);
             throw;
         }
-    }
-
-    private async Task<bool> CanReadAsync(Guid id, Guid? revision, CancellationToken ct)
-    {
-        await using var db = await user.Data.CreateDbContextAsync(ct);
-        return revision is { } current
-            ? await NewsLocalFeeds.ActiveWebSubscriptions(db).AnyAsync(feed =>
-                feed.Id == id && !feed.FeedSignInRequired && feed.CredentialRevision == current, ct)
-            : await db.NewsOpmlLists.AnyAsync(list => list.Id == id, ct);
     }
 }

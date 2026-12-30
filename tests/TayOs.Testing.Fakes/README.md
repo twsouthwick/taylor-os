@@ -38,9 +38,18 @@ For system work such as a schedule, register `InMemoryOwnerScopes` as `IOwnerSco
 and resolve its `IScheduledWork` from `host.Services`, then call `RunOnceAsync` for one tick.
 Each owner added to it gets its own `InMemoryJobQueue` behind `user.Jobs`; opening any other owner
 fails as a removed owner. `InMemoryNewsRefreshDueOwners` stands in for the News due-owner query.
+News reads each owner's followed sources through `Func<ITayOsUser, T>` factories for
+`INewsFeedStore`, `INewsOpmlListStore` and `INewsFetchCredentials`; register them before
+`AddNews()` to use `InMemoryNewsFeedStore`, `InMemoryNewsOpmlListStore` and
+`InMemoryNewsFetchCredentials`, with one set per owner. They publish `ChangeTopic.FeedSources`
+on writes so the owner's feed sources rebind; `Seed` adds rows without publishing, so seed before
+opening the owner. `InMemoryNewsPublisherEntries` stands in for the shared publisher catalog.
 `InMemoryCalendarStore` holds one owner's calendar connections, selections and
 saved previews; tests connect, reconnect or disconnect accounts, complete previews
 and lose leases on it. `InMemorySharedCache` keeps cache entries in process.
+`InMemoryTaskMutationStore` holds one owner's Tasks connections, saved sources and
+queued writes; tests connect or reconnect accounts, queue writes, lose leases and
+fail the next write receipt on it.
 Use `ScriptedHttpHandler` for HTTP request snapshots and queued responses, and
 `ScriptedChatClient` to script non-streaming replies without contacting Copilot.
 
@@ -48,3 +57,12 @@ Use `ScriptedHttpHandler` for HTTP request snapshots and queued responses, and
 set `Revoked` or change `Grant` to simulate a consent or grant change, and read the
 saved results and errors. `InMemoryInboxTriageScheduleStore` lists the mailboxes a
 test marks due; keep the real due query on PostgreSQL.
+
+`InMemoryCleanupPlans` implements `ICleanupPlans` and `ICleanupPlanRuns` for one owner's
+cleanup previews. `Suggest` adds mail a preview may include and `Confirm` stands in for queue
+admission. Change `Grant`, `CanMoveMail`, `LeaseLost` or `CancelRequested`, call
+`MakeIneligible`, or set `BeforeAuthorizeSend` to simulate a reconnect, a lost lease or mail the
+owner handled mid-run. It models the store's refusals, not its eligibility queries, digest or
+sender rules, which stay on PostgreSQL. `InMemoryCleanupInstructions` and
+`InMemoryCleanupAgentMail` hold saved instructions and the eligible mail agentic cleanup tools
+read.

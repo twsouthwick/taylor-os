@@ -43,10 +43,10 @@ public sealed class NewsAgentFeedsTests(PostgresFixture postgres)
         Assert.Null(await otherStore.ReadModelFeedRevisionAsync(selected.Id, default));
         Assert.Empty(await otherStore.ReadModelFeedExcerptsAsync(selected.Id, 10, default));
         var beforePause = await ownerStore.ReadModelFeedRevisionAsync(selected.Id, default);
-        var selectedView = Assert.Single(await ownerStore.ListAsync(), feed => feed.Id == selected.Id);
+        var selectedView = Assert.Single(await ownerStore.ListAsync([], default), feed => feed.Id == selected.Id);
         Assert.Equal(NewsEditResult.Updated, await ownerStore.EditAsync(selected.Id, selectedView.Version, selected.Title, null, paused: true));
         Assert.Null(await ownerStore.ReadModelFeedRevisionAsync(selected.Id, default));
-        var pausedView = Assert.Single(await ownerStore.ListAsync(), feed => feed.Id == selected.Id);
+        var pausedView = Assert.Single(await ownerStore.ListAsync([], default), feed => feed.Id == selected.Id);
         Assert.Equal(NewsEditResult.Updated, await ownerStore.EditAsync(selected.Id, pausedView.Version, selected.Title, null, paused: false));
         var resumedRevision = await ownerStore.ReadModelFeedRevisionAsync(selected.Id, default);
         Assert.NotNull(resumedRevision);

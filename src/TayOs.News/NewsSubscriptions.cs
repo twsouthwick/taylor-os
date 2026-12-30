@@ -3,13 +3,13 @@ using Microsoft.AspNetCore.Http.Features;
 
 namespace TayOs.News;
 
-internal sealed class NewsSubscriptions(NewsSubscriptionStore store, FeedSourceBinder binder, NewsOpmlListStore lists,
+internal sealed class NewsSubscriptions(INewsFeedStore store, FeedSourceBinder binder, INewsOpmlListStore lists,
     ITayOsUser user) : INewsSubscriptionStore
 {
     public async Task<IReadOnlyList<NewsSubscriptionView>> ListAsync(CancellationToken ct = default)
     {
         var local = await NewsLocalFeeds.ReadAsync(user, ct);
-        var saved = await store.ListAsync(ct, local.Select(source => source.Id).ToArray());
+        var saved = await store.ListAsync([.. local.Select(source => source.Id)], ct);
         return [.. saved, .. local.Where(source => !saved.Any(feed => feed.Id == source.Id)).Select(NewsLocalFeeds.Unrefreshed)];
     }
 
@@ -19,7 +19,7 @@ internal sealed class NewsSubscriptions(NewsSubscriptionStore store, FeedSourceB
     public async Task<IReadOnlyList<NewsDigestEntry>> ReadDigestAsync(CancellationToken ct)
     {
         var local = await NewsLocalFeeds.ReadAsync(user, ct);
-        return await store.ReadDigestAsync(ct, local.Select(source => source.Id).ToArray());
+        return await store.ReadDigestAsync([.. local.Select(source => source.Id)], ct);
     }
 
     public async Task<Guid?> AddAsync(string url, CancellationToken ct = default)
@@ -31,15 +31,16 @@ internal sealed class NewsSubscriptions(NewsSubscriptionStore store, FeedSourceB
         }
 
         var feed = await ValidateAsync(uri, ct);
-        var inserted = await store.InsertFeedsAsync([(feed, null)], ct);
-        return inserted.Length == 1 ? inserted[0] : null;
+        var inserted = await store.InsertAsync([new(feed, null)], ct);
+        return inserted.Count == 1 ? inserted[0] : null;
     }
 
     public async Task<NewsImportPreview> PreviewAsync(Stream opml, CancellationToken ct = default)
     {
         var document = await PublicHttpFetcher.ReadBoundedAsync(opml, "The OPML file exceeds 1 MiB.", ct,
             INewsSubscriptionStore.MaxOpmlBytes);
-        var rows = await PreviewRowsAsync(document, (urls, token) => store.ExistingAsync(urls, token), ct);
+        var rows = await PreviewRowsAsync(document, async (urls, token) => new HashSet<string>(
+            await store.ExistingAsync(urls, token), StringComparer.Ordinal), ct);
         return new NewsImportPreview(user.Id, rows);
     }
 
@@ -131,15 +132,15 @@ internal sealed class NewsSubscriptions(NewsSubscriptionStore store, FeedSourceB
         return rows!;
     }
 
-    public Task<Guid[]> ConfirmAsync(NewsImportPreview preview, CancellationToken ct = default)
+    public async Task<Guid[]> ConfirmAsync(NewsImportPreview preview, CancellationToken ct = default)
     {
         if (preview.OwnerId != user.Id)
         {
             throw new InvalidOperationException("The OPML preview belongs to a different owner.");
         }
 
-        var feeds = preview.Rows.Where(row => row.Feed is not null).Select(row => (row.Feed!, row.Group)).ToArray();
-        return store.InsertFeedsAsync(feeds, ct);
+        var feeds = preview.Rows.Where(row => row.Feed is not null).Select(row => new NewsFeedToFollow(row.Feed!, row.Group)).ToArray();
+        return [.. await store.InsertAsync(feeds, ct)];
     }
 
     public Task<NewsEditResult> EditAsync(Guid id, uint version, string title, string? group,
