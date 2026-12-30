@@ -148,7 +148,7 @@ internal sealed record AgentRunState(Guid Id, string DefinitionId, string Revisi
     DateTimeOffset? CompletedAt, string Message, string? Error);
 
 /// <summary>One owner-scoped start path for all triggers. Callers must obtain explicit hosted inference authorization.</summary>
-internal sealed class AgentRunService(IAgentOrchestratorService jobs, IAgentRunStore store, AgentRunToolBindings tools,
+internal sealed class AgentRunService(ITayOsUser user, IAgentRunStore store, AgentRunToolBindings tools,
     AgentWorkflows workflows)
 {
     public async Task<Guid> StartAsync(string requestId, AgentDefinitionSnapshot definition, AgentRunTrigger trigger,
@@ -171,7 +171,7 @@ internal sealed class AgentRunService(IAgentOrchestratorService jobs, IAgentRunS
         }
 
         var workflow = trigger == AgentRunTrigger.EntryPoint ? workflows.Find(definition) : null;
-        return await jobs.QueueAsync(new TabWorkRequest(requestId, workflow?.Source ?? "agents",
+        return await user.Jobs.QueueAsync(new TabWorkRequest(requestId, workflow?.Source ?? "agents",
             workflow?.ActionTitle ?? "Run agent",
             Detail: JsonSerializer.Serialize(input), Kind: workflow?.Kind ?? AgentJobKinds.Run), ct);
     }
@@ -218,7 +218,7 @@ internal sealed class AgentRunAdmission(BuiltInAgentCatalog definitions, IJobSta
                 return false;
             }
         }
-        return input.Schedule is not { } slot || await AgentScheduleStore.AdmitRetryAsync(db, slot, original.ExecutionId, jobs, ct);
+        return input.Schedule is not { } slot || await AgentScheduleService.AdmitRetryAsync(db, slot, original.ExecutionId, jobs, ct);
     }
 
     public Task<JobAdmissionDecision> AdmitAsync(ITayOsUser user, TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct) =>
@@ -263,7 +263,7 @@ internal sealed class AgentRunAdmission(BuiltInAgentCatalog definitions, IJobSta
         if (input.Trigger == AgentRunTrigger.Cron)
         {
             // A cron run needs a persisted, enabled schedule at the same revision and an unhandled due instant.
-            await AgentScheduleStore.AdmitAsync(db, input.Schedule, jobs, ct);
+            await AgentScheduleService.AdmitAsync(db, input.Schedule, jobs, ct);
         }
         return new(null)
         {
@@ -276,7 +276,7 @@ internal sealed class AgentRunAdmission(BuiltInAgentCatalog definitions, IJobSta
     {
         if (Read(request).Schedule is { } slot)
         {
-            await AgentScheduleStore.RecordQueuedAsync(db, slot, jobId, ct);
+            await AgentScheduleService.RecordQueuedAsync(db, slot, jobId, ct);
         }
     }
 

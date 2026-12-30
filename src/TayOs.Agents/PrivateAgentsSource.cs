@@ -4,7 +4,7 @@ namespace TayOs.Agents;
 
 internal sealed class PrivateAgents(PrivateAgentStore store, AgentRunToolBindings tools, AgentSourceChoices choices,
     BuiltInAgentCatalog builtIns, AgentRunService runs, AgentDefinitionReviews reviews, IBuiltInAgents builtInAgents,
-    AgentScheduleStore schedules) : IPrivateAgents
+    AgentScheduleService schedules) : IPrivateAgents
 {
     public Task<PrivateAgentsPage> LoadAsync(CancellationToken ct) => ShowErrorsAsync(() => LoadCoreAsync(ct));
 
