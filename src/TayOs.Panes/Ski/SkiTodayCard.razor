@@ -15,7 +15,14 @@
         <ul>
             @foreach (var highlight in _highlights)
             {
-                <li @key="highlight.Id"><a href="@href"><strong>@highlight.Name:</strong> @highlight.Summary(unit)</a></li>
+                <li @key="highlight.Id">
+                    <a href="@href"><strong>@highlight.Name:</strong> @highlight.Summary(unit)</a>
+                    @if (highlight.Danger is { IsAreaHighestRating: true } rating)
+                    {
+                        <span> · <a href="@rating.Forecast.AbsoluteUri" target="_blank" rel="noopener noreferrer">Full forecast for @rating.Zone</a>
+                            (@rating.Center · <a href="@rating.Credit.Link.AbsoluteUri" target="_blank" rel="noopener noreferrer">@rating.Credit.Text</a>)</span>
+                    }
+                </li>
             }
         </ul>
     </section>
@@ -234,12 +241,12 @@
                 .OrderByDescending(report => report.Level).FirstOrDefault();
             return new(Id, Name,
                 Snow is { Next24Hours: >= NotableSnowCentimetres } && Snow.ValidUntil > now ? Snow.Next24Hours : null,
-                depth, rating?.Level, Restrictions);
+                depth, rating, Restrictions);
         }
     }
 
     private sealed record Highlight(long Id, string Name, double? Snowfall, double? DepthIncrease,
-        AvalancheDangerLevel? Danger, IReadOnlyList<string> Restrictions)
+        AvalancheDanger? Danger, IReadOnlyList<string> Restrictions)
     {
         public bool IsNotable => Snowfall is not null || DepthIncrease is not null || Danger is not null || Restrictions.Count > 0;
 
@@ -251,7 +258,10 @@
             if (DepthIncrease is { } depth)
                 details.Add($"24 h snow depth gain: {SkiUnits.FormatDepth(depth, unit)}");
             if (Danger is { } danger)
-                details.Add($"Avalanche danger {danger.ToString().ToLowerInvariant()}");
+            {
+                var level = danger.Level.ToString().ToLowerInvariant();
+                details.Add(danger.IsAreaHighestRating ? $"Highest avalanche rating for the area: {level}" : $"Avalanche danger {level}");
+            }
             details.AddRange(Restrictions);
             return string.Join(" · ", details);
         }

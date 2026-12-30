@@ -64,24 +64,23 @@ Outside Development, the app also requires `DataProtection__CertificatePath` (an
 
 ## Adding migrations
 
-**One-time database reset ([#469](https://github.com/twsouthwick/taylor-os/issues/469)).** Existing
-local and hosted Taylor OS databases created before the new `InitialCreate` migrations must be
-dropped and recreated. There is no in-place upgrade and existing rows are not retained. For the
-default local AppHost, stop and restart it to get fresh disposable PostgreSQL. If you configured
-persistent PostgreSQL, stop the app and drop and recreate only its Taylor OS database. See the
+**Second one-time database reset ([#920](https://github.com/twsouthwick/taylor-os/issues/920)).**
+The squashed `InitialCreate` migrations replace the baselines from the
+[first reset (#469)](https://github.com/twsouthwick/taylor-os/issues/469). Local and hosted Taylor OS
+databases from before this squash must be dropped and recreated, even if they already went through
+the first reset. There is no in-place upgrade and no rows are retained. For the default local
+AppHost, stop and restart it to get fresh disposable PostgreSQL. If you configured persistent
+PostgreSQL, stop the app and drop and recreate only its Taylor OS database. See the
 [hosted reset instructions](../../deploy/OPERATIONS.md#upgrades-and-reviewed-ef-migrations).
-
-The [compatibility cleanup (#912)](https://github.com/twsouthwick/taylor-os/issues/912) also requires a
-reset. Applying the setup-flag drops to an existing database without the reset would reactivate rows
-that an earlier migration had paused.
 
 Before making schema changes in a worktree, create the ignored `.tayos-test-db` marker at the
 checkout root for local extension tooling. Use `aspire start --isolated` to verify the app with
 its own PostgreSQL container; never use a shared database to test migrations.
 
 The platform baseline creates only platform tables in PostgreSQL's `public` schema; every plugin
-baseline creates its own tables in its own schema. Keep these new baselines and all later shipped
-migrations unchanged. Add a named migration for each platform schema change. From the repository root:
+baseline creates its own tables in its own schema. Keep these baselines and all later shipped
+migrations unchanged. Add named migrations on top of the baseline for the context whose schema
+changes. For example, for a platform change, run from the repository root:
 
 ```powershell
 dotnet tool restore

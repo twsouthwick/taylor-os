@@ -44,6 +44,28 @@ public sealed class SkiTabTests
     }
 
     [Fact]
+    public async Task TodayLinksAHighlightedAreaHighestRatingToTheForecastAndCreditsTheIssuer()
+    {
+        // Arrange
+        var resort = Resort(1, "Fixture Resort", null, null);
+        var forecast = new Uri("https://center.example/forecasts/summit");
+        resort.Features.AddKeyed<IAvalancheDangerFeature>("fixture", new Danger(new("Summit Zone", "Issuing Partner",
+            AvalancheDangerLevel.High, Today.AddHours(-1), Today.AddHours(1), null, forecast,
+            new("Fixture Source", new("https://source.example/"))) { IsAreaHighestRating = true }));
+        await using var context = CreateContext(new SkiInputsFake { Resorts = { resort } });
+
+        // Act
+        var today = RenderTodayContribution(context);
+
+        // Assert
+        var highlight = today.Find(".ski-today li");
+        Assert.Contains("Highest avalanche rating for the area: high", highlight.TextContent);
+        Assert.Contains("Issuing Partner", highlight.TextContent);
+        Assert.Equal(forecast.AbsoluteUri, today.Find("a[href*='/forecasts/']").GetAttribute("href"));
+        Assert.Contains("Fixture Source", highlight.TextContent);
+    }
+
+    [Fact]
     public async Task TodayCombinesTriggersIntoOneLinePerResortInOwnerUnits()
     {
         var resort = Resort(1, "Crystal Mountain", null, null);
@@ -538,6 +560,39 @@ public sealed class SkiTabTests
             Assert.Null(expired.QuerySelector(".avalanche-danger__swatch"));
             Assert.Equal(forecast.AbsoluteUri, expired.QuerySelector("a")!.GetAttribute("href"));
             Assert.Contains("Fixture Service", expired.TextContent);
+        });
+    }
+
+    [Fact]
+    public async Task AreaHighestRatingLosesItsNumericValueWhenItExpiresButKeepsTheForecastAndCredits()
+    {
+        // Arrange
+        var inputs = new SkiInputsFake();
+        var resort = Resort(1, "Fixture Resort", null, null);
+        var forecast = new Uri("https://center.example/forecasts/summit");
+        resort.Features.AddKeyed<IAvalancheDangerFeature>("fixture", new Danger(new("Summit Zone", "Issuing Partner",
+            AvalancheDangerLevel.Considerable, Today.AddHours(-1), Today.AddMinutes(1), null, forecast,
+            new("Fixture Source", new("https://source.example/"))) { IsAreaHighestRating = true }));
+        inputs.Resorts.Add(resort);
+        var clock = new FakeTimeProvider(Today);
+        await using var context = CreateContext(inputs, new AvalancheDangerRegion());
+        context.Services.AddSingleton<TimeProvider>(clock);
+        var tab = context.Render<SkiTab>();
+        Assert.Contains("Highest rating for the area: 3 - Considerable", tab.Find(".avalanche-danger").TextContent);
+
+        // Act
+        clock.Advance(TimeSpan.FromMinutes(1));
+
+        // Assert
+        tab.WaitForAssertion(() =>
+        {
+            var region = tab.Find(".avalanche-danger");
+            Assert.Contains("No current rating", region.TextContent);
+            Assert.Contains("Stale forecast", region.TextContent);
+            Assert.DoesNotContain("Considerable", region.TextContent);
+            Assert.Contains("Summit Zone · Issuing Partner", region.TextContent);
+            Assert.Contains("Fixture Source", region.TextContent);
+            Assert.Equal(forecast.AbsoluteUri, region.QuerySelector("a")!.GetAttribute("href"));
         });
     }
 

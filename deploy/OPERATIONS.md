@@ -316,27 +316,24 @@ replaces the last good Inbox copy, so a transient outage needs no recovery.
 
 Before pulling or starting a new image, choose the path for your database:
 
-- **Before the new `InitialCreate` baseline:** follow the [one-time reset](#one-time-reset-for-pre-baseline-databases).
-  There is no in-place upgrade and existing rows are not retained.
+- **Before the squashed `InitialCreate` baseline:** follow the [second one-time reset](#one-time-reset-for-pre-baseline-databases),
+  even if you already performed the first reset. There is no in-place upgrade and no rows are retained.
 - **On the new baseline or later:** follow [ordinary upgrades](#ordinary-upgrades); don't reset the database.
 - **Fresh install:** follow [Set up](../README.md#set-up). Start with an empty database; no reset is needed.
 
 If you're unsure which baseline an existing database uses, check its EF migration history for
-the [new platform migration](../src/TayOs.Data.Postgres/Persistence/Migrations/20261223013508_InitialCreate.cs),
-`20261223013508_InitialCreate`, before dropping anything.
+the [squashed platform migration](../src/TayOs.Data.Postgres/Persistence/Migrations/20261230184439_InitialCreate.cs),
+`20261230184439_InitialCreate`, before dropping anything.
 
 At startup, before it serves requests or starts background work, Taylor OS applies EF Core
 migrations under a PostgreSQL advisory lock and logs each one it applies. If a migration fails,
 the app exits without running against the old schema. There are no automatic down-migrations.
 
-The `DropSharedConnectedAccounts` migration intentionally discards legacy connected accounts,
-including grants and data tied to those connections by foreign keys. After this upgrade, users
-must reconnect their Google or Microsoft accounts in **Connections**.
-
 ### One-time reset for pre-baseline databases
 
-This reset ([#469](https://github.com/twsouthwick/taylor-os/issues/469)) discards all Taylor OS
-rows, including saved data, connected accounts, jobs and the Data Protection key ring.
+This second reset ([#920](https://github.com/twsouthwick/taylor-os/issues/920)) replaces the baseline
+from the [first reset (#469)](https://github.com/twsouthwick/taylor-os/issues/469). It discards all
+Taylor OS rows, including saved data, connected accounts, jobs and the Data Protection key ring.
 
 1. Stop all Taylor OS replicas (`docker compose stop taylor-os` in the stock stack). With
    PostgreSQL still running, take and verify an encrypted [backup](#backup-and-recovery). Keep it
@@ -357,6 +354,7 @@ rows, including saved data, connected accounts, jobs and the Data Protection key
 
 ### Ordinary upgrades
 
+After the reset, upgrade by applying new named migrations on top of the squashed baselines.
 Stop all Taylor OS replicas, then take and verify an encrypted [backup](#backup-and-recovery) with
 the exact previous image reference. Keep the existing database and [start the new image](#start-the-new-image).
 If you need to roll back either upgrade path, use the [restore procedure](#backup-and-recovery)
@@ -481,6 +479,7 @@ Outbound, allow only what the enabled providers need:
 | Idaho 511 and UDOT Traffic cameras | `511.idaho.gov` and `www.udottraffic.utah.gov`, respectively, for keyed catalogs (at most one attempt per source per day) and public snapshots of saved cameras, each reused for up to a minute |
 | WSDOT mountain passes | `wsdot.wa.gov`, for the keyless RSS report and KML locations, at most once per ten minutes across owners; fetched only after an owner enables Mountain pass conditions and opens the Ski pane |
 | Avalanche.org | `api.avalanche.org`, for the public zone catalog shared across opted-in owners and refreshed at most once every 30 minutes. Forecast links are opened by the browser, not fetched by the server. |
+| Avalanche Canada | `api.avalanche.ca`, for public forecast metadata, areas, and product validity. No API key is used. The zone catalog is shared across opted-in owners and refreshed at most once every 30 minutes. Full forecast links are opened in the browser. |
 | ODOT TripCheck traffic cameras | `api.odot.state.or.us`, for the camera inventory, at most once every 24 hours; `tripcheck.com` and `www.tripcheck.com`, for snapshots of saved cameras. Both go through shared server-side caches. The host reads the subscription key from the secret setting `Providers__tripcheck__ApiKey` and sends it only with the inventory request. |
 | Mail cleanup unsubscribe | DNS TXT lookups through the host's resolver for senders' DKIM keys when a cleanup review is prepared, and one HTTPS POST (port 443) to a public sender address for each unsubscribe an owner approves |
 

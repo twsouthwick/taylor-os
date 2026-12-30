@@ -5,8 +5,17 @@
                 <h3 class="account-card__name">@Account.DisplayName</h3>
                 <span class="account-card__provider">@Account.ProviderLabel</span>
             </div>
-            <p class="account-card__summary">@AccountAccessText.Summary(Account.Access, Account.Provider?.Areas)</p>
-            @if (Account.NeedsReconnect)
+            @if (!Account.SavedSignInUnreadable)
+            {
+                <p class="account-card__summary">@AccountAccessText.Summary(Account.Access, Account.Provider?.Areas)</p>
+            }
+            @if (Account.SavedSignInUnreadable)
+            {
+                <p class="account-card__warning" role="status">
+                    <strong>@AccountConnectionGroup.UnreadableAttention.Label</strong>. @AccountConnectionGroup.UnreadableAttention.Reason
+                </p>
+            }
+            else if (Account.NeedsReconnect)
             {
                 <p class="account-card__warning" role="status">
                     @ReconnectMessage
@@ -18,7 +27,25 @@
             }
         </div>
     </div>
-    @if ((Account.ChangeAccessAction is not null && Account.Provider is not null) || Calendars is not null || ShowFolders)
+    @if (Account.SavedSignInUnreadable)
+    {
+        @if (Account.ChangeAccessAction is { } reconnect && Account.Provider is { } provider)
+        {
+            var access = provider.Areas.Where(area => Account.Access.HasFlag(area.Access)).Select(area => area.Access).ToArray();
+            @if (provider.CredentialFields is null && access.Length > 0)
+            {
+                <AccountActionForm Action="@reconnect" Label="Reconnect" Kind="AccountActionKind.Primary" Access="access" />
+            }
+            else
+            {
+                <AccountCardSection Alias="@Account.Alias" Section="access" Title="Reconnect" Attention="true">
+                    <AccountAccessChooser @key="(Account.Access, Account.SavedSignInUnreadable)" Provider="provider"
+                                          Action="@reconnect" Initial="Account.Access" DisplayName="@Account.DisplayName" />
+                </AccountCardSection>
+            }
+        }
+    }
+    else if ((Account.ChangeAccessAction is not null && Account.Provider is not null) || Calendars is not null || ShowFolders)
     {
         <div class="account-card__sections">
             @if (Account.ChangeAccessAction is { } changeAction && Account.Provider is { } accountProvider)
