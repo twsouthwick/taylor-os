@@ -3,10 +3,13 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Microsoft.AspNetCore.WebUtilities;
 using System.Net;
+using System.Net.Http.Json;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
+using TayOs.Accounts;
 using TayOs.Plugins;
 using TayOs.Services;
+using TayOs.Testing.Fakes;
 using TayOs.Tests.Infrastructure;
 using Xunit;
 
@@ -18,6 +21,191 @@ public sealed class ConnectedAccountOAuthTests
     private const string SyntheticAccess = "contacts.read";
     private const string UnregisteredAccess = "unregistered.read";
     private static readonly Guid Saved = Guid.NewGuid();
+    private static readonly Uri ProfileEndpoint = new("https://profile.example.test/me");
+    private const string CustomConnect = "/auth/accounts/custom/connect";
+    private const string TokenJson = """{"access_token":"example-access","refresh_token":"example-refresh","expires_in":3600,"token_type":"bearer","scope":"identity, contacts.read, calendar.read","account":"token-account"}""";
+
+    [Fact]
+    public async Task CustomEndpointSuppliesTheIdentityAndOnlySelectedCommaDelimitedScopesAreSaved()
+    {
+        // Arrange
+        var stores = new OwnerStores();
+        var ownerId = Guid.NewGuid();
+        var grants = new OAuthGrants(stores[ownerId]);
+        var clock = new FakeTimeProvider();
+        var registration = CustomRegistration(new((_, profile) => profile is { } json
+            ? new(json.GetProperty("id").GetInt64().ToString(System.Globalization.CultureInfo.InvariantCulture), json.GetProperty("login").GetString()!) : null)
+        {
+            Endpoint = ProfileEndpoint,
+            Headers = new Dictionary<string, string> { ["X-Api-Version"] = "1", ["Accept"] = "application/vnd.example+json" },
+        });
+        using var transport = new ScriptedHttpHandler(JsonResponse(TokenJson), JsonResponse("""{"id":1234,"login":"sample"}"""));
+        await using var test = await StartCustomAsync(stores, clock, registration, transport);
+        using var owner = await test.SignInAsync(ownerId);
+        var selected = new ConnectedAccountAccess(SyntheticAccess);
+        var challenge = await test.BeginAsync(owner, CustomConnect, selected, ["identity", "contacts.read"]);
+
+        // Act
+        var location = await owner.CallbackAsync(challenge.CallbackUrl("code"));
+
+        // Assert
+        Assert.Equal("/connections/accounts?accounts=connected", location);
+        Assert.Equal(new StoredGrant(Saved, new("1234", "sample"),
+            new("example-access", "example-refresh", clock.GetUtcNow().AddHours(1), registration.ClientId), selected),
+            Assert.Single(grants.Accounts).Value);
+        Assert.Collection(transport.Requests,
+            request =>
+            {
+                Assert.Equal(HttpMethod.Post, request.Method);
+                Assert.False(request.Headers.Contains("X-Api-Version"));
+                Assert.Equal("application/json", Assert.Single(request.Headers.Accept).MediaType);
+            },
+            request =>
+            {
+                Assert.Equal(HttpMethod.Get, request.Method);
+                Assert.Equal(ProfileEndpoint, request.RequestUri);
+                Assert.Null(request.Body);
+                Assert.Equal("Bearer example-access", request.Headers.Authorization?.ToString());
+                Assert.Equal("application/vnd.example+json", Assert.Single(request.Headers.Accept).MediaType);
+                Assert.Equal("1", Assert.Single(request.Headers.GetValues("X-Api-Version")));
+            });
+    }
+
+    [Theory]
+    [InlineData("token-account", "connected")]
+    [InlineData(null, "failed")]
+    [InlineData("invalid account", "failed")]
+    public async Task TokenOnlyProfileSavesOnlyAValidIdentityWithoutAProfileRequest(string? id, string outcome)
+    {
+        // Arrange
+        var stores = new OwnerStores();
+        var ownerId = Guid.NewGuid();
+        var grants = new OAuthGrants(stores[ownerId]);
+        using var transport = new ScriptedHttpHandler(JsonResponse(TokenJson));
+        var registration = CustomRegistration(new((token, profile) => profile is null
+            && token.GetProperty("account").GetString() == "token-account" && id is not null ? new(id, "bad\nname") : null));
+        await using var test = await StartCustomAsync(stores, new FakeTimeProvider(), registration, transport);
+        using var owner = await test.SignInAsync(ownerId);
+        var challenge = await test.BeginAsync(owner, CustomConnect);
+
+        // Act
+        var location = await owner.CallbackAsync(challenge.CallbackUrl("code"));
+
+        // Assert
+        Assert.Equal($"/connections/accounts?accounts={outcome}", location);
+        Assert.Single(transport.Requests);
+        if (outcome == "connected")
+            Assert.Equal(new ProviderAccount(id!, "Connected account"), Assert.Single(grants.Accounts).Value.Profile);
+        else
+            Assert.Empty(grants.Accounts);
+    }
+
+    [Theory]
+    [InlineData("malformed JSON")]
+    [InlineData("oversized response")]
+    [InlineData("timeout")]
+    public async Task UnusableProfileResponsesCannotSaveAGrant(string failure)
+    {
+        // Arrange
+        var stores = new OwnerStores();
+        var ownerId = Guid.NewGuid();
+        var grants = new OAuthGrants(stores[ownerId]);
+        var clock = new FakeTimeProvider();
+        using var transport = new ScriptedHttpHandler(async (request, ct) =>
+        {
+            if (request.Method == HttpMethod.Post)
+                return JsonResponse(TokenJson);
+            if (failure == "timeout")
+            {
+                clock.Advance(TimeSpan.FromSeconds(16));
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            }
+            return failure == "oversized response"
+                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new string('a', 1024 * 1024)) }
+                : JsonResponse("not JSON");
+        });
+        var registration = CustomRegistration(new((_, _) => throw new InvalidOperationException("Unexpected profile read."))
+            { Endpoint = ProfileEndpoint });
+        await using var test = await StartCustomAsync(stores, clock, registration, transport);
+        using var owner = await test.SignInAsync(ownerId);
+        var challenge = await test.BeginAsync(owner, CustomConnect);
+
+        // Act
+        var location = await owner.CallbackAsync(challenge.CallbackUrl("code"));
+
+        // Assert
+        Assert.Equal("/connections/accounts?accounts=failed", location);
+        Assert.Equal(2, transport.Requests.Count);
+        Assert.Empty(grants.Accounts);
+    }
+
+    [Theory]
+    [InlineData("refresh_token")]
+    [InlineData("expires_in")]
+    public async Task CustomProfileIsNotReadWhenRequiredTokenFieldsAreMissing(string field)
+    {
+        // Arrange
+        var stores = new OwnerStores();
+        var ownerId = Guid.NewGuid();
+        var grants = new OAuthGrants(stores[ownerId]);
+        var token = System.Text.Json.Nodes.JsonNode.Parse(TokenJson)!.AsObject();
+        token.Remove(field);
+        using var transport = new ScriptedHttpHandler(JsonResponse(token.ToJsonString()));
+        var registration = CustomRegistration(new((_, _) => throw new InvalidOperationException("Unexpected profile read.")));
+        await using var test = await StartCustomAsync(stores, new FakeTimeProvider(), registration, transport);
+        using var owner = await test.SignInAsync(ownerId);
+        var challenge = await test.BeginAsync(owner, CustomConnect);
+
+        // Act
+        var location = await owner.CallbackAsync(challenge.CallbackUrl("code"));
+
+        // Assert
+        Assert.Equal("/connections/accounts?accounts=failed", location);
+        Assert.Single(transport.Requests);
+        Assert.Empty(grants.Accounts);
+    }
+
+    [Theory]
+    [InlineData("/relative", null)]
+    [InlineData("http://profile.example.test/me", null)]
+    [InlineData("https://profile.example.test/me", "authorization")]
+    [InlineData("https://profile.example.test/me", "Host")]
+    [InlineData("https://profile.example.test/me", "Cookie")]
+    [InlineData("https://profile.example.test/me", "X-Forwarded-Host")]
+    public async Task UnsafeProfileRegistrationFailsBeforeTheHostStarts(string endpoint, string? header)
+    {
+        // Arrange
+        var registration = CustomRegistration(new((_, _) => null)
+        {
+            Endpoint = new Uri(endpoint, UriKind.RelativeOrAbsolute),
+            Headers = header is null ? new Dictionary<string, string>() : new Dictionary<string, string> { [header] = "test" },
+        });
+        using var transport = new ScriptedHttpHandler();
+
+        // Act
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            StartCustomAsync(new OwnerStores(), new FakeTimeProvider(), registration, transport));
+
+        // Assert
+        Assert.Contains("OAuth profile", error.Message);
+        Assert.Empty(transport.Requests);
+    }
+
+    private static AccountProviderRegistration CustomRegistration(OAuthAccountProfile profile) =>
+        new(new("custom", "Custom"), "test-client", "test-secret", "https://auth.example.test/authorize",
+            "https://auth.example.test/token", "", ["identity"], new Dictionary<string, string>())
+        { Profile = profile, GrantedScopeDelimiter = ',' };
+
+    private static Task<ConnectedAccountTestHost> StartCustomAsync(OwnerStores stores, FakeTimeProvider clock,
+        AccountProviderRegistration registration, HttpMessageHandler transport) =>
+        ConnectedAccountTestHost.StartAsync(stores, clock, configure: builder => builder
+            .AddAccountAccessArea(new(SyntheticAccess, "Read contacts", "See saved contacts."))
+            .AddAccountScopes("custom", SyntheticAccess, ["contacts.read"], typeof(IInboxChangesFeature))
+            .AddAccountScopes("custom", CalendarAccountAccess.ReadId, ["calendar.read"], typeof(ICalendarReadFeature)),
+            customOAuth: registration, backchannel: transport);
+
+    private static HttpResponseMessage JsonResponse(string body) =>
+        new(HttpStatusCode.OK) { Content = new StringContent(body) };
 
     [Fact]
     public async Task ConnectRejectsDisabledProviderWrongOriginAndMissingAntiforgery()

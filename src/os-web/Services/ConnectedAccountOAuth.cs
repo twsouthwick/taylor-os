@@ -89,8 +89,9 @@ internal static class ConnectedAccountOAuth
             options.CallbackPath = registration.CallbackPath;
             options.AuthorizationEndpoint = provider.AuthorizationEndpoint;
             options.TokenEndpoint = provider.TokenEndpoint;
-            options.UserInformationEndpoint = provider.UserInfoEndpoint;
-            options.BackchannelHttpHandler = new HttpClientHandler { AllowAutoRedirect = false };
+            options.UserInformationEndpoint = provider.Profile is { } profile
+                ? profile.Endpoint?.AbsoluteUri ?? string.Empty : provider.UserInfoEndpoint;
+            options.BackchannelHttpHandler = new HttpClientHandler { AllowAutoRedirect = false, UseCookies = provider.Profile is null };
             options.BackchannelTimeout = TimeSpan.FromSeconds(15);
             options.SignInScheme = OidcSignIn.CookieScheme;
             options.UsePkce = true;
@@ -691,6 +692,7 @@ internal sealed class ConnectedAccountOAuthHandler(
     ITransientFailureDetector transientFailures)
     : OAuthHandler<OAuthOptions>(options, logger, encoder)
 {
+    private const int MaxProfileBytes = 1024 * 1024;
     private ConnectedAccountRegistration Registration => settings.Enabled.Single(p => p.Scheme == Scheme.Name);
 
     protected override async Task<HandleRequestResult> HandleRemoteAuthenticateAsync()
@@ -814,34 +816,61 @@ internal sealed class ConnectedAccountOAuthHandler(
         return OAuthTokenResponse.Success(json);
     }
 
-    /// <summary>Reads the signed-in account with OpenID Connect user info. Null when it has no usable stable subject.</summary>
-    private async Task<ProviderAccount?> GetUserInfoAsync(string accessToken, CancellationToken ct)
+    private async Task<ProviderAccount?> GetProfileAsync(string accessToken, JsonElement tokenResponse, CancellationToken ct)
+    {
+        var custom = Registration.Provider.Profile;
+        if (custom is { Endpoint: null })
+            return custom.Read(tokenResponse, null);
+
+        using var json = await ReadProfileAsync(accessToken, custom?.Headers, ct);
+        if (json is null)
+            return null;
+
+        return custom is null ? ReadUserInfo(json.RootElement) : custom.Read(tokenResponse, json.RootElement);
+    }
+
+    private async Task<JsonDocument?> ReadProfileAsync(string accessToken, IReadOnlyDictionary<string, string>? headers, CancellationToken ct)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, Options.UserInformationEndpoint);
+        if (headers is not null)
+            foreach (var (name, value) in headers)
+                request.Headers.Add(name, value);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-        using var response = await Backchannel.SendAsync(request, ct);
+        if (request.Headers.Accept.Count == 0)
+            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+
+        using var deadline = new CancellationTokenSource(Options.BackchannelTimeout, TimeProvider);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
+        var token = timeout.Token;
+        using var response = await Backchannel.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
         ProviderResponses.ThrowIfUnavailable(response);
         if (response.StatusCode == HttpStatusCode.Unauthorized)
         {
             throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
         }
-        if (!response.IsSuccessStatusCode)
+        if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > MaxProfileBytes)
         {
             return null;
         }
 
-        using var body = await response.Content.ReadAsStreamAsync(ct);
-        using var json = await JsonDocument.ParseAsync(body, cancellationToken: ct);
-        var subject = ProviderResponses.ReadString(json.RootElement, "sub");
-        if (subject is not { Length: > 0 and <= 255 } || subject.Any(c => c is <= ' ' or > '~'))
+        try
+        {
+            await response.Content.LoadIntoBufferAsync(MaxProfileBytes, token);
+            using var body = await response.Content.ReadAsStreamAsync(token);
+            return await JsonDocument.ParseAsync(body, cancellationToken: token);
+        }
+        catch (Exception ex) when (ex is JsonException or HttpRequestException { HttpRequestError: HttpRequestError.ConfigurationLimitExceeded })
         {
             return null;
         }
+    }
 
-        var email = DisplayText(ProviderResponses.ReadString(json.RootElement, "email"));
-        var name = DisplayText(ProviderResponses.ReadString(json.RootElement, "name"));
-        return new ProviderAccount(subject, email ?? name ?? "Connected account");
+    private static ProviderAccount? ReadUserInfo(JsonElement json)
+    {
+        var subject = ProviderResponses.ReadString(json, "sub");
+        var email = DisplayText(ProviderResponses.ReadString(json, "email"));
+        var name = DisplayText(ProviderResponses.ReadString(json, "name"));
+        return subject is null ? null : new ProviderAccount(subject, email ?? name ?? "Connected account");
     }
 
     private static string? DisplayText(string? value) =>
@@ -864,7 +893,7 @@ internal sealed class ConnectedAccountOAuthHandler(
             throw new AuthenticationFailureException("The provider did not return the required delegated grant.");
         }
 
-        var granted = scopes.Granted(json.RootElement, registration.ProviderId, selected);
+        var granted = scopes.Granted(json.RootElement, registration.ProviderId, selected, registration.Provider.GrantedScopeDelimiter);
         if (granted == ConnectedAccountAccess.None)
         {
             Logger.LogWarning("Connected-account OAuth for {Provider} returned no usable selected access.", registration.ProviderId);
@@ -874,11 +903,15 @@ internal sealed class ConnectedAccountOAuthHandler(
         var ct = Context.RequestAborted;
         var user = Context.GetTayOsUser();
         await user.Providers.RequireEnabledAsync(new(registration.ProviderId, registration.Provider.Kind.Label), ct);
-        var profile = await GetUserInfoAsync(access, ct);
-        if (profile is null || !sessions.IsActive(properties.GetString(ConnectedAccountOAuth.SessionKey)!))
+        var profile = await GetProfileAsync(access, json.RootElement, ct);
+        if (profile?.Id is not { Length: > 0 and <= 255 } subject || subject.Any(c => c is <= ' ' or > '~')
+            || !sessions.IsActive(properties.GetString(ConnectedAccountOAuth.SessionKey)!))
         {
             throw new AuthenticationFailureException("The delegated account or owner session is no longer valid.");
         }
+
+        if (registration.Provider.Profile is not null)
+            profile = profile with { DisplayName = DisplayText(profile.DisplayName) ?? "Connected account" };
 
         var target = properties.GetString(ConnectedAccountOAuth.ConnectionKey) is { } id
             ? new ReconnectTarget(id, Guid.ParseExact(properties.GetString(ConnectedAccountOAuth.RevisionKey)!, "N")) : null;
