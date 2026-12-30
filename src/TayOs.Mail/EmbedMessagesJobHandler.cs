@@ -1,4 +1,5 @@
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 
 namespace TayOs.Mail;
@@ -17,34 +18,62 @@ internal sealed class EmbedMessagesJobHandler(MailEmbeddings embeddings) : IJobH
 
         var alias = context.Job.ConnectionAlias ?? throw new InvalidOperationException("Embedding requires a connection.");
         var store = UserMail.Of(context.User).EmbeddingStore;
+        var jobLease = context.Job.Lease;
+        var lease = new MessageProcessingLease(jobLease.OwnerId, jobLease.JobId, jobLease.Token);
         var count = 0;
         // Each page is bounded; a lease is checked at the commit boundary, not while calling the provider.
         string? after = null;
         while (true)
         {
-            var page = await store.ReadPageAsync(alias, after, settings.Model, settings.Dimensions, ct);
-            if (page is null)
+            var page = await store.ReadPageAsync(alias, after, ct);
+            if (page.Count == 0)
             {
                 break;
             }
 
-            after = page.LastMessageId;
-            if (page.Pending.Count == 0)
+            after = page[^1].ProviderMessageId;
+            var pending = page.Where(m => NeedsEmbedding(m, settings)).ToArray();
+            if (pending.Length == 0)
             {
                 continue;
             }
-            var generated = await GenerateAsync(generator, page.Pending.Select(m =>
+            var generated = await GenerateAsync(generator, pending.Select(m =>
                 $"Sender: {InboxText.Clean(m.Sender, 256)}\nSubject: {NormalizeSubject(m.Subject)}\nSnippet: {InboxText.Clean(m.Preview, 240)}"), ct);
-            if (generated.Count != page.Pending.Count)
-            {
-                throw new InvalidOperationException("Embedding generator returned an unexpected number of vectors.");
-            }
-
-            count += await store.SavePageAsync(context.Job.Lease, alias, settings.Model, settings.Dimensions,
-                page.Pending, generated.Select(embedding => embedding.Vector).ToArray(), ct);
+            var vectors = ValidateVectors(pending.Length, generated, settings.Dimensions);
+            count += await store.SavePageAsync(lease, alias, settings.Model, pending, vectors, ct);
         }
         return new JobOutcome(new JobResult([new TabSummary($"{context.Job.Id}-embeddings", payload.Title,
             $"{count} messages indexed", null, payload.Source)], [], 1, 0), "Inbox semantic index updated.");
+    }
+
+    // With no fixed size, refresh even unchanged messages because the provider can change its default size.
+    private static bool NeedsEmbedding(EmbeddingMessage message, MailEmbeddingSettings settings) =>
+        message.Indexed is not { } stored || stored.ContentVersion != message.ContentVersion
+        || stored.Model != settings.Model || settings.Dimensions != stored.Dimensions;
+
+    private static float[][] ValidateVectors(int pendingCount, GeneratedEmbeddings<Embedding<float>> generated, int? dimensions)
+    {
+        if (generated.Count != pendingCount)
+            throw new InvalidOperationException("Embedding generator returned an unexpected number of vectors.");
+
+        var validated = new float[pendingCount][];
+        for (var i = 0; i < validated.Length; i++)
+        {
+            var vector = generated[i].Vector;
+            if (vector.Length is < 1 or > 2000 || (dimensions is int expected && vector.Length != expected))
+                throw new InvalidOperationException("Embedding generator returned invalid vector dimensions or values.");
+            foreach (var value in vector.Span)
+            {
+                if (!float.IsFinite(value))
+                    throw new InvalidOperationException("Embedding generator returned invalid vector dimensions or values.");
+            }
+
+            validated[i] = MemoryMarshal.TryGetArray(vector, out var segment)
+                && segment.Offset == 0 && segment.Array is { } array && segment.Count == array.Length
+                ? array
+                : vector.ToArray();
+        }
+        return validated;
     }
 
     private static async Task<GeneratedEmbeddings<Embedding<float>>> GenerateAsync(

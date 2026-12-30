@@ -14,6 +14,7 @@ using TayOs.Models;
 using TayOs.News;
 using TayOs.Services;
 using TayOs.Services.Agents;
+using TayOs.Testing.Fakes;
 using TayOs.Tests.Fakes;
 using TayOs.Tests.Infrastructure;
 using Xunit;

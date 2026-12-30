@@ -4,6 +4,7 @@ using TayOs.Components.Panes;
 using TayOs.Components.Panes.Messages;
 using TayOs.Mail;
 using TayOs.Services;
+using TayOs.Testing.Fakes;
 using TayOs.Tests.Fakes;
 using TayOs.Tests.Infrastructure;
 using Xunit;
