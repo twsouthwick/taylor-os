@@ -52,10 +52,13 @@ public sealed class ProviderAccountTestHost : IAsyncDisposable
         var grant = await user.AccountStore(providerId).GetGrantAsync(alias, ct)
             ?? throw new InvalidOperationException("The saved test credential grant could not be read.");
         var provider = user.Services.GetRequiredKeyedService<IAccountProvider>(providerId);
-        var account = new Account(grant, provider.Kind);
+        var chain = user.Services.GetRequiredService<IFeatureChain<IAccountFeatureContext>>();
+        var features = user.Services.GetRequiredService<FeatureHostLifetime>().CreateFeatures();
+        features.Set(new AccountAccess(grant.Access));
+        var account = new Account(grant, provider.Kind, features);
         var context = new CredentialContext(user.Services, account,
             matchingProvider ? grant : grant with { ProviderRow = new OtherCredentialRow() }, client);
-        await user.Services.GetRequiredService<IFeatureChain<IAccountFeatureContext>>().AddFeaturesAsync(context, ct);
+        await chain.AddFeaturesAsync(context, ct);
         return account;
     }
 
@@ -98,12 +101,12 @@ public sealed class ProviderAccountTestHost : IAsyncDisposable
             throw new NotSupportedException("The provider fixture does not store jobs.");
     }
 
-    private sealed class Account(AccountGrant grant, AccountProviderKind provider) : IConnectedAccount
+    private sealed class Account(AccountGrant grant, AccountProviderKind provider, IFeatureCollection features) : IConnectedAccount
     {
         public string Alias => grant.ConnectionId;
         public AccountProviderKind Provider => provider;
         public string DisplayName => grant.DisplayName ?? Alias;
-        public IFeatureCollection Features { get; } = new FeatureCollection();
+        public IFeatureCollection Features => features;
         public IChangeToken ChangeToken => NullChangeToken.Singleton;
     }
 
@@ -121,6 +124,7 @@ public sealed class ProviderAccountTestHost : IAsyncDisposable
         public bool IsCurrentClient => true;
         public bool Allows(Type feature) => services.GetRequiredService<IOptions<ConnectedAccountScopeOptions>>().Value.Requests
             .Any(request => request.Provider == grant.Provider && Access.HasFlag(request.Access) && request.Features.Contains(feature));
-        public TRow? ProviderRow<TRow>() where TRow : class => grant.ProviderRow as TRow;
+        public TRow? ProviderRow<TRow>() where TRow : class =>
+            grant.ProviderRow is { } row && row.GetType() == typeof(TRow) ? (TRow)row : null;
     }
 }

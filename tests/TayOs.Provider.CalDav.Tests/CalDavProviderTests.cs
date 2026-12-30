@@ -181,16 +181,18 @@ public sealed class CalDavProviderTests
         var account = await BindAsync(host, client, access: ConnectedAccountAccess.TasksRead);
         var feature = Assert.IsAssignableFrom<ITaskReadFeature>(account.Features.Get<ITaskReadFeature>());
         var key = new TaskListKey(ownAccount ? account.Alias : "other", Chores);
+        Assert.Empty(await feature.ListListsAsync(default));
+        server.Requests.Clear();
 
         // Act
         var failure = await Record.ExceptionAsync(() => feature.ListTasksAsync(key, default));
 
         // Assert
         if (ownAccount)
-            Assert.IsType<AccountProviderException>(failure);
+            Assert.Equal(AccountProviderFailure.NotFound, Assert.IsType<AccountProviderException>(failure).Failure);
         else
             Assert.IsType<UnauthorizedAccessException>(failure);
-        Assert.DoesNotContain(server.Requests, request => request.Method == "REPORT");
+        Assert.Empty(server.Requests);
     }
 
     [Fact]
@@ -427,6 +429,7 @@ public sealed class CalDavProviderTests
         var account = await BindAsync(host, client, ownRow, access);
 
         // Assert
+        Assert.Equal(access, account.Access);
         Assert.Equal(calendars, account.Features.Get<ICalendarReadFeature>() is not null);
         Assert.Null(account.Features.Get<ICalendarWriteFeature>());
         Assert.Equal(tasks, account.Features.Get<ITaskReadFeature>() is not null);
