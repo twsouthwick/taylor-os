@@ -1,10 +1,11 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Time.Testing;
 using Npgsql;
 using NSubstitute;
 using TayOs.Data;
+using TayOs.Models;
 using TayOs.Services;
 using Xunit;
 
@@ -14,92 +15,108 @@ namespace TayOs.Tests;
 public sealed class DatabaseRetentionTests
 {
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(10);
-    private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 12, 1, 9, 0, 0, TimeSpan.Zero));
-    private readonly ILogger<DatabaseRetention> _logger = Substitute.For<ILogger<DatabaseRetention>>();
-    private readonly IDbContextFactory<TayOsDbContext> _contexts = Substitute.For<IDbContextFactory<TayOsDbContext>>();
-    private readonly SemaphoreSlim _attempts = new(0);
-    private readonly List<int> _warningsBeforeAttempt = [];
+    private static readonly DateTimeOffset Now = new(2026, 12, 1, 9, 0, 0, TimeSpan.Zero);
+    private readonly FakeTimeProvider _time = new(Now);
 
     [Fact]
-    public async Task TransientFailuresAreLoggedAndRetriedOnTheNextHourlyRun()
+    public async Task ASweepRunsEveryPolicyAsTheSystemEvenAfterAnotherPolicysTransientFailure()
     {
-        FailWith(() => new NpgsqlException("Connection lost.", new IOException("Connection reset.")));
-        using var services = Services();
-        using var retention = new DatabaseRetention(services.GetRequiredService<IServiceScopeFactory>(), _time, _logger, new TransientDatabaseFailureDetector());
+        // Arrange
+        var failing = new RecordingPolicy(() => new NpgsqlException("Synthetic timeout.", new TimeoutException()));
+        var pruned = new RecordingPolicy();
+        await using var services = Services(failing, pruned);
 
-        await retention.StartAsync(default);
-        Assert.True(await _attempts.WaitAsync(Wait));
+        // Act
+        await services.GetRequiredService<IScheduledWork>().RunOnceAsync(default);
+
+        // Assert
+        Assert.Equal([Now], failing.Runs);
+        Assert.Equal([Now], pruned.Runs);
+        Assert.True(failing.ResolvedAsSystem && pruned.ResolvedAsSystem);
+    }
+
+    [Fact]
+    public async Task ASweepStopsOnANonTransientFailure()
+    {
+        // Arrange
+        var failing = new RecordingPolicy(() => new InvalidOperationException("Synthetic schema failure."));
+        await using var services = Services(failing);
+        var retention = services.GetRequiredService<IScheduledWork>();
+
+        // Act & Assert
+        await Assert.ThrowsAsync<InvalidOperationException>(() => retention.RunOnceAsync(default));
+    }
+
+    [Fact]
+    public async Task TheHostedLoopSweepsOnStartAndThenHourly()
+    {
+        // Arrange
+        var policy = new RecordingPolicy(() => new NpgsqlException("Synthetic outage.", new IOException("Connection reset.")));
+        await using var services = Services(policy);
+        var loop = services.GetServices<IHostedService>().Single();
+        await loop.StartAsync(default);
+        Assert.True(await policy.Started.WaitAsync(Wait));
+
+        // Act
         _time.Advance(TimeSpan.FromMinutes(59));
-        Assert.False(await _attempts.WaitAsync(TimeSpan.FromMilliseconds(100)));
+        var early = await policy.Started.WaitAsync(TimeSpan.FromMilliseconds(100));
         _time.Advance(TimeSpan.FromMinutes(1));
-        Assert.True(await _attempts.WaitAsync(Wait));
-        _time.Advance(TimeSpan.FromHours(1));
-        Assert.True(await _attempts.WaitAsync(Wait));
-        await retention.StopAsync(default);
+        var hourly = await policy.Started.WaitAsync(Wait);
+        await loop.StopAsync(default);
 
-        // Each run starts only after the previous failure was logged.
-        Assert.Equal([0, 1, 2], _warningsBeforeAttempt);
-        Assert.False(retention.ExecuteTask!.IsFaulted);
+        // Assert
+        Assert.False(early);
+        Assert.True(hourly);
+        Assert.Equal([Now, Now.AddHours(1)], policy.Runs);
     }
 
-    [Fact]
-    public async Task NonTransientFailuresStopRetention()
+    private ServiceProvider Services(params RecordingPolicy[] policies)
     {
-        FailWith(() => new InvalidOperationException("Synthetic schema failure."));
-        using var services = Services();
-        using var retention = new DatabaseRetention(services.GetRequiredService<IServiceScopeFactory>(), _time, _logger, new TransientDatabaseFailureDetector());
-
-        await retention.StartAsync(default);
-
-        await Assert.ThrowsAsync<InvalidOperationException>(() => retention.ExecuteTask!.WaitAsync(Wait));
-        Assert.Equal(0, Warnings());
-    }
-
-    [Fact]
-    public async Task EveryRetentionPolicyRunsInTheSystemScopeAfterTransientFailures()
-    {
-        FailWith(() => new NpgsqlException("Connection lost.", new IOException("Connection reset.")));
-        var failing = Substitute.For<IRetentionPolicy>();
-        failing.PruneAsync(default, default).ReturnsForAnyArgs(Task.FromException(new NpgsqlException("Synthetic timeout.", new TimeoutException())));
-        var pruned = Substitute.For<IRetentionPolicy>();
-        using var services = Services(services => services
-            .AddScoped(sp => Policy(sp, failing))
-            .AddScoped(sp => Policy(sp, pruned)));
-        using var retention = new DatabaseRetention(services.GetRequiredService<IServiceScopeFactory>(), _time, _logger, new TransientDatabaseFailureDetector());
-
-        await retention.PruneAsync(default);
-
-        await failing.Received(1).PruneAsync(_time.GetUtcNow(), Arg.Any<CancellationToken>());
-        await pruned.Received(1).PruneAsync(_time.GetUtcNow(), Arg.Any<CancellationToken>());
-        Assert.Equal(2, Warnings());
-
-        static IRetentionPolicy Policy(IServiceProvider sp, IRetentionPolicy policy)
-        {
-            Assert.Null(sp.GetService<ITayOsUser>());
-            return policy;
-        }
-    }
-
-    private ServiceProvider Services(Action<IServiceCollection>? configure = null)
-    {
-        var services = new ServiceCollection().AddScoped(sp =>
-        {
-            Assert.Null(sp.GetService<ITayOsUser>());
-            return new DatabaseRetentionStore(_contexts, _time, Substitute.For<IJobLifecycleStore>());
-        });
-        configure?.Invoke(services);
+        var contexts = Substitute.For<IDbContextFactory<TayOsDbContext>>();
+        contexts.CreateDbContextAsync(Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<TayOsDbContext>(new NpgsqlException("Connection lost.", new IOException("Connection reset."))));
+        var services = new ServiceCollection().AddLogging()
+            .AddSingleton<TimeProvider>(_time)
+            .AddSingleton(contexts)
+            .AddSingleton(Substitute.For<IJobLifecycleStore>())
+            .AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
+        foreach (var policy in policies)
+            services.AddScoped<IRetentionPolicy>(sp => policy.ResolvedIn(sp));
+        services.AddDatabaseRetention();
         services.AddTaylorOsExecutionScopes();
         return services.BuildServiceProvider(validateScopes: true);
     }
 
-    private void FailWith(Func<Exception> failure) =>
-        _contexts.CreateDbContextAsync(Arg.Any<CancellationToken>()).Returns(_ =>
-        {
-            _warningsBeforeAttempt.Add(Warnings());
-            _attempts.Release();
-            return Task.FromException<TayOsDbContext>(failure());
-        });
+    /// <summary>Records each run's time and whether it was resolved without a user, then fails if asked.</summary>
+    private sealed class RecordingPolicy(Func<Exception>? failure = null) : IRetentionPolicy
+    {
+        private readonly List<DateTimeOffset> _runs = [];
 
-    private int Warnings() => _logger.ReceivedCalls().Count(call =>
-        call.GetMethodInfo().Name == nameof(ILogger.Log) && call.GetArguments()[0] is LogLevel.Warning);
+        public bool ResolvedAsSystem { get; private set; }
+
+        public IReadOnlyList<DateTimeOffset> Runs
+        {
+            get
+            {
+                lock (_runs)
+                    return [.. _runs];
+            }
+        }
+
+        public SemaphoreSlim Started { get; } = new(0);
+
+        public RecordingPolicy ResolvedIn(IServiceProvider services)
+        {
+            ResolvedAsSystem = services.GetService<ITayOsUser>() is null;
+            return this;
+        }
+
+        public Task PruneAsync(DateTimeOffset now, CancellationToken ct)
+        {
+            lock (_runs)
+                _runs.Add(now);
+            Started.Release();
+            return failure is null ? Task.CompletedTask : Task.FromException(failure());
+        }
+    }
 }

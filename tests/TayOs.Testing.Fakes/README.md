@@ -35,7 +35,9 @@ built-in agent IDs.
 For system work such as a schedule, register `InMemoryOwnerScopes` as `IOwnerScopeFactory`
 and resolve its `IScheduledWork` from `host.Services`, then call `RunOnceAsync` for one tick.
 Each owner added to it gets its own `InMemoryJobQueue` behind `user.Jobs`; opening any other owner
-fails as a removed owner. `InMemoryNewsRefreshDueOwners` stands in for the News due-owner query.
+fails as a removed owner. Pass a seed to `Add` to install an owner's features, such as its
+connected accounts, each time it's opened. `InMemoryNewsRefreshDueOwners` stands in for the News
+due-owner query, and `InMemoryAccountSyncDueConnections` for the account sync due-account query.
 News reads each owner's followed sources through `Func<ITayOsUser, T>` factories for
 `INewsFeedStore`, `INewsOpmlListStore` and `INewsFetchCredentials`; register them before
 `AddNews()` to use `InMemoryNewsFeedStore`, `InMemoryNewsOpmlListStore` and

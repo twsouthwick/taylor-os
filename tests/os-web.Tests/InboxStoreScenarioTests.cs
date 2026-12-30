@@ -479,11 +479,11 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
         await using var test = await CreateAsync(postgres);
         var (aliceAlias, aliceMailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice-gmail");
         var (bobAlias, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountProviders.Graph, "bob-outlook");
-        var schedule = test.System.GetRequiredService<IAccountSyncScheduleStore>();
+        var schedule = test.System.GetRequiredService<IAccountSyncDueConnections>();
         var recent = DateTimeOffset.UtcNow.AddMinutes(-15);
         (Guid, string)[] Both() => [.. new[] { (test.OwnerId, aliceAlias), (test.OtherOwnerId, bobAlias) }.OrderBy(d => d.Item2)];
         async Task<(Guid, string)[]> DueAsync(JobKind kind, DateTimeOffset dueBefore) =>
-            [.. (await schedule.ListDueAsync(kind, dueBefore, default)).Select(d => (d.OwnerId, d.Alias)).OrderBy(d => d.Alias)];
+            [.. (await schedule.ListAsync(kind, dueBefore, default)).Select(d => (d.OwnerId, d.Alias)).OrderBy(d => d.Alias)];
 
         Assert.Equal(Both(), await DueAsync(MailJobKinds.SyncInbox, recent));
 

@@ -35,7 +35,7 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
         var manual = await alice.Jobs.QueueAsync(
             new(Guid.NewGuid().ToString("N"), "Tasks", "Refresh", Kind: TaskJobKinds.Refresh, ConnectionAlias: personal));
 
-        Assert.Equal(1, await host.EnqueueScheduledAsync());
+        await host.EnqueueScheduledAsync();
         Assert.Equal(Guid.Parse(manual.Id), Assert.Single(await alice.JobQueue.ListAsync(default)).Id);
         var scheduled = Assert.Single(await bob.JobQueue.ListAsync(default));
         Assert.Equal((TaskJobKinds.Refresh, other), (scheduled.Kind, scheduled.ConnectionAlias));
@@ -47,7 +47,9 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
         Assert.Equal(TaskSourceStatus.Fresh, (await SourceAsync(alice, personal)).Status);
         Assert.Equal("Other owner: Primary", Item(await SourceAsync(bob, other)).Fields.Title);
         Assert.Equal(writes, host.Provider.Writes.Count);
-        Assert.Equal(0, await host.EnqueueScheduledAsync());
+        await host.EnqueueScheduledAsync();
+        Assert.Single(await alice.JobQueue.ListAsync(default));
+        Assert.Single(await bob.JobQueue.ListAsync(default));
     }
 
     [PostgresFact]
@@ -294,12 +296,13 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
         internal async Task RefreshAsync(ITayOsUser owner, string alias) =>
             await RunRefreshAsync(await ClaimRefreshAsync(owner, alias));
 
-        internal Task<int> EnqueueScheduledAsync()
+        internal Task EnqueueScheduledAsync()
         {
             var schedule = Assert.Single(_services.GetServices<AccountSyncSchedule>());
-            return new AccountSyncScheduler(_services.GetRequiredService<IOwnerScopeFactory>(), [schedule], Clock,
+            return new AccountSyncScheduler(_services.GetRequiredService<IOwnerScopeFactory>(),
+                    _services.GetRequiredService<IAccountSyncDueConnections>(), [schedule], Clock,
                     _services.GetRequiredService<ITransientFailureDetector>(), NullLogger<AccountSyncScheduler>.Instance)
-                .EnqueueDueAsync(schedule, default);
+                .RunOnceAsync(default);
         }
 
         internal async Task<JobSnapshot> ClaimRefreshAsync(ITayOsUser owner, string alias) =>
