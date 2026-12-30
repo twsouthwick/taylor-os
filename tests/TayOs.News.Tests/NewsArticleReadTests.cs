@@ -276,19 +276,17 @@ public sealed class NewsArticleReadTests
     public async Task CrawlRulesUseTheNamedGroupAndLongestMatchIncludingEncodedPathsAndTheirCrawlDelay()
     {
         // Arrange
-        var starts = new List<(string Path, DateTimeOffset At)>();
+        var delay = TimeSpan.FromSeconds(2.5);
+        var tick = TimeSpan.FromMilliseconds(1);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var started = Channel.CreateUnbounded<(string Path, DateTimeOffset At)>();
         NewsSourceTestHost? host = null;
         await using var test = host = new NewsSourceTestHost(request =>
         {
             var uri = request.RequestUri!;
-            if (uri.AbsoluteUri == FeedUrl)
-            {
-                return Rss(Feed(Item("outside", ArticleOrigin + "/outside", Lead), Item("public", ArticleOrigin + "/news/public", Lead),
-                    Item("query", ArticleOrigin + "/news/public?key=fixture", Lead), Item("encoded", ArticleOrigin + "/caf%c3%a9", Lead)));
-            }
             if (uri.AbsolutePath == "/robots.txt")
             {
-                return uri.Host != "article.example" ? new HttpResponseMessage(HttpStatusCode.NotFound) : new HttpResponseMessage(HttpStatusCode.OK)
+                return new HttpResponseMessage(HttpStatusCode.OK)
                 {
                     Content = new StringContent("""
                         User-agent: *
@@ -302,32 +300,36 @@ public sealed class NewsArticleReadTests
                         """, Encoding.UTF8, "text/plain")
                 };
             }
-            lock (starts)
-                starts.Add((uri.AbsolutePath, host!.Clock.GetUtcNow()));
-            return Html($"<article><p>{Body}</p></article>");
+            started.Writer.TryWrite((uri.PathAndQuery, host!.Clock.GetUtcNow()));
+            return Rss();
         }, robots: true);
         test.Clock.Spaced = true;
-        var id = Guid.Empty;
-        var (user, stores) = await test.OpenAsync(owner => id = owner.Feeds.Seed(FeedUrl, "Feed"));
+        var (user, _) = await test.OpenAsync();
+        var validator = user.News.FeedValidator;
+        // The robots.txt request starts now and counts toward the crawl delay.
+        var robotsStart = test.Clock.GetUtcNow();
 
         // Act
-        var refresh = test.RefreshAsync(user, id);
-        while (!refresh.IsCompleted)
+        var disallowed = new List<Exception?>();
+        foreach (var path in new[] { "/news/public?key=fixture", "/news/other", "/caf%c3%a9" })
+            disallowed.Add(await Record.ExceptionAsync(() => validator.ValidateFeedAsync(ArticleOrigin + path, timeout.Token)));
+        var starts = new List<(string Path, DateTimeOffset At)>();
+        var stalled = new List<bool>();
+        foreach (var path in new[] { "/outside", "/news/public" })
         {
-            await Task.Delay(5);
-            test.Clock.Advance(TimeSpan.FromMilliseconds(500));
+            var validation = validator.ValidateFeedAsync(ArticleOrigin + path, timeout.Token);
+            test.Clock.Advance(delay - tick);
+            stalled.Add(!started.Reader.TryPeek(out _));
+            test.Clock.Advance(tick);
+            starts.Add(await started.Reader.ReadAsync(timeout.Token));
+            await validation;
         }
-        await refresh;
 
         // Assert
-        var articles = ByTitle(Assert.Single(stores.Refresh.Saves).Save);
-        Assert.Equal(ArticleAvailability.FullArticle, articles["outside"].Availability);
-        Assert.Equal(ArticleAvailability.FullArticle, articles["public"].Availability);
-        Assert.Contains("robots.txt disallows", articles["query"].Reason);
-        Assert.Contains("robots.txt disallows", articles["encoded"].Reason);
-        Assert.Equal(["/news/public", "/outside"], starts.Select(start => start.Path).Order());
+        Assert.All(disallowed, error => Assert.Contains("robots.txt disallows", Assert.IsType<FeedInputException>(error).Message));
+        Assert.All(stalled, stall => Assert.True(stall));
         // The named group's crawl delay, not the default one-second spacing, separates requests to the origin.
-        Assert.True(starts[1].At - starts[0].At >= TimeSpan.FromSeconds(2.5), $"Requests were {starts[1].At - starts[0].At} apart.");
+        Assert.Equal([("/outside", robotsStart + delay), ("/news/public", robotsStart + delay + delay)], starts);
     }
 
     [Fact]
