@@ -8,8 +8,14 @@ internal static class AgentsTestDatabase
     internal static IServiceCollection Registrations()
     {
         var builder = Host.CreateEmptyApplicationBuilder(null);
-        builder.TayOs.AddDbModelPlugin<AgentsModel>();
+        builder.TayOs.AddAgents();
         return builder.Services;
+    }
+
+    internal static IReadOnlyList<IDbModelBuilderPlugin> Plugins()
+    {
+        using var services = Registrations().BuildServiceProvider();
+        return [.. services.GetServices<IDbModelBuilderPlugin>()];
     }
 
     internal static async Task<PostgresTestDatabase> CreateAgentsMigratedAsync(this PostgresFixture postgres)
@@ -28,7 +34,7 @@ internal static class AgentsTestDatabase
     }
 
     internal static IDbContextFactory<TayOsDbContext> CreateAgentsContextFactory(this PostgresTestDatabase database) =>
-        database.CreateContextFactory([new AgentsModel()]);
+        database.CreateContextFactory(Plugins());
 }
 
 /// <summary>A cache that always misses, for job hosts whose tests don't depend on caching.</summary>

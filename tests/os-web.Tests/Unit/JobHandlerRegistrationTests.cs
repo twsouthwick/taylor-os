@@ -20,9 +20,10 @@ public sealed class JobRegistrationTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task DeserializesThePayloadAndRoutesToTheRegisteredHandler(bool explicitHandler)
+    public async Task TheSelectedHandlerReturnsAnOutcomeForTheDeserializedPayload(bool explicitHandler)
     {
-        var genericHandler = explicitHandler ? Substitute.For<IJobHandler<DashboardJobPayload>>() : _handler;
+        // Arrange
+        var genericHandler = explicitHandler ? new UnexpectedHandler() : _handler;
         using var provider = new ServiceCollection()
             .AddSingleton(genericHandler)
             .AddSingleton(new ExplicitHandler(_handler))
@@ -35,11 +36,11 @@ public sealed class JobRegistrationTests
         var expected = new JobOutcome(new JobResult([], [], 1, 0), "Done.");
         _handler.RunAsync(Payload, _execution, cancellation.Token).Returns(expected);
 
-        Assert.Same(expected, await registration.RunAsync(provider, JsonSerializer.Serialize(Payload), _execution, cancellation.Token));
-        if (explicitHandler)
-        {
-            await genericHandler.DidNotReceiveWithAnyArgs().RunAsync(default!, default!, default);
-        }
+        // Act
+        var outcome = await registration.RunAsync(provider, JsonSerializer.Serialize(Payload), _execution, cancellation.Token);
+
+        // Assert
+        Assert.Same(expected, outcome);
     }
 
     [Theory]
@@ -47,12 +48,13 @@ public sealed class JobRegistrationTests
     [InlineData("[]")]
     public async Task InvalidPayloadDoesNotReachTheHandler(string json)
     {
-        using var provider = new ServiceCollection().AddSingleton(_handler).AddSingleton(_execution.User).BuildServiceProvider();
+        // Arrange
+        using var provider = new ServiceCollection().AddSingleton<IJobHandler<DashboardJobPayload>, UnexpectedHandler>()
+            .AddSingleton(_execution.User).BuildServiceProvider();
         var registration = JobRegistration.For<DashboardJobPayload>(MailJobKinds.BuildCleanupPreview);
 
+        // Act & Assert
         await Assert.ThrowsAsync<JsonException>(() => registration.RunAsync(provider, json, _execution, default));
-
-        await _handler.DidNotReceiveWithAnyArgs().RunAsync(default!, default!, default);
     }
 
     [Fact]
@@ -109,5 +111,11 @@ public sealed class JobRegistrationTests
     {
         public Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext execution, CancellationToken cancellationToken) =>
             handler.RunAsync(payload, execution, cancellationToken);
+    }
+
+    private sealed class UnexpectedHandler : IJobHandler<DashboardJobPayload>
+    {
+        public Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext execution, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("This handler must not execute.");
     }
 }

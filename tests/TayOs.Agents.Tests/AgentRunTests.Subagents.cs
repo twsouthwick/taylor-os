@@ -23,7 +23,7 @@ public sealed partial class AgentRunTests
         var users = new AppUserStore(factory, TimeProvider.System);
         var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
-        var target = new AgentFeedTarget(Guid.NewGuid());
+        var target = new AgentFeedResource(Guid.NewGuid());
         var fake = new FakeAgent();
         var builtIn = new BuiltInAgentDefinition("test.subagent", "v1", "Built-in", "Read a feed.", "Pinned built-in instructions.",
             [new(TestAgentTools.Feed, true)]);
@@ -33,7 +33,7 @@ public sealed partial class AgentRunTests
         await using var scope = await services.OpenUserAsync(alice);
         await using var otherScope = await services.OpenUserAsync(bob);
         var agents = scope.Agents.PrivateAgents;
-        var stores = UserAgents.Of(scope);
+        var requests = services.GetRequiredService<QueuedRequests>();
         var child = await SavePrivateAsync(agents, "Child", "Pinned child instructions.");
         var card = Assert.Single((await scope.Agents.BuiltIn.LoadAsync(default)).Agents,
             candidate => candidate.Id == builtIn.Id && candidate.Version == builtIn.Version);
@@ -65,27 +65,26 @@ public sealed partial class AgentRunTests
         Assert.Equal(new AgentSelectedSource(TestAgentTools.Feed, TestAgentTools.Feed, "Synthetic source"),
             Assert.Single(loaded.ApprovalNodes[2].Sources));
 
-        var snapshot = await stores.PrivateStore.ReadForStartAsync(root.Id!.Value, default);
-        Assert.Equal("1", snapshot.Subagents[0].Definition.Revision);
-        Assert.Equal(child.Instructions, snapshot.Subagents[0].Definition.Instructions);
-        Assert.Equal(target, Assert.Single(snapshot.Subagents[1].Definition.Tools).Target);
-        var run = await stores.Runs.StartAsync("tree", snapshot, AgentRunTrigger.Manual, true, default);
-        var admitted = (await stores.RunStore.FindAsync(run, default))!.Value.Input;
-        Assert.Equal(loaded.ApprovalNodes.Select(node => node.Path), admitted.Authorization!.Nodes.Select(node => node.Path));
-        var swapped = snapshot with { Subagents = [snapshot.Subagents[1], snapshot.Subagents[0]] };
-        var tampered = await Assert.ThrowsAsync<JobFailedException>(() =>
-            stores.Runs.StartAsync("reordered", swapped, AgentRunTrigger.Manual, true, default));
+        var run = await agents.StartAsync(root.Id!.Value, root.Revision!.Value, true, default);
+        var tree = requests.Last(alice);
+        // Reordering the pinned subagents in the saved request no longer matches the approved tree.
+        var tampered = await Assert.ThrowsAsync<JobFailedException>(() => RequeueAsync(scope, tree, input =>
+        {
+            var subagents = input["Definition"]!["Subagents"]!.AsArray();
+            var first = subagents[0]!.DeepClone();
+            subagents[0] = subagents[1]!.DeepClone();
+            subagents[1] = first;
+        }));
         Assert.Equal("agent_definition_stale", tampered.ErrorCode);
 
         var schedules = scope.Agents.Schedules;
-        await schedules.SaveAsync(new(null, null, snapshot.Id, "* * * * *", "UTC", new Dictionary<string, string>()), default);
+        await schedules.SaveAsync(new(null, null, $"private:{root.Id!.Value:N}", "* * * * *", "UTC",
+            new Dictionary<string, string>()), default);
         var schedule = Assert.Single((await schedules.LoadAsync(default)).Schedules);
         Assert.Equal(loaded.ApprovalNodes.Select(node => node.Path), schedule.ApprovalNodes.Select(node => node.Path));
         Assert.Equal(Assert.Single(loaded.ApprovalNodes[2].Sources), Assert.Single(schedule.ApprovalNodes[2].Sources));
         await schedules.EnableAsync(schedule.Draft.Id!.Value, schedule.Draft.Revision!.Value, true, default);
         Assert.True(Assert.Single((await schedules.LoadAsync(default)).Schedules).Enabled);
-        var approvedSchedule = (await stores.ScheduleService.FindAsync(schedule.Draft.Id.Value, default))!.Run;
-        Assert.Equal(admitted.Authorization.Nodes.Select(node => node.Path), approvedSchedule!.Authorization.Nodes.Select(node => node.Path));
 
         fake.Respond = async request =>
         {
@@ -101,27 +100,23 @@ public sealed partial class AgentRunTests
         using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);
         Assert.True(await worker.ClaimAndRunAsync(default));
         Assert.Equal("Root response.", (await scope.Agents.History.ReadAsync(run, default))!.Result!.Text);
+        fake.Respond = _ => Task.FromResult(new string('x', MaxOutputLength + 1));
+        var failed = await agents.StartAsync(root.Id!.Value, root.Revision!.Value, true, default);
+        Assert.True(await worker.ClaimAndRunAsync(default));
+        Assert.Equal(WorkItemStatus.Failed, (await scope.Agents.History.ReadAsync(failed, default))!.Run.Status);
 
         await agents.ArchiveAsync(child.Id!.Value, 2, default);
         var archivedPin = (await agents.LoadAsync(default)).Agents.Single(agent => agent.Draft.Id == root.Id).Subagents[0];
         Assert.Equal((AgentSubagentStatus.NeedsReview, true), (archivedPin.Status, archivedPin.Unavailable));
-        var unavailable = await Assert.ThrowsAsync<JobFailedException>(() =>
-            stores.Runs.StartAsync("archived", snapshot, AgentRunTrigger.Manual, true, default));
+        var unavailable = await Assert.ThrowsAsync<JobFailedException>(() => RequeueAsync(scope, tree));
         Assert.Equal("agent_subagent_unavailable", unavailable.ErrorCode);
+        // A retry is admitted again under the owner lock, so it can't run the archived child either.
+        Assert.Null(await scope.Jobs.RetryAsync(failed.ToString(), default));
+        Assert.False(await worker.ClaimAndRunAsync(default));
         await using var db = new OwnerContexts(factory).CreateDbContext(alice);
-        var retryUnavailable = await Assert.ThrowsAsync<JobFailedException>(() => PrivateAgentService.RequireAvailableAsync(
-            snapshot, db, services.GetRequiredService<BuiltInAgentCatalog>(), default));
-        Assert.Equal("agent_subagent_unavailable", retryUnavailable.ErrorCode);
-        var jobs = scope.ServiceProvider.GetRequiredService<IJobStateStore>();
-        var job = Assert.Single(await jobs.Query(db).ToListAsync());
-        Assert.Equal(run, job.Id);
-        Assert.True(jobs.TryReadResult(job, out var result));
-        var steps = result!.GetSection<AgentRunStep[]>(AgentRunTurns.StepsSection)!;
-        Assert.Equal(["root", "root/read_child"], steps.Select(item => item.Progress.Path));
-        var step = steps[1];
-        Assert.Equal(("root/read_child", "1", "Pinned child response."), (step.Progress.Path, step.Revision, step.OutputExcerpt));
         var detail = await scope.Agents.History.ReadAsync(run, default);
-        var node = Assert.Single(detail!.Tree!.Children, node => node.Title == "Child");
+        Assert.Equal(["Child", "Built-in"], detail!.Tree!.Children.Select(node => node.Title));
+        var node = Assert.Single(detail.Tree.Children, node => node.Title == "Child");
         Assert.Equal(("Child", "1"), (node.Title, node.Revision));
         Assert.Equal("Pinned child response.", Assert.Single(node.Calls).OutputExcerpt);
         Assert.Equal(AgentRunCallStatus.NotCalled, Assert.Single(detail.Tree.Children, node => node.BuiltIn).Status);
@@ -135,7 +130,7 @@ public sealed partial class AgentRunTests
         await using var database = await postgres.CreateAgentsMigratedAsync();
         var factory = database.CreateAgentsContextFactory();
         var owner = await new AppUserStore(factory, TimeProvider.System).ResolveAsync("https://login.example.test", "owner", null, default);
-        var fake = new FakeAgent { Respond = _ => Task.FromResult(new string('x', AgentRunJobHandler.MaxOutputLength + 1)) };
+        var fake = new FakeAgent { Respond = _ => Task.FromResult(new string('x', MaxOutputLength + 1)) };
         await using var services = BuildServices(factory, fake, new(owner));
         await using var scope = await services.OpenUserAsync(owner);
         var agents = scope.Agents.PrivateAgents;

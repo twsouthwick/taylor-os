@@ -1,8 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!--
-    TayOs.Agents declares no friend assemblies, so these tests compile its source directly to reach its internal types.
-    Don't reference the TayOs.Agents assembly or os-web here: either would add a second copy of the module's types.
-  -->
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <Nullable>enable</Nullable>
@@ -11,12 +7,9 @@
     <IsTestProject>true</IsTestProject>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="..\..\src\TayOs.Agents\**\*.cs" Exclude="..\..\src\TayOs.Agents\obj\**;..\..\src\TayOs.Agents\bin\**"
-             LinkBase="Module" />
     <Compile Include="..\TayOs.Testing.AppHost\AppHostCollection.cs" Link="Infrastructure\AppHostCollection.cs" />
     <Compile Include="..\TayOs.Testing.AppHost\OwnerContexts.cs" Link="Infrastructure\OwnerContexts.cs" />
     <Compile Include="..\os-web.Tests\Infrastructure\TestUsers.cs" Link="Infrastructure\TestUsers.cs" />
-    <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
   </ItemGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
@@ -32,6 +25,7 @@
     </PackageReference>
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\..\src\TayOs.Agents\TayOs.Agents.csproj" />
     <ProjectReference Include="..\..\src\TayOs.AI\TayOs.AI.csproj" />
     <ProjectReference Include="..\..\src\TayOs.Core\TayOs.Core.csproj" />
     <ProjectReference Include="..\..\src\TayOs.Plugins\TayOs.Plugins.csproj" />
