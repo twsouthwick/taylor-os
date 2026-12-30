@@ -9,6 +9,7 @@ public sealed class CardWriterTests
     [Fact]
     public void WrittenCardParsesBackToTheSameCard()
     {
+        // Arrange
         var card = Card.Create()
             .Text("Archive newsletters", heading: true)
             .Text("Five \"weekly\" digests", subtle: true)
@@ -20,7 +21,10 @@ public sealed class CardWriterTests
                 CardAction.OpenUrl("Open", new Uri("https://example.com/inbox")) with { Enabled = false })
             .Build("Archive five newsletters");
 
+        // Act
         var json = CardWriter.Write(card);
+
+        // Assert
         var parsed = Assert.IsType<CardParseResult.Success>(CardParser.Parse(json)).Card;
 
         Assert.Equal(json, CardWriter.Write(parsed));
@@ -34,6 +38,7 @@ public sealed class CardWriterTests
     [Fact]
     public void RichElementsWriteAndParseBack()
     {
+        // Arrange
         var card = Card.Create()
             .Columns((Card.Create().Text("Name"), ColumnWidth.Auto), (Card.Create().Text("Status"), ColumnWidth.Weighted(2)))
             .Table(["Name", "Status"], ["Ada", "Ready"])
@@ -43,7 +48,10 @@ public sealed class CardWriterTests
             .Image(new Uri("https://images.example.com/chart.png"), "Performance chart", ImageSize.Medium)
             .Build();
 
+        // Act
         var json = CardWriter.Write(card);
+
+        // Assert
         var parsed = Assert.IsType<CardParseResult.Success>(CardParser.Parse(json)).Card;
 
         Assert.Equal(json, CardWriter.Write(parsed));
@@ -68,25 +76,41 @@ public sealed class CardWriterTests
     [Fact]
     public void RefusesACardThatOnlyHasFallbackText()
     {
+        // Arrange
         var fallback = Assert.IsType<CardParseResult.Success>(CardParser.Parse(
             """{"type":"AdaptiveCard","version":"2.0","fallbackText":"Update","body":[]}""")).Card;
 
+        // Act & Assert
         Assert.Throws<ArgumentException>(() => CardWriter.Write(fallback));
+    }
+
+    [Fact]
+    public void WritesACardAtTheParserSizeLimit()
+    {
+        // Arrange
+        var text = BoundaryText();
+        var card = Card.Create().Text(text).Build();
+
+        // Act
+        var json = CardWriter.Write(card);
+
+        // Assert
+        Assert.Equal(Prefix + text + Suffix, json);
+        Assert.IsType<CardParseResult.Success>(CardParser.Parse(json));
     }
 
     [Fact]
     public void RefusesACardTheParserWouldRejectAsTooLarge()
     {
-        const string prefix = """{"type":"AdaptiveCard","version":"1.5","body":[{"type":"TextBlock","text":""" + "\"";
-        const string suffix = "\"}]}";
-        var text = new string('x', CardParser.MaxJsonBytes - prefix.Length - suffix.Length);
-        var fits = Card.Create().Text(text).Build();
-        var tooLarge = Card.Create().Text(text + "x").Build();
+        // Arrange
+        var tooLarge = Card.Create().Text(BoundaryText() + "x").Build();
 
-        var json = CardWriter.Write(fits);
-
-        Assert.Equal(prefix + text + suffix, json);
-        Assert.IsType<CardParseResult.Success>(CardParser.Parse(json));
+        // Act & Assert
         Assert.Throws<ArgumentException>(() => CardWriter.Write(tooLarge));
     }
+
+    private const string Prefix = """{"type":"AdaptiveCard","version":"1.5","body":[{"type":"TextBlock","text":""" + "\"";
+    private const string Suffix = "\"}]}";
+
+    private static string BoundaryText() => new('x', CardParser.MaxJsonBytes - Prefix.Length - Suffix.Length);
 }

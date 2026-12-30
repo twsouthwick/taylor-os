@@ -17,10 +17,14 @@ public sealed class JobStateTests
     public void RetryAndCancelReflectJobState(
         WorkItemStatus status, bool cancelRequested, bool replaySafe, bool canRetry, bool canCancel)
     {
+        // Arrange
         var progress = new WorkItemProgress("test", "mail", "Synthetic job", status, 0, "Synthetic state",
             DateTimeOffset.UnixEpoch, [], [], CancelRequested: cancelRequested, ReplaySafe: replaySafe);
 
-        Assert.Equal(canRetry, progress.CanRetry);
-        Assert.Equal(canCancel, progress.CanCancel);
+        // Act
+        var actions = (progress.CanRetry, progress.CanCancel);
+
+        // Assert
+        Assert.Equal((canRetry, canCancel), actions);
     }
 }

@@ -18,18 +18,28 @@ public sealed class NewsPreferencesTests
     [InlineData(NewsPreferenceKind.Source, "https://user@example.com/", null)]
     [InlineData(NewsPreferenceKind.Source, "192.168.1.10", null)]
     [InlineData(NewsPreferenceKind.Source, "localhost", null)]
-    public void NormalizesTopicsAndPublisherHosts(NewsPreferenceKind kind, string value, string? expected) =>
-        Assert.Equal(expected, NewsPreferences.Normalize(kind, value));
+    public void NormalizesTopicsAndPublisherHosts(NewsPreferenceKind kind, string value, string? expected)
+    {
+        // Arrange
+
+        // Act
+        var normalized = NewsPreferences.Normalize(kind, value);
+
+        // Assert
+        Assert.Equal(expected, normalized);
+    }
 
     [Fact]
     public void BoostsRankFirstAndMutedSourcesAreLeftOutWithReasons()
     {
+        // Arrange
         var digest = Digest(
             Development("Markets rally on rate news.", ("a1", "one.example", 1), ("a2", "two.example", 2), ("a3", "three.example", 3)),
             Development("Local election results are in.", ("b1", "one.example", 1)),
             Development("Muted outlet reports a rumor.", ("c1", "blogs.muted.example", 0)),
             Development("Electioneering continues.", ("d1", "four.example", 0)));
 
+        // Act
         var ranking = NewsPreferences.Rank(digest,
         [
             new(NewsPreferenceKind.Topic, "election", NewsPreferenceWeight.Boost),
@@ -37,6 +47,7 @@ public sealed class NewsPreferencesTests
             new(NewsPreferenceKind.Source, "two.example", NewsPreferenceWeight.Mute),
         ]);
 
+        // Assert
         Assert.Equal(1, ranking.Hidden);
         Assert.Equal(["b1", "a1", "d1"], ranking.Developments.Select(item => item.Development.Sources[0].Id));
         var boosted = ranking.Developments[0];
@@ -51,16 +62,24 @@ public sealed class NewsPreferencesTests
         Assert.Equal((2, Now.AddHours(-1)), (trimmed.Development.SourceCount, trimmed.Development.LatestCoverageUtc));
     }
 
-    [Fact]
-    public void MutedTopicHidesDevelopmentAndWithoutPreferencesOrderIsUnchanged()
+    [Theory]
+    [InlineData(false, 0, new[] { "a1", "b1" })]
+    [InlineData(true, 1, new[] { "a1" })]
+    public void RankingKeepsDevelopmentOrderAndHidesMutedTopics(bool muteSports, int hidden, string[] visible)
     {
+        // Arrange
         var digest = Digest(
             Development("Two outlets on transit funding.", ("a1", "one.example", 2), ("a2", "two.example", 3)),
             Development("Sports scores.", ("b1", "one.example", 1)));
 
-        Assert.Equal(["a1", "b1"], NewsPreferences.Rank(digest, []).Developments.Select(item => item.Development.Sources[0].Id));
-        var muted = NewsPreferences.Rank(digest, [new(NewsPreferenceKind.Topic, "sports", NewsPreferenceWeight.Mute)]);
-        Assert.Equal((1, "a1"), (muted.Hidden, Assert.Single(muted.Developments).Development.Sources[0].Id));
+        NewsPreference[] preferences = muteSports ? [new(NewsPreferenceKind.Topic, "sports", NewsPreferenceWeight.Mute)] : [];
+
+        // Act
+        var ranking = NewsPreferences.Rank(digest, preferences);
+
+        // Assert
+        Assert.Equal(hidden, ranking.Hidden);
+        Assert.Equal(visible, ranking.Developments.Select(item => item.Development.Sources[0].Id));
     }
 
     private static NewsGroupedDigest Digest(params NewsDevelopment[] developments) =>
