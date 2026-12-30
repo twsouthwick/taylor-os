@@ -833,7 +833,7 @@ public sealed class DesignStyleBrowserTests
             builder.Services.AddPaneView<AgentsPaneView>();
         }
         if (showSki)
-            builder.Services.AddPaneView<SkiPaneView>().AddSingleton<ISkiResortCardRegion, AvalancheDangerRegion>();
+            builder.Services.AddBrowserLocalePreferences().AddPaneView<SkiPaneView>().AddSingleton<ISkiResortCardRegion, AvalancheDangerRegion>();
         var changes = Substitute.For<IOwnerChanges>();
         changes.Watch(Arg.Any<ChangeTopic>()).Returns(NullChangeToken.Singleton);
         var failures = Substitute.For<IPaneFailures>();

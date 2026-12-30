@@ -19,7 +19,7 @@ New to the repository? Start with the [developer quick start](../../DEVELOPER.md
 | `TayOs.Tasks.Tests` | The Tasks module through `AddTasks()` and `TayOsTestHost`, with `InMemoryTaskMutationStore` replacing `ITaskMutationStore`: refreshes and their stale, unavailable and reconnect states, snapshot reads, and fenced writes and queued write jobs with their checkpoint and receipt rules. | Nothing. |
 | `TayOs.Provider.Google.Tests` | Google configuration and Gmail, Calendar and Tasks provider adapters tested with fake HTTP responses. | Nothing. |
 | `TayOs.Provider.Microsoft.Tests` | Microsoft configuration and Outlook mail, calendar and To Do provider adapters tested with fake HTTP responses. | Nothing. |
-| `TayOs.News.Tests` | The News module: fetching and the SSRF policy, robots handling, refresh and its schedule, OPML, subscriptions, publishers, the digest agent, the news stores and the News pane over the module's real inputs. It compiles `src/TayOs.News` into the test assembly instead of referencing it, because modules can't grant friend access; it must not reference `os-web` or `TayOs.News`. `RssFeedStateTests` cover the RSS provider's migrations, credential fencing, atomic state writes and cleanup. | Unit tests: nothing. Database cases: Aspire and a container runtime. |
+| `TayOs.News.Tests` | The News module: fetching and the SSRF policy, robots handling, refresh and its schedule, OPML, subscriptions, publishers, the digest agent, the news stores and the News pane over the module's real inputs. It references `TayOs.News` and tests it only through `AddNews()`, `user.News` and the Core contracts News registers: `NewsSourceTestHost` composes it over in-memory stores and scripted HTTP, and `NewsPostgresHost` over a migrated PostgreSQL database with the job worker. `RssFeedStateTests` cover the RSS provider's migrations, credential fencing, atomic state writes and cleanup. | Unit tests: nothing. Database cases: Aspire and a container runtime. |
 | `TayOs.Provider.Rss.Tests` | RSS, Atom and OPML parsing. | Nothing. |
 | `TayOs.Testing.AppHost` | Shared support, not a test project: `TestAppHost`, the `AppHostCollection` fixture, `PostgresFixture`, `PostgresTestDatabase`, `FaultInterceptor` and the `[PostgresFact]`/`[PostgresTheory]` attributes. | Referenced by the projects that run integration tests. |
 | [`TayOs.Testing.Fakes`](../TayOs.Testing.Fakes/README.md) | Shared unit-test support: `TayOsTestHost`, in-memory job and account state, owner changes, and scripted HTTP and chat clients. | Nothing. |
@@ -49,8 +49,8 @@ New to the repository? Start with the [developer quick start](../../DEVELOPER.md
 - Test modules and providers only through their public APIs. Use `TayOsTestHost` to compose the
   system under test through its public registration, registering fake public store contracts before
   `Add<Area>()` and asserting through the user's features. Don't use reflection into internals,
-  `InternalsVisibleTo`, or compiled-in module source. The existing Agents and News setups above
-  are legacy, not examples for new tests.
+  `InternalsVisibleTo`, or compiled-in module source. The existing Agents setup above is legacy,
+  not an example for new tests.
 - Assert outcomes: results, saved fake state, rendered output or published changes. Use
   `Received()` only when the interaction itself is the contract, such as never writing to a provider.
 - Prefer database-free unit tests. Use PostgreSQL only when the assertion depends on query
@@ -59,7 +59,7 @@ New to the repository? Start with the [developer quick start](../../DEVELOPER.md
 
 `TestConventionTests` requires the section comments outside the checked-in
 [`TestStructureAllowlist.txt`](../TestStructureAllowlist.txt) and caps PostgreSQL test methods
-at 243 (a theory counts once). Don't add allowlist entries or raise the ceiling; remove legacy
+at 164 (a theory counts once). Don't add allowlist entries or raise the ceiling; remove legacy
 paths as they become compliant and lower the ceiling as PostgreSQL coverage moves to unit tests.
 
 ## Categories and filters
@@ -169,9 +169,9 @@ News feed validation, OPML confirmation, pane behavior, refresh orchestration, s
 isolation and stale edits, and per-owner article retention live in `TayOs.News.Tests`.
 [`NewsRefreshTests`](../TayOs.News.Tests/NewsRefreshTests.cs) queues News refresh jobs and runs
 them through `JobWorker` with a migrated PostgreSQL database. Followed-list refresh, scheduling,
-and pane integration live in [`NewsOpmlRefreshTests`](../TayOs.News.Tests/NewsOpmlRefreshTests.cs),
-[`NewsRefreshSchedulingTests`](../TayOs.News.Tests/NewsRefreshSchedulingTests.cs), and
-[`NewsRefreshPaneTests`](../TayOs.News.Tests/NewsRefreshPaneTests.cs).
+and the store contracts' database behavior live in [`NewsOpmlSyncJobTests`](../TayOs.News.Tests/NewsOpmlSyncJobTests.cs),
+[`NewsRefreshSchedulingTests`](../TayOs.News.Tests/NewsRefreshSchedulingTests.cs) and the PostgreSQL tests under
+[`Data`](../TayOs.News.Tests/Data).
 
 `os-web.Tests` covers how the host composes News: the News digest as an agent workflow
 (`NewsDigestAgentTests`), Today Paper and startup without a feed provider. `ProviderStartupTests`
@@ -241,9 +241,9 @@ Tests must not contact real providers or use real accounts.
 | Keep a request at the end of a long message through reduction; reject invented model references and stop before dispatch if consent changed | `InboxTriageTests` (`TayOs.Mail.Tests`), `InboxTriageDatabaseTests` |
 | Report incomplete coverage and keep the last good result and action completion; display it on Today after a background update without a refresh click | `InboxTriageDatabaseTests`, `MailTabTests` |
 
-- **News extraction:** substitute `IArticleReader` in refresh-job tests to supply extraction
-  outcomes without article HTTP or HTML. `NewsArticleTests` exercise the real reader over a
-  fake HTTP transport. Runtime article and feed reads still share the same `PublicHttpFetcher`.
+- **News extraction:** refresh-job tests script article HTTP through `NewsSourceTestHost`.
+  `NewsArticleReadTests` exercise the real reader through News's refresh job and assert the saved
+  articles. Runtime article and feed reads still share the same public fetcher.
 - **Delegated OAuth refresh:** substitute `IDelegatedTokenRefresher` in Inbox and Calendar
   consumer tests to drive grant failures independently of HTTP. Test the real refresher over a
   fake transport. Runtime callers pass their existing no-redirect clients and clock timestamps;

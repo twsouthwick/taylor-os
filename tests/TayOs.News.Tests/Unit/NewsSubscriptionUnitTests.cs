@@ -1,15 +1,12 @@
 using System.Security.Claims;
 using Bunit;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.News;
-using TayOs.Data;
+using TayOs.News.Tests;
 using TayOs.Services;
 using TayOs.Services.News;
-using TayOs.Tests.Fakes;
 using TayOs.Tests.Infrastructure;
 using Xunit;
 
@@ -19,53 +16,53 @@ namespace TayOs.Tests;
 public sealed class NewsSubscriptionUnitTests
 {
     [Fact]
-    public async Task AnotherOwnersOpmlPreviewIsRejectedBeforeAnyDatabaseAccess()
+    public async Task AnotherOwnersOpmlPreviewIsRejectedBeforeAnyFeedIsReadOrSaved()
     {
-        var factory = Substitute.For<IDbContextFactory<TayOsDbContext>>();
-        var contexts = new OwnerContexts(factory);
-        using var fetcher = TestFetchers.FakeFetcher(_ => throw new InvalidOperationException("Confirming a preview must not fetch feeds."));
-        var user = contexts.User(Guid.NewGuid());
-        using var services = TestFeedSources.Services();
-        var subscriptions = new NewsSubscriptions(new NewsSubscriptionStore(user.Data),
-            TestFeedSources.Binder(user.Id, fetcher, services),
-            new NewsOpmlListStore(user.Data, TimeProvider.System), user);
+        // Arrange
+        await using var test = new NewsSourceTestHost(_ => throw new InvalidOperationException("Confirming a preview must not fetch feeds."));
+        var (user, stores) = await test.OpenAsync();
         var preview = new NewsImportPreview(Guid.NewGuid(),
             [new(1, "https://feeds.example/feed.xml", "Reading", ImportDisposition.New, "Valid",
                 new("https://feeds.example/feed.xml", new("Synthetic feed", null)))]);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => subscriptions.ConfirmAsync(preview));
-        Assert.Empty(factory.ReceivedCalls());
+        // Act
+        var error = await Record.ExceptionAsync(() => user.News.Subscriptions.ConfirmAsync(preview));
+
+        // Assert
+        Assert.IsType<InvalidOperationException>(error);
+        Assert.Equal(0, stores.Feeds.ExistingLookups);
+        Assert.Empty(await stores.Feeds.ListFollowedAsync(default));
+        Assert.Empty(test.Http.Requests);
     }
 
     [Fact]
-    public async Task WrappedTransientDatabaseFailureShowsARetryableError()
+    public async Task AWrappedTransientDatabaseFailureShowsARetryableError()
     {
-        await using var context = new BunitContext();
-        var factory = Substitute.For<IDbContextFactory<TayOsDbContext>>();
+        // Arrange
         // EF surfaces this shape when a transient provider failure has no retry strategy.
-        factory.CreateDbContextAsync(Arg.Any<CancellationToken>()).ThrowsAsync(new InvalidOperationException(
-            "An exception has been raised that is likely due to a transient failure.", new SyntheticDbException()));
-        using var fetcher = TestFetchers.FakeFetcher(_ => throw new InvalidOperationException("Loading subscriptions must not fetch feeds."));
+        var failure = new InvalidOperationException("An exception has been raised that is likely due to a transient failure.",
+            new SyntheticDbException());
+        var feeds = Substitute.For<INewsFeedStore>();
+        feeds.ListFollowedAsync(default).ReturnsForAnyArgs([]);
+        await using var test = new NewsSourceTestHost(_ => throw new InvalidOperationException("Loading subscriptions must not fetch feeds."),
+            configure: tayOs => tayOs.Builder.Services.AddSingleton<Func<ITayOsUser, INewsFeedStore>>(_ => _ => feeds));
+        var (user, _) = await test.OpenAsync();
+        // The database becomes unavailable after the owner opens.
+        feeds.ListAsync(default!, default).ThrowsAsyncForAnyArgs(failure);
+        feeds.AnyAsync(default).ThrowsAsyncForAnyArgs(failure);
+        feeds.ReadDigestAsync(default!, default).ThrowsAsyncForAnyArgs(failure);
+        feeds.ListFollowedAsync(default).ThrowsAsyncForAnyArgs(failure);
+        feeds.ExistingAsync(default!, default).ThrowsAsyncForAnyArgs(failure);
+        await using var context = new BunitContext();
         context.Services.AddSingleton(Substitute.For<IAgentOrchestratorService>());
-        var owner = Guid.NewGuid();
-        context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
-        var builder = Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder();
-        builder.TayOs.AddNewsUser();
-        builder.Services.AddSingleton(fetcher).AddSingleton(TimeProvider.System)
-            .AddSingleton<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(
-                new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider())
-            .AddSingleton<NewsFetchCancellation>();
-        await using var services = builder.Services.BuildServiceProvider();
-        var user = new OwnerContexts(factory).User(owner);
-        var changes = Substitute.For<IUserChanges>();
-        changes.Watch(Arg.Any<ChangeTopic>()).Returns(Microsoft.Extensions.FileProviders.NullChangeToken.Singleton);
-        user.Features.Set(changes);
-        await user.AddLinkedFeaturesAsync(services);
+        context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, user.Id.ToString()));
         context.UseNewsUser(user);
 
+        // Act
         var tab = context.Render<NewsSourcesSettingsTab>(parameters => parameters.Add(p => p.Title, "News sources")
             .Add(p => p.Context, new PaneViewContext([], null, default, default)));
 
+        // Assert
         tab.WaitForAssertion(() => Assert.Contains("Unable to access subscriptions. Try again.", tab.Find("[role=alert]").TextContent));
         Assert.Single(tab.FindAll("button"), button => button.TextContent == "Retry loading subscriptions");
     }

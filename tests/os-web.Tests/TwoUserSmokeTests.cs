@@ -3,6 +3,7 @@ using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Primitives;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
@@ -48,7 +49,7 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
         try
         {
             // Typed Copilot output is validated and saved for the job's owner only.
-            var classify = await RunAsync(jobs, new TabWorkRequest("classify", "mail", "Classify",
+            var classify = await RunAsync(test.Alice, new TabWorkRequest("classify", "mail", "Classify",
                 Kind: MailJobKinds.ClassifyMessages, ConnectionAlias: aliceMail));
             AssertCompleted(classify);
             Assert.Equal(alice, Assert.Single(agents.Requests).OwnerId);
@@ -73,7 +74,7 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
             Assert.DoesNotContain(await otherJobs.GetAllAsync(), job => job.Id == classify.Id);
 
             // A preview reads only local state and never writes to the provider.
-            var preview = await RunAsync(jobs, new TabWorkRequest("preview", "mail", "Prepare cleanup preview",
+            var preview = await RunAsync(test.Alice, new TabWorkRequest("preview", "mail", "Prepare cleanup preview",
                 Kind: MailJobKinds.BuildCleanupPreview, ConnectionAlias: aliceMail));
             AssertCompleted(preview);
             var plan = Assert.IsType<CleanupPlanView>(await plans.GetLatestAsync(aliceMail, default));
@@ -87,7 +88,7 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
             await Assert.ThrowsAsync<InvalidOperationException>(() => jobs.QueueAsync(Apply(aliceMail, plan, "not-the-digest")));
             Assert.Empty(test.Provider.AttemptedWrites);
 
-            var apply = await RunAsync(jobs, Apply(aliceMail, plan, plan.Digest));
+            var apply = await RunAsync(test.Alice, Apply(aliceMail, plan, plan.Digest));
             AssertCompleted(apply);
             Assert.Equal(
                 [("n1", GmailCleanupDestination.Archive), ("n2", GmailCleanupDestination.Archive), ("p1", GmailCleanupDestination.Trash)],
@@ -102,46 +103,6 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
             Assert.Equal(3, test.Provider.AttemptedWrites.Count);
             // Bob sees only his own Inbox sync.
             Assert.Equal([MailJobKinds.SyncInbox], (await otherJobs.GetAllAsync()).Select(job => job.Kind));
-        }
-        finally
-        {
-            await worker.StopAsync(default);
-        }
-    }
-
-    [PostgresFact]
-    public async Task AConfirmedCleanupStopsBeforeAnyWriteWhenTheAccountCantMoveMail()
-    {
-        FakeAIAgent agent = null!;
-        agent = new FakeAIAgent((Func<CancellationToken, Task<AgentResponse>>)(_ => Task.FromResult(Classify(agent.Runs[^1]))));
-        await using var test = await InboxDatabaseTest.CreateAsync(postgres, services => WorkerServices(services, new FakeAgentFactory(agent)));
-        var alice = test.OwnerId;
-        var (aliceMail, _) = await test.ConnectAsync(alice, ConnectedAccountProviders.Google, "alice-gmail", cleanup: true);
-        await test.SeedAsync(alice, aliceMail,
-            InboxDatabaseTest.Message("n1", "Weekly newsletter 1") with { Sender = "News <news@example.test>" },
-            InboxDatabaseTest.Message("n2", "Weekly newsletter 2") with { Sender = "News <news@example.test>" });
-        // Cleanup is enabled, but the provider binds no move feature for the account.
-        test.Provider.BindsMoves = false;
-        var jobs = test.Orchestrator;
-        var plans = test.Alice.Mail.CleanupPlans;
-        var worker = Worker(test);
-        await worker.StartAsync(default);
-        try
-        {
-            AssertCompleted(await RunAsync(jobs, new TabWorkRequest("classify", "mail", "Classify",
-                Kind: MailJobKinds.ClassifyMessages, ConnectionAlias: aliceMail)));
-            AssertCompleted(await RunAsync(jobs, new TabWorkRequest("preview", "mail", "Prepare cleanup preview",
-                Kind: MailJobKinds.BuildCleanupPreview, ConnectionAlias: aliceMail)));
-            var plan = Assert.IsType<CleanupPlanView>(await plans.GetLatestAsync(aliceMail, default));
-            Assert.Equal(2, plan.Included);
-
-            var apply = await RunAsync(jobs, Apply(aliceMail, plan, plan.Digest));
-
-            Assert.Contains("Reconnect the account and enable cleanup again", apply.Message, StringComparison.Ordinal);
-            Assert.Empty(test.Provider.AttemptedWrites);
-            var finished = Assert.IsType<CleanupPlanView>(await plans.GetAsync(plan.Id, default));
-            Assert.All(finished.Groups.Where(g => !g.Excluded), g => Assert.Equal((0, 0), (g.Moved, g.Unknown)));
-            Assert.Equal(["n1", "n2"], await GroupAsync(test, alice, aliceMail, InboxGroup.SuggestedCleanup));
         }
         finally
         {
@@ -180,19 +141,31 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
             message.GetProperty("subject").GetString()!, message.GetProperty("body").GetString()!))];
     }
 
-    private static async Task<WorkItemProgress> RunAsync(IAgentOrchestratorService jobs, TabWorkRequest request)
+    // Each wait takes the owner's job change token before reading, so a finish between the read and the wait still wakes it.
+    private static async Task<WorkItemProgress> RunAsync(ITayOsUser user, TabWorkRequest request)
     {
-        var job = await jobs.QueueAsync(request);
+        var jobs = user.Jobs;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var job = await jobs.QueueAsync(request, timeout.Token);
         while (true)
         {
-            var latest = await jobs.GetByIdAsync(job.Id);
+            var changed = user.Changes.Watch(ChangeTopic.Jobs);
+            var latest = await jobs.GetByIdAsync(job.Id, timeout.Token);
             if (latest is { IsTerminal: true })
             {
                 return latest;
             }
-            await Task.Delay(40, timeout.Token);
+            await ChangedAsync(changed, timeout.Token);
         }
+    }
+
+    private static async Task ChangedAsync(IChangeToken token, CancellationToken ct)
+    {
+        var changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var registration = token.RegisterChangeCallback(state => ((TaskCompletionSource)state!).TrySetResult(), changed);
+        if (token.HasChanged)
+            changed.TrySetResult();
+        await changed.Task.WaitAsync(ct);
     }
 
     private static async Task<List<string>> GroupAsync(InboxDatabaseTest test, Guid owner, string alias, InboxGroup group) =>

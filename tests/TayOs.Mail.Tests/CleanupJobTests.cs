@@ -265,6 +265,25 @@ public sealed class CleanupJobTests
     }
 
     [Fact]
+    public async Task AConfirmedCleanupStopsBeforeAnyWriteWhenTheAccountBindsNoMoveFeature()
+    {
+        // Arrange
+        await using var test = await CreateAsync(access: CanMove);
+        test.Cleanup.Suggest("n1");
+        test.Cleanup.Suggest("n2");
+        var (plan, apply) = await ConfirmAsync(test);
+
+        // Act
+        var outcome = await test.RunAsync(MailJobKinds.ApplyCleanupPlan, Payload, apply);
+
+        // Assert
+        Assert.Contains("Reconnect the account and enable cleanup again", outcome.Message, StringComparison.Ordinal);
+        var finished = Assert.IsType<CleanupPlanView>(await test.Mail.CleanupPlans.GetAsync(plan.Id, default));
+        Assert.All(finished.Groups.Where(group => !group.Excluded), group => Assert.Equal((0, 0), (group.Moved, group.Unknown)));
+        Assert.Equal(2, plan.Included);
+    }
+
+    [Fact]
     public async Task AnApprovedUnsubscribeIsSentOnceBeforeItsMessageMovesAndItsAddressIsNeverShown()
     {
         // Arrange

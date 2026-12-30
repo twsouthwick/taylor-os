@@ -178,6 +178,44 @@ public sealed class NewsFeedFetchTests
         Assert.Equal([origin, cached, moved], Content(test));
     }
 
+    [Fact]
+    public async Task ACrossOriginRedirectChecksTheTargetsCrawlPolicyWithoutForwardingValidators()
+    {
+        // Arrange
+        const string url = "https://article.example/story?test-token=synthetic-secret";
+        var requests = new List<(string Host, string Path)>();
+        await using var test = Host(request =>
+        {
+            var uri = request.RequestUri!;
+            requests.Add((uri.Host, uri.AbsolutePath));
+            Assert.Contains("TaylorOS", request.Headers.UserAgent.ToString());
+            Assert.False(request.Headers.Contains("Referer"));
+            if (uri.AbsolutePath == "/story")
+            {
+                Assert.Single(request.Headers.IfNoneMatch);
+                return Redirect("https://redirect.example/private?key=private-fixture");
+            }
+            Assert.Empty(request.Headers.IfNoneMatch);
+            return uri.Host == "redirect.example"
+                ? new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("User-agent: *\nDisallow: /private\n", Encoding.UTF8, "text/plain")
+                }
+                : new HttpResponseMessage(HttpStatusCode.NotFound);
+        }, robots: true);
+        var (user, feed) = await FollowAsync(test, url);
+
+        // Act
+        var error = await Assert.ThrowsAsync<FeedInputException>(() =>
+            FetchAsync(user, feed, new FeedValidators(url, "\"private-validator\"", null)));
+
+        // Assert
+        Assert.Contains("robots.txt disallows", error.Message);
+        Assert.DoesNotContain("synthetic-secret", error.Message);
+        Assert.DoesNotContain("private-fixture", error.Message);
+        Assert.Equal([("article.example", "/robots.txt"), ("article.example", "/story"), ("redirect.example", "/robots.txt")], requests);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

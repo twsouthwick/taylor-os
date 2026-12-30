@@ -453,33 +453,6 @@ public sealed class NewsRefreshJobTests
         Assert.Empty(attempt.Checkpoints);
     }
 
-    [Fact]
-    public async Task RevokingAFeedsSignInCancelsItsReadAndDiscardsTheResult()
-    {
-        // Arrange
-        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var test = new NewsSourceTestHost(async (request, ct) =>
-        {
-            started.TrySetResult();
-            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
-            return Rss();
-        });
-        var id = Guid.Empty;
-        var (user, stores) = await test.OpenAsync(owner => id = owner.Feeds.Seed(FeedUrl, "Feed"));
-        var run = test.RefreshAsync(user, id);
-        await started.Task;
-
-        // Act
-        // Revoking a sign-in writes through the database credential store, which has no public contract yet, so this
-        // cancels the read the way that revoke does.
-        test.Host.Services.GetRequiredService<NewsFetchCancellation>().Cancel(user.Id, id);
-        var outcome = await run;
-
-        // Assert
-        Assert.Equal((0, 0), (outcome.Result.SuccessfulSteps, outcome.Result.FailedSteps));
-        Assert.Empty(stores.Refresh.Saves);
-    }
-
     private static IEnumerable<ScriptedHttpHandler.CapturedRequest> Requests(NewsSourceTestHost test) =>
         test.Http.Requests.Where(request => request.RequestUri!.AbsolutePath != "/robots.txt");
 

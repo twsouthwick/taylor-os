@@ -1,6 +1,7 @@
-using Microsoft.Extensions.DependencyInjection;
-using TayOs.Tests.Infrastructure;
+using System.Text.Json;
 using TayOs.Plugins;
+using TayOs.Services.News;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -8,59 +9,75 @@ namespace TayOs.Tests;
 [Collection(AppHostCollection.Name)]
 public sealed class NewsAgentFeedsTests(PostgresFixture postgres)
 {
+    private static readonly DateTimeOffset Timestamp = new(2026, 1, 2, 0, 0, 0, TimeSpan.Zero);
+
     [PostgresFact]
-    public async Task AgentsReadOnlyActivePublicFeedExcerptsInTheOwnersScope()
+    public async Task TheNewsToolReadsOnlyTheOwnersSelectedActiveFeedsPublicExcerptsNewestFirst()
     {
-        await using var database = await postgres.CreateNewsMigratedAsync();
-        var factory = database.CreateNewsContextFactory();
-        var users = new AppUserStore(factory, TimeProvider.System);
-        var owner = await users.ResolveAsync("https://login.example.test", "owner", null, default);
-        var other = await users.ResolveAsync("https://login.example.test", "other", null, default);
-        var selected = new NewsSubscription { FeedUrl = "https://news.example.test/selected", Title = "Selected" };
-        var unselected = new NewsSubscription { FeedUrl = "https://news.example.test/unselected", Title = "Unselected" };
-        var timestamp = new DateTimeOffset(2026, 1, 2, 0, 0, 0, TimeSpan.Zero);
-        await using (var db = new OwnerContexts(factory).CreateDbContext(owner))
+        // Arrange
+        await using var host = await NewsPostgresHost.CreateAsync(postgres);
+        var (owner, selected) = await SeedAsync(host);
+        var other = await host.OpenAsync("other");
+        var store = host.Store<INewsFeedStore>(owner);
+
+        // Act
+        var newest = await ReadAsync(host, owner, selected, 1);
+        var all = await ReadAsync(host, owner, selected, 10);
+        var otherGrant = await Scope(other).ResolveAsync(other.Id, selected.ToString(), default);
+        var otherRead = await ReadAsync(host, other, selected, 10);
+        var before = (await Scope(owner).ResolveAsync(owner.Id, selected.ToString(), default))?.Revision;
+        await SetPausedAsync(true);
+        var paused = await Scope(owner).ResolveAsync(owner.Id, selected.ToString(), default);
+        await SetPausedAsync(false);
+        var resumed = (await Scope(owner).ResolveAsync(owner.Id, selected.ToString(), default))?.Revision;
+        var removed = await store.RemoveAsync(selected, default);
+
+        // Assert
+        var item = Assert.Single(newest);
+        Assert.Equal(("public", "public excerpt", Timestamp),
+            (item.GetProperty("reference").GetString(), item.GetProperty("excerpt").GetString(), item.GetProperty("timestamp").GetDateTimeOffset()));
+        Assert.Equal(["older", "public"], all.Select(entry => entry.GetProperty("reference").GetString()).Order());
+        Assert.DoesNotContain("Do not send the full article.", JsonSerializer.Serialize(all));
+        Assert.Null(otherGrant);
+        Assert.Empty(otherRead);
+        Assert.NotNull(before);
+        Assert.Null(paused);
+        Assert.NotNull(resumed);
+        Assert.NotEqual(before, resumed);
+        Assert.True(removed);
+        Assert.Null(await Scope(owner).ResolveAsync(owner.Id, selected.ToString(), default));
+        Assert.Empty(await ReadAsync(host, owner, selected, 10));
+
+        async Task SetPausedAsync(bool pause)
         {
-            db.NewsSubscriptions.AddRange(selected, unselected);
-            db.NewsEntries.AddRange(Entry(selected, "public", timestamp), Entry(selected, "older", timestamp.AddDays(-1)),
-                Entry(selected, "private", timestamp.AddDays(1), privateFeed: true), Entry(unselected, "other", timestamp.AddDays(2)));
-            await db.SaveChangesAsync();
+            var view = Assert.Single(await store.ListAsync([], default), feed => feed.Id == selected);
+            Assert.Equal(NewsEditResult.Updated, await store.EditAsync(selected, view.Version, view.Title, null, pause, default));
         }
+    }
 
-        var contexts = new OwnerContexts(factory);
-        var user = contexts.User(owner);
-        await using var services = new ServiceCollection().BuildServiceProvider();
-        await new NewsUserLink().BindAsync(user, services);
-        var ownerStore = UserNews.Of(user).SubscriptionStore;
-        var otherStore = new NewsSubscriptionStore(contexts.User(other).Data);
-        var tool = new ReadAgentNews();
-        var context = new AgentToolContext<AgentFeedResource>(user, new(selected.Id));
-        var item = Assert.Single((await tool.ReadAsync(context, new(1), default)).UntrustedSourceItems);
-        Assert.Equal(("public", "public excerpt", timestamp), (item.Reference, item.Excerpt, item.Timestamp));
-        Assert.Equal(["older", "public"], (await tool.ReadAsync(context, new(10), default)).UntrustedSourceItems.Select(entry => entry.Reference).Order());
-        var scope = Assert.IsAssignableFrom<AgentToolScopeProvider<AgentFeedResource>>(user.GetAgentToolScope(typeof(AgentFeedResource)));
-        Assert.Empty(await scope.ListAsync(default));
-        Assert.Null(await otherStore.ReadModelFeedRevisionAsync(selected.Id, default));
-        Assert.Empty(await otherStore.ReadModelFeedExcerptsAsync(selected.Id, 10, default));
-        var beforePause = await ownerStore.ReadModelFeedRevisionAsync(selected.Id, default);
-        var selectedView = Assert.Single(await ownerStore.ListAsync([], default), feed => feed.Id == selected.Id);
-        Assert.Equal(NewsEditResult.Updated, await ownerStore.EditAsync(selected.Id, selectedView.Version, selected.Title, null, paused: true));
-        Assert.Null(await ownerStore.ReadModelFeedRevisionAsync(selected.Id, default));
-        var pausedView = Assert.Single(await ownerStore.ListAsync([], default), feed => feed.Id == selected.Id);
-        Assert.Equal(NewsEditResult.Updated, await ownerStore.EditAsync(selected.Id, pausedView.Version, selected.Title, null, paused: false));
-        var resumedRevision = await ownerStore.ReadModelFeedRevisionAsync(selected.Id, default);
-        Assert.NotNull(resumedRevision);
-        Assert.NotEqual(beforePause, resumedRevision);
-        Assert.True(await ownerStore.RemoveAsync(selected.Id));
-        Assert.Null(await ownerStore.ReadModelFeedRevisionAsync(selected.Id, default));
-        Assert.Empty(await ownerStore.ReadModelFeedExcerptsAsync(selected.Id, 10, default));
+    private static async Task<(ITayOsUser Owner, Guid Selected)> SeedAsync(NewsPostgresHost host)
+    {
+        var owner = await host.OpenAsync("owner");
+        var selected = await host.FollowAsync(owner, "https://news.example.test/selected", "Selected");
+        var unselected = await host.FollowAsync(owner, "https://news.example.test/unselected", "Unselected");
+        await host.InsertEntryAsync(owner, selected, Entry("public", Timestamp));
+        await host.InsertEntryAsync(owner, selected, Entry("older", Timestamp.AddDays(-1)));
+        await host.InsertEntryAsync(owner, selected, Entry("private", Timestamp.AddDays(1)) with { FromPrivateFeed = true });
+        await host.InsertEntryAsync(owner, unselected, Entry("other", Timestamp.AddDays(2)));
+        return (owner, selected);
+    }
 
-        static NewsEntry Entry(NewsSubscription subscription, string key, DateTimeOffset at, bool privateFeed = false) =>
-            new()
-            {
-                SubscriptionId = subscription.Id, Key = key, ContentHash = key, FeedTitle = subscription.Title,
-                Title = key, Excerpt = $"{key} excerpt", ArticleText = "Do not send the full article.",
-                FirstSeenAtUtc = at, FromPrivateFeed = privateFeed
-            };
+    private static SavedEntry Entry(string key, DateTimeOffset at) => new(key, Excerpt: $"{key} excerpt", FirstSeenAtUtc: at,
+        ArticleText: "Do not send the full article.");
+
+    private static AgentToolScopeProvider<AgentFeedResource> Scope(ITayOsUser user) =>
+        Assert.IsAssignableFrom<AgentToolScopeProvider<AgentFeedResource>>(user.GetAgentToolScope(typeof(AgentFeedResource)));
+
+    private static async Task<JsonElement[]> ReadAsync(NewsPostgresHost host, ITayOsUser user, Guid feed, int limit)
+    {
+        var tool = host.Services.GetRequiredKeyedService<AgentToolRegistration>("tayos.news");
+        var result = await tool.ReadAsync(host.Services, user, new AgentFeedResource(feed),
+            JsonSerializer.SerializeToElement(new { limit }), default);
+        return [.. result.GetProperty("untrustedSourceItems").EnumerateArray()];
     }
 }
