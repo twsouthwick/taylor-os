@@ -233,7 +233,7 @@ Tests must not contact real providers or use real accounts.
 | Enable automatic triage for one mailbox; connection alone, another owner and a replaced grant do not authorize it | `InboxTriageDatabaseTests`, `MailTabTests` |
 | Backfill the Inbox, then process changes; a crashed attempt resumes without redoing saved inference, and unchanged threads reuse their results | `InboxTriageDatabaseTests` |
 | Retrieve entire Outlook and Gmail conversations, including earlier sent or archived messages, without loading attachments or resources | `InboxReaderTests` |
-| Keep a request at the end of a long message through reduction; reject invented model references and stop before dispatch if consent changed | `InboxTriageDatabaseTests`, `InboxTriageInferenceTests` |
+| Keep a request at the end of a long message through reduction; reject invented model references and stop before dispatch if consent changed | `InboxTriageTests` (`TayOs.Mail.Tests`), `InboxTriageDatabaseTests` |
 | Report incomplete coverage and keep the last good result and action completion; display it on Today after a background update without a refresh click | `InboxTriageDatabaseTests`, `MailTabTests` |
 
 - **News extraction:** substitute `IArticleReader` in refresh-job tests to supply extraction

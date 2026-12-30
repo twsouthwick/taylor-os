@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Microsoft.Agents.AI;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
@@ -46,10 +45,6 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         var agent = new FakeAIAgent(NeedsReply);
         await run.CompleteAsync(await run.ClaimAsync(), reader, agent);
 
-        var prompt = Assert.Single(Assert.Single(agent.Runs)).Text;
-        var json = prompt[prompt.IndexOf('\n')..];
-        using var data = JsonDocument.Parse(json);
-        Assert.Equal("Receipts", data.RootElement.GetProperty("folders").GetProperty("m1").GetString());
         var today = await test.Inbox.GetTodayAsync(default);
         var message = Assert.Single(today.NeedsYou.Messages);
         Assert.Equal(("a", "Receipts"), (message.MessageId, message.FolderName));
@@ -175,68 +170,29 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
-    public async Task ConsentAndGrantAreRecheckedBeforeDispatchAndBeforePublication()
+    public async Task ConsentRevokedDuringInferenceKeepsTheRealStoreFromPublishing()
     {
+        // Arrange
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
         var (alias, _) = await test.ConnectAsync(test.OwnerId, "graph", "mail");
         var run = new Harness(test, alias);
         Assert.True(await run.EnableAsync());
+        var grant = (await run.StatusAsync()).GrantRevision;
         await run.SyncAsync(true, InboxDatabaseTest.Message("a", "First"));
         await run.QueueAsync();
         var job = await run.ClaimAsync();
-        var status = await run.StatusAsync();
-        var reader = new Reader(_ => [Message("a", "Review report")],
-            () => run.Store.SetConsentAsync(alias, status.GrantRevision, false, default));
-        var agent = new FakeAIAgent(NeedsReply);
-        var revoked = await Assert.ThrowsAsync<JobFailedException>(() => run.RunAsync(job, reader, agent));
-        Assert.Equal("triage_superseded", revoked.ErrorCode);
-        Assert.Empty(agent.Runs);
-        Assert.Null(await run.Briefs.ReadAsync(alias, default));
-        Assert.True(await FinishAsync(test, job, WorkItemStatus.Completed, "Done.", null, null, TimeSpan.Zero, default));
-
-        Assert.True(await run.EnableAsync());
-        await run.SyncAsync(true, InboxDatabaseTest.Message("a", "First"));
-        await run.QueueAsync();
-        var duringStartup = await run.ClaimAsync();
-        test.OnAgentStart = ct => run.Store.SetConsentAsync(alias, status.GrantRevision, false, ct);
-        var startupRevoked = await Assert.ThrowsAsync<JobFailedException>(
-            () => run.RunAsync(duringStartup, new Reader(_ => [Message("a", "Review report")]), agent));
-        test.OnAgentStart = null;
-        Assert.Equal("triage_superseded", startupRevoked.ErrorCode);
-        Assert.Empty(agent.Runs);
-        Assert.Null(await run.Briefs.ReadAsync(alias, default));
-        Assert.True(await FinishAsync(test, duringStartup, WorkItemStatus.Completed, "Done.", null, null, TimeSpan.Zero, default));
-
-        Assert.True(await run.EnableAsync());
-        await run.SyncAsync(true, InboxDatabaseTest.Message("a", "First"));
-        await run.QueueAsync();
-        var beforeSave = await run.ClaimAsync();
-        async Task<AgentResponse> RevokeDuringInference(CancellationToken ct)
+        var agent = new FakeAIAgent((Func<CancellationToken, Task<AgentResponse>>)(async ct =>
         {
-            Assert.True(await run.Store.SetConsentAsync(alias, status.GrantRevision, false, ct));
+            Assert.True(await run.Store.SetConsentAsync(alias, grant, false, ct));
             return new(new ChatMessage(ChatRole.Assistant, NeedsReply));
-        }
-        var dispatched = new FakeAIAgent((Func<CancellationToken, Task<AgentResponse>>)RevokeDuringInference);
-        var validReader = new Reader(_ => [Message("a", "Review report")]);
-        var rejected = await Assert.ThrowsAsync<JobFailedException>(() => run.RunAsync(beforeSave, validReader, dispatched));
-        Assert.Equal("triage_superseded", rejected.ErrorCode);
-        Assert.Single(dispatched.Runs);
-        Assert.Null(await run.Briefs.ReadAsync(alias, default));
-        Assert.True(await FinishAsync(test, beforeSave, WorkItemStatus.Completed, "Done.", null, null, TimeSpan.Zero, default));
+        }));
 
-        Assert.True(await run.EnableAsync());
-        await run.SyncAsync(true, InboxDatabaseTest.Message("a", "First"));
-        await run.QueueAsync();
-        var queuedBeforeReconnect = await run.ClaimAsync();
-        await using var users = new OpenedUsers(test.Services);
-        var accounts = await users.AccountsAsync(test.OwnerId);
-        var grant = (await accounts.GetGrantAsync(alias, default))!;
-        Assert.Equal("reconnected", await accounts.SaveAsync("graph", new(alias, grant.Revision),
-            new("mail", "mail"), grant.Tokens, default));
-        var superseded = await Assert.ThrowsAsync<JobFailedException>(() => run.RunAsync(queuedBeforeReconnect, validReader, agent));
-        Assert.Equal("triage_superseded", superseded.ErrorCode);
-        Assert.False((await run.StatusAsync()).Enabled);
-        Assert.Empty(agent.Runs);
+        // Act
+        var failure = await Record.ExceptionAsync(() => run.RunAsync(job, new Reader(_ => [Message("a", "Review report")]), agent));
+
+        // Assert
+        Assert.Equal("triage_superseded", Assert.IsType<JobFailedException>(failure).ErrorCode);
+        Assert.Single(agent.Runs);
         Assert.Null(await run.Briefs.ReadAsync(alias, default));
     }
 
@@ -293,32 +249,6 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         Assert.True(Assert.Single(Assert.Single((await run.Briefs.ReadAsync(alias, default))!.Messages).Actions).Done);
     }
 
-    [PostgresTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task InFlightTriageRequiresTheCurrentDisclosureBeforeDispatchAndPublication(bool dispatched)
-    {
-        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, "graph", "mail");
-        var run = new Harness(test, alias);
-        Assert.True(await run.EnableAsync());
-        await run.SyncAsync(true, InboxDatabaseTest.Message("a", "First"));
-        await run.QueueAsync();
-        var job = await run.ClaimAsync();
-
-        var reader = new Reader(_ => [Message("a", "Review report")], dispatched ? null : () => AgeConsentAsync(test, alias, default));
-        var agent = dispatched ? new FakeAIAgent((Func<CancellationToken, Task<AgentResponse>>)(async ct =>
-        {
-            await AgeConsentAsync(test, alias, ct);
-            return new(new ChatMessage(ChatRole.Assistant, NeedsReply));
-        })) : new FakeAIAgent();
-        var blocked = await Assert.ThrowsAsync<JobFailedException>(() => run.RunAsync(job, reader, agent));
-
-        Assert.Equal("triage_superseded", blocked.ErrorCode);
-        Assert.Equal(dispatched ? 1 : 0, agent.Runs.Count);
-        Assert.Null(await run.Briefs.ReadAsync(alias, default));
-    }
-
     [PostgresFact]
     public async Task ASuccessfulRetryContinuesTheSweepButANewerSyncMustBeCheckedBeforeItIsFresh()
     {
@@ -357,72 +287,6 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         Assert.NotNull((await run.StatusAsync()).LastCompleteAtUtc);
     }
 
-    [PostgresFact]
-    public async Task LongThreadsAreReducedInChunksAndLateActionsReachTheRightInboxMessage()
-    {
-        const string tail = "Sign the revised lease on Friday";
-        var sent = new DateTimeOffset(2026, 12, 18, 9, 0, 0, TimeSpan.Zero);
-        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, "graph", "mail");
-        var run = new Harness(test, alias);
-        Assert.True(await run.EnableAsync());
-        await run.SyncAsync(true, InboxDatabaseTest.Message("reply-provider-id", "Lease") with { ConversationId = "lease" },
-            InboxDatabaseTest.Message("inbox-provider-id", "Lease") with { ConversationId = "lease" });
-        var reader = new Reader(_ =>
-        [
-            new("sent-provider-id", sent, "Owner", "Lease", "We started the lease review."),
-            new("reply-provider-id", sent.AddHours(1), "Lawyer", "Lease", new string('a', 35_000) + tail),
-            new("inbox-provider-id", sent.AddHours(2), "Building manager", "Lease", "For your information: the office is open.")
-        ]);
-        var replies = Enumerable.Repeat<object>("""{"covered":["p1"],"notes":"Lease background."}""", 8).ToList();
-        replies.Add("""{"covered":["p1"],"notes":"m2: Sign the revised lease on Friday."}""");
-        replies.Add("""{"covered":["p1"],"notes":"m3: The office is open."}""");
-        replies.Add("""{"covered":["p1","p2","p3","p4","p5","p6"],"notes":"The first six parts give the lease background."}""");
-        replies.Add("""{"covered":["p1","p2","p3","p4"],"notes":"m2: Sign the revised lease on Friday; m3: office information only."}""");
-        replies.Add("""
-            {"summary":"Review concluded with a signature request.",
-             "messages":[{"id":"m2","category":"needs_you","why":"The lawyer asked you to sign.","actions":["Sign the revised lease on Friday"]},
-                         {"id":"m3","category":"fyi","why":"","actions":[]}]}
-            """);
-        var agent = new FakeAIAgent([.. replies]);
-        await run.QueueAsync();
-
-        await run.CompleteAsync(await run.ClaimAsync(), reader, agent);
-
-        var saved = Assert.IsType<InboxBriefing>(await run.Briefs.ReadAsync(alias, default));
-        var reply = saved.Messages.Single(m => m.Id == "reply-provider-id");
-        Assert.Equal(tail, Assert.Single(reply.Actions).Text);
-        var info = saved.Messages.Single(m => m.Id == "inbox-provider-id");
-        Assert.Equal(BriefingSection.Fyi, info.Section);
-        Assert.Empty(info.Actions);
-        var prompts = agent.Runs.Select(sentRun => Assert.Single(sentRun).Text!).ToArray();
-        Assert.Contains("We started the lease review.", prompts[0]);
-        Assert.Contains(tail, prompts[8]);
-        Assert.Contains("the office is open", prompts[9]);
-        Assert.Contains(tail, prompts[^2]);
-        Assert.Contains(tail, prompts[^1]);
-        Assert.All(prompts, prompt => Assert.DoesNotContain("-provider-id", prompt));
-    }
-
-    [PostgresFact]
-    public async Task AReplyAboutAMessageThatWasNotSentIsRejected()
-    {
-        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, "graph", "mail");
-        var run = new Harness(test, alias);
-        Assert.True(await run.EnableAsync());
-        await run.SyncAsync(true, InboxDatabaseTest.Message("real", "Report"));
-        await run.QueueAsync();
-        var agent = new FakeAIAgent("""{"summary":"Summary","messages":[{"id":"m2","category":"fyi","why":"","actions":[]}]}""");
-
-        await run.CompleteAsync(await run.ClaimAsync(), new Reader(_ => [Message("real", "Contents")]), agent);
-
-        // The conversation isn't updated; the sweep records why and publishes nothing for it.
-        Assert.Single(agent.Runs);
-        Assert.NotNull((await run.StatusAsync()).Error);
-        Assert.Empty((await run.Briefs.ReadAsync(alias, default))?.Messages ?? []);
-    }
-
     private static ConversationMessage Message(string id, string body, int minute = 0) =>
         new(id, DateTimeOffset.UnixEpoch.AddMinutes(minute), "", "Report", body);
 
@@ -436,12 +300,11 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
     }
 
     // Binds as each account's conversation feature and reads with the account's own token source.
-    private sealed class Reader(Func<TriageThread, IReadOnlyList<ConversationMessage>> messages, Func<Task>? afterAuthorize = null)
+    private sealed class Reader(Func<TriageThread, IReadOnlyList<ConversationMessage>> messages)
     {
-        public IConversationFeature Bind(IAccountFeatureContext context) => new Feature(messages, afterAuthorize, context);
+        public IConversationFeature Bind(IAccountFeatureContext context) => new Feature(messages, context);
 
-        private sealed class Feature(Func<TriageThread, IReadOnlyList<ConversationMessage>> messages, Func<Task>? afterAuthorize,
-            IAccountFeatureContext context) : IConversationFeature
+        private sealed class Feature(Func<TriageThread, IReadOnlyList<ConversationMessage>> messages, IAccountFeatureContext context) : IConversationFeature
         {
             public async Task<IReadOnlyList<ConversationMessage>> ReadAsync(TriageThread thread, ProviderRequestCheck authorize,
                 CancellationToken ct)
@@ -449,7 +312,6 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
                 await authorize(ct);
                 Assert.StartsWith("synthetic-access-", await context.Tokens.GetAsync(ct));
                 await authorize(ct);
-                if (afterAuthorize is not null) await afterAuthorize();
                 return messages(thread);
             }
         }

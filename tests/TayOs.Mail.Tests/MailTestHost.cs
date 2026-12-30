@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using NSubstitute;
 using TayOs.Accounts;
 using TayOs.Data;
@@ -32,22 +33,35 @@ internal sealed class MailTestHost : IAsyncDisposable
     public InboxWriteFence Fence => new(Revision, _owner, Guid.NewGuid(), Guid.NewGuid());
     public IUserMail Mail => _user.Mail;
     public InMemoryJobQueue Queue { get; } = new(TimeProvider.System);
+    public Guid Consent { get; } = Guid.NewGuid();
+    public InMemoryInboxTriageRunStore Triage { get; }
+    public InMemoryInboxTriageScheduleStore DueTriage { get; } = new();
+    public Guid OwnerId => _owner;
+    private Action<IFeatureCollection> _seed = null!;
+    private readonly TaskCompletionSource<TabWorkRequest> _queued = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>Completes with the first request a user queued through <see cref="Queue"/>.</summary>
+    public Task<TabWorkRequest> FirstQueued => _queued.Task;
 
     private MailTestHost()
     {
         Inbox = new(_owner);
         Folders = new(_owner);
+        Triage = new(Revision, Consent);
     }
 
     public static async Task<MailTestHost> CreateAsync(IInboxChangesFeature? inbox = null, IMailFoldersFeature? folders = null,
         IInboxBriefingSource? briefings = null, IChatClient? chat = null,
         ConnectedAccountAccess access = ConnectedAccountAccess.MailRead, bool superseded = false, bool missingGrant = false,
-        bool embeddings = false)
+        bool embeddings = false, IConversationFeature? conversations = null)
     {
         var test = new MailTestHost();
         try
         {
             test._host.With<IInboxStore>(test.Inbox).With<IMailFolderStore>(test.Folders)
+                .With<IInboxTriageRunStore>(test.Triage)
+                .With<IInboxTriageScheduleStore>(test.DueTriage)
+                .With<IOwnerScopeFactory>(new Scopes(test))
                 .With<IConnectedAccountState>(test._state)
                 .With<IUserData>(new UserData(test._owner))
                 .With<IDataProtectionProvider>(new EphemeralDataProtectionProvider())
@@ -81,19 +95,25 @@ internal sealed class MailTestHost : IAsyncDisposable
             var features = new FeatureCollection();
             features.Set(inbox);
             features.Set(folders);
+            features.Set(conversations);
             account.Alias.Returns(Alias);
             account.Features.Returns(features);
             test._grants.Set(Alias, superseded ? Guid.NewGuid() : test.Revision, account);
             var jobs = Substitute.For<IAgentOrchestratorService>();
-            jobs.QueueAsync(Arg.Any<TabWorkRequest>(), Arg.Any<CancellationToken>()).Returns(call =>
-                test.Queue.EnqueueAsync(call.Arg<TabWorkRequest>(), replaySafe: true, call.Arg<CancellationToken>()));
-            test._user = await test._host.OpenUserAsync(test._owner, userFeatures =>
+            jobs.QueueAsync(Arg.Any<TabWorkRequest>(), Arg.Any<CancellationToken>()).Returns(async call =>
+            {
+                var progress = await test.Queue.EnqueueAsync(call.Arg<TabWorkRequest>(), replaySafe: true, call.Arg<CancellationToken>());
+                test._queued.TrySetResult(call.Arg<TabWorkRequest>());
+                return progress;
+            });
+            test._seed = userFeatures =>
             {
                 userFeatures.Set<IUserAccountGrants>(test._grants);
                 userFeatures.SetKeyed<IConnectedAccount>(Alias, account);
                 userFeatures.Set(chat);
                 userFeatures.Set(jobs);
-            });
+            };
+            test._user = await test._host.OpenUserAsync(test._owner, test._seed);
             return test;
         }
         catch
@@ -103,12 +123,21 @@ internal sealed class MailTestHost : IAsyncDisposable
         }
     }
 
-    public Task<JobOutcome> RunAsync(JobKind kind, CancellationToken ct = default)
+    public Task<JobOutcome> RunAsync(JobKind kind, CancellationToken ct = default) =>
+        RunAsync(kind, JsonSerializer.Serialize(new DashboardJobPayload("mail", "Mail test", null)), ct);
+
+    /// <summary>Runs one automatic triage batch under the test's consent.</summary>
+    public Task<JobOutcome> TriageAsync(CancellationToken ct = default) => RunAsync(MailJobKinds.TriageInbox,
+        JsonSerializer.Serialize(new JobPayload<Guid>("mail", "Automatic Inbox triage", null, Consent)), ct);
+
+    private Task<JobOutcome> RunAsync(JobKind kind, string payload, CancellationToken ct)
     {
         var job = _user.Services.GetServices<JobRegistration>().Single(registration => registration.Kind == kind);
-        var title = new DashboardJobPayload("mail", "Mail test", null);
-        return job.RunAsync(_user.Services, JsonSerializer.Serialize(title), new Attempt(_user, kind, Guid.NewGuid()), ct);
+        return job.RunAsync(_user.Services, payload, new Attempt(_user, kind, Guid.NewGuid()), ct);
     }
+
+    /// <summary>The module's hosted services, which the test host never starts on its own.</summary>
+    public IEnumerable<IHostedService> HostedServices => _user.Services.GetServices<IHostedService>();
 
     public async Task<long> CacheGenerationAsync()
     {
@@ -119,6 +148,17 @@ internal sealed class MailTestHost : IAsyncDisposable
     public ValueTask DisposeAsync() => _host.DisposeAsync();
 
     public static InboxMessage Message(string id) => new(id, "sender@example.test", $"Message {id}", Now, false, "Preview");
+
+    // Opens the test's owner again with the same features, as the worker and schedulers do for each owner.
+    private sealed class Scopes(MailTestHost test) : IOwnerScopeFactory
+    {
+        public ValueTask<AsyncServiceScope> CreateSystemScopeAsync() =>
+            ValueTask.FromResult(test._user.Services.GetRequiredService<IServiceScopeFactory>().CreateAsyncScope());
+
+        public async ValueTask<IOpenTayOsUser> OpenUserAsync(Guid ownerId, CancellationToken ct = default) =>
+            ownerId == test._owner ? await test._host.OpenUserAsync(ownerId, test._seed, ct)
+                : throw new OwnerMissingException();
+    }
 
     private sealed class Attempt(ITayOsUser user, JobKind kind, Guid jobId)
         : JobContext(new(jobId, Guid.NewGuid(), kind, 1, Alias, new(user.Id, jobId, Guid.NewGuid())),
