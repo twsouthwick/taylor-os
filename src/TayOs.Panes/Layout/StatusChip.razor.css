@@ -6,7 +6,7 @@
     border-radius: var(--radius-pill);
     color: var(--text-muted);
     font-size: 0.75rem;
-    font-weight: 600;
+    font-weight: var(--weight-label);
     white-space: nowrap;
 }
 

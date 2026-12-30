@@ -8,7 +8,7 @@
 
 .watched-mailbox-label {
     display: block;
-    font-weight: 600;
+    font-weight: var(--weight-label);
     padding: .5rem;
 }
 

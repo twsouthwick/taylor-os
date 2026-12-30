@@ -3,22 +3,29 @@
     gap: 0.25rem;
     padding: 0.2rem;
     border: 1px solid var(--line);
-    border-radius: var(--radius-pill);
+    border-radius: var(--radius-nav);
     background: var(--surface-muted);
 }
 
 .mail-section-tab {
     padding: 0.3rem 0.9rem;
     border: 0;
-    border-radius: var(--radius-pill);
+    border-radius: var(--radius-nav);
     background: transparent;
     color: var(--text-muted);
-    font-weight: 600;
+    font-weight: var(--weight-label);
 }
 
-.mail-section-tab[aria-current="page"] {
-    background: var(--accent-soft);
-    color: var(--accent);
+.mail-section-tab:hover {
+    background: var(--state-hover);
+}
+
+.mail-section-tab[aria-current="page"],
+.mail-section-tab[aria-current="page"]:hover {
+    background: var(--nav-selected-bg);
+    color: var(--nav-selected-text);
+    font-weight: var(--nav-selected-weight);
+    box-shadow: var(--tab-selected-indicator);
 }
 
 @media (max-width: 56rem), (pointer: coarse) {

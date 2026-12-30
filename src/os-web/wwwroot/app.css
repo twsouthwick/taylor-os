@@ -59,6 +59,7 @@ h1, h2, h3, h4, h5, p {
 h1, h2, h3, h4, h5 {
     font-weight: var(--subheading-weight);
     line-height: 1.2;
+    letter-spacing: var(--heading-tracking);
 }
 
 :where(h1, h2, h3, h4, h5) {
@@ -66,18 +67,17 @@ h1, h2, h3, h4, h5 {
 }
 
 h1 {
-    font-size: clamp(1.625rem, 3vw, 2.125rem);
+    font-size: var(--type-h1);
     font-weight: var(--heading-weight);
-    letter-spacing: -0.025em;
 }
 
 h2 {
-    font-size: 1.25rem;
-    letter-spacing: -0.015em;
+    font-size: var(--type-h2);
+    font-weight: var(--title-weight);
 }
 
 h3 {
-    font-size: 1.0625rem;
+    font-size: var(--type-h3);
 }
 
 h4, h5 {
@@ -121,32 +121,43 @@ textarea,
 
 button,
 .button-primary {
+    border-color: var(--button-border-color);
     border-radius: var(--radius-button);
+    background: var(--button-bg);
+    color: var(--button-text);
+    letter-spacing: var(--button-tracking);
 }
 
 select,
 input:not([type="checkbox"], [type="radio"], [type="file"], [type="hidden"]),
 textarea {
+    border-color: var(--field-border-color);
+    border-block-end-color: var(--field-border-bottom-color);
     border-radius: var(--radius-field);
+    background: var(--field-bg);
     min-block-size: var(--field-min-height);
+}
+
+:is(select, input:not([type="checkbox"], [type="radio"], [type="file"], [type="hidden"]), textarea):focus-visible {
+    box-shadow: var(--focus-ring-inner), var(--field-focus-indicator);
 }
 
 button,
 select,
 .button-primary {
     min-height: var(--control-height);
-    font-size: 0.875rem;
-    font-weight: 600;
+    font-size: var(--button-font-size);
+    font-weight: var(--button-weight);
     cursor: pointer;
 }
 
 button:enabled:hover {
-    background: var(--state-hover);
+    background: var(--button-hover-bg);
 }
 
 /* Same specificity as the hover rule, so pressed only replaces the neutral hover background. */
 button:enabled:hover:where(:active) {
-    background: var(--state-pressed);
+    background: var(--button-pressed-bg);
 }
 
 :is(button, input, select, textarea):disabled {
@@ -156,6 +167,45 @@ button:enabled:hover:where(:active) {
 
 input:is([type="checkbox"], [type="radio"]) {
     accent-color: var(--accent);
+}
+
+/* Switches: each style sets the track and thumb sizes and colors. */
+input[type="checkbox"][role="switch"] {
+    appearance: none;
+    display: inline-grid;
+    align-items: center;
+    flex: none;
+    box-sizing: border-box;
+    inline-size: var(--switch-width);
+    block-size: var(--switch-height);
+    margin: 0;
+    padding-inline: calc((var(--switch-height) - var(--switch-thumb)) / 2 - var(--control-border-width));
+    border: var(--control-border-width) solid var(--switch-track-border);
+    border-radius: var(--radius-pill);
+    background: var(--switch-track);
+    cursor: pointer;
+}
+
+input[type="checkbox"][role="switch"]::before {
+    content: "";
+    inline-size: var(--switch-thumb);
+    block-size: var(--switch-thumb);
+    border-radius: 50%;
+    background: var(--switch-thumb-color);
+    box-shadow: var(--switch-thumb-shadow);
+}
+
+input[type="checkbox"][role="switch"]:checked {
+    padding-inline: calc((var(--switch-height) - var(--switch-thumb-checked)) / 2 - var(--control-border-width));
+    border-color: var(--switch-track-checked);
+    background: var(--switch-track-checked);
+}
+
+input[type="checkbox"][role="switch"]:checked::before {
+    justify-self: end;
+    inline-size: var(--switch-thumb-checked);
+    block-size: var(--switch-thumb-checked);
+    background: var(--switch-thumb-checked-color);
 }
 
 fieldset {
@@ -172,7 +222,7 @@ fieldset > * + * {
 
 legend {
     padding-inline: 0.3rem;
-    font-weight: 650;
+    font-weight: var(--subheading-weight);
 }
 
 .mailbox-actions {
@@ -211,9 +261,10 @@ legend {
     max-width: 32rem;
     margin: clamp(1rem, 7vw, 5rem) auto 0;
     padding: clamp(1.25rem, 5vw, 2.5rem);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--surface);
+    border: var(--card-border);
+    border-radius: var(--radius-card);
+    background: var(--surface-card);
+    box-shadow: var(--card-shadow);
 }
 
 .sign-in-card--warning {

@@ -19,5 +19,5 @@
 }
 
 .generated-label {
-    font-weight: 600;
+    font-weight: var(--weight-label);
 }

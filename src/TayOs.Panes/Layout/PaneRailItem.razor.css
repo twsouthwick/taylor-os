@@ -6,16 +6,22 @@
     width: 100%;
     padding: 0.45rem 0.6rem;
     border-color: transparent;
+    border-radius: var(--radius-nav);
     background: transparent;
     color: var(--text-muted);
     text-align: start;
 }
 
-.pane-rail-item--selected {
-    border-inline-start: 3px solid var(--accent);
-    padding-inline-start: calc(0.6rem - 2px);
-    background: var(--accent-soft);
-    color: var(--accent);
+.pane-rail-item:hover {
+    background: var(--state-hover);
+}
+
+.pane-rail-item--selected,
+.pane-rail-item--selected:hover {
+    background: var(--nav-selected-bg);
+    color: var(--nav-selected-text);
+    font-weight: var(--nav-selected-weight);
+    box-shadow: var(--nav-selected-indicator);
 }
 
 .pane-rail-item__count {

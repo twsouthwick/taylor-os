@@ -48,7 +48,7 @@
     overflow-wrap: anywhere;
 }
 
-.tasks-today__title { font-weight: 600; }
+.tasks-today__title { font-weight: var(--weight-label); }
 
 .tasks-today button:hover,
 .tasks-today button:focus-visible { text-decoration: underline; }
@@ -65,5 +65,5 @@
 .tasks-today .tasks-today__source {
     color: var(--text-muted);
     font-size: 0.8rem;
-    font-weight: 600;
+    font-weight: var(--weight-label);
 }

@@ -23,7 +23,7 @@
     flex-shrink: 0;
     gap: 0.5rem;
     color: var(--text);
-    font-weight: 700;
+    font-weight: var(--weight-strong);
     text-decoration: none;
 }
 

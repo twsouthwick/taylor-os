@@ -157,7 +157,7 @@
 .calendar-day[data-today="true"] .all-day { background: var(--accent-soft); }
 .calendar-day header { display: grid; place-items: center; padding: .3rem .5rem; overflow: hidden; }
 .calendar-day header button { display: inline-flex; align-items: center; gap: .35rem; }
-.calendar-day header [aria-current="date"] { color: var(--accent); font-weight: 700; }
+.calendar-day header [aria-current="date"] { color: var(--accent); font-weight: var(--weight-strong); }
 .all-day {
     display: flex;
     flex-direction: column;

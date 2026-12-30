@@ -7,7 +7,7 @@
 }
 
 .card-facts dt {
-    font-weight: 600;
+    font-weight: var(--weight-label);
 }
 
 .card-facts dd {
