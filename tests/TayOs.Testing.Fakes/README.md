@@ -59,6 +59,10 @@ after a complete read, as the real store does. `InMemoryNewsFeedStore.ExistingLo
 already-followed lookups, and `OpmlEntryUrl` returns the listed URL a list feed came from.
 `InMemoryNewsGroupedDigestStore` backs `INewsGroupedDigestStore`: set `Articles` and `Latest`, and
 read `Reads` for each window the digest job asked for.
+`InMemoryUserPageStore` implements `IUserPageStore` keyed by owner: `Seed`, `SeedLayout` and `MarkSeeded` save
+pages, raw layout JSON and the starter marker without running the rules, and `Pages`, `Layout` and `IsSeeded` read
+them back. A write's changes apply together when it returns. `InMemoryDashboardPreferenceStore` does the same for
+`IDashboardPreferenceStore`. Register them before TayOs.Data's `AddUserPages()`.
 `InMemoryCalendarStore` holds one owner's calendar connections, selections and
 saved previews; tests connect, reconnect or disconnect accounts, complete previews
 and lose leases on it. `InMemorySharedCache` keeps cache entries in process.

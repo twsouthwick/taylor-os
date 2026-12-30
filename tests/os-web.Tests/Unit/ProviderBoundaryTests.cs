@@ -56,7 +56,8 @@ public sealed partial class ProviderBoundaryTests
             typeof(TrafficModule), typeof(MountainsModule)];
 
     // Each platform service's reviewed public surface: its builder entry point, its options and the read APIs panes use.
-    // The host reaches TayOs.Data's internals as its friend assembly, so Data exports nothing.
+    // The host reaches the rest of TayOs.Data's internals as its friend assembly, so Data exports only the user page
+    // registration that tests compose through.
     private static readonly Dictionary<Assembly, Type[]> PlatformSurfaces = new()
     {
         [typeof(JobsModule).Assembly] = [typeof(JobsModule)],
@@ -65,7 +66,7 @@ public sealed partial class ProviderBoundaryTests
             typeof(AiRegistration), typeof(CopilotOptions), typeof(CopilotSessionOptions),
             typeof(CopilotSessionExport), typeof(CopilotSessionRedaction),
         ],
-        [typeof(TayOsDbContext).Assembly] = [],
+        [typeof(TayOsDbContext).Assembly] = [typeof(UserPagesRegistration)],
         [typeof(PostgresPersistence).Assembly] = [typeof(PostgresPersistence)],
     };
     private static readonly Assembly[] Platform =
