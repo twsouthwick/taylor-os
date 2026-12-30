@@ -49,7 +49,6 @@ internal sealed class NewsSourceTestHost : IAsyncDisposable
             ? Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)) : respond(request, ct));
         Host = new TayOsTestHost()
             .With<TimeProvider>(Clock)
-            .With<INewsPublisherEntries>(Publishers)
             .With<IUserProviders>(Providers)
             .With<ITransientFailureDetector>(new TransientFailures())
             .With<IAgentWorkflowRuns>(Workflows);
@@ -63,13 +62,11 @@ internal sealed class NewsSourceTestHost : IAsyncDisposable
             services.AddSingleton<Func<ITayOsUser, INewsFetchCredentials>>(_ => user => _owners[user.Id].Credentials);
             services.AddSingleton<Func<ITayOsUser, INewsRefreshStore>>(_ => user => _owners[user.Id].Refresh);
             services.AddSingleton<Func<ITayOsUser, INewsGroupedDigestStore>>(_ => user => _owners[user.Id].Digests);
+            services.AddSingleton<Func<ITayOsUser, INewsPublisherEntries>>(_ => _ => Publishers);
             services.AddSingleton<ILoggerProvider>(Logs);
             if (rss)
                 tayOs.AddRss();
-#pragma warning disable CS0436
-            // This project still compiles News's source and also gets TayOs.News.dll through os-web, so call it on the type.
-            NewsModule.AddNews(tayOs);
-#pragma warning restore CS0436
+            tayOs.AddNews();
             // News's public fetcher uses this named client; scripted responses replace its network handler.
             if (!realTransport)
                 services.AddHttpClient("news-public").ConfigurePrimaryHttpMessageHandler(() => Http);
@@ -174,7 +171,8 @@ internal sealed class NewsSourceTestHost : IAsyncDisposable
 
     /// <summary>
     /// Starts at the wall clock and moves only when advanced, firing timers such as request deadlines as it does, but
-    /// steps the timestamp an hour on each read, so the fetcher's per-origin request spacing never waits.
+    /// steps the timestamp an hour on each read, so the fetcher's per-origin request spacing never waits. Set
+    /// <see cref="Spaced"/> to keep the timestamp on the clock instead, so spacing waits until the clock is advanced.
     /// </summary>
     public sealed class SteppingTimeProvider : TimeProvider
     {
@@ -182,9 +180,16 @@ internal sealed class NewsSourceTestHost : IAsyncDisposable
         private readonly FakeTimeProvider _timers = new(DateTimeOffset.FromUnixTimeSeconds(System.GetUtcNow().ToUnixTimeSeconds()));
         private long _timestamp;
 
+        /// <summary>Keeps timestamps on the clock, so request spacing waits for <see cref="Advance"/>. Set it before use.</summary>
+        public bool Spaced { get; set; }
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
         public override DateTimeOffset GetUtcNow() => _timers.GetUtcNow();
 
-        public override long GetTimestamp() => Interlocked.Add(ref _timestamp, TimestampFrequency * 3600);
+        public override long GetTimestamp() => Spaced
+            ? _timers.GetUtcNow().UtcTicks
+            : Interlocked.Add(ref _timestamp, TimestampFrequency * 3600);
 
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
             _timers.CreateTimer(callback, state, dueTime, period);

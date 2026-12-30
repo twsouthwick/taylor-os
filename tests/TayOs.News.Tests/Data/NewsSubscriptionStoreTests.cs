@@ -1,8 +1,4 @@
-using Microsoft.Extensions.Time.Testing;
-using Npgsql;
-using TayOs.Data;
 using TayOs.Models;
-using TayOs.Services;
 using TayOs.Services.News;
 using TayOs.Tests.Infrastructure;
 using Xunit;
@@ -16,92 +12,63 @@ public sealed class NewsSubscriptionStoreTests(PostgresFixture postgres)
         new("Synthetic feed", "https://publisher.example/"));
 
     [PostgresFact]
-    public async Task ConcurrentInsertsAndWritesAreOwnerScoped()
+    public async Task EachOwnerFollowsAFeedOnceEvenConcurrentlyAndOnlyTheyCanChangeOrRemoveIt()
     {
-        await using var database = await postgres.CreateNewsMigratedAsync();
-        var factory = database.CreateNewsContextFactory();
-        var time = new FakeTimeProvider();
-        var users = new AppUserStore(factory, time);
-        var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
-        var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
-        NewsSubscriptionStore store(Guid owner) => new(new OwnerContexts(factory).User(owner).Data);
+        // Arrange
+        await using var host = await NewsPostgresHost.CreateAsync(postgres);
+        var alice = host.Store<INewsFeedStore>(await host.OpenAsync("alice"));
+        var bob = host.Store<INewsFeedStore>(await host.OpenAsync("bob"));
 
-        var inserted = await Task.WhenAll(store(alice).InsertAsync([new(Feed, null)], default),
-            store(alice).InsertAsync([new(Feed, null)], default));
+        // Act
+        var inserted = await Task.WhenAll(alice.InsertAsync([new(Feed, null)], default),
+            alice.InsertAsync([new(Feed, null)], default));
+        var bobs = await bob.InsertAsync([new(Feed, "Reading")], default);
+        var feed = Assert.Single(await alice.ListAsync([], default));
+        var existing = await alice.ExistingAsync([Feed.Url], default);
+        var editedByBob = await bob.EditAsync(feed.Id, feed.Version, "Wrong owner", null, true, default);
+        var removedByBob = await bob.RemoveAsync(feed.Id, default);
+        var afterBob = Assert.Single(await alice.ListAsync([], default));
+        var removed = await alice.RemoveAsync(feed.Id, default);
+
+        // Assert
         Assert.Equal([0, 1], inserted.Select(ids => ids.Count).Order());
-        var feed = Assert.Single(await store(alice).ListAsync([], default));
-        Assert.Equal([Feed.Url], await store(alice).ExistingAsync([Feed.Url], default));
-        Assert.Empty(await store(bob).ExistingAsync([Feed.Url], default));
-        Assert.Empty(await store(bob).ListAsync([], default));
-        Assert.Equal(NewsEditResult.Missing, await store(bob).EditAsync(feed.Id, feed.Version, "Wrong owner", null, true));
-        Assert.False(await store(bob).RemoveAsync(feed.Id));
-
-        Assert.Single(await store(bob).InsertAsync([new(Feed, "Reading")], default));
-        Assert.True(await store(alice).RemoveAsync(feed.Id));
-        Assert.Empty(await store(alice).ListAsync([], default));
-        Assert.Equal("Reading", Assert.Single(await store(bob).ListAsync([], default)).Group);
+        Assert.Single(bobs);
+        Assert.Equal(Feed.Url, feed.FeedUrl);
+        Assert.Equal([Feed.Url], existing);
+        Assert.Equal((NewsEditResult.Missing, false), (editedByBob, removedByBob));
+        Assert.Equal(("Synthetic feed", false), (afterBob.Title, afterBob.IsPaused));
+        Assert.True(removed);
+        Assert.Empty(await alice.ListAsync([], default));
+        Assert.Equal("Reading", Assert.Single(await bob.ListAsync([], default)).Group);
     }
 
     [PostgresFact]
-    public async Task StaleEditIsRejectedWithoutOverwritingTheNewerChange()
+    public async Task AnEditOpenedBeforeANewerEditOrARefreshIsRejectedWithoutOverwritingIt()
     {
-        await using var database = await postgres.CreateNewsMigratedAsync();
-        var factory = database.CreateNewsContextFactory();
-        var time = new FakeTimeProvider();
-        var owner = await new AppUserStore(factory, time).ResolveAsync("https://login.example.test", "alice", null, default);
-        NewsSubscriptionStore store(Guid owner) => new(new OwnerContexts(factory).User(owner).Data);
-        Assert.Single(await store(owner).InsertAsync([new(Feed, null)], default));
+        // Arrange
+        await using var host = await NewsPostgresHost.CreateAsync(postgres);
+        var user = await host.OpenAsync("alice");
+        var store = host.Store<INewsFeedStore>(user);
+        Assert.Single(await store.InsertAsync([new(Feed, null)], default));
+        var opened = Assert.Single(await store.ListAsync([], default));
+        Assert.Equal(NewsEditResult.Updated, await store.EditAsync(opened.Id, opened.Version, "Renamed", null, false, default));
+        var renamed = Assert.Single(await store.ListAsync([], default));
+        // The refresh saves under the feed's row lock, which must move its version on.
+        var fence = await host.ClaimRefreshAsync(user);
+        Assert.NotNull(await host.Store<INewsRefreshStore>(user).SaveAsync(fence, opened.Id,
+            new(null, null, null, "Synthetic refresh error.", false), default));
 
-        var opened = Assert.Single(await store(owner).ListAsync([], default));
-        Assert.Equal(NewsEditResult.Updated,
-            await store(owner).EditAsync(opened.Id, opened.Version, "Renamed", null, false));
-        Assert.Equal(NewsEditResult.Conflict,
-            await store(owner).EditAsync(opened.Id, opened.Version, opened.Title, null, true));
+        // Act
+        var staleAfterEdit = await store.EditAsync(opened.Id, opened.Version, opened.Title, null, true, default);
+        var staleAfterRefresh = await store.EditAsync(renamed.Id, renamed.Version, "Edited before the refresh", null, true, default);
 
-        var current = Assert.Single(await store(owner).ListAsync([], default));
-        Assert.Equal(("Renamed", false), (current.Title, current.IsPaused));
-        Assert.NotEqual(opened.Version, current.Version);
-        Assert.Equal(NewsEditResult.Updated,
-            await store(owner).EditAsync(current.Id, current.Version, current.Title, null, true));
-        Assert.True(Assert.Single(await store(owner).ListAsync([], default)).IsPaused);
-    }
-
-    [PostgresFact]
-    public async Task RowLockIsOwnerScopedAndReturnsTheTrackedVersion()
-    {
-        var ct = CancellationToken.None;
-        await using var database = await postgres.CreateNewsMigratedAsync();
-        var factory = database.CreateNewsContextFactory();
-        var users = new AppUserStore(factory, new FakeTimeProvider());
-        var alice = await users.ResolveAsync("https://login.example.test", "alice", null, ct);
-        var bob = await users.ResolveAsync("https://login.example.test", "bob", null, ct);
-        var contexts = new OwnerContexts(factory);
-        var store = new NewsSubscriptionStore(contexts.User(alice).Data);
-        Assert.Single(await store.InsertAsync([new(Feed, null)], ct));
-        var opened = Assert.Single(await store.ListAsync([], ct));
-
-        await using var db = await contexts.User(alice).Data.CreateDbContextAsync(ct);
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-        var locked = Assert.IsType<NewsSubscription>(
-            await db.RowLocks.FindForUpdateAsync<NewsSubscription, Guid>(db, opened.Id, ct));
-        Assert.Equal(opened.Version, locked.Version);
-
-        await using (var other = await contexts.User(bob).Data.CreateDbContextAsync(ct))
-        await using (var otherTx = await other.Database.BeginTransactionAsync(ct))
-        {
-            Assert.Null(await other.RowLocks.FindForUpdateAsync<NewsSubscription, Guid>(other, opened.Id, ct));
-            var error = await Assert.ThrowsAsync<PostgresException>(() => other.Database.ExecuteSqlAsync($"""
-                SELECT "Id" FROM news.subscriptions WHERE "OwnerId" = {alice} AND "Id" = {opened.Id}
-                FOR UPDATE NOWAIT
-                """, ct));
-            Assert.Equal(PostgresErrorCodes.LockNotAvailable, error.SqlState);
-        }
-
-        locked.Title = "Changed under lock";
-        Assert.Equal(1, await db.SaveChangesAsync(ct));
-        await tx.CommitAsync(ct);
-        var saved = Assert.Single(await store.ListAsync([], ct));
-        Assert.Equal(locked.Title, saved.Title);
-        Assert.NotEqual(opened.Version, saved.Version);
+        // Assert
+        Assert.Equal((NewsEditResult.Conflict, NewsEditResult.Conflict), (staleAfterEdit, staleAfterRefresh));
+        var current = Assert.Single(await store.ListAsync([], default));
+        Assert.Equal(("Renamed", false, "Synthetic refresh error."), (current.Title, current.IsPaused, current.RefreshError));
+        Assert.NotEqual(opened.Version, renamed.Version);
+        Assert.NotEqual(renamed.Version, current.Version);
+        Assert.Equal(NewsEditResult.Updated, await store.EditAsync(current.Id, current.Version, current.Title, null, true, default));
+        Assert.True(Assert.Single(await store.ListAsync([], default)).IsPaused);
     }
 }

@@ -1,4 +1,6 @@
 using Bunit;
+using Microsoft.Extensions.Hosting;
+using TayOs.Provider.Rss;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using TayOs.Tests;
 using TayOs.Tests.Fakes;
@@ -8,12 +10,16 @@ namespace TayOs.Tests.Infrastructure;
 /// <summary>Test databases with the News module's and RSS provider's tables, as a host running <c>AddNews()</c> has.</summary>
 internal static class NewsTestDatabase
 {
-    internal static ServiceCollection Registrations()
+    /// <summary>A host with RSS, News and the user host, as composed in production.</summary>
+    internal static HostApplicationBuilder Builder()
     {
-        var services = new ServiceCollection();
-        TestFeedSources.Register(services);
-        return services;
+        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
+        builder.TayOs.AddRss().AddNews().AllowFakeProviders();
+        builder.Services.AddTayOsUserHost();
+        return builder;
     }
+
+    internal static IServiceCollection Registrations() => Builder().Services;
 
     internal static IReadOnlyList<IDbModelBuilderPlugin> Plugins()
     {

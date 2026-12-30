@@ -1,10 +1,4 @@
-using Microsoft.AspNetCore.DataProtection;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Options;
-using Microsoft.Extensions.Time.Testing;
-using TayOs.Data;
 using TayOs.Models;
-using TayOs.Services;
 using TayOs.Services.News;
 using TayOs.Tests.Infrastructure;
 using Xunit;
@@ -14,110 +8,78 @@ namespace TayOs.Data.IntegrationTests;
 [Collection(AppHostCollection.Name)]
 public sealed class NewsArticleRetentionTests(PostgresFixture postgres)
 {
+    private const int RetainedArticlesPerOwner = 100;
+    private const string PublisherExcerptReason =
+        "Taylor OS doesn't sign in to this publisher, so News shows the feed excerpt.";
+
     [PostgresFact]
     public async Task SavingAnArticleTrimsOnlyTheOldestFullTextForItsOwner()
     {
-        await using var database = await postgres.CreateNewsMigratedAsync();
-        var factory = database.CreateNewsContextFactory();
-        var contexts = new OwnerContexts(factory);
-        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 16, 8, 0, 0, TimeSpan.Zero));
-        var now = time.GetUtcNow();
-        var users = new AppUserStore(factory, time);
-        var reader = await users.ResolveAsync("https://login.example.test", "reader", null, default);
-        var other = await users.ResolveAsync("https://login.example.test", "other", null, default);
-        NewsSubscriptionStore subscriptions(Guid owner) => new(contexts.User(owner).Data);
-        const string feedUrl = "https://reader.example/feed";
-        var feed = new ValidatedFeed(feedUrl, new("Fixture feed", null));
-        Assert.Single(await subscriptions(reader).InsertAsync([new(feed, null)], default));
-        Assert.Single(await subscriptions(other).InsertAsync([new(feed, null)], default));
-        var readerFeed = Assert.Single(await subscriptions(reader).ListAsync([], default)).Id;
-        var otherFeed = Assert.Single(await subscriptions(other).ListAsync([], default)).Id;
-
-        var limit = NewsRefreshStore.RetainedArticlesPerOwner;
-        await using var readerDb = contexts.CreateDbContext(reader);
-        await using var otherDb = contexts.CreateDbContext(other);
-        readerDb.NewsEntries.AddRange(Enumerable.Range(1, limit)
-            .Select(index => StoredEntry(reader, readerFeed, $"old-{index}", now.AddMinutes(-index))));
-        const string articleUrl = "https://reader.example/story";
-        var pending = StoredEntry(reader, readerFeed, "pending", now);
-        pending.ArticleText = null;
-        pending.ArticleStatus = ArticleAvailability.FeedExcerptOnly;
-        pending.Url = articleUrl;
-        readerDb.NewsEntries.Add(pending);
-        otherDb.NewsEntries.Add(StoredEntry(other, otherFeed, "other", now.AddYears(-1)));
-        await readerDb.SaveChangesAsync();
-        await otherDb.SaveChangesAsync();
-
-        var changes = new OwnerChanges(time, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
-        var options = Options.Create(new JobRunnerOptions());
-        var jobSignals = new JobSignals();
-        var jobCache = new ProtectedJobData(new EphemeralDataProtectionProvider());
-        var queue = new JobQueue(contexts.User(reader), jobSignals, jobCache, changes, registrations: TestJobRegistrations.Platform);
-        var systemJobs = new JobSystemStore(new SystemDbContextFactory(factory), options, changes, jobSignals, jobCache);
-        var enqueued = await queue.EnqueueAsync(
-            new("refresh", "news", "Refresh news feeds", Kind: NewsJobKinds.RefreshNews), replaySafe: true, default);
-        var job = Assert.IsType<JobSnapshot>(await systemJobs.ClaimAsync(default));
-        Assert.Equal(enqueued.Id, job.Id);
-        var jobStates = new UserJobStateStore(contexts.User(reader), jobCache);
-        NewsRefreshStore store(Guid owner) => new(contexts.User(owner), contexts.User(owner).Data, time, changes, jobStates);
+        // Arrange
+        await using var host = await NewsPostgresHost.CreateAsync(postgres);
+        var now = host.Time.GetUtcNow();
+        var reader = await host.OpenAsync("reader");
+        var other = await host.OpenAsync("other");
+        var readerFeed = await host.FollowAsync(reader, "https://reader.example/feed", "Fixture feed");
+        var otherFeed = await host.FollowAsync(other, "https://reader.example/feed", "Fixture feed");
+        for (var index = 1; index <= RetainedArticlesPerOwner; index++)
+        {
+            await host.InsertEntryAsync(reader, readerFeed, Stored($"old-{index}", now.AddMinutes(-index)));
+        }
+        await host.InsertEntryAsync(reader, readerFeed, new("pending", "https://reader.example/story", FirstSeenAtUtc: now,
+            ArticleStatus: ArticleAvailability.FeedExcerptOnly));
+        await host.InsertEntryAsync(other, otherFeed, Stored("other", now.AddYears(-1)));
+        var fence = await host.ClaimRefreshAsync(reader);
         var article = new SourceArticle(ArticleAvailability.FullArticle, "Fixture article",
             new("Publisher title", "New article text", null, null));
-        await store(reader).SaveAsync(new(reader, job.Id, job.LeaseToken, job.ExecutionId), readerFeed,
+
+        // Act
+        await host.Store<INewsRefreshStore>(reader).SaveAsync(fence, readerFeed,
             new(null, null, new Dictionary<string, SourceArticle> { ["pending"] = article }, null, false), default);
 
-        var entries = await readerDb.NewsEntries.AsNoTracking().ToDictionaryAsync(entry => entry.Key);
-        Assert.Equal(limit + 1, entries.Count);
-        Assert.Equal(limit, entries.Values.Count(entry => entry.ArticleText is not null));
+        // Assert
+        var entries = (await host.ReadArticlesAsync(reader)).ToDictionary(entry => entry.Key);
+        Assert.Equal(RetainedArticlesPerOwner + 1, entries.Count);
+        Assert.Equal(RetainedArticlesPerOwner, entries.Values.Count(entry => entry.ArticleText is not null));
         Assert.Equal("New article text", entries["pending"].ArticleText);
-        Assert.Null(entries[$"old-{limit}"].ArticleText);
-        Assert.Equal("Previously fetched text", await otherDb.NewsEntries.Select(entry => entry.ArticleText).SingleAsync());
+        Assert.Null(entries[$"old-{RetainedArticlesPerOwner}"].ArticleText);
+        Assert.Equal("Previously fetched text", (await host.ReadArticleAsync(other, "other")).ArticleText);
     }
 
     [PostgresFact]
-    public async Task UnchangedFeedReconsidersOnlyCachedArticlesAffectedByPublisherPolicy()
+    public async Task AnUnchangedFeedReconsidersOnlyCachedArticlesAffectedByPublisherPolicy()
     {
-        await using var database = await postgres.CreateNewsMigratedAsync();
-        var factory = database.CreateNewsContextFactory();
-        var contexts = new OwnerContexts(factory);
-        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 16, 8, 0, 0, TimeSpan.Zero));
-        var owner = await new AppUserStore(factory, time).ResolveAsync("https://login.example.test", "reader", null, default);
-        var subscriptions = new NewsSubscriptionStore(contexts.User(owner).Data);
-        var feed = new ValidatedFeed("https://reader.example/feed", new("Fixture feed", null));
-        Assert.Single(await subscriptions.InsertAsync([new(feed, null)], default));
-        var subscription = Assert.Single(await subscriptions.ListAsync([], default)).Id;
+        // Arrange
         const string added = "https://added.example/story";
         const string unchanged = "https://unchanged.example/story";
-        var now = time.GetUtcNow();
-        var newlySupported = StoredEntry(owner, subscription, "new-policy", now);
-        newlySupported.Url = added;
-        var removed = StoredEntry(owner, subscription, "old-policy", now);
-        removed.Url = "https://removed.example/story";
-        removed.ArticleText = null;
-        removed.ArticleStatus = ArticleAvailability.FeedExcerptOnly;
-        removed.ArticleReason = NewsRefreshStore.PublisherExcerptReason;
-        var stillSupported = StoredEntry(owner, subscription, "same-policy", now);
-        stillSupported.Url = unchanged;
-        stillSupported.ArticleText = null;
-        stillSupported.ArticleStatus = ArticleAvailability.FeedExcerptOnly;
-        stillSupported.ArticleReason = NewsRefreshStore.PublisherExcerptReason;
-        var credentialed = StoredEntry(owner, subscription, "credentialed", now);
-        credentialed.Url = "https://authorized.example/story";
-        credentialed.ArticleCredentialOrigin = "https://authorized.example";
-        await using var db = contexts.CreateDbContext(owner);
-        db.NewsEntries.AddRange(newlySupported, removed, stillSupported, credentialed);
-        await db.SaveChangesAsync();
-        var changes = new OwnerChanges(time, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
-        var store = new NewsRefreshStore(contexts.User(owner), contexts.User(owner).Data, time, changes);
+        await using var host = await NewsPostgresHost.CreateAsync(postgres);
+        var now = host.Time.GetUtcNow();
+        var owner = await host.OpenAsync("reader");
+        var subscription = await host.FollowAsync(owner, "https://reader.example/feed", "Fixture feed");
+        await host.InsertEntryAsync(owner, subscription, Stored("new-policy", now) with { Url = added });
+        await host.InsertEntryAsync(owner, subscription, Stored("old-policy", now) with
+        {
+            Url = "https://removed.example/story", ArticleText = null, ArticleStatus = ArticleAvailability.FeedExcerptOnly,
+            ArticleReason = PublisherExcerptReason
+        });
+        await host.InsertEntryAsync(owner, subscription, Stored("same-policy", now) with
+        {
+            Url = unchanged, ArticleText = null, ArticleStatus = ArticleAvailability.FeedExcerptOnly,
+            ArticleReason = PublisherExcerptReason
+        });
+        await host.InsertEntryAsync(owner, subscription, Stored("credentialed", now) with
+        {
+            Url = "https://authorized.example/story", CredentialOrigin = "https://authorized.example"
+        });
 
-        var candidates = await store.ReadCandidatesAsync(subscription, null, url => url is added or unchanged, default);
+        // Act
+        var candidates = await host.Store<INewsRefreshStore>(owner)
+            .ReadCandidatesAsync(subscription, null, url => url is added or unchanged, default);
 
+        // Assert
         Assert.Equal(["new-policy", "old-policy"], candidates.Select(candidate => candidate.Key));
     }
 
-    private static NewsEntry StoredEntry(Guid owner, Guid subscription, string key, DateTimeOffset firstSeen) => new()
-    {
-        OwnerId = owner, SubscriptionId = subscription, Key = key, ContentHash = "existing",
-        Title = "Stored entry", FeedTitle = "Fixture", FirstSeenAtUtc = firstSeen,
-        ArticleText = "Previously fetched text", ArticleStatus = ArticleAvailability.FullArticle
-    };
+    private static SavedEntry Stored(string key, DateTimeOffset firstSeen) => new(key, Excerpt: null,
+        FirstSeenAtUtc: firstSeen, ArticleStatus: ArticleAvailability.FullArticle, ArticleText: "Previously fetched text");
 }
