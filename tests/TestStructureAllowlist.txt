@@ -16,16 +16,6 @@ TayOs.AI.Tests/Unit/UserCopilotLinkTests.cs
 TayOs.Agents.Tests/AgentRunTests.Schedules.cs
 TayOs.Agents.Tests/AgentRunTests.Subagents.cs
 TayOs.Agents.Tests/AgentRunTests.cs
-TayOs.Core.Tests/BoundedContentTests.cs
-TayOs.Core.Tests/CalendarAgendaTests.cs
-TayOs.Core.Tests/CardParserTests.cs
-TayOs.Core.Tests/CardWriterTests.cs
-TayOs.Core.Tests/JobStateTests.cs
-TayOs.Core.Tests/KeyedFeatureCollectionTests.cs
-TayOs.Core.Tests/NewsPreferencesTests.cs
-TayOs.Core.Tests/PageLayoutTests.cs
-TayOs.Core.Tests/PassConditionsTests.cs
-TayOs.Core.Tests/TaskDueTests.cs
 TayOs.Data.IntegrationTests/DbModelPluginDatabaseTests.cs
 TayOs.Data.IntegrationTests/Infrastructure/PostgresFixtureTests.cs
 TayOs.Data.IntegrationTests/OwnerLockTests.cs
