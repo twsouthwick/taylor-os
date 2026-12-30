@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using TayOs.Provider.Noaa;
 using Xunit;
+using TayOs.Testing.Fakes;
 
 namespace TayOs.Weather.Tests;
 
@@ -333,41 +334,38 @@ public sealed class NoaaRadarProviderTests
         public HttpClient CreateClient(string name)
         {
             Assert.Equal("weather-radar", name);
-            return new(new FakeHandler(this)) { BaseAddress = new("https://radar.example.test/"), Timeout = TimeSpan.FromSeconds(10) };
+            return new(CreateFakeHandler(this)) { BaseAddress = new("https://radar.example.test/"), Timeout = TimeSpan.FromSeconds(10) };
         }
 
-        private sealed class FakeHandler(FakeClients clients) : HttpMessageHandler
+        private static ScriptedHttpHandler CreateFakeHandler(FakeClients clients) => new((request, cancellationToken) =>
         {
-            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            var uri = request.RequestUri!;
+            lock (clients.Requests) clients.Requests.Add(uri);
+            Assert.Empty(request.Headers);
+            var query = QueryHelpers.ParseQuery(uri.Query);
+            if (uri.AbsolutePath.EndsWith("/query"))
             {
-                var uri = request.RequestUri!;
-                lock (clients.Requests) clients.Requests.Add(uri);
-                Assert.Empty(request.Headers);
-                var query = QueryHelpers.ParseQuery(uri.Query);
-                if (uri.AbsolutePath.EndsWith("/query"))
+                var features = query.ContainsKey("geometry") ? clients.PointFeatures : clients.GlobalFeatures;
+                return Task.FromResult(new HttpResponseMessage(clients.QueryStatus)
                 {
-                    var features = query.ContainsKey("geometry") ? clients.PointFeatures : clients.GlobalFeatures;
-                    return Task.FromResult(new HttpResponseMessage(clients.QueryStatus)
-                    {
-                        Content = new StringContent(clients.QueryBody ?? System.Text.Json.JsonSerializer.Serialize(new { features }),
-                            Encoding.UTF8, "application/json"),
-                    });
-                }
-
-                var (status, body) = (HttpStatusCode.OK, Png(visible: false));
-                HttpContent? content = null;
-                if (uri.AbsolutePath.EndsWith("/exportImage"))
-                {
-                    var id = long.Parse(query["mosaicRule"].ToString().Split('[', ']')[1]);
-                    if (clients.Frames.TryGetValue(id, out var frame)) (status, body) = frame;
-                    content = clients.FrameContent?.Invoke();
-                }
-                else if (clients.BaseMap is { } baseMap)
-                    body = baseMap;
-                content ??= new ByteArrayContent(body);
-                content.Headers.ContentType = new("image/png");
-                return Task.FromResult(new HttpResponseMessage(status) { Content = content });
+                    Content = new StringContent(clients.QueryBody ?? System.Text.Json.JsonSerializer.Serialize(new { features }),
+                        Encoding.UTF8, "application/json"),
+                });
             }
-        }
+
+            var (status, body) = (HttpStatusCode.OK, Png(visible: false));
+            HttpContent? content = null;
+            if (uri.AbsolutePath.EndsWith("/exportImage"))
+            {
+                var id = long.Parse(query["mosaicRule"].ToString().Split('[', ']')[1]);
+                if (clients.Frames.TryGetValue(id, out var frame)) (status, body) = frame;
+                content = clients.FrameContent?.Invoke();
+            }
+            else if (clients.BaseMap is { } baseMap)
+                body = baseMap;
+            content ??= new ByteArrayContent(body);
+            content.Headers.ContentType = new("image/png");
+            return Task.FromResult(new HttpResponseMessage(status) { Content = content });
+        });
     }
 }

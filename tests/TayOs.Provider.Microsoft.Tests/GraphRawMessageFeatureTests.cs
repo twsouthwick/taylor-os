@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using Xunit;
+using TayOs.Testing.Fakes;
 
 namespace TayOs.Provider.Microsoft.Tests;
 
@@ -88,22 +89,11 @@ public sealed class GraphRawMessageFeatureTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => feature.ReadAsync("id", 1024, _ => Task.CompletedTask, cts.Token));
     }
 
-    private static (IRawMessageFeature, Transport) Bind(Func<HttpRequestMessage, HttpResponseMessage> respond)
+    private static (IRawMessageFeature, ScriptedHttpHandler) Bind(Func<HttpRequestMessage, HttpResponseMessage> respond)
     {
-        var transport = new Transport(respond);
+        var transport = new ScriptedHttpHandler(respond);
         var host = MicrosoftTestServices.CreateBuilder().Build();
         return (MicrosoftTestServices.Bind<IRawMessageFeature>(host.Services, new HttpClient(transport)), transport);
-    }
-
-    private sealed class Transport(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
-    {
-        public List<HttpRequestMessage> Requests { get; } = [];
-
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
-        {
-            Requests.Add(request);
-            return Task.FromResult(respond(request));
-        }
     }
 
     private sealed class BrokenStream : MemoryStream

@@ -13,7 +13,9 @@ internal sealed class UserJobsLink : IFeatureProvider<IUserFeatureContext>
         Func<IEnumerable<IJobAdmissionPolicy>> policies = services.GetServices<IJobAdmissionPolicy>;
         var queue = ActivatorUtilities.CreateInstance<JobQueue>(services, user, policies);
         user.Features.Set<IJobQueue>(queue);
-        user.Features.Set<IAgentOrchestratorService>(ActivatorUtilities.CreateInstance<AgentOrchestrator>(services, user, queue));
+        var orchestrator = ActivatorUtilities.CreateInstance<AgentOrchestrator>(services, user, queue);
+        user.Features.Set<IAgentOrchestratorService>(orchestrator);
+        user.Features.Set<Services.IJobQueue>(orchestrator);
         user.Features.Set<IJobStateStore>(ActivatorUtilities.CreateInstance<UserJobStateStore>(services, user));
         user.Features.Set<IJobLogReader>(new JobLogReader(queue, services.GetRequiredService<JobLogStore>));
         return next();

@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.WebUtilities;
 using Xunit;
+using TayOs.Testing.Fakes;
 
 namespace TayOs.Provider.Google.Tests;
 
@@ -113,9 +114,9 @@ public sealed class GmailRawMessageFeatureTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => feature.ReadAsync("m1", 1024, _ => Task.CompletedTask, cts.Token));
     }
 
-    private static (IRawMessageFeature, Transport) Bind(Func<HttpRequestMessage, HttpResponseMessage> respond)
+    private static (IRawMessageFeature, ScriptedHttpHandler) Bind(Func<HttpRequestMessage, HttpResponseMessage> respond)
     {
-        var transport = new Transport(respond);
+        var transport = new ScriptedHttpHandler(respond);
         var host = GoogleTestServices.CreateBuilder().Build();
         return (GoogleTestServices.Bind<IRawMessageFeature>(host.Services, new HttpClient(transport)), transport);
     }
@@ -124,17 +125,6 @@ public sealed class GmailRawMessageFeatureTests
 
     private static HttpResponseMessage JsonText(string value) =>
         new(HttpStatusCode.OK) { Content = new StringContent(value, Encoding.UTF8, "application/json") };
-
-    private sealed class Transport(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
-    {
-        public List<HttpRequestMessage> Requests { get; } = [];
-
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
-        {
-            Requests.Add(request);
-            return Task.FromResult(respond(request));
-        }
-    }
 
     private sealed class BrokenStream : MemoryStream
     {

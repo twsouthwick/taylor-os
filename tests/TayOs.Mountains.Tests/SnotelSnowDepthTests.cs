@@ -10,6 +10,7 @@ using TayOs.Plugins;
 using TayOs.Provider.Nrcs;
 using TayOs.Services;
 using Xunit;
+using TayOs.Testing.Fakes;
 
 namespace TayOs.Mountains.Tests;
 
@@ -372,7 +373,7 @@ public sealed class SnotelSnowDepthTests
 
         private Gate? _gate;
 
-        public HttpClient CreateClient(string name) => new(new Handler(this));
+        public HttpClient CreateClient(string name) => new(CreateHandler(this));
 
         /// <summary>Holds the next response until the test releases it.</summary>
         public Gate Hold() => _gate = new();
@@ -383,23 +384,20 @@ public sealed class SnotelSnowDepthTests
             public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         }
 
-        private sealed class Handler(FakeAwdb awdb) : HttpMessageHandler
+        private static ScriptedHttpHandler CreateHandler(FakeAwdb awdb) => new(async (request, ct) =>
         {
-            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+            var url = request.RequestUri!.OriginalString;
+            awdb.Requests.Add(url);
+            if (Interlocked.Exchange(ref awdb._gate, null) is { } gate)
             {
-                var url = request.RequestUri!.OriginalString;
-                awdb.Requests.Add(url);
-                if (Interlocked.Exchange(ref awdb._gate, null) is { } gate)
-                {
-                    gate.Requested.SetResult();
-                    await gate.Release.Task.WaitAsync(ct);
-                }
-                var (status, body) = url.Contains("/stations?", StringComparison.Ordinal)
-                    ? (awdb.StationsStatus, awdb.StationsBody + new string(' ', awdb.StationsPadding))
-                    : (awdb.DataStatus, awdb.DataBody);
-                return new HttpResponseMessage(status) { Content = new ByteArrayContent(Encoding.UTF8.GetBytes(body)) };
+                gate.Requested.SetResult();
+                await gate.Release.Task.WaitAsync(ct);
             }
-        }
+            var (status, body) = url.Contains("/stations?", StringComparison.Ordinal)
+                ? (awdb.StationsStatus, awdb.StationsBody + new string(' ', awdb.StationsPadding))
+                : (awdb.DataStatus, awdb.DataBody);
+            return new HttpResponseMessage(status) { Content = new ByteArrayContent(Encoding.UTF8.GetBytes(body)) };
+        });
     }
 
     private sealed record TestResort(long Id, string Name, double Latitude, double Longitude, double? Elevation, Uri? Link,

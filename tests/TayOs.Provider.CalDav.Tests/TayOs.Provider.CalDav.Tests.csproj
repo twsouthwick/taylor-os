@@ -14,6 +14,7 @@
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\TayOs.Testing.Fakes\TayOs.Testing.Fakes.csproj" />
     <ProjectReference Include="..\..\src\Providers\TayOs.Provider.CalDav\TayOs.Provider.CalDav.csproj" />
   </ItemGroup>
 </Project>

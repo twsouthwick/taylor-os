@@ -6,6 +6,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Time.Testing;
 using TayOs.Services;
 using Xunit;
+using TayOs.Testing.Fakes;
 
 namespace TayOs.Provider.Microsoft.Tests;
 
@@ -18,7 +19,7 @@ public sealed class GraphInboxReaderTests
         const string next = "https://graph.microsoft.com/v1.0/me/messages?$skiptoken=page2";
         var earlier = new string('x', 8_000) + "Last sentence from the sent folder.";
         const string inboxHtml = "<p>Inbox reply</p>";
-        var transport = new Transport(request => request.RequestUri!.Query.Contains("skiptoken", StringComparison.Ordinal)
+        var transport = new ScriptedHttpHandler(request => request.RequestUri!.Query.Contains("skiptoken", StringComparison.Ordinal)
             ? Json(new { value = new[] { Message("sent-id", "08", "text", earlier) } })
             : Json(new Dictionary<string, object>
             {
@@ -63,7 +64,7 @@ public sealed class GraphInboxReaderTests
     [Fact]
     public async Task MessageBodyReadsOnlyTheNamedMessageEvenWhenItHasAConversation()
     {
-        var transport = new Transport(_ => Json(new
+        var transport = new ScriptedHttpHandler(_ => Json(new
         {
             id = "inbox-id", conversationId = "my-thread", sentDateTime = "2026-12-18T09:00:00Z",
             from = new { emailAddress = new { address = "sam@example.com" } }, subject = "Proofs",
@@ -89,7 +90,7 @@ public sealed class GraphInboxReaderTests
     [Fact]
     public async Task MissingInboxMemberDoesNotProduceACompleteConversation()
     {
-        using var client = new HttpClient(new Transport(_ => Json(new { value = Array.Empty<object>() })));
+        using var client = new HttpClient(new ScriptedHttpHandler(_ => Json(new { value = Array.Empty<object>() })));
         var thread = new TriageThread("t:one", "one", [new("inbox", 0, null)]);
         using var host = ConversationHost(_ => throw new InvalidOperationException("Unexpected HTML body."));
         var feature = MicrosoftTestServices.Bind<IConversationFeature>(host.Services, client);
@@ -100,7 +101,7 @@ public sealed class GraphInboxReaderTests
     [Fact]
     public async Task UnreadableConversationPayloadRemainsARetryableProviderFailure()
     {
-        using var client = new HttpClient(new Transport(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        using var client = new HttpClient(new ScriptedHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
         {
             Content = new StringContent("{", System.Text.Encoding.UTF8, "application/json")
         }));
@@ -119,7 +120,7 @@ public sealed class GraphInboxReaderTests
     {
         const string next = "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$skiptoken=page2";
         const string delta = "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=done";
-        var transport = new Transport(request => request.RequestUri!.AbsoluteUri switch
+        var transport = new ScriptedHttpHandler(request => request.RequestUri!.AbsoluteUri switch
         {
             // The SDK addresses the delta function as delta(), which Graph accepts.
             var url when Uri.UnescapeDataString(url) == "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta()"
@@ -166,7 +167,7 @@ public sealed class GraphInboxReaderTests
     [Fact]
     public async Task FullOutlookBackfillDoesNotFilterOutOlderInboxMail()
     {
-        var transport = new Transport(request =>
+        var transport = new ScriptedHttpHandler(request =>
         {
             Assert.DoesNotContain("$filter", QueryHelpers.ParseQuery(request.RequestUri!.Query).Keys);
             return Json(new Dictionary<string, object>
@@ -188,7 +189,7 @@ public sealed class GraphInboxReaderTests
     [InlineData(HttpStatusCode.ServiceUnavailable, "Transient")]
     public async Task GraphReaderMapsFailuresWithoutRetrying(HttpStatusCode status, string failure)
     {
-        var transport = new Transport(_ =>
+        var transport = new ScriptedHttpHandler(_ =>
         {
             var response = new HttpResponseMessage(status) { Content = new StringContent("{}") };
             if (status == HttpStatusCode.Unauthorized)
@@ -210,7 +211,7 @@ public sealed class GraphInboxReaderTests
     [Fact]
     public async Task GraphReaderKeepsUntrustedTextWithinStoredLimitsAndValidUtf16()
     {
-        var transport = new Transport(_ => Json(new Dictionary<string, object>
+        var transport = new ScriptedHttpHandler(_ => Json(new Dictionary<string, object>
         {
             ["value"] = new object[]
             {
@@ -244,7 +245,7 @@ public sealed class GraphInboxReaderTests
     [Fact]
     public async Task AProviderThatStallsItsResponseBodyIsBoundedByTheClientTimeout()
     {
-        var transport = new Transport(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StallingStream()) });
+        var transport = new ScriptedHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StallingStream()) });
         using var client = new HttpClient(transport) { Timeout = TimeSpan.FromMilliseconds(200) };
 
         var read = ReadAsync(client, null);
@@ -256,7 +257,7 @@ public sealed class GraphInboxReaderTests
     [Fact]
     public async Task GraphReaderRejectsForeignOrExpiredCursors()
     {
-        var transport = new Transport(_ => new HttpResponseMessage(HttpStatusCode.Gone) { Content = new StringContent("{}") });
+        var transport = new ScriptedHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.Gone) { Content = new StringContent("{}") });
         using var client = new HttpClient(transport);
         foreach (var cursor in new[] { "delta:https://attacker.example.test/collect", "unknown", "delta:http://graph.microsoft.com/v1.0/x",
             "full:https://graph.microsoft.com:8443/v1.0/x", "delta:https://user@graph.microsoft.com/v1.0/x" })
@@ -274,17 +275,6 @@ public sealed class GraphInboxReaderTests
 
     private static HttpResponseMessage Json(object value) =>
         new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(value), System.Text.Encoding.UTF8, "application/json") };
-
-    private sealed class Transport(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
-    {
-        public List<HttpRequestMessage> Requests { get; } = [];
-
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
-        {
-            Requests.Add(request);
-            return Task.FromResult(respond(request));
-        }
-    }
 
     private static IHost ConversationHost(Func<string, string> htmlToText)
     {

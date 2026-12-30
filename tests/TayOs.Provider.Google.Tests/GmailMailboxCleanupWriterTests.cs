@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using TayOs.Plugins;
 using TayOs.Services;
 using Xunit;
+using TayOs.Testing.Fakes;
 
 namespace TayOs.Provider.Google.Tests;
 
@@ -18,7 +19,7 @@ public sealed class GmailMailboxCleanupWriterTests
     public async Task EachPublishedDestinationIsASingleRecoverablePost(MailSuggestion suggestion, string id, string label,
         MailCleanupCacheEffect cacheEffect, string url, string body)
     {
-        var transport = new Transport(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(InInbox) });
+        var transport = new ScriptedHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(InInbox) });
         using var client = new HttpClient(transport);
         using var host = GoogleTestServices.CreateBuilder().Build();
         var metadata = host.Services.GetRequiredKeyedService<AccountProviderMetadata>(ConnectedAccountProviders.Google).Features;
@@ -31,10 +32,11 @@ public sealed class GmailMailboxCleanupWriterTests
         var move = GoogleTestServices.Bind<IMailMoveFeature>(host.Services, client, "synthetic-token");
         Assert.Equal(CleanupWriteResult.Moved, await move.MoveAsync("id/1", destination.Id, (_, _) => Task.FromResult(true), default));
 
-        var (method, uri, auth, content) = transport.Requests[^1];
-        Assert.Equal((HttpMethod.Post, url, "Bearer synthetic-token", body), (method, uri, auth, content));
-        var check = Assert.Single(transport.Requests[..^1]);
-        Assert.Equal((HttpMethod.Get, "https://gmail.googleapis.com/gmail/v1/users/me/messages/id%2F1?format=minimal"), (check.Method, check.Uri));
+        var sent = transport.Requests[^1];
+        Assert.Equal((HttpMethod.Post, url, "Bearer synthetic-token", body), (sent.Method, sent.RequestUri!.AbsoluteUri, sent.Headers.Authorization?.ToString(),
+                sent.Body is null ? "" : System.Text.Encoding.UTF8.GetString(sent.Body)));
+        var check = Assert.Single(transport.Requests.SkipLast(1));
+        Assert.Equal((HttpMethod.Get, "https://gmail.googleapis.com/gmail/v1/users/me/messages/id%2F1?format=minimal"), (check.Method, check.RequestUri!.AbsoluteUri));
     }
 
     [Theory]
@@ -43,7 +45,7 @@ public sealed class GmailMailboxCleanupWriterTests
     [InlineData("Label_9", GmailCleanupDestination.Archive)]
     public async Task GmailMailNoLongerInTheExpectedFolderNeverSendsAWrite(string? source, string destination)
     {
-        var transport = new Transport(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"labelIds\":[\"CATEGORY_UPDATES\"]}") });
+        var transport = new ScriptedHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"labelIds\":[\"CATEGORY_UPDATES\"]}") });
 
         Assert.Equal(CleanupWriteResult.NotInExpectedFolder, await MoveAsync(transport, "id", destination, source));
         Assert.Equal(HttpMethod.Get, Assert.Single(transport.Requests).Method);
@@ -54,7 +56,7 @@ public sealed class GmailMailboxCleanupWriterTests
     [InlineData(false)]
     public async Task RemovingAWatchedLabelLeavesOtherLabelsAloneAndRechecksApproval(bool authorized)
     {
-        var transport = new Transport(request => new HttpResponseMessage(HttpStatusCode.OK)
+        var transport = new ScriptedHttpHandler(request => new HttpResponseMessage(HttpStatusCode.OK)
         {
             Content = new StringContent(request.Method == HttpMethod.Get
                 ? """{"labelIds":["Label_9","Label_2"]}""" : """{"labelIds":["Label_2"]}""")
@@ -69,7 +71,7 @@ public sealed class GmailMailboxCleanupWriterTests
         Assert.Equal(authorized ? CleanupWriteResult.Moved : null, result);
         if (authorized)
         {
-            Assert.Equal("""{"removeLabelIds":["Label_9"]}""", Assert.Single(transport.Requests, r => r.Method == HttpMethod.Post).Body);
+            Assert.Equal("""{"removeLabelIds":["Label_9"]}""", System.Text.Encoding.UTF8.GetString(Assert.Single(transport.Requests, r => r.Method == HttpMethod.Post).Body!));
         }
         else
         {
@@ -84,7 +86,7 @@ public sealed class GmailMailboxCleanupWriterTests
     [InlineData("SPAM")]
     public async Task AnyOtherDestinationIsRefusedBeforeAnyRequest(string destination)
     {
-        var transport = new Transport(_ => new HttpResponseMessage(HttpStatusCode.OK));
+        var transport = new ScriptedHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK));
 
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => MoveAsync(transport, "id", destination));
         Assert.Empty(transport.Requests);
@@ -102,7 +104,7 @@ public sealed class GmailMailboxCleanupWriterTests
     [InlineData(HttpStatusCode.BadRequest, "", "Failed")]
     public async Task ProviderResponsesMapToOutcomes(HttpStatusCode status, string body, string expected)
     {
-        var transport = new Transport(request => request.Method == HttpMethod.Get
+        var transport = new ScriptedHttpHandler(request => request.Method == HttpMethod.Get
             ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(InInbox) }
             : new HttpResponseMessage(status) { Content = new StringContent(body) });
 
@@ -120,7 +122,7 @@ public sealed class GmailMailboxCleanupWriterTests
     [InlineData(GmailCleanupDestination.Trash, "not json")]
     public async Task AnUnconfirmedGmailWriteIsSentOnceAndLeftUnknown(string destination, string outcome)
     {
-        var transport = new Transport(request =>
+        var transport = new ScriptedHttpHandler(request =>
         {
             if (request.Method == HttpMethod.Get)
             {
@@ -143,22 +145,10 @@ public sealed class GmailMailboxCleanupWriterTests
     [InlineData("{\"labelIds\":\"INBOX\"}")]
     public async Task AnUnreadableGmailLabelCheckTrashesNothing(string body)
     {
-        var transport = new Transport(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
+        var transport = new ScriptedHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
 
         Assert.Equal(CleanupWriteResult.Failed, await MoveAsync(transport, "id", GmailCleanupDestination.Trash));
         Assert.Equal(HttpMethod.Get, Assert.Single(transport.Requests).Method);
-    }
-
-    private sealed class Transport(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
-    {
-        public List<(HttpMethod Method, string Uri, string? Auth, string Body)> Requests { get; } = [];
-
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            Requests.Add((request.Method, request.RequestUri!.AbsoluteUri, request.Headers.Authorization?.ToString(),
-                request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancellationToken)));
-            return respond(request);
-        }
     }
 
     private static async Task<CleanupWriteResult?> MoveAsync(HttpMessageHandler transport, string id, string destination,

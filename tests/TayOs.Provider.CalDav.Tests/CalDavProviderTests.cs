@@ -14,6 +14,8 @@ using TayOs.Services;
 using TayOs.Tasks;
 using Xunit;
 
+using TayOs.Testing.Fakes;
+
 namespace TayOs.Provider.CalDav.Tests;
 
 [Trait("Category", "Unit")]
@@ -265,7 +267,7 @@ public sealed class CalDavProviderTests
     public async Task BindsOnlySelectedReadFeaturesOnMatchingRow(bool ownRow, ConnectedAccountAccess access, bool calendars, bool tasks)
     {
         using var host = CreateHost();
-        using var client = new HttpClient(new FakeCalDavServer { Reject = true }) { BaseAddress = new(Server) };
+        using var client = new FakeCalDavServer { Reject = true }.Client();
         var account = await BindAsync(host, client, ownRow, access);
         Assert.Equal(calendars, account.Features.Get<ICalendarReadFeature>() is not null);
         Assert.Null(account.Features.Get<ICalendarWriteFeature>());
@@ -437,7 +439,7 @@ public sealed class CalDavProviderTests
         """;
 
     /// <summary>A synthetic CalDAV server: one principal with an event calendar, a to-do list and a scheduling inbox.</summary>
-    private sealed class FakeCalDavServer : HttpMessageHandler
+    private sealed class FakeCalDavServer
     {
         private static readonly XNamespace D = "DAV:";
         private static readonly XNamespace C = "urn:ietf:params:xml:ns:caldav";
@@ -463,9 +465,9 @@ public sealed class CalDavProviderTests
         public string? OmitFromMultiget { get; set; }
         public string? QueryBody { get; init; }
 
-        public HttpClient Client() => new(this) { BaseAddress = new(Server) };
+        public HttpClient Client() => new(new ScriptedHttpHandler(RespondAsync)) { BaseAddress = new(Server) };
 
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        private async Task<HttpResponseMessage> RespondAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(ct);
             var root = body.Length == 0 ? null : XDocument.Parse(body).Root!.Name.LocalName;

@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Time.Testing;
 using TayOs.Provider.OpenMeteo;
 using Xunit;
+using TayOs.Testing.Fakes;
 
 namespace TayOs.Weather.Tests;
 
@@ -225,21 +226,18 @@ public sealed class OpenMeteoProviderTests
         public HttpClient CreateClient(string name)
         {
             Name = name;
-            return new(new FakeHandler(this)) { BaseAddress = new("https://weather.example.test/") };
+            return new(CreateFakeHandler(this)) { BaseAddress = new("https://weather.example.test/") };
         }
 
-        private sealed class FakeHandler(FakeClients clients) : HttpMessageHandler
+        private static ScriptedHttpHandler CreateFakeHandler(FakeClients clients) => new((request, cancellationToken) =>
         {
-            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            clients.Requests++;
+            clients.Uri = request.RequestUri;
+            Assert.Empty(request.Headers);
+            return Task.FromResult(new HttpResponseMessage(clients.Status)
             {
-                clients.Requests++;
-                clients.Uri = request.RequestUri;
-                Assert.Empty(request.Headers);
-                return Task.FromResult(new HttpResponseMessage(clients.Status)
-                {
-                    Content = new StringContent(clients.Content, Encoding.UTF8, "application/json"),
-                });
-            }
-        }
+                Content = new StringContent(clients.Content, Encoding.UTF8, "application/json"),
+            });
+        });
     }
 }
