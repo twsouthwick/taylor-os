@@ -347,42 +347,22 @@ public sealed class MailTabTests
         Assert.NotNull(tab.Find("[data-state=no-selection]"));
     }
 
-    [Theory]
-    [InlineData(375)]
-    [InlineData(1280)]
-    public async Task MailOpensOnAPlainInboxAndAnalysisHasItsOwnTab(int width)
+    [Fact]
+    public async Task MailOpensOnAPlainInboxWithSectionTabsInTheCommandBar()
     {
-        var narrow = width < 768;
-        var contract = Message("a", "Contract to sign", "Take action") with
-        {
-            Rationale = "You were asked to sign.",
-            Sender = "\"Riley Chen\" <riley@example.test>",
-        };
-        var newsletter = Message("b", "Weekly newsletter", "Suggested: archive") with { ReceivedAtUtc = Now.AddMinutes(-5), IsRead = true };
-        var lunch = Message("c", "Lunch photos", "Left alone") with
-        {
-            ReceivedAtUtc = Now.AddDays(-1),
-            Sender = "=?UTF-8?Q?Ren=C3=A9?= =?UTF-8?B?IER1cG9udA==?= <rene@example.test>",
-        };
-        var inbox = new FakeInbox(Overview(
-            (PaneInboxGroup.NeedsYou, [contract]),
-            (PaneInboxGroup.SuggestedCleanup, [newsletter]),
-            (PaneInboxGroup.LeftAlone, [lunch])));
-        await using var context = CreateContext(inbox);
-        var module = context.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js");
-        module.Setup<bool>("openDetail", _ => true).SetResult(narrow);
-        module.Setup<bool>("hasSelection", _ => true).SetResult(true);
-        module.SetupVoid("focusDetail", _ => true).SetVoidResult();
-        module.SetupVoid("restoreList", _ => true).SetVoidResult();
+        // Arrange
+        await using var context = CreateTriagedInboxContext(narrow: false, out _);
 
+        // Act
         var tab = Render(context);
 
+        // Assert
         // The tabs are buttons in the command bar, which stays visible on a phone while a message is open.
-        var tabs = tab.FindAll(".pane-layout__bar nav.mail-section-tabs button");
+        Assert.Equal(PaneRegion.CommandInfo, tab.RegionOf("mail-tabs"));
+        var tabs = tab.FindAll("nav.mail-section-tabs button");
         Assert.Equal(["Inbox", "Analysis"], tabs.Select(button => button.TextContent.Trim()));
         Assert.All(tabs, button => Assert.Equal("button", button.GetAttribute("type")));
         Assert.Equal("page", SectionTab(tab, "Inbox").GetAttribute("aria-current"));
-
         // Every Inbox message, newest first, without triage folders, labels or counts.
         Assert.Equal(["Weekly newsletter", "Contract to sign", "Lunch photos"],
             tab.FindAll(".message-row .row-subject").Select(subject => subject.TextContent));
@@ -394,11 +374,24 @@ public sealed class MailTabTests
         Assert.Equal("Inbox", tab.Find("#folder-heading").TextContent);
         Assert.Equal("3", RailItem(tab, "Inbox").QuerySelector(".pane-rail-item__count")!.TextContent);
         Assert.DoesNotContain(tab.FindAll(".pane-rail-item__text"), item => item.TextContent is "Needs you" or "Briefing" or "Cleanup");
-        Assert.Empty(tab.FindAll(".pane-command-bar__badge"));
+        Assert.Null(tab.Shell().Badge);
         Assert.NotNull(tab.Find(".pane-rail input[type=search]"));
+    }
 
-        // The Inbox reading pane shows the message without analysis.
+    [Theory]
+    [InlineData(375)]
+    [InlineData(1280)]
+    public async Task OpeningAnInboxMessageShowsItWithoutAnalysis(int width)
+    {
+        // Arrange
+        var narrow = width < 768;
+        await using var context = CreateTriagedInboxContext(narrow, out _);
+        var tab = Render(context);
+
+        // Act
         tab.FindAll(".message-row").Single(row => row.TextContent.Contains("Contract to sign")).Click();
+
+        // Assert
         Assert.Equal(narrow ? "detail" : "list", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
         Assert.Equal("Contract to sign", tab.Find(".pane-detail__header h3").TextContent);
         Assert.Contains("Unread", tab.Find(".pane-detail__meta").TextContent);
@@ -406,27 +399,93 @@ public sealed class MailTabTests
         Assert.Empty(tab.FindAll(".pane-detail__actions"));
         Assert.Empty(tab.FindAll(".pane-detail__meta .status-chip"));
         Assert.DoesNotContain("You were asked to sign.", tab.Find(".pane-detail").TextContent);
+    }
 
-        // Analysis holds the triage folders, Briefing, Cleanup and the reading pane's actions.
+    [Theory]
+    [InlineData(375)]
+    [InlineData(1280)]
+    public async Task TheAnalysisTabShowsTriageFoldersBriefingAndCleanup(int width)
+    {
+        // Arrange
+        await using var context = CreateTriagedInboxContext(narrow: width < 768, out _);
+        var tab = Render(context);
+        tab.FindAll(".message-row").Single(row => row.TextContent.Contains("Contract to sign")).Click();
+
+        // Act
         SectionTab(tab, "Analysis").Click();
+
+        // Assert
         Assert.Equal("page", SectionTab(tab, "Analysis").GetAttribute("aria-current"));
         Assert.Equal("list", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
-        Assert.Equal("1 need you", tab.Find(".pane-command-bar__badge").TextContent);
+        Assert.Equal("1 need you", tab.Shell().Badge);
         Assert.Equal("page", RailItem(tab, "Needs you").GetAttribute("aria-current"));
         Assert.NotNull(RailItem(tab, "Briefing"));
         Assert.NotNull(RailItem(tab, "Cleanup"));
         Assert.Equal("Take action", tab.Find(".message-row .row-status").TextContent);
         Assert.Contains("Select a message", tab.Find(".pane-detail__empty").TextContent);
+    }
+
+    [Theory]
+    [InlineData(375)]
+    [InlineData(1280)]
+    public async Task OpeningAnAnalysisMessageShowsItsTriageStatusAndActions(int width)
+    {
+        // Arrange
+        var narrow = width < 768;
+        await using var context = CreateTriagedInboxContext(narrow, out _);
+        var tab = Render(context);
+
+        // Act
         Open(tab, PaneInboxGroup.SuggestedCleanup, "Weekly newsletter");
+
+        // Assert
         Assert.Equal(narrow ? "detail" : "list", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
         Assert.Equal("Suggested cleanup · Suggested: archive", tab.Find(".pane-detail__meta .status-chip").TextContent);
         Assert.NotNull(PaneButton(tab, "Summarize with Copilot"));
         Assert.NotNull(PaneButton(tab, "Always keep sender"));
+    }
 
+    [Fact]
+    public async Task ReturningToTheInboxTabClearsTheAnalysisSelection()
+    {
+        // Arrange
+        await using var context = CreateTriagedInboxContext(narrow: false, out var inbox);
+        var tab = Render(context);
+        Open(tab, PaneInboxGroup.SuggestedCleanup, "Weekly newsletter");
+
+        // Act
         SectionTab(tab, "Inbox").Click();
+
+        // Assert
         Assert.Equal("Inbox", tab.Find("#folder-heading").TextContent);
         Assert.NotNull(tab.Find("[data-state=no-selection]"));
         Assert.Empty(inbox.Handled);
+    }
+
+    private static BunitContext CreateTriagedInboxContext(bool narrow, out FakeInbox inbox)
+    {
+        var contract = Message("a", "Contract to sign", "Take action") with
+        {
+            Rationale = "You were asked to sign.",
+            Sender = "\"Riley Chen\" <riley@example.test>",
+        };
+        var newsletter = Message("b", "Weekly newsletter", "Suggested: archive") with { ReceivedAtUtc = Now.AddMinutes(-5), IsRead = true };
+        var lunch = Message("c", "Lunch photos", "Left alone") with
+        {
+            ReceivedAtUtc = Now.AddDays(-1),
+            Sender = "=?UTF-8?Q?Ren=C3=A9?= =?UTF-8?B?IER1cG9udA==?= <rene@example.test>",
+        };
+        inbox = new FakeInbox(Overview(
+            (PaneInboxGroup.NeedsYou, [contract]),
+            (PaneInboxGroup.SuggestedCleanup, [newsletter]),
+            (PaneInboxGroup.LeftAlone, [lunch])));
+        var context = CreateContext(inbox);
+        var module = context.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js");
+        module.Setup<bool>("openDetail", _ => true).SetResult(narrow);
+        module.Setup<bool>("hasSelection", _ => true).SetResult(true);
+        module.SetupVoid("focusDetail", _ => true).SetVoidResult();
+        module.SetupVoid("restoreList", _ => true).SetVoidResult();
+        return context;
     }
 
     [Fact]
@@ -442,81 +501,145 @@ public sealed class MailTabTests
     }
 
     [Fact]
-    public async Task InboxRendersGroupsAndMarkHandledChangesOnlyTaylorOsState()
+    public async Task AnalysisFoldersGroupMessagesByTriageAndTheBadgeCountsThoseThatNeedYou()
     {
-        var inbox = new FakeInbox(Overview(
-            (PaneInboxGroup.NeedsYou, [Message("a", "Contract to sign", "Take action")]),
-            (PaneInboxGroup.SuggestedCleanup, [Message("b", "Weekly newsletter", "Archive")]),
-            (PaneInboxGroup.LeftAlone, [Message("c", "Lunch photos", "Left alone")])));
-        await using var context = CreateContext(inbox);
-
+        // Arrange
+        await using var context = CreateContext(GroupedInbox());
         var tab = Render(context);
 
+        // Act
+        ShowTab(tab, "Analysis");
+
+        // Assert
         Assert.Contains("Contract to sign", Group(tab, PaneInboxGroup.NeedsYou));
         Assert.Contains("Weekly newsletter", Group(tab, PaneInboxGroup.SuggestedCleanup));
         Assert.Contains("Lunch photos", Group(tab, PaneInboxGroup.LeftAlone));
         Assert.Contains("Synced 5 min ago", tab.Find(".inbox-mailbox").TextContent);
-        Assert.Equal("1 need you", tab.Find(".pane-command-bar__badge").TextContent);
+        Assert.Equal("1 need you", tab.Shell().Badge);
+    }
 
+    [Fact]
+    public async Task MarkingAMessageHandledChangesOnlyTaylorOsState()
+    {
+        // Arrange
+        var inbox = GroupedInbox();
+        await using var context = CreateContext(inbox);
+        var tab = Render(context);
         Open(tab, PaneInboxGroup.NeedsYou, "Contract to sign");
+
+        // Act
         await tab.InvokeAsync(() => PaneButton(tab, "Mark handled").Click());
 
+        // Assert
         Assert.Equal((OwnerId, "gmail-1", "a", true), Assert.Single(inbox.Handled));
         Assert.Equal(2, inbox.Queries.Count);
         Assert.Contains("Your mailbox was not changed", tab.Find("[role=status]").TextContent);
     }
 
-    [Fact]
-    public async Task CommandsSettingsAndMessagesRenderInSeparateRegions()
-    {
-        var inbox = new FakeInbox(Overview(
-            (PaneInboxGroup.NeedsYou, [Message("a", "Contract to sign", "Take action")]),
-            (PaneInboxGroup.SuggestedCleanup, [Message("b", "Weekly newsletter", "Archive")])));
-        await using var context = CreateContext(inbox);
+    private static FakeInbox GroupedInbox() => new(Overview(
+        (PaneInboxGroup.NeedsYou, [Message("a", "Contract to sign", "Take action")]),
+        (PaneInboxGroup.SuggestedCleanup, [Message("b", "Weekly newsletter", "Archive")]),
+        (PaneInboxGroup.LeftAlone, [Message("c", "Lunch photos", "Left alone")])));
 
+    [Fact]
+    public async Task TheInboxPutsCommandsNavigationMessagesAndDetailInSeparateRegions()
+    {
+        // Arrange
+        await using var context = CreateContext(TwoMessageInbox());
+
+        // Act
         var tab = Render(context);
 
-        Assert.NotNull(tab.FindComponent<TayOs.Components.Panes.Layout.PaneControlShell>());
+        // Assert
         Assert.Equal("Mail", tab.Find("section.pane-layout").GetAttribute("aria-label"));
-        Assert.Equal("Inbox commands", tab.Find(".pane-command-bar[role=toolbar]").GetAttribute("aria-label"));
+        Assert.Equal("Inbox commands", tab.Shell().CommandLabel);
         Assert.Equal("Mail navigation", tab.Find("nav.pane-rail").GetAttribute("aria-label"));
         Assert.Equal(["Filters", "Folders", "Tools", "Mailboxes"], tab.FindAll(".pane-rail-section__title").Select(title => title.TextContent));
         Assert.NotNull(tab.Find("[aria-label='Main content'] .message-list"));
         Assert.NotNull(tab.Find("[aria-label=Details] .pane-detail"));
-
-        Assert.Empty(tab.FindAll(".pane-command-bar input[type=search]"));
+        Assert.Equal(["mail-tabs"], tab.Shell().Controls.Where(control => control.Region == PaneRegion.CommandInfo).Select(control => control.Id));
         Assert.NotNull(tab.Find(".pane-rail input[type=search]"));
         Assert.Equal("All mailboxes", tab.Find(".pane-layout__rail-summary").TextContent);
         // The Inbox tab and list header name the section, so the title doesn't repeat it.
-        Assert.Equal("Mail", tab.Find(".pane-command-bar h2").TextContent);
+        Assert.Equal("Mail", tab.Shell().CommandTitle);
         Assert.NotNull(tab.Find(".pane-rail .inbox-mailbox button"));
         Assert.Equal("page", RailItem(tab, "Inbox").GetAttribute("aria-current"));
+    }
 
+    [Fact]
+    public async Task TheAnalysisTabLabelsItsCommandsAndKeepsSettingsAndRowActionsOut()
+    {
+        // Arrange
+        await using var context = CreateContext(TwoMessageInbox());
+        var tab = Render(context);
+
+        // Act
         ShowTab(tab, "Analysis");
-        Assert.Equal("Analysis commands", tab.Find(".pane-command-bar[role=toolbar]").GetAttribute("aria-label"));
+
+        // Assert
+        Assert.Equal("Analysis commands", tab.Shell().CommandLabel);
         Assert.Equal("Needs you · All mailboxes", tab.Find(".pane-layout__rail-summary").TextContent);
         Assert.Equal("page", RailItem(tab, "Needs you").GetAttribute("aria-current"));
         Assert.Empty(tab.FindAll(".cleanup-mailbox"));
         Assert.DoesNotContain(tab.FindAll("button"), button => button.TextContent.Trim() == "Use WorkIQ");
-
         // Rows are plain items with no actions; actions appear in the reading pane for the selected message.
         Assert.Empty(tab.FindAll(".message-list button button"));
         Assert.Contains("Select a message", tab.Find(".pane-detail__empty").TextContent);
+    }
+
+    [Fact]
+    public async Task SelectingANeedsYouMessageShowsItsActionsInTheReadingPane()
+    {
+        // Arrange
+        await using var context = CreateContext(TwoMessageInbox());
+        var tab = Render(context);
+
+        // Act
         Open(tab, PaneInboxGroup.NeedsYou, "Contract to sign");
+
+        // Assert
         Assert.Equal("true", tab.Find(".message-row[aria-current]").GetAttribute("aria-current"));
         Assert.Equal("Contract to sign", tab.Find(".pane-detail__header h3").TextContent);
         Assert.NotNull(PaneButton(tab, "Mark handled"));
         Assert.Empty(tab.FindAll(".pane-detail button.keep-sender"));
+    }
 
-        // Another folder clears the selection, and settings open in their own view without the message list.
+    [Fact]
+    public async Task OpeningAnotherFolderClearsTheSelectedMessage()
+    {
+        // Arrange
+        await using var context = CreateContext(TwoMessageInbox());
+        var tab = Render(context);
+        Open(tab, PaneInboxGroup.NeedsYou, "Contract to sign");
+
+        // Act
         ShowFolder(tab, PaneInboxGroup.SuggestedCleanup);
+
+        // Assert
         Assert.Empty(tab.FindAll(".pane-detail__header"));
+    }
+
+    [Fact]
+    public async Task SettingsOpenInTheirOwnViewWithoutTheMessageList()
+    {
+        // Arrange
+        var inbox = TwoMessageInbox();
+        await using var context = CreateContext(inbox);
+        var tab = Render(context);
+
+        // Act
         ShowView(tab, "Settings");
+
+        // Assert
         Assert.Empty(tab.FindAll(".message-list"));
         Assert.Empty(tab.FindAll("input[type=search]"));
         Assert.NotNull(Button(tab, "Use WorkIQ"));
         Assert.Empty(inbox.Handled);
     }
+
+    private static FakeInbox TwoMessageInbox() => new(Overview(
+        (PaneInboxGroup.NeedsYou, [Message("a", "Contract to sign", "Take action")]),
+        (PaneInboxGroup.SuggestedCleanup, [Message("b", "Weekly newsletter", "Archive")])));
 
     [Fact]
     public async Task NarrowReadingReturnsToTheSameInboxFolderAndFilter()

@@ -278,7 +278,8 @@ public sealed class CustomPagesSettingsTabTests
         // Assert
         Assert.Equal(["h", "b"], pages.Pages.Select(page => page.Id));
         Assert.Equal(PagesPaneView.Destination, harness.Requested.Last());
-        Assert.Contains("Deleted Alpha.", harness.Tab.Find(".pane-controls__top [data-state=pages-notice]").TextContent);
+        Assert.Equal(PaneRegion.Top, harness.Tab.RegionOf("pages-notice"));
+        Assert.Contains("Deleted Alpha.", harness.Tab.Find("[data-state=pages-notice]").TextContent);
         Assert.Contains("Landing page", harness.Tab.Find(".pages-row[href='./pages/b']").TextContent);
         Assert.Empty(harness.Tab.FindAll(".pane-layout__detail"));
     }

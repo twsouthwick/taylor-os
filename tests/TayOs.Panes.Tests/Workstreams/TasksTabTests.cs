@@ -13,13 +13,16 @@ namespace TayOs.Panes.Tests.Workstreams;
 public sealed class TasksTabTests
 {
     [Fact]
-    public async Task ComposesCommandBarRailVirtualizedListAndEmptyDetail()
+    public async Task TheTasksPaneShowsTheInFlightCountJobFiltersJobListAndAnEmptyDetail()
     {
+        // Arrange
         await using var ui = new BunitContext();
 
+        // Act
         var rendered = Render(ui, [Job("queued", WorkItemStatus.Queued), Job("done", WorkItemStatus.Completed)]);
 
-        Assert.Equal("1 in flight", rendered.Find("[role=toolbar] .pane-command-bar__badge").TextContent);
+        // Assert
+        Assert.Equal("1 in flight", rendered.Shell().Badge);
         Assert.Equal("Job filters", rendered.Find("[aria-label='Views and filters'] nav.pane-rail").GetAttribute("aria-label"));
         Assert.NotNull(rendered.Find("[aria-label='Main content'] [aria-label=Jobs]"));
         Assert.Equal(["Job queued", "Job done"], Titles(rendered));
@@ -397,16 +400,30 @@ public sealed class TasksTabTests
     }
 
     [Fact]
-    public async Task ShowsAnEmptyStateWithoutJobsOrMatches()
+    public async Task AFilterWithoutMatchingJobsShowsAnEmptyState()
     {
+        // Arrange
+        await using var ui = new BunitContext();
+        var rendered = Render(ui, [Job("c", WorkItemStatus.Completed)]);
+
+        // Act
+        await Rail(rendered, "Active").ClickAsync(new());
+
+        // Assert
+        Assert.Equal("No jobs in Active.", rendered.Find("[data-state=no-jobs]").TextContent.Trim());
+    }
+
+    [Fact]
+    public async Task TheTasksPaneShowsAnEmptyStateWithoutJobs()
+    {
+        // Arrange
         await using var ui = new BunitContext();
 
-        var rendered = Render(ui, [Job("c", WorkItemStatus.Completed)]);
-        await Rail(rendered, "Active").ClickAsync(new());
-        Assert.Equal("No jobs in Active.", rendered.Find("[data-state=no-jobs]").TextContent.Trim());
-
+        // Act
         var empty = Render(ui, []);
-        Assert.Equal("0 in flight", empty.Find(".pane-command-bar__badge").TextContent);
+
+        // Assert
+        Assert.Equal("0 in flight", empty.Shell().Badge);
         Assert.Equal("No jobs yet.", empty.Find("[data-state=no-jobs]").TextContent.Trim());
         Assert.Empty(empty.FindAll(".job-row"));
     }
