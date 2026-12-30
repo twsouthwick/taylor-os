@@ -35,6 +35,7 @@ internal sealed class UserMail(ITayOsUser user, IServiceProvider services) : IUs
     internal InboxBriefingStore BriefingStore => field ??= Create<InboxBriefingStore>(user);
     internal IInboxBriefingSource BriefingSource => field ??= ResolveStore<IInboxBriefingSource>();
     internal InboxTriageStore TriageStore => field ??= Create<InboxTriageStore>(user);
+    internal IInboxTriageRunStore TriageRunStore => field ??= ResolveStore<IInboxTriageRunStore>();
     internal CleanupPlanStore CleanupPlanStore => field ??= Create<CleanupPlanStore>(user);
     internal CleanupInstructionStore CleanupInstructionStore => field ??= Create<CleanupInstructionStore>(user);
     internal CleanupAgentStore CleanupAgent => field ??= Create<CleanupAgentStore>(user);
@@ -85,6 +86,7 @@ internal static class MailUserRegistration
             services.TryAddSingleton<Func<ITayOsUser, IInboxStore>>(_ => user => UserMail.Of(user).InboxStore);
             services.TryAddSingleton<Func<ITayOsUser, IMailFolderStore>>(_ => user => UserMail.Of(user).FolderStore);
             services.TryAddSingleton<Func<ITayOsUser, IInboxBriefingSource>>(_ => user => UserMail.Of(user).BriefingStore);
+            services.TryAddSingleton<Func<ITayOsUser, IInboxTriageRunStore>>(_ => user => UserMail.Of(user).TriageStore);
             return builder.AddFeatureProvider<IUserFeatureContext, MailUserLink>();
         }
     }
