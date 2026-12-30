@@ -113,6 +113,28 @@ public sealed class AvalancheCanadaTests
         Assert.Equal(0, http.Requests);
     }
 
+    [Fact]
+    public async Task AnOwnersResortsShareOneOptInReadUntilTheirProviderChoicesChange()
+    {
+        // Arrange
+        using var http = new ForecastHandler();
+        await using var host = CreateHost(http);
+        var choices = Substitute.For<IUserProviders>();
+        choices.IsEnabledAsync("avalanche-canada", Arg.Any<CancellationToken>()).Returns(true, false);
+        var user = await host.OpenUserAsync(seed: features => features.Set(choices));
+        var first = await BindAsync(user, 50.2, -120.2);
+        var second = await BindAsync(user, 50.25, -120.25);
+        await Task.WhenAll(first.ReadAsync(default), second.ReadAsync(default));
+
+        // Act
+        host.Changes.Publish(user.Id, IUserProviders.Changed);
+        var afterOptOut = await Task.WhenAll(first.ReadAsync(default), second.ReadAsync(default));
+
+        // Assert
+        Assert.All(afterOptOut, Assert.Empty);
+        await choices.Received(2).IsEnabledAsync("avalanche-canada", Arg.Any<CancellationToken>());
+    }
+
     private static TayOsTestHost CreateHost(ForecastHandler http) =>
         new TayOsTestHost().With<TimeProvider>(new FakeTimeProvider(Now)).Configure(builder =>
         {
@@ -125,6 +147,11 @@ public sealed class AvalancheCanadaTests
         var choices = Substitute.For<IUserProviders>();
         choices.IsEnabledAsync("avalanche-canada", Arg.Any<CancellationToken>()).Returns(enabled);
         var user = await host.OpenUserAsync(seed: features => features.Set(choices));
+        return await BindAsync(user, latitude, longitude);
+    }
+
+    private static async Task<IAvalancheDangerFeature> BindAsync(TayOsTestHost.OpenedUser user, double latitude, double longitude)
+    {
         var resort = new Resort(latitude, longitude);
         await user.Services.GetRequiredService<IFeatureChain<ISkiResortFeatureContext>>()
             .AddFeaturesAsync(new Context(resort, user.Services, user), default);

@@ -1,5 +1,7 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Primitives;
 using TayOs.Mountains;
 using TayOs.Plugins;
 using TayOs.Services;
@@ -26,6 +28,8 @@ internal sealed class AvalancheCanadaProvider(IHttpClientFactory clients, TimePr
         using var products = await AvalancheZoneTransport.FetchJsonAsync(client, new(Api, "products"), ct);
         return Parse(areas, metadata, products, logger);
     });
+
+    private readonly ConditionalWeakTable<IUserProviders, OwnerOptIn> _optIns = new();
 
     private static AvalancheZoneRead<AvalancheDanger> Parse(JsonDocument areas, JsonDocument metadata, JsonDocument products, ILogger logger)
     {
@@ -105,16 +109,49 @@ internal sealed class AvalancheCanadaProvider(IHttpClientFactory clients, TimePr
             // Only the current forecast polygons determine actual coverage.
             if (resort.Latitude is >= 48 and <= 84 && resort.Longitude is >= -142 and <= -50)
                 resort.Features.TryAddKeyed<IAvalancheDangerFeature>(Registration.Id,
-                    new DangerFeature(provider._catalog, context.User.Providers, resort.Latitude, resort.Longitude));
+                    new DangerFeature(provider._catalog, provider.OptIn(context.User), resort.Latitude, resort.Longitude));
             return next();
         }
     }
 
-    private sealed class DangerFeature(AvalancheZoneCatalog<AvalancheDanger> catalog, IUserProviders choices, double latitude, double longitude)
+    private OwnerOptIn OptIn(ITayOsUser user) =>
+        _optIns.GetValue(user.Providers, providers => new(providers, user.Features.Get<IUserChanges>()));
+
+    /// <summary>
+    /// The owner's opt-in, read once for all of their resorts until the owner's provider choices change or the change watch
+    /// expires on its poll. Without a change watch every read checks the store.
+    /// </summary>
+    private sealed class OwnerOptIn(IUserProviders choices, IUserChanges? changes)
+    {
+        private readonly Lock _gate = new();
+        private Task<bool>? _read;
+        private IChangeToken? _token;
+
+        public Task<bool> IsEnabledAsync(CancellationToken ct)
+        {
+            if (changes is null)
+                return choices.IsEnabledAsync(Registration.Id, ct);
+
+            Task<bool> read;
+            lock (_gate)
+            {
+                if (_read is null || _token is not { HasChanged: false } || _read.IsFaulted || _read.IsCanceled)
+                {
+                    // Watch before reading, so a change during the read starts a fresh one.
+                    _token = changes.Watch(IUserProviders.Changed);
+                    _read = choices.IsEnabledAsync(Registration.Id, CancellationToken.None);
+                }
+                read = _read;
+            }
+            return read.WaitAsync(ct);
+        }
+    }
+
+    private sealed class DangerFeature(AvalancheZoneCatalog<AvalancheDanger> catalog, OwnerOptIn optIn, double latitude, double longitude)
         : IAvalancheDangerFeature
     {
         public async Task<IReadOnlyList<AvalancheDanger>> ReadAsync(CancellationToken ct) =>
-            await choices.IsEnabledAsync(Registration.Id, ct)
+            await optIn.IsEnabledAsync(ct)
                 ? await catalog.FindAsync(latitude, longitude, ct) ?? throw new AvalancheDangerUnavailableException()
                 : [];
     }
