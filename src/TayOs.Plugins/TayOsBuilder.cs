@@ -19,6 +19,7 @@ public sealed record AccountProviderDefinition(
     AccountProviderKind Kind, Func<Func<string, string?>, AccountProviderConfiguration> ReadConfiguration)
 {
     public IReadOnlyList<AccountCredentialField>? CredentialFields { get; init; }
+    public bool RequireExplicitAccessSelection { get; init; }
     public string Description { get; init; } = "";
     public IReadOnlyList<Type> Capabilities { get; init; } = [];
 }
@@ -103,6 +104,14 @@ public static class TayOsBuilderExtensions
             IReadOnlyList<AccountCredentialField> fields, string description, IReadOnlyList<Type> capabilities,
             AccountProviderMetadata? metadata = null)
             where TProvider : class, ICredentialAccountProvider
+            where TRow : CredentialAccountRow, new() =>
+            tayOs.AddCredentialAccountProvider<TProvider, TRow>(kind, fields, description, capabilities,
+                requireExplicitAccessSelection: false, metadata);
+
+        public ITayOsBuilder AddCredentialAccountProvider<TProvider, TRow>(AccountProviderKind kind,
+            IReadOnlyList<AccountCredentialField> fields, string description, IReadOnlyList<Type> capabilities,
+            bool requireExplicitAccessSelection, AccountProviderMetadata? metadata = null)
+            where TProvider : class, ICredentialAccountProvider
             where TRow : CredentialAccountRow, new()
         {
             if (fields.Count == 0 || fields.Any(field => string.IsNullOrWhiteSpace(field.Label) || field.Name.Length == 0
@@ -115,6 +124,7 @@ public static class TayOsBuilderExtensions
                 new(kind, _ => AccountProviderConfiguration.NotConfigured(kind))
                 {
                     CredentialFields = Array.AsReadOnly(fields.ToArray()),
+                    RequireExplicitAccessSelection = requireExplicitAccessSelection,
                     Description = description,
                     Capabilities = capabilities
                 },

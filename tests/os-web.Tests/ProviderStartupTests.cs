@@ -24,12 +24,16 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using TayOs.Agents;
+using TayOs.Accounts;
+using TayOs.Calendar;
 using TayOs.Components;
 using TayOs.Components.Panes;
+using TayOs.Components.Panes.Accounts;
 using TayOs.Components.Panes.Today;
 using TayOs.Components.Panes.Weather;
 using TayOs.Data;
 using TayOs.Feeds;
+using TayOs.Home;
 using TayOs.Jobs;
 using TayOs.Mail;
 using TayOs.Provider.Google;
@@ -77,6 +81,27 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         Assert.Single(modelSources);
     }
 
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task HomeAssistantInConnectionsOffersExactlyTheThreeOptInReadAreas()
+    {
+        // Arrange
+        await using var app = DashboardHost.Build(NewBuilder("Host=unused;Database=unused;Username=unused"));
+        var providers = app.Services.GetRequiredService<AccountPaneProviders>();
+
+        // Act
+        var provider = providers.ById["homeassistant"];
+
+        // Assert
+        Assert.True(provider.RequireExplicitAccessSelection);
+        Assert.Equal([CalendarAccountAccess.ReadId, HomeAccountAccess.ReadId, TasksAccountAccess.ReadId],
+            provider.Areas.Select(area => area.Id).Order(StringComparer.Ordinal));
+        Assert.All(provider.Areas, area => Assert.False(area.IncludesWriteAccess));
+        Assert.Collection(provider.CredentialFields!,
+            address => Assert.Equal(AccountCredentialFieldKind.Address, address.Kind),
+            token => Assert.Equal(AccountCredentialFieldKind.Secret, token.Kind));
+    }
+
     [PostgresFact]
     public async Task DashboardMigrationsBringAnEmptyDatabaseUpToDate()
     {
@@ -93,7 +118,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
 
         // Assert
         Assert.Equal([
-            "agents", "ai", "caldav", "calendar", "google", "ics", "jobs", "mail", "microsoft",
+            "agents", "ai", "caldav", "calendar", "google", "homeassistant", "ics", "jobs", "mail", "microsoft",
             "mountains", "news", "rss", "tasks", "test_provider", "today", "traffic", "weather"
         ], contributions.Select(migration => migration.Name).Order(StringComparer.Ordinal));
         await using var platformContext = await platform.CreateDbContextAsync();

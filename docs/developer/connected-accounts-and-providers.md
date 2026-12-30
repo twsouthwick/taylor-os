@@ -31,6 +31,8 @@ the supplied client before returning a stable, non-secret identity and safe defa
 upstream response text in errors. The host displays only the normalized server origin. A field's
 optional `Help` text is shown with it, so a provider can explain, for example, that its server needs an
 app-specific password without the shared form naming a vendor.
+Set `requireExplicitAccessSelection: true` at registration to start new connections with no access
+selected, including when a pane asks for access. Credential updates keep the saved selection.
 
 Derive the provider's internal row from `CredentialAccountRow` and use `ProviderAccountRow.Configure`
 in that provider's schema. `ProviderAccountStore<TRow>` protects the entire address and credential

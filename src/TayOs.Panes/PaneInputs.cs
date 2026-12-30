@@ -20,6 +20,7 @@ public sealed record AccountProvider(string Label, string ConnectAction, IReadOn
     public string SignInService { get; init; } = Label;
     public string? AccountTypeHint { get; init; }
     public IReadOnlyList<AccountCredentialField>? CredentialFields { get; init; }
+    public bool RequireExplicitAccessSelection { get; init; }
     public string? UnavailableReason { get; init; }
 }
 public sealed record PaneAccount(string Alias, string DisplayName, string ProviderLabel, string? ChangeAccessAction, string RemoveAction,

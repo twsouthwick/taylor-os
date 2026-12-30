@@ -65,6 +65,33 @@ public sealed class AccountsComponentTests
         Assert.True(chooser.Find("input[name='access.mail.read'][value='mail.read']").HasAttribute("checked"));
     }
 
+    [Theory]
+    [InlineData(true, true, false, false)]
+    [InlineData(true, true, true, false)]
+    [InlineData(false, true, false, true)]
+    [InlineData(true, false, false, true)]
+    public async Task ExplicitCredentialAccessStartsEmptyOnlyOnNewConnections(bool requireExplicitSelection, bool addingAccount,
+        bool hasSetupIntent, bool hasInitialSelection)
+    {
+        // Arrange
+        await using var context = CreateContext();
+        var provider = AccountsTabTests.Outlook with { CredentialFields = [], RequireExplicitAccessSelection = requireExplicitSelection };
+        var initial = MailAccountAccess.Read;
+        var setup = hasSetupIntent ? new AccountSetupContext("mail", new(initial, "Read mail.", "Open Mail"), null, null) : null;
+
+        // Act
+        var chooser = context.Render<AccountAccessChooser>(parameters => parameters
+            .Add(form => form.Provider, provider)
+            .Add(form => form.Action, "/fake/connect")
+            .Add(form => form.Initial, initial)
+            .Add(form => form.AddingAccount, addingAccount)
+            .Add(form => form.Setup, setup));
+
+        // Assert
+        Assert.Equal(hasInitialSelection, chooser.Find("input[value='mail.read']").HasAttribute("checked"));
+        Assert.Equal(!hasInitialSelection, chooser.Find("button").HasAttribute("disabled"));
+    }
+
     [Fact]
     public async Task AccessChooserNamesTasksScopesInTheTechnicalDetails()
     {

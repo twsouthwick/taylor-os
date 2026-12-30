@@ -54,7 +54,8 @@ internal static class AccountsPaneInputs
                 {
                     ProviderId = provider.Kind.Id,
                     AccountTypeHint = provider.Kind.AccountTypeHint,
-                    CredentialFields = provider.CredentialFields
+                    CredentialFields = provider.CredentialFields,
+                    RequireExplicitAccessSelection = provider.RequireExplicitAccessSelection
                 });
             }
             return providers;

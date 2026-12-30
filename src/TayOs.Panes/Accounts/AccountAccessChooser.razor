@@ -129,6 +129,12 @@
 
     protected override void OnInitialized()
     {
+        if (AddingAccount && Provider.RequireExplicitAccessSelection)
+        {
+            _selected = ConnectedAccountAccess.None;
+            return;
+        }
+
         var areas = Provider.Areas.Where(area => !AddingAccount || Setup?.Intent is not null || Provider.CredentialFields is not null
             || area.Definition.SelectedByDefault);
         _selected = Initial & new ConnectedAccountAccess(areas.Select(area => area.Id));
