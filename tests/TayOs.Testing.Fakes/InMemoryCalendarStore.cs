@@ -11,6 +11,8 @@ public sealed class InMemoryCalendarStore(Guid ownerId, TimeProvider? clock = nu
     private readonly Lock _gate = new();
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly Dictionary<string, Entry> _connections = new(StringComparer.Ordinal);
+    // Generations outlive a disconnect, so a re-added alias never reads the removed connection's cached agenda.
+    private readonly Dictionary<string, long> _nextGenerations = new(StringComparer.Ordinal);
     private readonly Dictionary<Guid, CalendarSealedPlan> _plans = [];
     private readonly HashSet<Guid> _completed = [];
     private readonly HashSet<Guid> _lostLeases = [];
@@ -31,8 +33,8 @@ public sealed class InMemoryCalendarStore(Guid ownerId, TimeProvider? clock = nu
     {
         lock (_gate)
         {
-            var generation = _connections.TryGetValue(alias, out var existing) ? existing.Connection.Generation + 1 : 0;
-            var entry = new Entry(new(alias, Guid.NewGuid(), generation), displayName, provider);
+            _connections.TryGetValue(alias, out var existing);
+            var entry = new Entry(new(alias, Guid.NewGuid(), NextGeneration(alias)), displayName, provider);
             if (existing is not null)
                 entry = entry with { Excluded = existing.Excluded, Revisions = existing.Revisions, SyncedAt = existing.SyncedAt };
             _connections[alias] = entry;
@@ -128,7 +130,7 @@ public sealed class InMemoryCalendarStore(Guid ownerId, TimeProvider? clock = nu
                 var entry = _connections[connection.Alias];
                 _connections[connection.Alias] = entry with
                 {
-                    Connection = entry.Connection with { Generation = entry.Connection.Generation + 1 }
+                    Connection = entry.Connection with { Generation = NextGeneration(connection.Alias) }
                 };
             }
         }
@@ -174,6 +176,13 @@ public sealed class InMemoryCalendarStore(Guid ownerId, TimeProvider? clock = nu
         fence.OwnerId != ownerId || _lostLeases.Contains(fence.JobId) ? CalendarWriteResult.LeaseLost
         : connections.Any(connection => connection != Current(connection.Alias)) ? CalendarWriteResult.ConnectionChanged
         : CalendarWriteResult.Saved;
+
+    private long NextGeneration(string alias)
+    {
+        var generation = _nextGenerations.GetValueOrDefault(alias);
+        _nextGenerations[alias] = generation + 1;
+        return generation;
+    }
 
     private CalendarConnection? Current(string alias) => _connections.GetValueOrDefault(alias)?.Connection;
 

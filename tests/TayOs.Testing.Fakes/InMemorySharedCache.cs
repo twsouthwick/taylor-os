@@ -7,17 +7,31 @@ namespace TayOs.Testing.Fakes;
 public sealed class InMemorySharedCache : ISharedCache
 {
     private readonly ConcurrentDictionary<(CacheFeature, CacheScope, string), object?> _entries = new();
+    private readonly ConcurrentDictionary<(CacheFeature, CacheScope, string), Lazy<Task<object?>>> _pending = new();
 
     public int Count => _entries.Count;
 
+    /// <summary>Runs the factory once for concurrent callers of a key; they all get its value or its exception.</summary>
     public async ValueTask<T> GetOrCreateAsync<T>(CacheFeature feature, CacheScope scope, string identifier,
         Func<CancellationToken, ValueTask<T>> factory, TimeSpan? timeToLive = null, CancellationToken ct = default)
     {
-        if (_entries.TryGetValue((feature, scope, identifier), out var cached) && cached is T value)
+        var key = (feature, scope, identifier);
+        if (_entries.TryGetValue(key, out var cached) && cached is T value)
             return value;
-        var created = await factory(ct);
-        _entries[(feature, scope, identifier)] = created;
-        return created;
+        var pending = _pending.GetOrAdd(key, _ => new(async () =>
+        {
+            try
+            {
+                var created = await factory(ct);
+                _entries[key] = created;
+                return created;
+            }
+            finally
+            {
+                _pending.TryRemove(key, out _);
+            }
+        }));
+        return (T)(await pending.Value)!;
     }
 
     public ValueTask<T?> TryGetAsync<T>(CacheFeature feature, CacheScope scope, string identifier, CancellationToken ct = default)
