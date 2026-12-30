@@ -37,8 +37,28 @@ New to the repository? Start with the [developer quick start](../../DEVELOPER.md
   framework behavior.
 - Use NSubstitute for narrow doubles and `FakeTimeProvider` for time (see
   [Time and test doubles](#time-and-test-doubles)).
-- Prefer a database-free unit test. Reach for PostgreSQL only for queries, transactions, locks and
-  migrations that a unit test can't observe, and for the Aspire end-to-end set below.
+
+## Test structure
+
+- Name new and touched tests with sentences that describe behavior, such as
+  `AChangeRebuildsOnlyTheChangedResortAndKeepsTheSavedOrder`. Don't rename old tests in bulk.
+- Put `// Arrange`, `// Act` and `// Assert` on their own lines above their sections. Use one Act.
+  If there's no setup, leave `// Arrange` empty. Use `// Act & Assert` only for a one-line throw check.
+- Test modules and providers only through their public APIs. Use `TayOsTestHost` to compose the
+  system under test through its public registration, registering fake public store contracts before
+  `Add<Area>()` and asserting through the user's features. Don't use reflection into internals,
+  `InternalsVisibleTo`, or compiled-in module source. The existing Agents and News setups above
+  are legacy, not examples for new tests.
+- Assert outcomes: results, saved fake state, rendered output or published changes. Use
+  `Received()` only when the interaction itself is the contract, such as never writing to a provider.
+- Prefer database-free unit tests. Use PostgreSQL only when the assertion depends on query
+  translation or filtering, locks or `SKIP LOCKED`, transactions or isolation, constraints or unique
+  indexes, migrations, collation, `jsonb`, or vector SQL.
+
+`TestConventionTests` requires the section comments outside the checked-in
+[`TestStructureAllowlist.txt`](../TestStructureAllowlist.txt) and caps PostgreSQL test methods
+at 243 (a theory counts once). Don't add allowlist entries or raise the ceiling; remove legacy
+paths as they become compliant and lower the ceiling as PostgreSQL coverage moves to unit tests.
 
 ## Categories and filters
 
@@ -104,6 +124,15 @@ For the [assembly layering](../../docs/developer/architecture.md#assembly-layeri
 `dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter 'FullyQualifiedName~ProviderBoundaryTests'`.
 For the [design token](../../docs/developer/dashboard.md#dashboard-themes) check on pane and shell styles, use
 `--filter 'FullyQualifiedName~DesignTokenStyleTests'` in the same project.
+
+## Coverage report
+
+From the repository root, run `python3 scripts/test-coverage.py` to collect unit line coverage.
+Add `--postgres` to also collect PostgreSQL coverage via the shared AppHost fixture and see
+the per-assembly count of lines hit by PostgreSQL tests but not by unit tests. The report merges
+hits by source path and line, so testing the same source in multiple projects doesn't double-count
+it. A separate, non-required .NET CI job publishes the summary with no coverage minimum or failing
+gate; the required tests run without instrumentation.
 
 ## Aspire end-to-end set
 
