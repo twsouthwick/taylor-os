@@ -119,7 +119,8 @@ From the repository root, run `python3 scripts/test-coverage.py` to collect unit
 Add `--postgres` to also collect PostgreSQL coverage via the shared AppHost fixture and see
 the per-assembly count of lines hit by PostgreSQL tests but not by unit tests. The report merges
 hits by source path and line, so testing the same source in multiple projects doesn't double-count
-it. The .NET CI job publishes this summary for visibility only, with no coverage minimum or failing gate.
+it. A separate, non-required .NET CI job publishes the summary with no coverage minimum or failing
+gate; the required tests run without instrumentation.
 
 ## Aspire end-to-end set
 
