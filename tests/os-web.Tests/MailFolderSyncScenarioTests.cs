@@ -207,6 +207,49 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
         Assert.True(watched.ContentVersion > before.ContentVersion);
     }
 
+    [PostgresFact]
+    public async Task AFolderWatchedAgainDuringASyncDiscardsTheOldWatchResponseAndStartsFromASnapshot()
+    {
+        // Arrange
+        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
+        var folders = FakeFolders.Standard();
+        test.Provider.Folders = _ => folders;
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
+        var selection = test.Alice.Mail.FolderSelection;
+        await selection.SetWatchedAsync(alias, "archive", true, default);
+        folders.Add("archive", Message("a1", "Unchanged"));
+        await test.SyncAsync(test.OwnerId, alias);
+        folders.BeforeRead = async (_, cursor) =>
+        {
+            if (cursor is not null)
+            {
+                folders.BeforeRead = null;
+                await selection.SetWatchedAsync(alias, "archive", false, default);
+                await selection.SetWatchedAsync(alias, "archive", true, default);
+            }
+        };
+
+        // Act
+        var outcome = await test.SyncAsync(test.OwnerId, alias);
+
+        // Assert
+        Assert.Equal("0 new, 0 updated, 0 removed", Assert.Single(outcome.Result.Summaries).Value);
+        Assert.Empty(await FolderRowsAsync(test, test.OwnerId));
+        Assert.Equal(InboxSyncStatus.NeverSynced, Assert.Single(await selection.GetWatchedAsync(alias, default)).Status);
+        folders.Reads.Clear();
+        await test.SyncAsync(test.OwnerId, alias);
+        Assert.Equal([("archive", null)], folders.Reads);
+        Assert.Equal(["archive/a1"], await FolderRowsAsync(test, test.OwnerId));
+    }
+
+    private static async Task<List<string>> FolderRowsAsync(InboxDatabaseTest test, Guid ownerId)
+    {
+        await using var db = await test.Services.GetRequiredService<OwnerContexts>().CreateDbContextAsync(ownerId);
+        return [.. (await db.Database.SqlQuery<string>(
+                $"""SELECT "FolderId" || '/' || "ProviderMessageId" AS "Value" FROM mail.folder_messages WHERE "OwnerId" = {ownerId}""")
+            .ToListAsync()).Order(StringComparer.Ordinal)];
+    }
+
     private static async Task<string> Column(TayOsDbContext db, FormattableString sql) =>
         Assert.Single(await db.Database.SqlQuery<string>(sql).ToListAsync());
 

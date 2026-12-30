@@ -37,6 +37,10 @@ public sealed class MailModuleTests(PostgresFixture postgres)
         var clock = test.Services.GetRequiredService<TimeProvider>();
         var tokens = new DelegatedTokens("synthetic-access-alice", "synthetic-refresh", clock.GetUtcNow().AddHours(1),
             InboxDatabaseTest.GoogleClientId);
+        await test.Alice.Mail.Selection.SaveAsync(new MailboxSelectionState
+            { SelectedAlias = aliceMail, Provider = ConnectedAccountProviders.Google, UpdatedAtUtc = clock.GetUtcNow() }, default);
+        await test.Bob.Mail.Selection.SaveAsync(new MailboxSelectionState
+            { SelectedAlias = bobMail, Provider = ConnectedAccountProviders.Google, UpdatedAtUtc = clock.GetUtcNow() }, default);
 
         // Act
         var status = reconnect
@@ -50,6 +54,8 @@ public sealed class MailModuleTests(PostgresFixture postgres)
         Assert.Equal("not-found", Read(await aliceOps.ConfirmReviewAsync(prepared, aliceMail, dryRun: false), "status"));
         Assert.Equal("confirmed-dry-run", Read(await bobOps.ConfirmReviewAsync(bobApproval, bobMail, dryRun: true), "status"));
         Assert.Empty(test.Provider.AttemptedWrites);
+        Assert.Equal(aliceMail, (await test.Alice.Mail.Selection.LoadAsync(default)).SelectedAlias);
+        Assert.Equal(bobMail, (await test.Bob.Mail.Selection.LoadAsync(default)).SelectedAlias);
     }
 
     [PostgresFact]
