@@ -113,7 +113,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         using var browser = await host.SignInAsync(userId);
         const string address = "https://assistant.example.test";
         using var connected = await PostHomeAssistantAsync(browser, HomeAssistantConnect, address, OldSecret);
-        Assert.Equal("/connections/accounts?accounts=credential-connected", connected.Headers.Location?.OriginalString);
+        Assert.Equal("/connections/accounts?accounts=connected", connected.Headers.Location?.OriginalString);
         var store = user.AccountStore(HomeAssistantProviderId);
         var original = Assert.Single(await store.LoadAllAsync(default));
         using var replacement = await PostHomeAssistantAsync(browser,
