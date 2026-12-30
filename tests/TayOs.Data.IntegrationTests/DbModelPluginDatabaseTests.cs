@@ -14,6 +14,9 @@ namespace TayOs.Tests;
 [Collection(AppHostCollection.Name)]
 public sealed class DbModelPluginDatabaseTests(PostgresFixture postgres)
 {
+    // Rows are stamped with a fixed instant, so no assertion depends on the wall clock.
+    private static readonly DateTimeOffset CreatedAt = new(2026, 12, 1, 9, 0, 0, TimeSpan.Zero);
+
     [PostgresFact]
     public async Task TheMigratorCreatesThePluginsTablesAfterThePlatformAndScopesThemToTheOwner()
     {
@@ -58,8 +61,8 @@ public sealed class DbModelPluginDatabaseTests(PostgresFixture postgres)
         foreach (var owner in new[] { alice, bob })
         {
             await using var db = await contexts.CreateDbContextAsync(owner);
-            db.Owners.Add(new OwnerRecord { Id = owner, CreatedAtUtc = DateTimeOffset.UtcNow });
-            db.AccountConnections.Add(new AccountConnection { Alias = "personal", CreatedAtUtc = DateTimeOffset.UtcNow });
+            db.Owners.Add(new OwnerRecord { Id = owner, CreatedAtUtc = CreatedAt });
+            db.AccountConnections.Add(new AccountConnection { Alias = "personal", CreatedAtUtc = CreatedAt });
             await db.SaveChangesAsync();
         }
 

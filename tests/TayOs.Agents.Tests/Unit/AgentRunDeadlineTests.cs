@@ -37,13 +37,13 @@ public sealed class AgentRunDeadlineTests
         await using var services = test.BuildServices(registrations =>
             registrations.AddSingleton(claims).AddSingleton(test.Leases)
                 .AddScoped<IJobHandler<AgentRunPayload>>(sp => test.Handler(sp.GetRequiredService<BuiltInAgentCatalog>())));
-        using var worker = new JobWorker(new JobSignals(), services.GetRequiredService<IOwnerScopeFactory>(),
+        var worker = new JobDispatchCycle(new JobSignals(), services.GetRequiredService<IOwnerScopeFactory>(),
             [JobRegistration.For<AgentRunPayload>(AgentJobKinds.Run, replaySafe: true)],
             Options.Create(new JobRunnerOptions { PollInterval = Harness.Deadline * 2 }),
-            test.Time, NullLogger<JobWorker>.Instance, Substitute.For<ITransientFailureDetector>());
+            NullLogger<JobDispatchCycle>.Instance, test.Time);
         try
         {
-            var execution = worker.ClaimAndRunAsync(default);
+            var execution = worker.RunOnceAsync(default);
             var bindingToken = await test.Tool.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
             test.Time.Advance(Harness.Deadline);
 
