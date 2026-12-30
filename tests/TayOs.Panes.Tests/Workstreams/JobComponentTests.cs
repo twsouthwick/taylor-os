@@ -75,7 +75,7 @@ public sealed class JobComponentTests
         var rail = RenderRail(ui, _ => { });
 
         // Assert
-        Assert.Equal(["2", "1", "1", "0"], rail.RailItems().Select(item => item.RailCount()).ToArray());
+        Assert.Equal<string?>(["2", "1", "1", "0"], rail.RailItems().Select(item => item.RailCount()));
         Assert.Equal("Active", rail.SelectedRailItem().RailText());
     }
 
