@@ -15,10 +15,17 @@ namespace TayOs.Testing.Fakes;
 /// </summary>
 public sealed class InMemoryOwnerScopes(TimeProvider time) : IOwnerScopeFactory
 {
-    private readonly ConcurrentDictionary<Guid, InMemoryJobQueue> _queues = new();
+    private readonly ConcurrentDictionary<Guid, (InMemoryJobQueue Queue, Action<IFeatureCollection>? Seed)> _owners = new();
 
     /// <summary>Adds an owner and returns its job queue.</summary>
-    public InMemoryJobQueue Add(Guid ownerId) => _queues.GetOrAdd(ownerId, _ => new InMemoryJobQueue(time));
+    public InMemoryJobQueue Add(Guid ownerId) => _owners.GetOrAdd(ownerId, _ => (new InMemoryJobQueue(time), null)).Queue;
+
+    /// <summary>
+    /// Adds an owner and returns its job queue. <paramref name="seed"/> installs the owner's features, such as its connected
+    /// accounts, each time the owner is opened.
+    /// </summary>
+    public InMemoryJobQueue Add(Guid ownerId, Action<IFeatureCollection> seed) =>
+        _owners.AddOrUpdate(ownerId, _ => (new InMemoryJobQueue(time), seed), (_, owner) => (owner.Queue, seed)).Queue;
 
     /// <summary>System scopes aren't modeled; register fakes for the system services the work reads instead.</summary>
     public ValueTask<AsyncServiceScope> CreateSystemScopeAsync() =>
@@ -27,11 +34,12 @@ public sealed class InMemoryOwnerScopes(TimeProvider time) : IOwnerScopeFactory
     public ValueTask<IOpenTayOsUser> OpenUserAsync(Guid ownerId, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
-        if (!_queues.TryGetValue(ownerId, out var queue))
+        if (!_owners.TryGetValue(ownerId, out var owner))
             throw new OwnerMissingException();
         var features = new FeatureCollection();
-        features.Set<IJobQueue>(queue);
-        features.Set<IAgentOrchestratorService>(new Jobs(queue));
+        features.Set<IJobQueue>(owner.Queue);
+        features.Set<IAgentOrchestratorService>(new Jobs(owner.Queue));
+        owner.Seed?.Invoke(features);
         return ValueTask.FromResult<IOpenTayOsUser>(new User(ownerId, features));
     }
 

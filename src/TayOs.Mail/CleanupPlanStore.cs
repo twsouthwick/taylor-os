@@ -10,75 +10,59 @@ internal sealed partial class CleanupPlanStore(ITayOsUser user, TimeProvider tim
     ProtectedCache? cache = null) : ICleanupPlans, ICleanupPlanRuns
 {
     internal static readonly TimeSpan PreviewLifetime = TimeSpan.FromMinutes(10);
-    internal const int MaxItems = 200;
+    internal const int MaxItems = CleanupPlanner.MaxItems;
+    internal const int MaxReasonLength = CleanupPlanner.MaxReasonLength;
 
-    /// <summary>
-    /// Saves a preview of the mailbox's suggested cleanup. Needs you, handled and kept mail is never included.
-    /// A newer preview expires any older one that is still unconfirmed. With <paramref name="semantic"/>, exact-pattern
-    /// groups that are similar in meaning are joined, and mail close to a kept sender's learned vectors is protected.
-    /// </summary>
-    public async Task<(CleanupBuildResult Result, CleanupPlanView? Plan)> BuildAsync(string alias, Guid planId,
-        Guid grantRevision, CleanupLease lease, SemanticCleanupOptions? semantic, CancellationToken ct)
+    public async Task<(CleanupBuildResult Result, CleanupCandidates? Candidates)> ReadCandidatesAsync(string alias,
+        Guid grantRevision, SemanticCleanupOptions? semantic, int limit, CancellationToken ct)
     {
         await using var db = await user.Data.CreateDbContextAsync(ct);
-        var ownerId = db.RequiredOwnerId;
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        var now = time.GetUtcNow();
-        var (stop, existing, provider) = await BeginPlanAsync(db, alias, planId, grantRevision, lease, now, ct);
-        if (stop is not null)
+        var (stop, cleanup) = await ReadableAsync(db, alias, grantRevision, ct);
+        if (cleanup is null)
         {
-            return (stop.Value, existing);
-        }
-        if (platform.AccountMetadata<MailCleanupFeature>(provider!) is not { } cleanup)
-        {
-            return (CleanupBuildResult.CleanupNotEnabled, null);
+            return (stop, null);
         }
         var candidates = CleanupEligibility.Candidates(db, platform, alias, semantic, cleanup);
         var total = await candidates.CountAsync(ct);
-        var messages = await candidates.OrderBy(m => m.ReceivedAtUtc).ThenBy(m => m.ProviderMessageId).Take(MaxItems)
-            .Select(m => new CleanupCandidate(m.ProviderMessageId, m.ContentVersion, m.SenderKey, m.Sender, m.Subject, m.ReceivedAtUtc,
-                m.Suggestion, m.FolderId, m.FolderName))
-            .ToListAsync(ct);
-        var plan = CleanupPlanBuilder.NewPlan(ownerId, alias, planId, provider!, grantRevision, now, semantic, CleanupPlanSource.Suggestions);
-        plan.Omitted = total - messages.Count;
-        CleanupPlanBuilder.AddSuggestions(plan, cleanup, messages);
-        if (semantic is not null && plan.Items.Count > 1)
+        var messages = await Read(candidates.OrderBy(m => m.ReceivedAtUtc).ThenBy(m => m.ProviderMessageId)
+            .Take(Math.Clamp(limit, 0, MaxItems))).ToListAsync(ct);
+        Dictionary<string, float[]>? vectors = null;
+        if (semantic is not null && messages.Count > 1)
         {
             // Only vectors of the current content and model; anything else keeps its exact group.
-            var ids = plan.Items.Select(i => i.ProviderMessageId).ToList();
-            var versions = plan.Items.ToDictionary(i => i.ProviderMessageId, i => i.ContentVersion, StringComparer.Ordinal);
-            var vectors = (await db.MessageEmbeddings.AsNoTracking()
+            var ids = messages.Select(m => m.MessageId).ToList();
+            var versions = messages.ToDictionary(m => m.MessageId, m => m.ContentVersion, StringComparer.Ordinal);
+            vectors = (await db.MessageEmbeddings.AsNoTracking()
                     .Where(e => e.MailboxAlias == alias && e.Model == semantic.Model && ids.Contains(e.ProviderMessageId))
                     .Select(e => new { e.ProviderMessageId, e.ContentVersion, e.Vector }).ToListAsync(ct))
                 .Where(e => versions[e.ProviderMessageId] == e.ContentVersion)
                 .ToDictionary(e => e.ProviderMessageId, e => e.Vector, StringComparer.Ordinal);
-            CleanupGrouping.JoinSimilarGroups(plan.Items, vectors, semantic.Threshold);
         }
-        return (CleanupBuildResult.Saved, await SavePlanAsync(db, transaction, plan, now, ct));
+        return (CleanupBuildResult.Saved, new CleanupCandidates(cleanup, total, messages, vectors));
     }
 
-    /// <summary>
-    /// Saves the plan an agentic cleanup turn proposed, as a preview the owner reviews and confirms like any other. Only
-    /// the owner's own <see cref="CleanupEligibility.Eligible"/> mail in this mailbox is included, each message at most once and at most
-    /// <see cref="MaxItems"/> in all; anything else the agent named is dropped and counted. Actions are limited to archive
-    /// and delete, which map to the same allowlisted destinations. Nothing is written to the provider.
-    /// </summary>
-    public Task<(CleanupBuildResult Result, CleanupPlanView? Plan, int Dropped)> SaveProposalAsync(string alias,
-        Guid planId, Guid grantRevision, CleanupLease lease, IReadOnlyList<CleanupProposalGroup> groups,
-        SemanticCleanupOptions? semantic, CancellationToken ct) =>
-        SaveSelectedAsync(alias, planId, grantRevision, lease, groups, ct, semantic, null);
-
-    public Task<(CleanupBuildResult Result, CleanupPlanView? Plan, int Dropped)> SaveBriefingAsync(string alias,
-        Guid planId, Guid grantRevision, CleanupLease lease, BriefingCleanupRequest request, CancellationToken ct,
-        SemanticCleanupOptions? semantic = null) =>
-        SaveSelectedAsync(alias, planId, grantRevision, lease, [], ct, semantic, request);
-
-    private async Task<(CleanupBuildResult Result, CleanupPlanView? Plan, int Dropped)> SaveSelectedAsync(string alias,
-        Guid planId, Guid grantRevision, CleanupLease lease, IReadOnlyList<CleanupProposalGroup> groups, CancellationToken ct,
-        SemanticCleanupOptions? semantic, BriefingCleanupRequest? briefingRequest)
+    public async Task<(CleanupBuildResult Result, CleanupCandidates? Candidates)> ReadEligibleAsync(string alias,
+        Guid grantRevision, IReadOnlyCollection<string> messageIds, SemanticCleanupOptions? semantic, CancellationToken ct)
     {
         await using var db = await user.Data.CreateDbContextAsync(ct);
-        var ownerId = db.RequiredOwnerId;
+        var (stop, cleanup) = await ReadableAsync(db, alias, grantRevision, ct);
+        if (cleanup is null)
+        {
+            return (stop, null);
+        }
+        var messages = await EligibleAsync(db, alias, semantic, cleanup, messageIds, ct);
+        return (CleanupBuildResult.Saved, new CleanupCandidates(cleanup, messages.Count, messages));
+    }
+
+    public async Task<(CleanupBuildResult Result, CleanupPlanView? Plan, int Dropped)> SavePlanAsync(string alias,
+        Guid planId, Guid grantRevision, CleanupLease lease, CleanupDraft draft, SemanticCleanupOptions? semantic,
+        CancellationToken ct)
+    {
+        if (draft.Source is not (CleanupPlanSource.Suggestions or CleanupPlanSource.Agent))
+        {
+            throw new ArgumentException("Only suggestion and agent previews are saved from a draft.", nameof(draft));
+        }
+        await using var db = await user.Data.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var now = time.GetUtcNow();
         var (stop, existing, provider) = await BeginPlanAsync(db, alias, planId, grantRevision, lease, now, ct);
@@ -90,33 +74,120 @@ internal sealed partial class CleanupPlanStore(ITayOsUser user, TimeProvider tim
         {
             return (CleanupBuildResult.CleanupNotEnabled, null, 0);
         }
-        Dictionary<string, int>? versions = null;
-        if (briefingRequest is not null)
-        {
-            var briefing = cache is null ? null : await InboxBriefingStore.ReadCurrentAsync(db, cache, platform, alias, briefingRequest, ct);
-            if (briefing is null)
-            {
-                return (CleanupBuildResult.BriefingChanged, null, 0);
-            }
-            var selected = InboxBriefingStore.Selected(briefing, briefingRequest.Scope).ToArray();
-            versions = selected.ToDictionary(m => m.Id, m => m.ContentVersion, StringComparer.Ordinal);
-            groups = selected.Select(m => new CleanupProposalGroup(
-                m.Section == BriefingSection.Junk || briefingRequest.DeleteFyi ? MailSuggestion.Delete : MailSuggestion.Archive,
-                "", [m.Id])).ToArray();
-        }
-
-        var requested = groups.SelectMany(g => g.MessageIds).Distinct(StringComparer.Ordinal).ToList();
-        var eligible = await CleanupEligibility.Eligible(db, platform, alias, semantic, cleanup).Where(m => requested.Contains(m.ProviderMessageId))
-            .Select(m => new CleanupCandidate(m.ProviderMessageId, m.ContentVersion, m.SenderKey, m.Sender, m.Subject, m.ReceivedAtUtc,
-                null, m.FolderId, m.FolderName))
-            .ToDictionaryAsync(m => m.ProviderMessageId, StringComparer.Ordinal, ct);
-        var plan = CleanupPlanBuilder.NewPlan(ownerId, alias, planId, provider!, grantRevision, now, semantic,
-            briefingRequest is null ? CleanupPlanSource.Agent : CleanupPlanSource.Briefing);
-        var dropped = CleanupPlanBuilder.AddSelected(plan, cleanup, groups, eligible, versions);
+        var (plan, dropped) = await RecheckAsync(db, db.RequiredOwnerId, alias, planId, provider!, grantRevision, now, semantic,
+            cleanup, draft, ct);
         return (CleanupBuildResult.Saved, await SavePlanAsync(db, transaction, plan, now, ct), dropped);
     }
 
-    internal const int MaxReasonLength = 200;
+    public async Task<(CleanupBuildResult Result, CleanupPlanView? Plan, int Dropped)> SaveBriefingAsync(string alias,
+        Guid planId, Guid grantRevision, CleanupLease lease, BriefingCleanupRequest request, CancellationToken ct,
+        SemanticCleanupOptions? semantic = null)
+    {
+        await using var db = await user.Data.CreateDbContextAsync(ct);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var now = time.GetUtcNow();
+        var (stop, existing, provider) = await BeginPlanAsync(db, alias, planId, grantRevision, lease, now, ct);
+        if (stop is not null)
+        {
+            return (stop.Value, existing, 0);
+        }
+        if (platform.AccountMetadata<MailCleanupFeature>(provider!) is not { } cleanup)
+        {
+            return (CleanupBuildResult.CleanupNotEnabled, null, 0);
+        }
+        var briefing = cache is null ? null : await InboxBriefingStore.ReadCurrentAsync(db, cache, platform, alias, request, ct);
+        if (briefing is null)
+        {
+            return (CleanupBuildResult.BriefingChanged, null, 0);
+        }
+        var selected = InboxBriefingStore.Selected(briefing, request.Scope).ToArray();
+        var versions = selected.ToDictionary(m => m.Id, m => m.ContentVersion, StringComparer.Ordinal);
+        var groups = selected.Select(m => new CleanupProposalGroup(
+            m.Section == BriefingSection.Junk || request.DeleteFyi ? MailSuggestion.Delete : MailSuggestion.Archive,
+            "", [m.Id])).ToArray();
+        var eligible = await EligibleAsync(db, alias, semantic, cleanup, versions.Keys, ct);
+        var draft = CleanupPlanner.Proposal(planId, CleanupPlanSource.Briefing,
+            new CleanupCandidates(cleanup, eligible.Count, eligible), groups, versions);
+        var (plan, dropped) = await RecheckAsync(db, db.RequiredOwnerId, alias, planId, provider!, grantRevision, now, semantic,
+            cleanup, draft, ct);
+        return (CleanupBuildResult.Saved, await SavePlanAsync(db, transaction, plan, now, ct), dropped);
+    }
+
+    // Reads need the connection the job read, with move access and a provider that supports cleanup.
+    private async Task<(CleanupBuildResult Stop, MailCleanupFeature? Cleanup)> ReadableAsync(TayOsDbContextBase db,
+        string alias, Guid grantRevision, CancellationToken ct)
+    {
+        var account = await platform.Grants(db).Where(a => a.Alias == alias).SingleOrDefaultAsync(ct);
+        if (account is null || account.Revision != grantRevision)
+        {
+            return (CleanupBuildResult.ConnectionChanged, null);
+        }
+        return account.CanMoveMail && platform.AccountMetadata<MailCleanupFeature>(account.Provider) is { } cleanup
+            ? (CleanupBuildResult.Saved, cleanup)
+            : (CleanupBuildResult.CleanupNotEnabled, null);
+    }
+
+    private static IQueryable<CleanupCandidate> Read(IQueryable<InboxMessageRecord> messages) =>
+        messages.Select(m => new CleanupCandidate(m.ProviderMessageId, m.ContentVersion, m.SenderKey, m.Sender, m.Subject,
+            m.ReceivedAtUtc, m.Suggestion, m.FolderId, m.FolderName));
+
+    private async Task<List<CleanupCandidate>> EligibleAsync(TayOsDbContextBase db, string alias,
+        SemanticCleanupOptions? semantic, MailCleanupFeature cleanup, IEnumerable<string> messageIds, CancellationToken ct)
+    {
+        var ids = messageIds.Distinct(StringComparer.Ordinal).ToList();
+        return await Read(CleanupEligibility.Eligible(db, platform, alias, semantic, cleanup)
+            .Where(m => ids.Contains(m.ProviderMessageId))).ToListAsync(ct);
+    }
+
+    /// <summary>
+    /// Under the owner lock, rereads every drafted message and keeps a row only while the message is still eligible at
+    /// the drafted content version and folder, the destination is the provider's allowlisted one for the action, a
+    /// suggestion preview's action is still the classifier's suggestion, the row matches its group's destination and
+    /// folder, and the plan has room. Message details come from the reread, never from the draft.
+    /// </summary>
+    private async Task<(CleanupPlan Plan, int Dropped)> RecheckAsync(TayOsDbContextBase db, Guid ownerId, string alias,
+        Guid planId, string provider, Guid grantRevision, DateTimeOffset now, SemanticCleanupOptions? semantic,
+        MailCleanupFeature cleanup, CleanupDraft draft, CancellationToken ct)
+    {
+        var suggestions = draft.Source == CleanupPlanSource.Suggestions;
+        var ids = draft.Items.Select(i => i.MessageId).Distinct(StringComparer.Ordinal).ToList();
+        var source = suggestions
+            ? CleanupEligibility.Candidates(db, platform, alias, semantic, cleanup)
+            : CleanupEligibility.Eligible(db, platform, alias, semantic, cleanup);
+        var current = await Read(source.Where(m => ids.Contains(m.ProviderMessageId)))
+            .ToDictionaryAsync(m => m.MessageId, StringComparer.Ordinal, ct);
+        var plan = new CleanupPlan
+        {
+            OwnerId = ownerId, Id = planId, MailboxAlias = alias, Provider = provider, GrantRevision = grantRevision,
+            Source = draft.Source, Status = CleanupPlanStatus.Prepared, CreatedAtUtc = now, ExpiresAtUtc = now + PreviewLifetime,
+            SemanticModel = semantic?.Model, SimilarityThreshold = semantic?.Threshold, Omitted = Math.Max(0, draft.Omitted)
+        };
+        Dictionary<string, (string Destination, string? Folder)> groups = new(StringComparer.Ordinal);
+        var rejected = 0;
+        foreach (var row in draft.Items)
+        {
+            if (plan.Items.Count >= MaxItems || row.GroupKey is not { Length: > 0 and <= 32 }
+                || !current.Remove(row.MessageId, out var message) || message.ContentVersion != row.ContentVersion
+                || message.FolderId != row.SourceFolderId || CleanupGrouping.Destination(cleanup, row.Action) != row.DestinationId
+                || suggestions && message.Suggestion != row.Action
+                || groups.TryGetValue(row.GroupKey, out var group) && group != (row.DestinationId, row.SourceFolderId))
+            {
+                rejected++;
+                continue;
+            }
+            groups[row.GroupKey] = (row.DestinationId, row.SourceFolderId);
+            var reason = suggestions ? "" : InboxText.Clean(row.Reason, MaxReasonLength);
+            plan.Items.Add(new CleanupPlanItem
+            {
+                OwnerId = ownerId, PlanId = planId, ProviderMessageId = message.MessageId, ContentVersion = message.ContentVersion,
+                Action = row.Action, DestinationId = row.DestinationId, GroupKey = row.GroupKey, SourceFolderId = message.FolderId,
+                SourceFolderName = message.FolderName, SenderKey = message.SenderKey, Sender = message.Sender,
+                Subject = message.Subject, ReceivedAtUtc = message.ReceivedAtUtc, Reason = reason.Length == 0 ? null : reason,
+                Similarity = suggestions && semantic is not null && row.Similarity is >= 0 and <= 1 ? row.Similarity : null
+            });
+        }
+        return (plan, Math.Max(0, draft.Dropped) + rejected);
+    }
 
     // Under the owner lock: the grant must be the one the job read, cleanup enabled and the lease held. A retried attempt
     // returns the plan it already saved. Otherwise any older unconfirmed plan for the mailbox expires.

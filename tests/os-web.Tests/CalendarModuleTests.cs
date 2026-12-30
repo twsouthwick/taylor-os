@@ -44,10 +44,10 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
             }
         }, null);
         var schedule = Assert.Single(host.Services.GetServices<AccountSyncSchedule>());
-        var scheduler = new AccountSyncScheduler(host.Services.GetRequiredService<IOwnerScopeFactory>(), [schedule],
-            host.Clock, Substitute.For<ITransientFailureDetector>(), NullLogger<AccountSyncScheduler>.Instance);
+        var scheduler = new AccountSyncScheduler(host.Services.GetRequiredService<IOwnerScopeFactory>(),
+            host.Services.GetRequiredService<IAccountSyncDueConnections>(), [schedule], host.Clock, Substitute.For<ITransientFailureDetector>(), NullLogger<AccountSyncScheduler>.Instance);
 
-        Assert.Equal(1, await scheduler.EnqueueDueAsync(schedule, default));
+        await scheduler.RunOnceAsync(default);
         var job = Assert.Single(await alice.JobQueue.ListAsync(default));
         Assert.Equal((CalendarJobs.Sync, alias), (job.Kind, job.ConnectionAlias));
         Assert.False(watch.HasChanged);
@@ -78,7 +78,9 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
         var reIncluded = Assert.IsType<CalendarReadSelection>(await agenda.ReadIncludedCalendarAsync(alias, "primary", default));
         Assert.NotEqual(firstSelection.Revision, reIncluded.Revision);
         Assert.Equal(firstGrant with { SelectionRevision = reIncluded.Revision }, await scope.ResolveAsync(alias, "primary", default));
-        Assert.Equal(0, await scheduler.EnqueueDueAsync(schedule, default));
+        await scheduler.RunOnceAsync(default);
+        Assert.Single(await alice.JobQueue.ListAsync(default));
+        Assert.Empty(await bob.JobQueue.ListAsync(default));
     }
 
     [PostgresTheory]

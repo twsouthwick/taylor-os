@@ -65,8 +65,10 @@ registers through `builder.TayOs.AddX()`. `TayOs.Plugins` gives it:
   after cancellation, but only while the original attempt holds the lease.
 - **Account sync.** `AddAccountSync<TFeature>(kind, interval, source, title)` queues `kind` every
   `interval` (at least a minute) for each account, of every owner, whose bound features include
-  `TFeature`. `AccountSyncScheduler` lists due connections in a system scope, binds each account
-  in its owner's scope and queues one request per account and interval slot. It skips an account
+  `TFeature`. `AccountSyncScheduler` lists due connections through Core's `IAccountSyncDueConnections`,
+  binds each account in its owner's scope and queues one request per account and interval slot. It
+  implements `IScheduledWork`: one tick runs every schedule, and a transient failure in one schedule
+  doesn't stop the others. It skips an account
   while a job of the kind is queued or running, when one was queued within the interval, and when
   the latest one asked for a reconnect, until the owner reconnects. Register the kind with
   `JobCoalescing.SameKindAndConnection` so a manual refresh and the scheduled one are the same job.
@@ -156,9 +158,10 @@ logs with `user.JobStates` and `user.JobLogs` (`TayOs.Plugins`). Until each modu
 their user, the shared `IAgentOrchestratorService`, `IJobStateStore` and `IJobLogReader` registrations
 forward to the scope's user when called; the rest of `IJobStateStore` works on the caller's context and
 binds no owner. Claims, leases and `AccountSyncScheduler`'s due-account listing are owner-agnostic and take
-owner IDs explicitly; the scheduler then opens each owner's user to queue its jobs. `JobWorker`
-claims work in a system scope, then opens the claimed owner's user around the handler and disposes
-it afterwards. Handlers implement `IJobHandler<TPayload>.RunAsync(payload, JobContext
+owner IDs explicitly; the scheduler then opens each owner's user to queue its jobs. The hosted
+`JobWorker` loop waits for work, limits concurrency and backs off after a failed claim; each
+`JobDispatchCycle` claims a job in a system scope, opens the claimed owner's user around the handler,
+disposes it afterwards, and then finishes the job or queues its retry. Handlers implement `IJobHandler<TPayload>.RunAsync(payload, JobContext
 context, ct)`. `context.User` is that opened `ITayOsUser`, not an identity from the
 payload, so `context.User.Accounts`, `context.User.Feeds` and the other user features read only
 the job owner's data. `context.Job` has the job's ID, execution ID, kind, attempt, connection

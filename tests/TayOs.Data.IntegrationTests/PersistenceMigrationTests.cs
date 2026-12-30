@@ -20,6 +20,9 @@ namespace TayOs.Tests;
 [Collection(AppHostCollection.Name)]
 public sealed class PersistenceMigrationTests(PostgresFixture postgres)
 {
+    // Rows are stamped with a fixed instant, so no assertion depends on the wall clock.
+    private static readonly DateTimeOffset CreatedAt = new(2026, 12, 1, 9, 0, 0, TimeSpan.Zero);
+
     [PostgresFact]
     public async Task FreshMigrationScopesReadsAndWritesToTheOwner()
     {
@@ -60,7 +63,7 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
             {
                 OwnerId = ownerB,
                 Alias = "cross-owner-write",
-                CreatedAtUtc = DateTimeOffset.UtcNow
+                CreatedAtUtc = CreatedAt
             });
             await Assert.ThrowsAsync<InvalidOperationException>(() => wrongOwnerContext.SaveChangesAsync());
         }
@@ -99,11 +102,11 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
         var alice = await users.ResolveAsync(issuer, "alice", null, default);
         var bob = await users.ResolveAsync(issuer, "bob", null, default);
         var contexts = new OwnerContexts(dbFactory);
-        var time = DateTimeOffset.UtcNow;
+        var time = CreatedAt;
 
         using var rsa = RSA.Create(2048);
         var request = new CertificateRequest("CN=Taylor OS synthetic test", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-        using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow.AddHours(1));
+        using var certificate = request.CreateSelfSigned(CreatedAt.AddYears(-1), CreatedAt.AddYears(100));
         var password = Guid.NewGuid().ToString("N");
         var directory = Directory.CreateTempSubdirectory("tayos-test-cert-");
         var certificatePath = Path.Combine(directory.FullName, "synthetic.pfx");
@@ -277,9 +280,9 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
         }
 
         var jobStore = new UserJobStateStore(contexts.User(owners[0]), new ProtectedJobData(new EphemeralDataProtectionProvider()));
-        var retention = new DatabaseRetentionStore(factory, new FakeTimeProvider(now), jobStore);
-        await retention.PruneAsync(default);
-        await retention.PruneAsync(default);
+        var retention = new JobHistoryRetention(factory, jobStore);
+        await retention.PruneAsync(now, default);
+        await retention.PruneAsync(now, default);
         foreach (var owner in owners)
         {
             await using var db = contexts.CreateDbContext(owner);
@@ -307,14 +310,14 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
         string displayName)
     {
         await using var db = await factory.CreateDbContextAsync(ownerId);
-        db.Owners.Add(new OwnerRecord { Id = ownerId, CreatedAtUtc = DateTimeOffset.UtcNow });
+        db.Owners.Add(new OwnerRecord { Id = ownerId, CreatedAtUtc = CreatedAt });
         db.AccountConnections.Add(new AccountConnection
         {
             OwnerId = ownerId,
             Alias = alias,
             Provider = "personal",
             DisplayName = displayName,
-            CreatedAtUtc = DateTimeOffset.UtcNow
+            CreatedAtUtc = CreatedAt
         });
         await db.SaveChangesAsync();
     }

@@ -104,8 +104,8 @@ public sealed class CleanupAgentTests
         await using var test = await CreateAsync(chat: chat, access: CanMove);
         test.AgentMail.Add(Message("n1", "News <news@example.test>", "Digest 12"), Message("n2", "news@example.test", "Digest 13"),
             Message("p1", "deals@example.test", "Sale"));
-        test.Cleanup.Suggest("n1", "news", "archive");
-        test.Cleanup.Suggest("p1", "promo", "archive", "deals@example.test", "Sale");
+        test.Cleanup.Suggest("n1");
+        test.Cleanup.Suggest("p1", "deals@example.test", "Sale");
         var job = Guid.NewGuid();
 
         // Act
@@ -267,7 +267,7 @@ public sealed class CleanupAgentTests
         });
         await using var test = await CreateAsync(chat: chat, access: CanMove);
         test.AgentMail.Add(Message("n1", "news@example.test", "Digest"));
-        test.Cleanup.Suggest("n1", "news", "archive");
+        test.Cleanup.Suggest("n1");
         var job = Guid.NewGuid();
         await RunTurnAsync(test, job, new CleanupChatTurn("Archive."));
 

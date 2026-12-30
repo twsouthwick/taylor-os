@@ -3,9 +3,13 @@ using TayOs.Data;
 
 namespace TayOs.Services;
 
+/// <summary>
+/// Runs every <see cref="IRetentionPolicy"/>, including the platform's job history, once an hour. The hosted loop owns
+/// the timer; <see cref="RunOnceAsync"/> runs one sweep.
+/// </summary>
 internal sealed class DatabaseRetention(IServiceScopeFactory scopes, TimeProvider time, ILogger<DatabaseRetention> logger,
     ITransientFailureDetector transientFailures)
-    : BackgroundService
+    : BackgroundService, IScheduledWork
 {
     private static readonly TimeSpan Interval = TimeSpan.FromHours(1);
 
@@ -14,33 +18,25 @@ internal sealed class DatabaseRetention(IServiceScopeFactory scopes, TimeProvide
         using var timer = new PeriodicTimer(Interval, time);
         do
         {
-            await PruneAsync(stoppingToken);
+            await RunOnceAsync(stoppingToken);
         }
         while (await timer.WaitForNextTickAsync(stoppingToken));
     }
 
-    /// <summary>Prunes the platform's expired data, then runs each module's <see cref="IRetentionPolicy"/>.</summary>
-    internal async Task PruneAsync(CancellationToken stoppingToken)
+    /// <summary>Runs each retention policy in a system scope. One policy's transient failure doesn't stop the others.</summary>
+    public async Task RunOnceAsync(CancellationToken ct)
     {
         await using var scope = await scopes.CreateSystemScopeAsync();
-        await RunAsync(() => scope.ServiceProvider.GetRequiredService<DatabaseRetentionStore>().PruneAsync(stoppingToken),
-            exception => logger.LogWarning(exception, "Could not prune expired dashboard data. Retention will retry on its next run."));
         foreach (var policy in scope.ServiceProvider.GetServices<IRetentionPolicy>())
-        {
-            // One policy's transient failure doesn't stop the others.
-            await RunAsync(() => policy.PruneAsync(time.GetUtcNow(), stoppingToken), exception => logger.LogWarning(exception,
-                "Could not run retention policy {RetentionPolicy}. It will retry on its next run.", policy.GetType().Name));
-        }
-
-        async Task RunAsync(Func<Task> prune, Action<Exception> logFailure)
         {
             try
             {
-                await prune();
+                await policy.PruneAsync(time.GetUtcNow(), ct);
             }
-            catch (Exception exception) when (transientFailures.IsTransient(exception) && !stoppingToken.IsCancellationRequested)
+            catch (Exception exception) when (transientFailures.IsTransient(exception) && !ct.IsCancellationRequested)
             {
-                logFailure(exception);
+                logger.LogWarning(exception, "Could not run retention policy {RetentionPolicy}. It will retry on its next run.",
+                    policy.GetType().Name);
             }
         }
     }
@@ -50,11 +46,16 @@ internal static class DatabaseRetentionExtensions
 {
     extension(IServiceCollection services)
     {
-        /// <summary>Registers the hourly retention sweep of expired owner data.</summary>
+        /// <summary>Registers the hourly retention sweep and the platform's job-history policy.</summary>
         public IServiceCollection AddDatabaseRetention()
         {
-            services.TryAddScoped<DatabaseRetentionStore>();
-            services.AddHostedService<DatabaseRetention>();
+            services.TryAddEnumerable(ServiceDescriptor.Scoped<IRetentionPolicy, JobHistoryRetention>());
+            if (services.Any(descriptor => descriptor.ServiceType == typeof(DatabaseRetention)))
+                return services;
+            services.TryAddSingleton(TimeProvider.System);
+            services.AddSingleton<DatabaseRetention>();
+            services.AddHostedService(sp => sp.GetRequiredService<DatabaseRetention>());
+            services.AddSingleton<IScheduledWork>(sp => sp.GetRequiredService<DatabaseRetention>());
             return services;
         }
     }

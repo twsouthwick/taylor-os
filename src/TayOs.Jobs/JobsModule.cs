@@ -42,6 +42,7 @@ public static class JobsModule
             builder.AddJobStateStore();
             builder.AddUserJobs();
             builder.AddUserPresence<OwnerJobs, OwnerJobsLink>();
+            services.TryAddSingleton<JobDispatchCycle>();
             services.AddHostedService<JobWorker>();
             services.AddAccountSyncScheduler();
             return builder;

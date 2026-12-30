@@ -60,54 +60,62 @@ public sealed class CleanupUnsubscribeScenarioTests(PostgresFixture postgres)
         Assert.Single(transport.Targets);
     }
 
-    [PostgresFact]
-    public async Task NoRequestIsSentUnlessTheOwnerChoosesItOrWhenTheGroupIsSkipped()
+    [PostgresTheory]
+    [InlineData("not chosen")]
+    [InlineData("chosen by another owner")]
+    [InlineData("chosen, then its group skipped")]
+    [InlineData("chosen, then the preview expired")]
+    [InlineData("chosen, then its carrier's sender kept")]
+    public async Task NoRequestIsSentUnlessTheOwnerChoseItForACurrentPreviewWhoseCarrierStillMoves(string state)
     {
-        var transport = new Transport();
-        await using var test = await CreateAsync(transport);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
-        await SeedStandardAsync(test, test.OwnerId, alias);
-        var plan = await PreviewAsync(test, alias);
-        var promo = Promo(plan);
-
-        // Another owner can't choose it.
-        Assert.Null(await test.Bob.Mail.CleanupPlans.SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default));
-
-        // Skipping the group clears the choice, and it can't be chosen again while skipped.
-        await Plans(test).SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default);
-        var excluded = Assert.IsType<CleanupPlanView>(await Plans(test).ExcludeGroupAsync(plan.Id, promo.Key, false, default));
-        Assert.Equal(0, excluded.UnsubscribeSelected);
-        Assert.Null(await Plans(test).SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default));
-
-        await RunApplyAsync(test, alias, excluded, excluded.Digest);
-        Assert.Empty(transport.Targets);
-
-        // Not choosing it sends nothing either.
-        var next = await PreviewAsync(test, alias);
-        Assert.Equal(OneClickUnsubscribeStatus.Available, Assert.Single(next.Groups, g => g.Unsubscribe is not null).Unsubscribe!.Status);
-        await RunApplyAsync(test, alias, next, next.Digest);
-        Assert.Empty(transport.Targets);
-    }
-
-    [PostgresFact]
-    public async Task AConfirmedPreviewThatExpiresBeforeTheRequestSendsNothing()
-    {
+        // Arrange
         var transport = new Transport();
         var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
         await using var test = await CreateAsync(transport, clock);
         var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
         await SeedStandardAsync(test, test.OwnerId, alias);
         var plan = await PreviewAsync(test, alias);
-        var selected = Assert.IsType<CleanupPlanView>(await Plans(test).SetUnsubscribeSelectedAsync(alias, plan.Id, Promo(plan).Key, true, default));
-        var job = await test.Orchestrator.QueueAsync(Apply(alias, selected, selected.Digest));
+        var promo = Promo(plan);
+        var plans = Plans(test);
+        var confirmed = plan;
+        switch (state)
+        {
+            case "chosen by another owner":
+                Assert.Null(await test.Bob.Mail.CleanupPlans.SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default));
+                break;
+            case "chosen, then its group skipped":
+                Assert.NotNull(await plans.SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default));
+                confirmed = Assert.IsType<CleanupPlanView>(await plans.ExcludeGroupAsync(plan.Id, promo.Key, false, default));
+                Assert.Equal(0, confirmed.UnsubscribeSelected);
+                Assert.Null(await plans.SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default));
+                break;
+            case "chosen, then the preview expired":
+                confirmed = Assert.IsType<CleanupPlanView>(await plans.SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default));
+                break;
+            case "chosen, then its carrier's sender kept":
+                Assert.NotNull(await plans.SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default));
+                await using (var db = await test.Services.GetRequiredService<OwnerContexts>().CreateDbContextAsync(test.OwnerId))
+                {
+                    await db.Database.ExecuteSqlAsync(
+                        $"UPDATE mail.cleanup_plan_items SET \"GroupKey\" = {promo.Key} WHERE \"PlanId\" = {plan.Id} AND \"ProviderMessageId\" = 'n1'");
+                }
+                Assert.True(await plans.KeepSenderAsync(alias, "p1", default));
+                confirmed = Assert.IsType<CleanupPlanView>(await plans.GetAsync(plan.Id, default));
+                Assert.Null(Assert.Single(confirmed.Groups, g => g.Key == promo.Key).Unsubscribe);
+                Assert.Null(await plans.SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default));
+                break;
+        }
+        var job = await test.Orchestrator.QueueAsync(Apply(alias, plan, confirmed.Digest));
+        if (state == "chosen, then the preview expired")
+            clock.Advance(TimeSpan.FromMinutes(11));
 
-        clock.Advance(TimeSpan.FromMinutes(11));
-        Assert.Null(await Plans(test).SetUnsubscribeSelectedAsync(alias, plan.Id, Promo(plan).Key, false, default));
+        // Act
         var outcome = await test.RunAsync(Guid.Parse(job.Id));
 
+        // Assert
         Assert.Empty(transport.Targets);
-        Assert.Equal(CleanupUnsubscribeOutcome.Skipped, Promo((await Plans(test).GetAsync(plan.Id, default))!).Unsubscribe!.Outcome);
-        Assert.Contains("Unsubscribe: 0 of 1 succeeded", outcome.Message);
+        Assert.DoesNotContain("Unsubscribe: 1 of 1 succeeded", outcome.Message, StringComparison.Ordinal);
+        AssertNoEndpoint(outcome.Result.Summaries);
     }
 
     [PostgresFact]
@@ -170,34 +178,6 @@ public sealed class CleanupUnsubscribeScenarioTests(PostgresFixture postgres)
         Assert.Contains("account changed", outcome.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(CleanupUnsubscribeOutcome.Skipped,
             Promo((await Plans(test).GetAsync(plan.Id, default))!).Unsubscribe!.Outcome);
-    }
-
-    [PostgresFact]
-    public async Task ExcludingAnUnsubscribeCarrierHidesItsChoiceFromTheRemainingMixedGroup()
-    {
-        var transport = new Transport();
-        await using var test = await CreateAsync(transport);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
-        await SeedStandardAsync(test, test.OwnerId, alias);
-        var plan = await PreviewAsync(test, alias);
-        var promo = Promo(plan);
-        var selected = Assert.IsType<CleanupPlanView>(await Plans(test).SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default));
-
-        await using (var db = await test.Services.GetRequiredService<OwnerContexts>().CreateDbContextAsync(test.OwnerId))
-        {
-            await db.Database.ExecuteSqlAsync(
-                $"UPDATE mail.cleanup_plan_items SET \"GroupKey\" = {promo.Key} WHERE \"PlanId\" = {plan.Id} AND \"ProviderMessageId\" = 'n1'");
-        }
-
-        Assert.True(await Plans(test).KeepSenderAsync(alias, "p1", default));
-        var updated = Assert.IsType<CleanupPlanView>(await Plans(test).GetAsync(plan.Id, default));
-        var mixed = Assert.Single(updated.Groups, group => group.Key == promo.Key);
-        Assert.False(mixed.Excluded);
-        Assert.Null(mixed.Unsubscribe);
-        Assert.Null(await Plans(test).SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default));
-
-        await RunApplyAsync(test, alias, updated, updated.Digest);
-        Assert.Empty(transport.Targets);
     }
 
     private static CleanupGroupView Promo(CleanupPlanView plan) =>

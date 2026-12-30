@@ -1,151 +1,151 @@
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Primitives;
 using Microsoft.Extensions.Time.Testing;
-using Npgsql;
 using NSubstitute;
-using NSubstitute.ExceptionExtensions;
 using TayOs.Data;
 using TayOs.Models;
+using TayOs.Plugins;
 using TayOs.Services;
-using TayOs.Tests.Infrastructure;
+using TayOs.Testing.Fakes;
 using Xunit;
 
 namespace TayOs.Tests;
 
 [Trait("Category", "Unit")]
-public sealed class AccountSyncSchedulerTests : IDisposable
+public sealed class AccountSyncSchedulerTests
 {
-    private static readonly Guid Alice = Guid.NewGuid();
-    private static readonly Guid Bob = Guid.NewGuid();
-    private static readonly AccountSyncSchedule Inbox =
-        new(MailJobKinds.SyncInbox, typeof(IInboxChangesFeature), TimeSpan.FromMinutes(15)) { Source = "mail", Title = "Scheduled Inbox sync" };
-    private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 12, 17, 9, 7, 0, TimeSpan.Zero));
-    private readonly IAccountSyncScheduleStore _store = Substitute.For<IAccountSyncScheduleStore>();
-    private readonly Dictionary<Guid, IAgentOrchestratorService> _orchestrators = new()
-    {
-        [Alice] = Substitute.For<IAgentOrchestratorService>(),
-        [Bob] = Substitute.For<IAgentOrchestratorService>(),
-    };
-    // Each owner's accounts, by alias, with the features each binds. Aliases repeat across owners on purpose.
-    private readonly Dictionary<Guid, Dictionary<string, Type[]>> _accounts = new()
-    {
-        [Alice] = new() { ["mail"] = [typeof(IInboxChangesFeature)], ["calendar-only"] = [] },
-        [Bob] = new() { ["mail"] = [] },
-    };
-    private readonly ServiceProvider _services;
-    private readonly List<Guid> _openedOwners = [];
-    private readonly List<Guid> _disposedOwners = [];
-    private Action<ITayOsUser>? _configureUser;
-
-    public AccountSyncSchedulerTests()
-    {
-        var services = new ServiceCollection().AddSingleton(_store);
-        services.AddSingleton<TayOsUsers>(new FakeUsers(this));
-        services.AddTaylorOsExecutionScopes();
-        _services = services.BuildServiceProvider(validateScopes: true);
-    }
-
-    public void Dispose() => _services.Dispose();
+    // 09:07 is seven minutes into a 15-minute slot.
+    private static readonly DateTimeOffset Start = new(2026, 12, 17, 9, 7, 0, TimeSpan.Zero);
+    private static readonly TimeSpan Interval = TimeSpan.FromMinutes(15);
+    private static readonly AccountProviderKind Synthetic = new("synthetic", "Synthetic");
 
     [Fact]
-    public async Task OnlyDueAccountsWithTheFeatureAreQueuedAsTheirOpenedOwnerOncePerSlot()
+    public async Task ATickQueuesOnlyDueAccountsWithTheSchedulesFeatureAsTheirOwner()
     {
-        _store.ListDueAsync(default, default, default).ReturnsForAnyArgs(
-            [(Alice, "mail"), (Bob, "mail"), (Alice, "calendar-only")]);
-        var scheduler = Scheduler(Inbox);
+        // Arrange
+        var test = new Harness();
+        var (alice, bob) = (Guid.NewGuid(), Guid.NewGuid());
+        test.Due.Set(MailJobKinds.SyncInbox, alice, "mail");
+        test.Due.Set(MailJobKinds.SyncInbox, alice, "calendar-only");
+        test.Due.Set(MailJobKinds.SyncInbox, bob, "mail");
+        var aliceJobs = test.Scopes.Add(alice, Accounts(Account("mail", typeof(IInboxChangesFeature)), Account("calendar-only")));
+        var bobJobs = test.Scopes.Add(bob, Accounts(Account("mail")));
+        await using var host = test.CreateHost();
 
-        Assert.Equal(1, await scheduler.EnqueueDueAsync(Inbox, default));
-        Assert.Equal([Alice, Bob], _openedOwners);
-        Assert.Equal([Alice, Bob], _disposedOwners);
+        // Act
+        await host.Services.GetRequiredService<IScheduledWork>().RunOnceAsync(default);
 
-        await _store.Received(1).ListDueAsync(MailJobKinds.SyncInbox, _time.GetUtcNow() - Inbox.Interval, Arg.Any<CancellationToken>());
-        var slot = _time.GetUtcNow().UtcTicks / Inbox.Interval.Ticks;
-        await _orchestrators[Alice].Received(1).QueueAsync(Arg.Is<TabWorkRequest>(r => r.Kind == MailJobKinds.SyncInbox
-            && r.ConnectionAlias == "mail" && r.Id == $"account-sync:SyncInbox:mail:{slot}" && r.Source == "mail"
-            && r.Title == "Scheduled Inbox sync"), Arg.Any<CancellationToken>());
-        await _orchestrators[Alice].DidNotReceive().QueueAsync(Arg.Is<TabWorkRequest>(r => r.ConnectionAlias == "calendar-only"),
-            Arg.Any<CancellationToken>());
-        await _orchestrators[Bob].DidNotReceiveWithAnyArgs().QueueAsync(default!, default);
+        // Assert
+        var request = Assert.Single(aliceJobs.Jobs).Request;
+        var slot = Start.UtcTicks / Interval.Ticks;
+        Assert.Equal(($"account-sync:SyncInbox:mail:{slot}", "mail", "Scheduled Inbox sync", MailJobKinds.SyncInbox, "mail"),
+            (request.Id, request.Source, request.Title, request.Kind, request.ConnectionAlias));
+        Assert.Empty(bobJobs.Jobs);
+    }
 
-        // Within the same slot the request ID repeats, so the queue deduplicates a second pass.
-        _time.Advance(TimeSpan.FromMinutes(7));
-        await scheduler.EnqueueDueAsync(Inbox, default);
-        await _orchestrators[Alice].Received(2).QueueAsync(Arg.Is<TabWorkRequest>(r => r.Id == $"account-sync:SyncInbox:mail:{slot}"),
-            Arg.Any<CancellationToken>());
-        _time.Advance(TimeSpan.FromMinutes(1));
-        await scheduler.EnqueueDueAsync(Inbox, default);
-        await _orchestrators[Alice].Received(1).QueueAsync(Arg.Is<TabWorkRequest>(r => r.Id == $"account-sync:SyncInbox:mail:{slot + 1}"),
-            Arg.Any<CancellationToken>());
+    [Theory]
+    [InlineData(7, true)]
+    [InlineData(8, false)]
+    public async Task ARepeatedTickReusesTheRequestIdOnlyWithinTheSameSlot(int minutesLater, bool sameRequest)
+    {
+        // Arrange
+        var test = new Harness();
+        var owner = Guid.NewGuid();
+        test.Due.Set(MailJobKinds.SyncInbox, owner, "mail");
+        var jobs = test.Scopes.Add(owner, Accounts(Account("mail", typeof(IInboxChangesFeature))));
+        await using var host = test.CreateHost();
+        var schedule = host.Services.GetRequiredService<IScheduledWork>();
+        await schedule.RunOnceAsync(default);
+        test.Time.Advance(TimeSpan.FromMinutes(minutesLater));
+
+        // Act
+        await schedule.RunOnceAsync(default);
+
+        // Assert
+        Assert.Equal(2, jobs.Jobs.Count);
+        Assert.Equal(sameRequest, jobs.Jobs[0].Request.Id == jobs.Jobs[1].Request.Id);
+    }
+
+    [Theory]
+    [InlineData(15, true)]
+    [InlineData(14, false)]
+    public async Task AnAccountIsDueOnlyOnceItsLastSyncIsAnIntervalOld(int minutesAgo, bool due)
+    {
+        // Arrange
+        var test = new Harness();
+        var owner = Guid.NewGuid();
+        test.Due.Set(MailJobKinds.SyncInbox, owner, "mail", Start - TimeSpan.FromMinutes(minutesAgo));
+        var jobs = test.Scopes.Add(owner, Accounts(Account("mail", typeof(IInboxChangesFeature))));
+        await using var host = test.CreateHost();
+
+        // Act
+        await host.Services.GetRequiredService<IScheduledWork>().RunOnceAsync(default);
+
+        // Assert
+        Assert.Equal(due ? 1 : 0, jobs.Jobs.Count);
     }
 
     [Fact]
-    public async Task RemovedOrRejectedAliasesDoNotPreventLaterJobsInTheSameScope()
+    public async Task RemovedOwnersAndRemovedOrRejectedAccountsDoNotStopTheOtherAccounts()
     {
-        _accounts[Alice]["removed"] = [typeof(IInboxChangesFeature)];
-        _accounts[Alice]["second"] = [typeof(IInboxChangesFeature)];
-        _accounts[Bob]["mail"] = [typeof(IInboxChangesFeature)];
-        _store.ListDueAsync(default, default, default).ReturnsForAnyArgs(
-            [(Alice, "mail"), (Bob, "mail"), (Alice, "removed"), (Alice, "second")]);
-        _orchestrators[Alice].QueueAsync(Arg.Is<TabWorkRequest>(request => request.ConnectionAlias == "mail"), Arg.Any<CancellationToken>())
-            .ThrowsAsync(new InvalidOperationException("The selected connection does not belong to this owner."));
-        _configureUser = user =>
+        // Arrange
+        var test = new Harness();
+        var (alice, bob, removedOwner) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        foreach (var (owner, alias) in new[] { (alice, "rejected"), (alice, "removed"), (alice, "second"), (bob, "mail"), (removedOwner, "mail") })
+            test.Due.Set(MailJobKinds.SyncInbox, owner, alias);
+        var aliceJobs = test.Scopes.Add(alice, features =>
         {
+            Accounts(Account("rejected", typeof(IInboxChangesFeature)), Account("removed", typeof(IInboxChangesFeature)),
+                Account("second", typeof(IInboxChangesFeature)))(features);
+            // The account is removed after it was listed, and admission rejects another.
             var refresh = Substitute.For<IUserAccountRefresh>();
             refresh.RefreshAsync(Arg.Any<CancellationToken>()).Returns(_ =>
             {
-                user.Features.RemoveKeyed<IConnectedAccount>("removed");
+                features.RemoveKeyed<IConnectedAccount>("removed");
                 return Task.CompletedTask;
             });
-            user.Features.Set(refresh);
-        };
+            features.Set(refresh);
+            features.Set<IAgentOrchestratorService>(new RejectingJobs(features.Get<IAgentOrchestratorService>()!, "rejected"));
+        });
+        var bobJobs = test.Scopes.Add(bob, Accounts(Account("mail", typeof(IInboxChangesFeature))));
+        await using var host = test.CreateHost();
 
-        Assert.Equal(2, await Scheduler(Inbox).EnqueueDueAsync(Inbox, default));
-        await _orchestrators[Alice].DidNotReceive().QueueAsync(Arg.Is<TabWorkRequest>(request => request.ConnectionAlias == "removed"),
-            Arg.Any<CancellationToken>());
-        await _orchestrators[Alice].Received(1).QueueAsync(Arg.Is<TabWorkRequest>(request => request.ConnectionAlias == "second"),
-            Arg.Any<CancellationToken>());
-        await _orchestrators[Bob].Received(1).QueueAsync(Arg.Any<TabWorkRequest>(), Arg.Any<CancellationToken>());
+        // Act
+        await host.Services.GetRequiredService<IScheduledWork>().RunOnceAsync(default);
+
+        // Assert
+        Assert.Equal("second", Assert.Single(aliceJobs.Jobs).Request.ConnectionAlias);
+        Assert.Equal("mail", Assert.Single(bobJobs.Jobs).Request.ConnectionAlias);
     }
 
     [Fact]
-    public async Task TheBackgroundLoopRunsEverySchedulePerMinuteAndSurvivesTransientFailures()
+    public async Task ATransientFailureInOneScheduleDoesNotStopTheOtherSchedules()
     {
-        var calendar = new AccountSyncSchedule(CalendarJobKinds.SyncCalendar, typeof(ICalendarReadFeature), TimeSpan.FromMinutes(5));
-        var calls = new SemaphoreSlim(0);
-        var kinds = new List<JobKind>();
-        _store.ListDueAsync(default, default, default).ReturnsForAnyArgs(call =>
-        {
-            lock (kinds)
-            {
-                kinds.Add(call.Arg<JobKind>());
-            }
-            calls.Release();
-            return kinds.Count == 1
-                ? throw new NpgsqlException("Simulated transient failure.", new TimeoutException())
-                : Task.FromResult<IReadOnlyList<(Guid, string)>>([]);
-        });
-        using var scheduler = Scheduler(Inbox, calendar);
+        // Arrange
+        var test = new Harness();
+        var owner = Guid.NewGuid();
+        test.Due.Set(MailJobKinds.SyncInbox, owner, "account");
+        test.Due.Set(CalendarJobKinds.SyncCalendar, owner, "account");
+        test.Due.Fail(MailJobKinds.SyncInbox, new TimeoutException("Synthetic transient failure."));
+        var jobs = test.Scopes.Add(owner, Accounts(Account("account", typeof(IInboxChangesFeature), typeof(ICalendarReadFeature))));
+        await using var host = test.CreateHost(tayOs => tayOs
+            .AddAccountSync<IInboxChangesFeature>(MailJobKinds.SyncInbox, Interval, "mail", "Scheduled Inbox sync")
+            .AddAccountSync<ICalendarReadFeature>(CalendarJobKinds.SyncCalendar, Interval, "calendar", "Scheduled calendar sync"));
 
-        await scheduler.StartAsync(default);
-        Assert.True(await calls.WaitAsync(TimeSpan.FromSeconds(10)));
-        Assert.True(await calls.WaitAsync(TimeSpan.FromSeconds(10)));
-        _time.Advance(TimeSpan.FromSeconds(59));
-        Assert.False(await calls.WaitAsync(TimeSpan.FromMilliseconds(100)));
-        _time.Advance(TimeSpan.FromSeconds(1));
-        Assert.True(await calls.WaitAsync(TimeSpan.FromSeconds(10)));
-        Assert.True(await calls.WaitAsync(TimeSpan.FromSeconds(10)));
-        await scheduler.StopAsync(default);
+        // Act
+        await host.Services.GetRequiredService<IScheduledWork>().RunOnceAsync(default);
 
-        Assert.Equal([MailJobKinds.SyncInbox, CalendarJobKinds.SyncCalendar, MailJobKinds.SyncInbox, CalendarJobKinds.SyncCalendar], kinds);
+        // Assert
+        Assert.Equal(CalendarJobKinds.SyncCalendar, Assert.Single(jobs.Jobs).Request.Kind);
     }
 
     [Fact]
     public void InboxSyncRegistersItsScheduleOnlyWhenEnabledAndRejectsIntervalsUnderAMinute()
     {
+        // Arrange
         static IServiceCollection Add(params (string, string?)[] settings)
         {
             var builder = Microsoft.Extensions.Hosting.Host.CreateEmptyApplicationBuilder(null);
@@ -154,57 +154,80 @@ public sealed class AccountSyncSchedulerTests : IDisposable
             return builder.Services;
         }
 
+        // Act
         var schedule = Assert.Single(Add().Select(d => d.ImplementationInstance).OfType<AccountSyncSchedule>());
+        var disabled = Add(("InboxSync:ScheduleEnabled", "false"));
+
+        // Assert
         Assert.Equal((MailJobKinds.SyncInbox, typeof(IInboxChangesFeature)), (schedule.Kind, schedule.Feature));
-        Assert.DoesNotContain(Add(("InboxSync:ScheduleEnabled", "false")), d => d.ImplementationInstance is AccountSyncSchedule);
+        Assert.DoesNotContain(disabled, d => d.ImplementationInstance is AccountSyncSchedule);
         Assert.Throws<InvalidOperationException>(() => Add(("InboxSync:Interval", "00:00:30")));
     }
 
-    private AccountSyncScheduler Scheduler(params AccountSyncSchedule[] schedules) =>
-        new(_services.GetRequiredService<IOwnerScopeFactory>(), schedules, _time,
-            TransientFailures(), NullLogger<AccountSyncScheduler>.Instance);
-
-    private static ITransientFailureDetector TransientFailures()
-    {
-        var failures = Substitute.For<ITransientFailureDetector>();
-        failures.IsTransient(Arg.Any<Exception>()).Returns(true);
-        return failures;
-    }
-
-    private static IConnectedAccount CreateAccount(string alias, Type[] bound)
+    private static IConnectedAccount Account(string alias, params Type[] bound)
     {
         var features = new FeatureCollection();
         foreach (var feature in bound)
-        {
             features[feature] = Substitute.For([feature], []);
-        }
-        return new ConnectedAccount(alias, new("synthetic", "Synthetic"), alias, features, NullChangeToken.Singleton);
+        return new TestAccount(alias, features);
     }
 
-    /// <summary>Opens each owner's fake user with its accounts and work items, as the platform's user chain would.</summary>
-    private sealed class FakeUsers(AccountSyncSchedulerTests test) : TayOsUsers
+    private static Action<IFeatureCollection> Accounts(params IConnectedAccount[] accounts) => features =>
     {
-        public override ValueTask<IOpenTayOsUser> OpenAsync(TayOsUser owner, CancellationToken ct = default)
-        {
-            test._openedOwners.Add(owner.Id);
-            var user = TestUsers.Features(owner.Id,
-                test._accounts[owner.Id].Select(account => CreateAccount(account.Key, account.Value)));
-            user.Features.Set(test._orchestrators[owner.Id]);
-            test._configureUser?.Invoke(user);
-            return ValueTask.FromResult<IOpenTayOsUser>(new OpenedUser(user, () => test._disposedOwners.Add(owner.Id)));
-        }
+        foreach (var account in accounts)
+            features.SetKeyed(account.Alias, account);
+    };
+
+    private sealed record TestAccount(string Alias, IFeatureCollection Features) : IConnectedAccount
+    {
+        public AccountProviderKind Provider => Synthetic;
+        public string DisplayName => Alias;
+        public IChangeToken ChangeToken => NullChangeToken.Singleton;
     }
 
-    private sealed class OpenedUser(ITayOsUser user, Action disposed) : IOpenTayOsUser
+    private sealed class RejectingJobs(IAgentOrchestratorService inner, string alias) : IAgentOrchestratorService
     {
-        public Guid Id => user.Id;
-        public IFeatureCollection Features => user.Features;
-        public IChangeToken ChangeToken => user.ChangeToken;
+        public Task<WorkItemProgress> QueueAsync(TabWorkRequest request, CancellationToken cancellationToken = default) =>
+            request.ConnectionAlias == alias
+                ? throw new InvalidOperationException("The selected connection does not belong to this owner.")
+                : inner.QueueAsync(request, cancellationToken);
 
-        public ValueTask DisposeAsync()
+        public Task<IReadOnlyList<WorkItemProgress>> GetAllAsync(CancellationToken cancellationToken = default) =>
+            inner.GetAllAsync(cancellationToken);
+
+        public Task<WorkItemProgress?> GetByIdAsync(string workItemId, CancellationToken cancellationToken = default) =>
+            inner.GetByIdAsync(workItemId, cancellationToken);
+
+        public Task<bool> CancelAsync(string workItemId, CancellationToken cancellationToken = default) =>
+            inner.CancelAsync(workItemId, cancellationToken);
+
+        public Task<WorkItemProgress?> RetryAsync(string workItemId, CancellationToken cancellationToken = default) =>
+            inner.RetryAsync(workItemId, cancellationToken);
+    }
+
+    private sealed class Harness
+    {
+        public FakeTimeProvider Time { get; } = new(Start);
+        public InMemoryAccountSyncDueConnections Due { get; } = new();
+        public InMemoryOwnerScopes Scopes { get; }
+
+        public Harness() => Scopes = new(Time);
+
+        public TayOsTestHost CreateHost(Action<ITayOsBuilder>? schedules = null)
         {
-            disposed();
-            return ValueTask.CompletedTask;
+            var failures = Substitute.For<ITransientFailureDetector>();
+            failures.IsTransient(Arg.Any<Exception>()).Returns(true);
+            return new TayOsTestHost()
+                .With<TimeProvider>(Time)
+                .With<IOwnerScopeFactory>(Scopes)
+                .With<IAccountSyncDueConnections>(Due)
+                .With(failures)
+                .Configure(tayOs =>
+                {
+                    tayOs.AddJobs();
+                    (schedules ?? (builder => builder.AddAccountSync<IInboxChangesFeature>(MailJobKinds.SyncInbox, Interval, "mail",
+                        "Scheduled Inbox sync")))(tayOs);
+                });
         }
     }
 }

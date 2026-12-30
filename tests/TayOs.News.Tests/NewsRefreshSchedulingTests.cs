@@ -28,7 +28,7 @@ public sealed class NewsRefreshSchedulingTests(PostgresFixture postgres)
         var beta = await SeedAsync(factory, owner, "beta");
         await SeedAsync(factory, owner, "paused", paused: true);
         await SeedAsync(factory, other, "other", paused: true);
-        using var fetcher = NewsFeedTests.FakeFetcher(_ => throw new InvalidOperationException("No fetches in this test."));
+        using var fetcher = TestFetchers.FakeFetcher(_ => throw new InvalidOperationException("No fetches in this test."));
         await using var services = JobServices(factory, fetcher).BuildServiceProvider();
         var scopes = services.GetRequiredService<IOwnerScopeFactory>();
         using var scheduler = new NewsRefreshScheduler(scopes, new NewsRefreshDueOwners(scopes),

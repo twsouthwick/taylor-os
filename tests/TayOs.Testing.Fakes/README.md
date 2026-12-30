@@ -37,7 +37,9 @@ result JSON with `Save`, and reads return only the opened owner's jobs.
 For system work such as a schedule, register `InMemoryOwnerScopes` as `IOwnerScopeFactory`
 and resolve its `IScheduledWork` from `host.Services`, then call `RunOnceAsync` for one tick.
 Each owner added to it gets its own `InMemoryJobQueue` behind `user.Jobs`; opening any other owner
-fails as a removed owner. `InMemoryNewsRefreshDueOwners` stands in for the News due-owner query.
+fails as a removed owner. Pass a seed to `Add` to install an owner's features, such as its
+connected accounts, each time it's opened. `InMemoryNewsRefreshDueOwners` stands in for the News
+due-owner query, and `InMemoryAccountSyncDueConnections` for the account sync due-account query.
 News reads each owner's followed sources through `Func<ITayOsUser, T>` factories for
 `INewsFeedStore`, `INewsOpmlListStore` and `INewsFetchCredentials`; register them before
 `AddNews()` to use `InMemoryNewsFeedStore`, `InMemoryNewsOpmlListStore` and
@@ -50,6 +52,13 @@ and expires rejected sign-ins, returning their saved articles to the feed excerp
 article is due again an hour after it's saved, so advance the clock you pass the store. Set `LeaseHeld` to lose the job lease, `NextSaveFailure` to fail one
 save, and read `Saves` for what each attempt saved. Saves ignore conditional-request state, so keep
 validator and content-hash checks in the RSS and PostgreSQL tests.
+`InMemoryNewsOpmlListStore` also backs `INewsOpmlSyncStore`: build it over the owner's feed store
+and clock, and a list refresh reconciles the list's feeds there, records each save in `Syncs` and
+sets the list's sync error. Pass the owner's `IUserData` to keep the list provider's validators
+after a complete read, as the real store does. `InMemoryNewsFeedStore.ExistingLookups` counts
+already-followed lookups, and `OpmlEntryUrl` returns the listed URL a list feed came from.
+`InMemoryNewsGroupedDigestStore` backs `INewsGroupedDigestStore`: set `Articles` and `Latest`, and
+read `Reads` for each window the digest job asked for.
 `InMemoryUserPageStore` implements `IUserPageStore` keyed by owner: `Seed`, `SeedLayout` and `MarkSeeded` save
 pages, raw layout JSON and the starter marker without running the rules, and `Pages`, `Layout` and `IsSeeded` read
 them back. A write's changes apply together when it returns. `InMemoryDashboardPreferenceStore` does the same for
@@ -69,10 +78,11 @@ saved results and errors. `InMemoryInboxTriageScheduleStore` lists the mailboxes
 test marks due; keep the real due query on PostgreSQL.
 
 `InMemoryCleanupPlans` implements `ICleanupPlans` and `ICleanupPlanRuns` for one owner's
-cleanup previews. `Suggest` adds mail a preview may include and `Confirm` stands in for queue
-admission. Change `Grant`, `CanMoveMail`, `LeaseLost` or `CancelRequested`, call
-`MakeIneligible`, or set `BeforeAuthorizeSend` to simulate a reconnect, a lost lease or mail the
-owner handled mid-run. It models the store's refusals, not its eligibility queries, digest or
-sender rules, which stay on PostgreSQL. `InMemoryCleanupInstructions` and
+cleanup previews. `Suggest` adds eligible mail with its classifier suggestion, folder and vector,
+which cleanup jobs read and plan, and `Confirm` stands in for queue admission. Change `Grant`,
+`CanMoveMail`, `LeaseLost` or `CancelRequested`, call `MakeIneligible` or `Change` (which also drops the message's stale vector), or set
+`BeforeSave` or `BeforeAuthorizeSend` to simulate a reconnect, a lost lease or mail that changed or
+the owner handled mid-run. It models the store's refusals and its save-time recheck of every
+planned row, not its eligibility queries, digest or sender rules, which stay on PostgreSQL. `InMemoryCleanupInstructions` and
 `InMemoryCleanupAgentMail` hold saved instructions and the eligible mail agentic cleanup tools
 read.

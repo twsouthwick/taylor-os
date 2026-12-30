@@ -398,8 +398,15 @@ internal sealed class AgenticCleanupTurnJobHandler(TimeProvider time, MailEmbedd
                 "Copilot replied without proposing cleanup. Nothing was changed.");
         }
 
-        var (result, plan, dropped) = await plans.SaveProposalAsync(alias, context.Job.Id, grant.Revision, lease, proposal,
-            semantic, ct);
+        var named = proposal.SelectMany(g => g.MessageIds).Distinct(StringComparer.Ordinal).ToList();
+        var (result, eligible) = await plans.ReadEligibleAsync(alias, grant.Revision, named, semantic, ct);
+        CleanupPlanView? plan = null;
+        var dropped = 0;
+        if (eligible is not null)
+        {
+            (result, plan, dropped) = await plans.SavePlanAsync(alias, context.Job.Id, grant.Revision, lease,
+                CleanupPlanner.Proposal(context.Job.Id, CleanupPlanSource.Agent, eligible, proposal), semantic, ct);
+        }
         switch (result)
         {
             case CleanupBuildResult.ConnectionChanged:
