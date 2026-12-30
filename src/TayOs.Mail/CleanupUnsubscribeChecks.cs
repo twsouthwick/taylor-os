@@ -6,10 +6,10 @@ namespace TayOs.Mail;
 /// plan is saved: each read is read-only, rechecks the job's lease and the preview's grant first, and the results are saved
 /// on the plan with nothing selected. A check that can't run leaves its groups unchecked rather than failing the preview.
 /// </summary>
-internal sealed partial class CleanupUnsubscribeChecks(MailAccounts accounts, CleanupPlanStore plans,
+internal sealed partial class CleanupUnsubscribeChecks(MailAccounts accounts, ICleanupPlanRuns plans,
     IOneClickUnsubscribeVerifier verifier, ILogger<CleanupUnsubscribeChecks> logger)
 {
-    public async Task<CleanupPlanView> RunAsync(string alias, Guid grantRevision, CleanupPlanView plan, JobLease lease,
+    public async Task<CleanupPlanView> RunAsync(string alias, Guid grantRevision, CleanupPlanView plan, CleanupLease lease,
         CancellationToken ct)
     {
         if (plan.Status != CleanupPlanStatus.Prepared)

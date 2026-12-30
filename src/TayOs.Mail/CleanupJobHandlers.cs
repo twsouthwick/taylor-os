@@ -13,7 +13,8 @@ internal sealed class BuildCleanupPreviewJobHandler(MailEmbeddings embeddings) :
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken ct)
     {
         var mail = UserMail.Of(context.User);
-        var (accounts, plans, unsubscribe) = (mail.Accounts, mail.CleanupPlanStore, mail.UnsubscribeChecks);
+        var (accounts, plans, unsubscribe) = (mail.Accounts, mail.CleanupRuns, mail.UnsubscribeChecks);
+        var lease = context.Job.Lease.ForCleanup();
         var alias = context.Job.ConnectionAlias ?? throw new InvalidOperationException("A cleanup preview requires a connection.");
         var grant = await accounts.GetGrantAsync(alias, ct)
             ?? throw new JobReconnectException("Reconnect the account in Accounts before preparing cleanup.");
@@ -22,8 +23,7 @@ internal sealed class BuildCleanupPreviewJobHandler(MailEmbeddings embeddings) :
             throw new JobFailedException("cleanup_not_enabled", "Add move mail access for this account in Accounts before preparing a preview.");
         }
 
-        var (result, plan) = await plans.BuildAsync(alias, context.Job.Id, grant.Revision, context.Job.Lease, ct,
-            embeddings.Settings?.Cleanup);
+        var (result, plan) = await plans.BuildAsync(alias, context.Job.Id, grant.Revision, lease, embeddings.Settings?.Cleanup, ct);
         switch (result)
         {
             case CleanupBuildResult.ConnectionChanged:
@@ -34,7 +34,7 @@ internal sealed class BuildCleanupPreviewJobHandler(MailEmbeddings embeddings) :
                 throw new OperationCanceledException("The cleanup preview was cancelled or lost its lease.");
         }
 
-        plan = await unsubscribe.RunAsync(alias, grant.Revision, plan!, context.Job.Lease, ct);
+        plan = await unsubscribe.RunAsync(alias, grant.Revision, plan!, lease, ct);
         var groups = plan.Groups.GroupBy(g => g.DestinationId)
             .Select(g => $"{g.Sum(x => x.Count)} × {g.First().DestinationLabel.ToLowerInvariant()}");
         var detail = plan.Included == 0
@@ -60,9 +60,10 @@ internal sealed class ApplyCleanupPlanJobHandler(
     {
         var ownerId = context.User.Id;
         var mail = UserMail.Of(context.User);
-        var (accounts, plans) = (mail.Accounts, mail.CleanupPlanStore);
+        var (accounts, plans, views) = (mail.Accounts, mail.CleanupRuns, mail.CleanupPlans);
+        var lease = context.Job.Lease.ForCleanup();
         var alias = context.Job.ConnectionAlias ?? throw new InvalidOperationException("Cleanup requires a connection.");
-        var start = await plans.BeginApplyAsync(context.Job.Id, context.Job.Lease, ct);
+        var start = await plans.BeginApplyAsync(context.Job.Id, lease, ct);
         switch (start.Result)
         {
             case CleanupStartResult.NotConfirmed:
@@ -97,13 +98,13 @@ internal sealed class ApplyCleanupPlanJobHandler(
                 if (item.UnsubscribeSelected)
                 {
                     var completed = index;
-                    stop = await UnsubscribeAsync(plans, start, item, context.Job.Lease, receipt => ReportAsync(completed, receipt), ct);
+                    stop = await UnsubscribeAsync(plans, start, item, lease, receipt => ReportAsync(completed, receipt), ct);
                     if (stop is not null)
                     {
                         break;
                     }
                 }
-                var (outcome, reason, halt) = await MoveAsync(plans, mover!, start, item, context.Job.Lease, ct);
+                var (outcome, reason, halt) = await MoveAsync(plans, mover!, start, item, lease, ct);
                 if (outcome is null)
                 {
                     stop = halt;
@@ -138,7 +139,7 @@ internal sealed class ApplyCleanupPlanJobHandler(
         }
 
         // Totals come from the finished plan, which also records what an early stop left untouched.
-        var view = await plans.GetAsync(start.PlanId, CancellationToken.None);
+        var view = await views.GetAsync(start.PlanId, CancellationToken.None);
         var included = view?.Groups.Where(g => !g.Excluded).ToList() ?? [];
         moved = included.Sum(g => g.Moved);
         skipped = included.Sum(g => g.Skipped);
@@ -159,7 +160,7 @@ internal sealed class ApplyCleanupPlanJobHandler(
         // saved even after cancellation, because an unsubscribe request may already have been sent.
         async Task ReportAsync(int complete, bool receipt)
         {
-            var latest = await plans.GetAsync(start.PlanId, receipt ? CancellationToken.None : ct);
+            var latest = await views.GetAsync(start.PlanId, receipt ? CancellationToken.None : ct);
             var groups = latest?.Groups.Where(g => !g.Excluded).ToList() ?? [];
             var result = new JobResult(Summaries(context, payload, latest), [], moved + Unsubscribed(groups),
                 failed + unknown + UnsubscribeFailures(groups));
@@ -204,7 +205,7 @@ internal sealed class ApplyCleanupPlanJobHandler(
     // Sends the group's approved unsubscribe before its message moves. An unconfirmed receipt is saved before the request,
     // so a lost worker still leaves it as unknown, and the final or unknown receipt is saved even after cancellation.
     // Returns a reason to stop the run.
-    private async Task<string?> UnsubscribeAsync(CleanupPlanStore plans, CleanupApplyStart start, CleanupApplyItem item, JobLease lease,
+    private async Task<string?> UnsubscribeAsync(ICleanupPlanRuns plans, CleanupApplyStart start, CleanupApplyItem item, CleanupLease lease,
         Func<bool, Task> report, CancellationToken ct)
     {
         var (result, endpoint) = await plans.BeginUnsubscribeAsync(start.PlanId, item.MessageId, lease, ct);
@@ -258,8 +259,8 @@ internal sealed class ApplyCleanupPlanJobHandler(
     // Returns the item's outcome (null when it was no longer attemptable), and a reason to stop the run when the rest can't
     // safely continue. Attempting means unknown. Each POST is authorized right before it is sent: after any token renewal,
     // the grant, lease and message are rechecked, so a reconnect or owner change during renewal stops the write.
-    private async Task<(CleanupItemOutcome? Outcome, string? Reason, string? Halt)> MoveAsync(CleanupPlanStore plans, IMailMoveFeature mover,
-        CleanupApplyStart start, CleanupApplyItem item, JobLease lease, CancellationToken ct)
+    private async Task<(CleanupItemOutcome? Outcome, string? Reason, string? Halt)> MoveAsync(ICleanupPlanRuns plans, IMailMoveFeature mover,
+        CleanupApplyStart start, CleanupApplyItem item, CleanupLease lease, CancellationToken ct)
     {
         (CleanupItemOutcome?, string?, string?)? denied = null;
         CleanupWriteResult? moved;
@@ -291,10 +292,10 @@ internal sealed class ApplyCleanupPlanJobHandler(
     }
 
     // Null when the write may proceed. A skipped item is already recorded by the store.
-    private async Task<(CleanupItemOutcome?, string?, string?)?> AuthorizeAsync(CleanupPlanStore plans, CleanupApplyStart start, CleanupApplyItem item,
-        JobLease lease, bool retry, CancellationToken ct)
+    private async Task<(CleanupItemOutcome?, string?, string?)?> AuthorizeAsync(ICleanupPlanRuns plans, CleanupApplyStart start, CleanupApplyItem item,
+        CleanupLease lease, bool retry, CancellationToken ct)
     {
-        switch (await plans.MarkAttemptingAsync(start.PlanId, item.MessageId, lease, ct, retry))
+        switch (await plans.MarkAttemptingAsync(start.PlanId, item.MessageId, lease, retry, ct))
         {
             case CleanupStartResult.Started:
                 return null;
@@ -325,6 +326,14 @@ internal sealed class ApplyCleanupPlanJobHandler(
                 (CleanupItemOutcome.Failed, "The provider rejected the grant.", ReconnectHalt),
             _ => (CleanupItemOutcome.Failed, "Taylor OS couldn't renew access.", "The provider was unavailable. Prepare a new preview later.")
         };
+    }
+}
+
+internal static class CleanupLeases
+{
+    extension(JobLease lease)
+    {
+        internal CleanupLease ForCleanup() => new(lease.OwnerId, lease.JobId, lease.Token);
     }
 }
 

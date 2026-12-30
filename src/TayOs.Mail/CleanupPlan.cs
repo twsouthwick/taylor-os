@@ -1,8 +1,6 @@
 
 namespace TayOs.Mail;
 
-internal enum CleanupItemOutcome { Attempting, Moved, Skipped, Failed }
-
 /// <summary>
 /// An owner's cleanup preview for one connection. It binds the grant revision, each exact message and content
 /// version, and each destination. Only a confirmed plan can be applied, by the one ApplyCleanupPlan job that
