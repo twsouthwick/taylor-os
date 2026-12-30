@@ -11,6 +11,7 @@ using TayOs.Provider.DriveBC;
 using TayOs.Provider.Wsdot;
 using TayOs.Services;
 using Xunit;
+using TayOs.Testing.Fakes;
 
 namespace TayOs.Traffic.Tests;
 
@@ -190,21 +191,18 @@ public sealed class DriveBCCameraTests
         };
         public Func<HttpResponseMessage> Image { get; set; } = () => throw new InvalidOperationException("Unexpected image request.");
 
-        public HttpClient CreateClient(string name) => new(new Handler(this, name));
+        public HttpClient CreateClient(string name) => new(CreateHandler(this, name));
 
-        private sealed class Handler(FixtureHttp http, string name) : HttpMessageHandler
+        private static ScriptedHttpHandler CreateHandler(FixtureHttp http, string name) => new((request, cancellationToken) =>
         {
-            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            http.Requests.Add((request.RequestUri!.AbsoluteUri, request.Headers.IfNoneMatch.SingleOrDefault()?.Tag));
+            return Task.FromResult(name switch
             {
-                http.Requests.Add((request.RequestUri!.AbsoluteUri, request.Headers.IfNoneMatch.SingleOrDefault()?.Tag));
-                return Task.FromResult(name switch
-                {
-                    "drivebc-cameras" => http.Catalog(),
-                    "drivebc-snapshots" => http.Image(),
-                    _ => throw new InvalidOperationException($"Unexpected client {name}."),
-                });
-            }
-        }
+                "drivebc-cameras" => http.Catalog(),
+                "drivebc-snapshots" => http.Image(),
+                _ => throw new InvalidOperationException($"Unexpected client {name}."),
+            });
+        });
     }
 
     private sealed class TestUser : ITayOsUser

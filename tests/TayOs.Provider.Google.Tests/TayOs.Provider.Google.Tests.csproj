@@ -16,6 +16,7 @@
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\TayOs.Testing.Fakes\TayOs.Testing.Fakes.csproj" />
     <ProjectReference Include="..\..\src\Providers\TayOs.Provider.Google\TayOs.Provider.Google.csproj" />
     <Using Include="TayOs.Accounts" />
     <Using Include="TayOs.Calendar" />

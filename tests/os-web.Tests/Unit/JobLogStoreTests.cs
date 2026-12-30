@@ -7,6 +7,7 @@ using NSubstitute;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
+using IJobQueue = TayOs.Jobs.IJobQueue;
 using TayOs.Tests.Fakes;
 using Xunit;
 

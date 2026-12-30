@@ -16,6 +16,7 @@
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
     <ProjectReference Include="..\..\src\TayOs.Mountains\TayOs.Mountains.csproj" />
+    <ProjectReference Include="..\TayOs.Testing.Fakes\TayOs.Testing.Fakes.csproj" />
     <ProjectReference Include="..\..\src\Providers\TayOs.Provider.Nrcs\TayOs.Provider.Nrcs.csproj" />
     <None Include="Fixtures\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

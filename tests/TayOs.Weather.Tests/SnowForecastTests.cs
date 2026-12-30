@@ -13,6 +13,7 @@ using TayOs.Provider.Noaa;
 using TayOs.Provider.OpenMeteo;
 using TayOs.Services;
 using Xunit;
+using TayOs.Testing.Fakes;
 
 namespace TayOs.Weather.Tests;
 
@@ -151,30 +152,27 @@ public sealed class SnowForecastTests
     {
         public List<Uri> Requests { get; } = [];
 
-        public HttpClient CreateClient(string name) => new(new Handler(Requests)) { BaseAddress = new("https://weather.example.test/") };
+        public HttpClient CreateClient(string name) => new(CreateHandler(Requests)) { BaseAddress = new("https://weather.example.test/") };
 
-        private sealed class Handler(List<Uri> requests) : HttpMessageHandler
+        private static ScriptedHttpHandler CreateHandler(List<Uri> requests) => new((request, cancellationToken) =>
         {
-            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            var uri = request.RequestUri!;
+            requests.Add(uri);
+            var body = uri.AbsolutePath switch
             {
-                var uri = request.RequestUri!;
-                requests.Add(uri);
-                var body = uri.AbsolutePath switch
-                {
-                    "/gridpoints/SEW/1,2" => GridJson(),
-                    "/v1/forecast" => OpenMeteoJson(),
-                    var path when path.StartsWith("/points/", StringComparison.Ordinal) => """
-                        {"properties":{"gridId":"SEW","gridX":1,"gridY":2,"timeZone":"America/Los_Angeles",
-                        "forecastGridData":"https://unexpected.example/gridpoints/SEW/1,2"}}
-                        """,
-                    _ => throw new InvalidOperationException($"Unexpected fixture path {uri.AbsolutePath}"),
-                };
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-                {
-                    Content = new StringContent(body, Encoding.UTF8, "application/json"),
-                });
-            }
-        }
+                "/gridpoints/SEW/1,2" => GridJson(),
+                "/v1/forecast" => OpenMeteoJson(),
+                var path when path.StartsWith("/points/", StringComparison.Ordinal) => """
+                    {"properties":{"gridId":"SEW","gridX":1,"gridY":2,"timeZone":"America/Los_Angeles",
+                    "forecastGridData":"https://unexpected.example/gridpoints/SEW/1,2"}}
+                    """,
+                _ => throw new InvalidOperationException($"Unexpected fixture path {uri.AbsolutePath}"),
+            };
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json"),
+            });
+        });
     }
 
     private static string GridJson() => JsonSerializer.Serialize(new

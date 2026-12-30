@@ -55,6 +55,8 @@
     <Project Path="tests/TayOs.News.Tests/TayOs.News.Tests.csproj" />
     <Project Path="tests/TayOs.Provider.Rss.Tests/TayOs.Provider.Rss.Tests.csproj" />
     <Project Path="tests/TayOs.Testing.AppHost/TayOs.Testing.AppHost.csproj" />
+    <Project Path="tests/TayOs.Testing.Fakes/TayOs.Testing.Fakes.csproj" />
+    <Project Path="tests/TayOs.Testing.Fakes.Tests/TayOs.Testing.Fakes.Tests.csproj" />
     <Project Path="tests/TayOs.Testing.Plugin/TayOs.Testing.Plugin.csproj" />
     <Project Path="tests/TayOs.Testing.Postgres/TayOs.Testing.Postgres.csproj" />
     <Project Path="tests/TayOs.Today.Tests/TayOs.Today.Tests.csproj" />

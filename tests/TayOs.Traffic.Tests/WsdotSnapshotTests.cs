@@ -11,6 +11,7 @@ using TayOs.Plugins;
 using TayOs.Provider.Wsdot;
 using TayOs.Services;
 using Xunit;
+using TayOs.Testing.Fakes;
 
 namespace TayOs.Traffic.Tests;
 
@@ -392,26 +393,23 @@ public sealed class WsdotSnapshotTests
         {
             if (name != "wsdot-cameras")
                 Client = name;
-            return new(new Handler(this, name));
+            return new(CreateHandler(this, name));
         }
 
-        private sealed class Handler(FakeImages images, string name) : HttpMessageHandler
+        private static ScriptedHttpHandler CreateHandler(FakeImages images, string name) => new(async (request, ct) =>
         {
-            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
-            {
-                if (name == "wsdot-cameras")
-                    return new(HttpStatusCode.OK) { Content = new StringContent(Fixture) };
+            if (name == "wsdot-cameras")
+                return new(HttpStatusCode.OK) { Content = new StringContent(Fixture) };
 
-                images.Requests.Add(new(request.RequestUri!.AbsoluteUri, [.. request.Headers.IfNoneMatch],
-                    request.Headers.IfModifiedSince));
-                if (images.Stall)
-                {
-                    images.Stalled.TrySetResult();
-                    await Task.Delay(Timeout.Infinite, ct);
-                }
-                return images._respond(request);
+            images.Requests.Add(new(request.RequestUri!.AbsoluteUri, [.. request.Headers.IfNoneMatch],
+                request.Headers.IfModifiedSince));
+            if (images.Stall)
+            {
+                images.Stalled.TrySetResult();
+                await Task.Delay(Timeout.Infinite, ct);
             }
-        }
+            return images._respond(request);
+        });
     }
 
     private sealed class TestUser : ITayOsUser
