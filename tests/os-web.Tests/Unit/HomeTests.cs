@@ -145,80 +145,227 @@ public sealed class HomeTests
     [InlineData(false)]
     public async Task FirstSavedSourceHidesGetStartedAndLeavesItForTodayOrConnections(bool todayAvailable)
     {
-        await using var ui = new BunitContext();
-        var owner = Guid.NewGuid();
-        var user = TestUsers.Features(owner);
-        var clock = new FakeTimeProvider();
-        var changes = new OwnerChanges(clock, NullLogger<OwnerChanges>.Instance);
-        user.ChangeToken.Returns(_ => user.Changes.Watch(ChangeTopic.Account()));
-        ui.AddAuthorization().SetAuthorized("owner").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
-        var orchestrator = Substitute.For<IAgentOrchestratorService>();
-        orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<WorkItemProgress>());
-        bool? configured = false;
-        var today = false;
-        var section = new SourceSection(() => configured is { } value
-            ? Task.FromResult(value) : Task.FromException<bool>(new InvalidOperationException("Unreadable fixture")));
-        RegisterServices(ui, orchestrator, clock,
-            [new OwnerPaneView("today", "Today", visibility: TodayVisibility(() => Task.FromResult(today))),
-                new OnboardingPaneView([section]),
-                new OwnerPaneView("reader", "Reader", visibility: new(UserFeatureRequirement.Never)),
-                new OwnerPaneView(ConnectionRoutes.PaneId, "Connections", PaneGroup.Manage),
-                new OwnerPaneView("settings", "Settings", PaneGroup.Manage)], user);
-        var providers = Substitute.For<IUserProviders>();
-        providers.ListAsync(Arg.Any<CancellationToken>()).Returns([]);
-        user.Features.Set(providers);
-        user.Features.Set<IUserChanges>(new OwnerUserChanges(owner, changes));
-        var navigation = ui.Services.GetRequiredService<NavigationManager>();
-        const string getStarted = "#pane-list a[href='./get-started']";
-        var expected = todayAvailable ? "today" : ConnectionRoutes.PaneId;
+        // Arrange
+        await using var onboarding = OnboardingFixture.Start(todayAvailable);
+        var initial = onboarding.Home.Find("#pane-list [aria-current=true]").TextContent.Trim();
+        onboarding.Configured = true;
+        onboarding.Today = todayAvailable;
 
-        var home = ui.Render<Home>();
-        home.WaitForAssertion(() => Assert.Single(home.FindComponents<OnboardingTab>()));
-        Assert.Equal("Get started", home.Find("#pane-list [aria-current=true]").TextContent.Trim());
+        // Act
+        onboarding.PublishChange();
 
-        configured = true;
-        today = todayAvailable;
-        changes.Publish(owner, ChangeTopic.Account("fixture"));
-        home.WaitForAssertion(() => Assert.Equal(expected, home.FindComponent<OwnerPane>().Instance.Id));
-        Assert.Empty(home.FindAll(getStarted));
-        Assert.Empty(home.FindComponents<OnboardingTab>());
-        Assert.Equal(navigation.BaseUri, navigation.Uri);
+        // Assert
+        Assert.Equal("Get started", initial);
+        onboarding.Home.WaitForAssertion(() => Assert.Equal(onboarding.Landing, onboarding.CurrentPane));
+        Assert.Empty(onboarding.Home.FindAll(OnboardingFixture.GetStarted));
+        Assert.Empty(onboarding.Home.FindComponents<OnboardingTab>());
+        Assert.Equal(onboarding.Navigation.BaseUri, onboarding.Navigation.Uri);
+    }
 
-        await home.InvokeAsync(() => navigation.NavigateTo("./get-started?accounts=connected"));
-        Assert.Equal(expected, home.FindComponent<OwnerPane>().Instance.Id);
-        await home.InvokeAsync(() => navigation.NavigateTo("./reader"));
-        home.WaitForAssertion(() => Assert.Equal(todayAvailable
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AGetStartedUrlAfterTheFirstSourceShowsTheLandingPane(bool todayAvailable)
+    {
+        // Arrange
+        await using var onboarding = OnboardingFixture.StartConfigured(todayAvailable);
+
+        // Act
+        await onboarding.NavigateAsync("./get-started?accounts=connected");
+
+        // Assert
+        Assert.Equal(onboarding.Landing, onboarding.CurrentPane);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnUnavailablePaneLinksBackToTheLandingPane(bool todayAvailable)
+    {
+        // Arrange
+        await using var onboarding = OnboardingFixture.StartConfigured(todayAvailable);
+
+        // Act
+        await onboarding.NavigateAsync("./reader");
+
+        // Assert
+        onboarding.Home.WaitForAssertion(() => Assert.Equal(todayAvailable
                 ? [("Back to Today", "./today")] : new (string, string?)[] { ("Connections", "./connections") },
-            home.FindAll("section.pane-unavailable a").Select(link => (link.TextContent, link.GetAttribute("href")))));
+            onboarding.Home.FindAll("section.pane-unavailable a").Select(link => (link.TextContent, link.GetAttribute("href")))));
+    }
 
-        configured = null;
-        changes.Publish(owner, ChangeTopic.Account("fixture"));
-        await home.InvokeAsync(() => navigation.NavigateTo("./"));
-        home.WaitForAssertion(() => Assert.Equal(expected, home.FindComponent<OwnerPane>().Instance.Id));
-        Assert.Empty(home.FindAll(getStarted));
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnUnreadableSourceSectionKeepsGetStartedHidden(bool todayAvailable)
+    {
+        // Arrange
+        await using var onboarding = OnboardingFixture.StartConfigured(todayAvailable);
+        onboarding.Configured = null;
+        onboarding.PublishChange();
 
-        await FollowAsync(ui, home, "#pane-list a[href='./settings']");
-        configured = false;
-        today = false;
-        changes.Publish(owner, ChangeTopic.Account("fixture"));
-        home.WaitForAssertion(() => Assert.Single(home.FindAll(getStarted)));
-        Assert.Equal("settings", home.FindComponent<OwnerPane>().Instance.Id);
+        // Act
+        await onboarding.NavigateAsync("./");
 
-        configured = true;
-        changes.Publish(owner, ChangeTopic.Account("fixture"));
-        home.WaitForAssertion(() => Assert.Empty(home.FindAll(getStarted)));
-        Assert.Equal("settings", home.FindComponent<OwnerPane>().Instance.Id);
-        Assert.EndsWith("/settings", navigation.Uri);
+        // Assert
+        onboarding.Home.WaitForAssertion(() => Assert.Equal(onboarding.Landing, onboarding.CurrentPane));
+        Assert.Empty(onboarding.Home.FindAll(OnboardingFixture.GetStarted));
+    }
 
-        // A stale Get started URL that fell back keeps its link working once Get started returns.
-        await home.InvokeAsync(() => navigation.NavigateTo("./get-started"));
-        Assert.Equal(ConnectionRoutes.PaneId, home.FindComponent<OwnerPane>().Instance.Id);
-        configured = false;
-        changes.Publish(owner, ChangeTopic.Account("fixture"));
-        home.WaitForAssertion(() => Assert.Single(home.FindAll(getStarted)));
-        await home.Find(getStarted).ClickAsync(new());
-        home.WaitForAssertion(() => Assert.Single(home.FindComponents<OnboardingTab>()));
-        Assert.EndsWith("/get-started", navigation.Uri);
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LosingTheOnlySourceShowsGetStartedWithoutLeavingTheOpenPane(bool todayAvailable)
+    {
+        // Arrange
+        await using var onboarding = await OnboardingFixture.StartOnSettingsAsync(todayAvailable);
+        onboarding.Configured = false;
+        onboarding.Today = false;
+
+        // Act
+        onboarding.PublishChange();
+
+        // Assert
+        onboarding.Home.WaitForAssertion(() => Assert.Single(onboarding.Home.FindAll(OnboardingFixture.GetStarted)));
+        Assert.Equal("settings", onboarding.CurrentPane);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ASourceThatReturnsHidesGetStartedWithoutLeavingTheOpenPane(bool todayAvailable)
+    {
+        // Arrange
+        await using var onboarding = await OnboardingFixture.StartOnSettingsAsync(todayAvailable);
+        onboarding.LoseSource();
+        onboarding.Configured = true;
+
+        // Act
+        onboarding.PublishChange();
+
+        // Assert
+        onboarding.Home.WaitForAssertion(() => Assert.Empty(onboarding.Home.FindAll(OnboardingFixture.GetStarted)));
+        Assert.Equal("settings", onboarding.CurrentPane);
+        Assert.EndsWith("/settings", onboarding.Navigation.Uri);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AStaleGetStartedUrlKeepsItsLinkWorkingOnceGetStartedReturns(bool todayAvailable)
+    {
+        // Arrange
+        await using var onboarding = await OnboardingFixture.StartOnSettingsAsync(todayAvailable);
+        onboarding.LoseSource();
+        onboarding.Configured = true;
+        onboarding.PublishChange();
+        onboarding.Home.WaitForAssertion(() => Assert.Empty(onboarding.Home.FindAll(OnboardingFixture.GetStarted)));
+        await onboarding.NavigateAsync("./get-started");
+        var fallback = onboarding.CurrentPane;
+        onboarding.Configured = false;
+        onboarding.PublishChange();
+        onboarding.Home.WaitForAssertion(() => Assert.Single(onboarding.Home.FindAll(OnboardingFixture.GetStarted)));
+
+        // Act
+        await onboarding.Home.Find(OnboardingFixture.GetStarted).ClickAsync(new());
+
+        // Assert
+        Assert.Equal(ConnectionRoutes.PaneId, fallback);
+        onboarding.Home.WaitForAssertion(() => Assert.Single(onboarding.Home.FindComponents<OnboardingTab>()));
+        Assert.EndsWith("/get-started", onboarding.Navigation.Uri);
+    }
+
+    /// <summary>
+    /// Home with Get started, an optional Today, a Reader that never shows and two Manage panes. A test changes whether
+    /// a source is saved, readable or Today has one, then publishes an account change.
+    /// </summary>
+    private sealed class OnboardingFixture : IAsyncDisposable
+    {
+        public const string GetStarted = "#pane-list a[href='./get-started']";
+
+        private readonly BunitContext _ui = new();
+        private readonly Guid _owner = Guid.NewGuid();
+        private readonly OwnerChanges _changes = new(new FakeTimeProvider(), NullLogger<OwnerChanges>.Instance);
+
+        private OnboardingFixture(bool todayAvailable)
+        {
+            Landing = todayAvailable ? "today" : ConnectionRoutes.PaneId;
+            var user = TestUsers.Features(_owner);
+            user.ChangeToken.Returns(_ => user.Changes.Watch(ChangeTopic.Account()));
+            _ui.AddAuthorization().SetAuthorized("owner").SetClaims(new Claim(OwnerIdentity.ClaimType, _owner.ToString()));
+            var orchestrator = Substitute.For<IAgentOrchestratorService>();
+            orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<WorkItemProgress>());
+            var section = new SourceSection(() => Configured is { } value
+                ? Task.FromResult(value) : Task.FromException<bool>(new InvalidOperationException("Unreadable fixture")));
+            RegisterServices(_ui, orchestrator, new FakeTimeProvider(),
+                [new OwnerPaneView("today", "Today", visibility: TodayVisibility(() => Task.FromResult(Today))),
+                    new OnboardingPaneView([section]),
+                    new OwnerPaneView("reader", "Reader", visibility: new(UserFeatureRequirement.Never)),
+                    new OwnerPaneView(ConnectionRoutes.PaneId, "Connections", PaneGroup.Manage),
+                    new OwnerPaneView("settings", "Settings", PaneGroup.Manage)], user);
+            var providers = Substitute.For<IUserProviders>();
+            providers.ListAsync(Arg.Any<CancellationToken>()).Returns([]);
+            user.Features.Set(providers);
+            user.Features.Set<IUserChanges>(new OwnerUserChanges(_owner, _changes));
+            Navigation = _ui.Services.GetRequiredService<NavigationManager>();
+        }
+
+        /// <summary>Whether a source section has a saved source, or <see langword="null"/> when it can't be read.</summary>
+        public bool? Configured { get; set; } = false;
+
+        public bool Today { get; set; }
+
+        /// <summary>The pane Home shows once a source is saved.</summary>
+        public string Landing { get; }
+
+        public NavigationManager Navigation { get; }
+
+        public IRenderedComponent<Home> Home { get; private set; } = null!;
+
+        public string CurrentPane => Home.FindComponent<OwnerPane>().Instance.Id;
+
+        /// <summary>Renders Home before any source is saved, so it opens on Get started.</summary>
+        public static OnboardingFixture Start(bool todayAvailable)
+        {
+            var fixture = new OnboardingFixture(todayAvailable);
+            fixture.Home = fixture._ui.Render<Home>();
+            fixture.Home.WaitForAssertion(() => Assert.Single(fixture.Home.FindComponents<OnboardingTab>()));
+            return fixture;
+        }
+
+        /// <summary>Saves the first source and waits for Home to leave Get started for the landing pane.</summary>
+        public static OnboardingFixture StartConfigured(bool todayAvailable)
+        {
+            var fixture = Start(todayAvailable);
+            fixture.Configured = true;
+            fixture.Today = todayAvailable;
+            fixture.PublishChange();
+            fixture.Home.WaitForAssertion(() => Assert.Equal(fixture.Landing, fixture.CurrentPane));
+            return fixture;
+        }
+
+        /// <summary>Saves the first source and opens Settings.</summary>
+        public static async Task<OnboardingFixture> StartOnSettingsAsync(bool todayAvailable)
+        {
+            var fixture = StartConfigured(todayAvailable);
+            await FollowAsync(fixture._ui, fixture.Home, "#pane-list a[href='./settings']");
+            return fixture;
+        }
+
+        /// <summary>Removes the only source and waits for Get started to return.</summary>
+        public void LoseSource()
+        {
+            Configured = false;
+            Today = false;
+            PublishChange();
+            Home.WaitForAssertion(() => Assert.Single(Home.FindAll(GetStarted)));
+        }
+
+        public void PublishChange() => _changes.Publish(_owner, ChangeTopic.Account("fixture"));
+
+        public Task NavigateAsync(string uri) => Home.InvokeAsync(() => Navigation.NavigateTo(uri));
+
+        public ValueTask DisposeAsync() => _ui.DisposeAsync();
     }
 
     [Fact]

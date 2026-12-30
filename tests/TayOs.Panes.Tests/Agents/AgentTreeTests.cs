@@ -16,14 +16,15 @@ public sealed class AgentTreeTests
     [Fact]
     public async Task DrawsEveryStatusAndFiveSubagentLevelsWithReasonsSourcesAndOutlineLabels()
     {
+        // Arrange
         await using var ui = CreateContext(out _);
-        var edits = new List<Guid>();
         var card = Card();
-        var tree = Render(ui, AgentTrees.ForPrivate(card, Agents(card)) with
-        {
-            OnEdit = EventCallback.Factory.Create<Guid>(this, edits.Add),
-        });
+        var data = AgentTrees.ForPrivate(card, Agents(card)) with { OnEdit = EventCallback.Factory.Create<Guid>(this, _ => { }) };
 
+        // Act
+        var tree = Render(ui, data);
+
+        // Assert
         var root = tree.Find("[role=tree]");
         Assert.Equal("Agent tree for Weekly review", root.GetAttribute("aria-label"));
         var items = tree.FindAll("[role=treeitem]");
@@ -77,15 +78,31 @@ public sealed class AgentTreeTests
 
         // The root holds no pin, so its problems are fixed from the nodes below it.
         Assert.Empty(weekly.QuerySelectorAll(":scope > .agent-tree__node .agent-tree__edit"));
-        // Editor buttons open the agent that holds the pin, and only the focused node's button is a Tab stop.
-        var edit = builtIn.QuerySelector(".agent-tree__edit")!;
-        Assert.Equal("-1", edit.GetAttribute("tabindex"));
-        Assert.Equal("Open editor for Weekly review", edit.GetAttribute("aria-label"));
+        // Only the focused node's editor button is a Tab stop.
+        Assert.Equal("-1", builtIn.QuerySelector(".agent-tree__edit")!.GetAttribute("tabindex"));
+    }
+
+    [Theory]
+    [InlineData("News digest", "Weekly review")]
+    [InlineData("Level four", "Level three", "level_one", "level_two", "level_three")]
+    public async Task AnEditorButtonOpensTheAgentThatHoldsThePin(string node, string holder, params string[] holderPath)
+    {
+        // Arrange
+        await using var ui = CreateContext(out _);
+        var edits = new List<Guid>();
+        var card = Card();
+        var tree = Render(ui, AgentTrees.ForPrivate(card, Agents(card)) with
+        {
+            OnEdit = EventCallback.Factory.Create<Guid>(this, edits.Add),
+        });
+        var edit = Item(tree, node).QuerySelector(":scope > .agent-tree__node .agent-tree__edit")!;
+
+        // Act
         await edit.ClickAsync(new());
-        var nested = Item(tree, "Level four").QuerySelector(":scope > .agent-tree__node .agent-tree__edit")!;
-        Assert.Equal("Open editor for Level three", nested.GetAttribute("aria-label"));
-        await nested.ClickAsync(new());
-        Assert.Equal([card.Draft.Id!.Value, Id(card, "level_one", "level_two", "level_three")], edits);
+
+        // Assert
+        Assert.Equal($"Open editor for {holder}", edit.GetAttribute("aria-label"));
+        Assert.Equal([holderPath.Length == 0 ? card.Draft.Id!.Value : Id(card, holderPath)], edits);
     }
 
     [Fact]
