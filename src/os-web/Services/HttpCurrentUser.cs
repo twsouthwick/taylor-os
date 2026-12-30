@@ -1,4 +1,4 @@
-using TayOs.Data;
+using System.Security.Claims;
 using TayOs.Models;
 
 namespace TayOs.Services;
@@ -13,14 +13,15 @@ public static class HttpCurrentUser
 
     internal static async Task BindAsync(HttpContext context, RequestDelegate next)
     {
-        if (OwnerIdentity.GetTayOsUser(context.User) is not { } owner)
+        await using var user = await RequestOwner.OpenAsync(context.User,
+            (owner, ct) => context.RequestServices.GetRequiredService<TayOsUsers>().OpenAsync(owner, ct),
+            context.RequestAborted);
+        if (user is null)
         {
             await next(context);
             return;
         }
 
-        var services = context.RequestServices;
-        await using var user = await services.GetRequiredService<TayOsUsers>().OpenAsync(owner, context.RequestAborted);
         context.Features.Set<ITayOsUser>(user);
         try
         {
@@ -40,4 +41,11 @@ public static class HttpCurrentUser
         /// </summary>
         public IApplicationBuilder UseHttpCurrentUser() => app.Use(BindAsync);
     }
+}
+
+internal static class RequestOwner
+{
+    public static async ValueTask<IOpenTayOsUser?> OpenAsync(ClaimsPrincipal principal,
+        Func<TayOsUser, CancellationToken, ValueTask<IOpenTayOsUser>> open, CancellationToken ct) =>
+        OwnerIdentity.GetTayOsUser(principal) is { } owner ? await open(owner, ct) : null;
 }

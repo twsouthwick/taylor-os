@@ -1,4 +1,6 @@
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using TayOs.Services;
 using Xunit;
 
@@ -21,7 +23,8 @@ public sealed class DashboardOriginsTests
     [InlineData("/sign-in", true, "https://sibling.example")]
     public async Task OnlyTrustedBrowserOriginsCanReachBlazor(string path, bool allowed, params string[] origin)
     {
-        var origins = new DashboardOrigins("https://dashboard.example");
+        // Arrange
+        var origins = new DashboardOrigins(new() { AllowedOrigins = "https://dashboard.example" });
         var context = new DefaultHttpContext();
         context.Request.Scheme = "https";
         context.Request.Host = new HostString("127.0.0.1", 5001);
@@ -32,8 +35,11 @@ public sealed class DashboardOriginsTests
         }
 
         var reached = false;
+
+        // Act
         await origins.RejectUntrustedAsync(context, _ => { reached = true; return Task.CompletedTask; });
 
+        // Assert
         Assert.Equal(allowed, reached);
         Assert.Equal(allowed ? StatusCodes.Status200OK : StatusCodes.Status403Forbidden, context.Response.StatusCode);
     }
@@ -41,6 +47,17 @@ public sealed class DashboardOriginsTests
     [Theory]
     [InlineData("http://dashboard.example")]
     [InlineData("*")]
-    public void ConfiguredOriginMustBeAnExplicitHttpsOrigin(string origin) =>
-        Assert.Throws<InvalidOperationException>(() => new DashboardOrigins(origin));
+    public void RegisteringAnInvalidOriginFailsBeforeTheDashboardStarts(string origin)
+    {
+        // Arrange
+        var settings = new ConfigurationManager { [DashboardOrigins.EnvironmentVariable] = origin };
+        var services = new ServiceCollection();
+
+        // Act
+        var failure = Record.Exception(() => services.AddDashboardOrigins(settings));
+
+        // Assert
+        Assert.IsType<InvalidOperationException>(failure);
+        Assert.Contains(DashboardOrigins.EnvironmentVariable, failure.Message);
+    }
 }

@@ -52,9 +52,10 @@ system query returned before calling ordinary stores. Never substitute an empty 
 
 ## Sign-in and ownership
 
-Sign-in uses OpenID Connect (authorization code with PKCE) and is configured only through the
+Sign-in uses OpenID Connect (authorization code with PKCE). The host reads
 `TAYOS_OIDC_AUTHORITY`, `TAYOS_OIDC_ISSUER`, `TAYOS_OIDC_CLIENT_ID` and `TAYOS_OIDC_CLIENT_SECRET`
-environment variables. Both URLs must use HTTPS. The validated issuer and subject map to a local
+from its startup configuration; deployments supply them as environment variables.
+Both URLs must use HTTPS. The validated issuer and subject map to a local
 owner; all dashboard data, jobs and Blazor circuits are scoped to that owner. Email is display
 metadata only.
 

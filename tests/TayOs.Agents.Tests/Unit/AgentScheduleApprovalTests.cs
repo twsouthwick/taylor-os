@@ -14,7 +14,7 @@ public sealed class AgentScheduleApprovalTests
     {
         // Arrange
         var owner = Guid.NewGuid();
-        var test = new AgentUnitHost { Sources = new(owner, new AgentFeedTarget(Guid.NewGuid())), ImageTool = true };
+        var test = new AgentUnitHost { Sources = new(owner, new AgentFeedResource(Guid.NewGuid())), ImageTool = true };
         await using var host = test.Build();
         var (user, _) = await test.OpenAsync(host, ownerId: owner);
         var schedule = await ScheduleCameraAgentThenAllowImagesAsync(user);
@@ -33,7 +33,7 @@ public sealed class AgentScheduleApprovalTests
     {
         // Arrange
         var owner = Guid.NewGuid();
-        var test = new AgentUnitHost { Sources = new(owner, new AgentFeedTarget(Guid.NewGuid())), ImageTool = true };
+        var test = new AgentUnitHost { Sources = new(owner, new AgentFeedResource(Guid.NewGuid())), ImageTool = true };
         await using var host = test.Build();
         var (user, _) = await test.OpenAsync(host, ownerId: owner);
         var schedule = await ScheduleCameraAgentThenAllowImagesAsync(user);
@@ -55,7 +55,7 @@ public sealed class AgentScheduleApprovalTests
     {
         // Arrange
         var owner = Guid.NewGuid();
-        var test = new AgentUnitHost { Sources = new(owner, new AgentFeedTarget(Guid.NewGuid())), ImageTool = true };
+        var test = new AgentUnitHost { Sources = new(owner, new AgentFeedResource(Guid.NewGuid())), ImageTool = true };
         await using var host = test.Build();
         var (user, _) = await test.OpenAsync(host, ownerId: owner);
         var agents = user.Agents.PrivateAgents;
