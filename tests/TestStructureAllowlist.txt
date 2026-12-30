@@ -35,14 +35,6 @@ TayOs.Data.IntegrationTests/SkiResortsTests.cs
 TayOs.Data.IntegrationTests/TrafficCamerasTests.cs
 TayOs.Data.IntegrationTests/UserDbContextFactoryTests.cs
 TayOs.Data.IntegrationTests/WeatherPlacesTests.cs
-TayOs.Data.Tests/TayOsDbContextModelTests.cs
-TayOs.Data.Tests/Unit/DataBoundaryTests.cs
-TayOs.Data.Tests/Unit/DatabaseMigratorTests.cs
-TayOs.Data.Tests/Unit/DbModelPluginTests.cs
-TayOs.Data.Tests/Unit/JobAdmissionTests.cs
-TayOs.Data.Tests/Unit/JobResultContractTests.cs
-TayOs.Data.Tests/Unit/JobSignalsTests.cs
-TayOs.Data.Tests/Unit/ProtectedCacheTests.cs
 TayOs.Mountains.Tests/SkiResortHostTests.cs
 TayOs.Mountains.Tests/SkiResortRulesTests.cs
 TayOs.Mountains.Tests/SnotelSnowDepthTests.cs

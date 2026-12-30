@@ -21,11 +21,14 @@ public sealed class JobAdmissionTests
     [InlineData(JobConnection.Optional, "personal", null)]
     public void AKindNamesAConnectionAsItsRegistrationSays(JobConnection connection, string? alias, string? error)
     {
+        // Arrange
         var request = new TabWorkRequest("r", "module", "Job", Kind: new JobKind("Module.Job"), ConnectionAlias: alias);
         var registration = JobRegistration.For<DashboardJobPayload>(request.Kind) with { Connection = connection };
 
+        // Act
         var thrown = Record.Exception(() => JobAdmission.RequireConnectionRules(request, alias, registration));
 
+        // Assert
         Assert.Equal(error, thrown is null ? null : Assert.IsType<InvalidOperationException>(thrown).Message);
     }
 
@@ -34,38 +37,53 @@ public sealed class JobAdmissionTests
     [InlineData("personal", null)]
     public void AnUnregisteredKindNeedsAConnection(string? alias, string? error)
     {
+        // Arrange
         var request = new TabWorkRequest("r", "module", "Job", Kind: new JobKind("Module.Job"), ConnectionAlias: alias);
 
+        // Act
         var thrown = Record.Exception(() => JobAdmission.RequireConnectionRules(request, alias));
 
+        // Assert
         Assert.Equal(error, thrown is null ? null : Assert.IsType<InvalidOperationException>(thrown).Message);
     }
 
     [Fact]
     public void AnOwnerWideKindRejectsAConnectionWithItsRegisteredMessage()
     {
+        // Arrange
         var request = new TabWorkRequest("r", "module", "Job", Kind: new JobKind("Module.Job"), ConnectionAlias: "personal");
         var registration = JobRegistration.For<DashboardJobPayload>(request.Kind) with
         {
             Connection = JobConnection.None, ConnectionNotUsedMessage = "This module doesn't use a connection."
         };
 
+        // Act
         var thrown = Assert.Throws<InvalidOperationException>(() => JobAdmission.RequireConnectionRules(request, "personal", registration));
 
+        // Assert
         Assert.Equal("This module doesn't use a connection.", thrown.Message);
     }
 
-    [Fact]
-    public void ACalendarChangeNeedsADestinationAndADifferentSourceToImport()
+    [Theory]
+    [InlineData("calendar", "personal", true, 7, null)]
+    [InlineData("calendar", null, false, 7, null)]
+    [InlineData("calendar", "work", false, 7, "Select a destination and, for import, a different source calendar.")]
+    [InlineData("calendar", null, true, 7, "Select a destination and, for import, a different source calendar.")]
+    [InlineData("", null, false, 7, "Select a destination and, for import, a different source calendar.")]
+    [InlineData("calendar", null, false, 0, "Choose a UTC date range of 1 to 366 days.")]
+    public void ACalendarChangeNeedsAValidDestinationDateRangeAndAnyRequiredSource(
+        string calendarId, string? sourceConnection, bool removeMissing, int days, string? error)
     {
-        var destination = new CalendarSelection("work", "calendar");
+        // Arrange
+        var destination = new CalendarSelection("work", calendarId);
         var from = new DateOnly(2026, 12, 1);
+        var source = sourceConnection is null ? null : new CalendarSelection(sourceConnection, "calendar");
+        var request = new CalendarChangeRequest(destination, from, from.AddDays(days), source, removeMissing);
 
-        new CalendarChangeRequest(destination, from, from.AddDays(7), new("personal", "calendar"), RemoveMissing: true).Validate();
-        new CalendarChangeRequest(destination, from, from.AddDays(7)).Validate();
-        Assert.Throws<CalendarChangeRejectedException>(() => new CalendarChangeRequest(destination, from, from.AddDays(7), destination).Validate());
-        Assert.Throws<CalendarChangeRejectedException>(() => new CalendarChangeRequest(destination, from, from.AddDays(7), RemoveMissing: true).Validate());
-        Assert.Throws<CalendarChangeRejectedException>(() => new CalendarChangeRequest(new("work", ""), from, from.AddDays(7)).Validate());
-        Assert.Throws<CalendarChangeRejectedException>(() => new CalendarChangeRequest(destination, from, from).Validate());
+        // Act
+        var thrown = Record.Exception(request.Validate);
+
+        // Assert
+        Assert.Equal(error, thrown is null ? null : Assert.IsType<CalendarChangeRejectedException>(thrown).Message);
     }
 }
