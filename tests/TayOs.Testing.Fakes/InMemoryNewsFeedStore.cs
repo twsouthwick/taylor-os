@@ -15,6 +15,8 @@ public sealed class InMemoryNewsFeedStore(Guid ownerId, IOwnerChangePublisher ch
     private readonly Lock _gate = new();
     private readonly List<NewsSubscriptionView> _feeds = [];
     private readonly Dictionary<Guid, (Guid Revision, string? Origin)> _access = [];
+    // The listed URL each list feed was added from; it differs from the feed URL after a redirect.
+    private readonly Dictionary<Guid, string> _entryUrls = [];
 
     private IReadOnlyList<NewsDigestEntry>? _digest;
 
@@ -31,13 +33,16 @@ public sealed class InMemoryNewsFeedStore(Guid ownerId, IOwnerChangePublisher ch
     internal Func<IReadOnlyList<NewsDigestEntry>>? DigestSource { get; set; }
 
     /// <summary>Follows a feed without publishing a change, as if it was followed before the test.</summary>
+    /// <param name="opmlEntryUrl">The URL the list names for a list feed, when it isn't <paramref name="feedUrl"/>.</param>
     public Guid Seed(string feedUrl, string title, string? group = null, bool paused = false, Guid? opmlListId = null,
-        string? feedCredentialOrigin = null)
+        string? feedCredentialOrigin = null, string? opmlEntryUrl = null)
     {
         var id = Guid.NewGuid();
         lock (_gate)
         {
             _feeds.Add(new(id, feedUrl, title, null, group, paused, null, null, 1, OpmlListId: opmlListId));
+            if (opmlListId is not null)
+                _entryUrls[id] = opmlEntryUrl ?? feedUrl;
             // Like a saved row, a feed's revision is empty until a sign-in is saved for it or it's paused or resumed.
             _access[id] = (feedCredentialOrigin is null ? Guid.Empty : Guid.NewGuid(), feedCredentialOrigin);
         }
@@ -103,8 +108,76 @@ public sealed class InMemoryNewsFeedStore(Guid ownerId, IOwnerChangePublisher ch
             {
                 _feeds.Remove(feed);
                 _access.Remove(feed.Id);
+                _entryUrls.Remove(feed.Id);
             }
         }
+    }
+
+    /// <summary>The listed URLs a list's feeds came from, every followed URL, and the list's feed URLs.</summary>
+    internal (HashSet<string> EntryUrls, HashSet<string> FollowedUrls, HashSet<string> MemberFeedUrls) ListState(Guid listId)
+    {
+        lock (_gate)
+        {
+            var members = _feeds.Where(feed => feed.OpmlListId == listId).ToArray();
+            return (members.Where(feed => _entryUrls.ContainsKey(feed.Id)).Select(feed => _entryUrls[feed.Id])
+                    .ToHashSet(StringComparer.Ordinal),
+                _feeds.Select(feed => feed.FeedUrl).ToHashSet(StringComparer.Ordinal),
+                members.Select(feed => feed.FeedUrl).ToHashSet(StringComparer.Ordinal));
+        }
+    }
+
+    /// <summary>
+    /// Brings a list's feeds in line with a read, as the real store does: a feed the list added that now has a new
+    /// listed URL keeps its row; without pending entries, feeds the list no longer names are removed; and named
+    /// additions that nobody follows yet are added under the list. Returns the list's feed IDs.
+    /// </summary>
+    internal Guid[] SyncList(Guid listId, IReadOnlyCollection<string> entryUrls, IReadOnlyCollection<NewsOpmlAddition> additions,
+        bool removeUnnamed)
+    {
+        lock (_gate)
+        {
+            var named = entryUrls.ToHashSet(StringComparer.Ordinal);
+            foreach (var addition in additions.Where(addition => named.Contains(addition.EntryUrl)))
+            {
+                if (_feeds.FirstOrDefault(feed => feed.OpmlListId == listId && feed.FeedUrl == addition.Feed.Url) is { } member)
+                    _entryUrls[member.Id] = addition.EntryUrl;
+            }
+
+            if (removeUnnamed)
+            {
+                foreach (var feed in _feeds.Where(feed => feed.OpmlListId == listId
+                    && (!_entryUrls.TryGetValue(feed.Id, out var entry) || !named.Contains(entry))).ToArray())
+                {
+                    _feeds.Remove(feed);
+                    _access.Remove(feed.Id);
+                    _entryUrls.Remove(feed.Id);
+                }
+            }
+
+            var claimed = _feeds.Where(feed => feed.OpmlListId == listId && _entryUrls.ContainsKey(feed.Id))
+                .Select(feed => _entryUrls[feed.Id]).ToHashSet(StringComparer.Ordinal);
+            var followed = _feeds.Select(feed => feed.FeedUrl).ToHashSet(StringComparer.Ordinal);
+            foreach (var addition in additions)
+            {
+                if (named.Contains(addition.EntryUrl) && claimed.Add(addition.EntryUrl) && followed.Add(addition.Feed.Url))
+                {
+                    var id = Guid.NewGuid();
+                    _feeds.Add(new(id, addition.Feed.Url, addition.Feed.Metadata.Title, addition.Feed.Metadata.SiteUrl,
+                        addition.Group, false, null, null, 1, OpmlListId: listId));
+                    _access[id] = (Guid.Empty, null);
+                    _entryUrls[id] = addition.EntryUrl;
+                }
+            }
+
+            return [.. _feeds.Where(feed => feed.OpmlListId == listId).Select(feed => feed.Id).Order()];
+        }
+    }
+
+    /// <summary>The listed URL a list feed was added from, or null for a direct feed.</summary>
+    public string? OpmlEntryUrl(Guid id)
+    {
+        lock (_gate)
+            return _entryUrls.GetValueOrDefault(id);
     }
 
     public Task<IReadOnlyList<NewsSubscriptionView>> ListAsync(IReadOnlyCollection<Guid> localIds, CancellationToken ct)
@@ -129,9 +202,15 @@ public sealed class InMemoryNewsFeedStore(Guid ownerId, IOwnerChangePublisher ch
         return Task.FromResult(Digest);
     }
 
+    /// <summary>How many times News looked up which of a batch of URLs the owner already follows.</summary>
+    public int ExistingLookups => Volatile.Read(ref _existingLookups);
+
+    private int _existingLookups;
+
     public Task<IReadOnlySet<string>> ExistingAsync(IReadOnlyCollection<string> urls, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        Interlocked.Increment(ref _existingLookups);
         lock (_gate)
             return Task.FromResult<IReadOnlySet<string>>(
                 _feeds.Select(feed => feed.FeedUrl).Where(urls.Contains).ToHashSet(StringComparer.Ordinal));

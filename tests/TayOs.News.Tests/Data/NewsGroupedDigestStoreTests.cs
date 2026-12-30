@@ -57,6 +57,8 @@ public sealed class NewsGroupedDigestStoreTests(PostgresFixture postgres)
             Add(db, test.OwnerId, "duplicate", end.AddSeconds(-1), articleUrl: "https://news.example/end");
             Add(db, test.OwnerId, "bad-url", end.AddSeconds(-2), articleUrl: "https://user:password@news.example/end");
             Add(db, test.OwnerId, "blank", end.AddSeconds(-3), excerpt: " \t ");
+            Add(db, test.OwnerId, "signed-in", end.AddSeconds(-4), excerpt: "Signed-in excerpt.",
+                articleText: "Private full text.", credentialOrigin: "https://news.example");
             Add(db, test.OwnerId, "too-old", end.AddDays(-1).AddSeconds(-1));
             Add(db, test.OwnerId, "future", end.AddSeconds(1));
             Add(db, test.OwnerId, "private", end, isPrivate: true);
@@ -69,12 +71,16 @@ public sealed class NewsGroupedDigestStoreTests(PostgresFixture postgres)
             await db.SaveChangesAsync();
         }
 
-        var articles = await test.NewsDigests(test.OwnerId).ReadInputsAsync(end.AddDays(-1), end, [internalUrl], 2, default);
+        var articles = await test.NewsDigests(test.OwnerId).ReadInputsAsync(end.AddDays(-1), end, [internalUrl], 3, default);
 
-        Assert.Equal(["https://news.example/end", "https://news.example/start"], articles.Select(article => article.Url.AbsoluteUri));
+        Assert.Equal(["https://news.example/end", "https://news.example/signed-in", "https://news.example/start"],
+            articles.Select(article => article.Url.AbsoluteUri));
+        // A signed-in article contributes only its feed excerpt, never the text read with the owner's credential.
+        Assert.Equal(("Signed-in excerpt.", true), (articles[1].Text, articles[1].ExcerptOnly));
 
         void Add(TayOsDbContext db, Guid owner, string key, DateTimeOffset published, bool isPrivate = false,
-            string? feedUrl = null, string? articleUrl = null, string excerpt = "Synthetic text.")
+            string? feedUrl = null, string? articleUrl = null, string excerpt = "Synthetic text.", string? articleText = null,
+            string? credentialOrigin = null)
         {
             var feed = new NewsSubscription { OwnerId = owner, FeedUrl = feedUrl ?? $"https://news.example/feed/{key}", Title = key };
             db.NewsSubscriptions.Add(feed);
@@ -82,7 +88,9 @@ public sealed class NewsGroupedDigestStoreTests(PostgresFixture postgres)
             {
                 OwnerId = owner, SubscriptionId = feed.Id, Key = key, ContentHash = "hash", Title = key, FeedTitle = key,
                 Url = articleUrl ?? $"https://news.example/{key}", Excerpt = excerpt, FromPrivateFeed = isPrivate,
-                FirstSeenAtUtc = end, PublishedAtUtc = published
+                FirstSeenAtUtc = end, PublishedAtUtc = published, ArticleText = articleText,
+                ArticleStatus = articleText is null ? null : ArticleAvailability.FullArticle,
+                ArticleCredentialOrigin = credentialOrigin
             });
         }
     }
