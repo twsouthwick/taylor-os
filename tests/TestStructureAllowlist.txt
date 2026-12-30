@@ -13,7 +13,6 @@ TayOs.AI.Tests/Unit/CopilotToolPolicyTests.cs
 TayOs.AI.Tests/Unit/EmbeddingRegistrationTests.cs
 TayOs.AI.Tests/Unit/EndpointEmbeddingGeneratorTests.cs
 TayOs.AI.Tests/Unit/UserCopilotLinkTests.cs
-TayOs.Agents.Tests/AgentRunCardLiveTests.cs
 TayOs.Agents.Tests/AgentRunTests.Schedules.cs
 TayOs.Agents.Tests/AgentRunTests.Subagents.cs
 TayOs.Agents.Tests/AgentRunTests.cs
