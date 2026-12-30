@@ -175,20 +175,11 @@ legend {
     font-weight: 650;
 }
 
-theme-picker label,
-.design-picker,
 .mailbox-actions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 0.5rem;
-}
-
-theme-picker label,
-.design-picker {
-    flex-wrap: nowrap;
-    font-size: 0.875rem;
-    color: var(--text-muted);
 }
 
 @media (max-width: 36rem) {

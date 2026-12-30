@@ -25,8 +25,14 @@ error states in the pane rather than publishing them as toasts.
 **Agents** and **Queue** and before **Settings** in the `PaneGroup.Manage` part of navigation. `ConnectionsPaneView`
 renders `ConnectionsTab`, and `PagesPaneView` renders `CustomPagesSettingsTab`; each is an ordinary `IPaneView`.
 
-**Settings** (`/settings`) shows the signed-in Taylor OS account, appearance preferences and the
-full deployed Git revision when available. It does not list connected accounts or custom pages.
+**Settings** (`/settings`) has compact Account, Appearance and About sections that stack on small screens.
+Account shows the signed-in Taylor OS profile and **Sign out**. About shows a short deployed Git revision
+and can copy the full SHA when a valid revision is available. Settings does not list connected accounts or custom pages.
+
+Theme, Design and Display time zone follow the signed-in profile across browsers and devices. **System**
+follows each device's own light or dark setting. **Use device time zone** is the default; choosing a named
+zone changes displayed dates and times in Today and Calendar, without changing event data, jobs or schedules.
+The Today Paper (including its embedded edition) keeps its edition time zone.
 
 Links saved before Connections and Pages had their own destinations still open them, including detail selections
 and query strings: `/settings/connections/...` opens the same Connections destination, `/settings/pages` opens
@@ -333,7 +339,7 @@ triage scheduler keep separate wake-up signals.
 
 `TayOs.Panes` ships its scoped CSS as static web assets. [`App.razor`](../../src/os-web/Components/App.razor)
 loads the host's `TayOs.styles.css` bundle, which imports the pane styles from `_content/`, alongside
-`theme.js` and `themes.css`. Today serves its time-zone module at `_content/TayOs.Panes/today.js`.
+`appearance.js` and `themes.css`. Today serves its time-zone module at `_content/TayOs.Panes/today.js`.
 
 ## Dashboard themes
 
@@ -369,19 +375,19 @@ style or palette. `DesignTokenStyleTests` fails when a stylesheet adds a literal
 `box-shadow` or `font-family`. The printable Today Paper, the weather radar map and calendar
 swatch colors keep their own styling and are excluded.
 
-The color theme is browser-local (`theme.js`, `taylor-os.theme`). The design style is an owner
-preference saved to the account. `wwwroot/designs.json` is the static, data-only catalog of styles:
+The theme and design are owner preferences. `wwwroot/designs.json` is the static, data-only catalog of styles:
 each entry's stable `id` and `displayName`, in picker order, with the default first. The host embeds it
 (it isn't served) and registers it as `DesignStyleCatalog`. `user.Design` (`IUserDesign`) reads the
 owner's effective style and saves a new one through `user.Data`, rejecting IDs the catalog doesn't list;
 the platform stores it in `dashboard_preferences` and publishes `IUserDesign.Changed` after the
-commit. `App.razor` renders the signed-in owner's style as `data-design` before first paint; a missing
-or unrecognized value renders the default, and signed-out pages render none. `DesignStyleSync` in the
-layout applies later changes to an open dashboard. Browser storage is never read for the design.
+commit. `IUserDisplayPreferences` uses the same owner-scoped row for Theme and Display time zone,
+and publishes its own change topic after commit. `App.razor` renders the profile's `data-design` and
+`data-theme` before first paint; signed-out pages use CSS defaults. `AppearanceSync` applies later
+changes to an open dashboard. The former browser-local theme key is ignored.
 To add a style, add a `:root[data-design="..."]` rule to `designs.css` that sets only tokens and an
 entry to `designs.json`; no C# or pane changes are needed.
 
 Keep literal palette colors out of pane styles. To add a theme, add a `:root[data-theme="..."]`
-rule in `themes.css` and a matching picker entry in `theme.js`. Set `color-scheme` for native
+rule in `themes.css` and a matching entry in `DashboardTheme.Choices`. Set `color-scheme` for native
 form controls and check text, controls, and focus contrast on every surface. Fonts come from
 local system font stacks only; don't add web fonts or external requests.

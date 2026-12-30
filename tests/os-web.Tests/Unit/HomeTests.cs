@@ -402,6 +402,7 @@ public sealed class HomeTests
     public async Task JobActionPublishesAToastInsteadOfInlineStatus(string action, string outcome, string message,
         string severity, string? queueJob)
     {
+        // Arrange
         await using var ui = new BunitContext();
         ui.JSInterop.SetupVoid("Blazor._internal.domWrapper.focus", _ => true);
         ui.AddAuthorization().SetAuthorized("owner").SetClaims(new Claim(OwnerIdentity.ClaimType, Guid.NewGuid().ToString()));
@@ -417,14 +418,17 @@ public sealed class HomeTests
         });
         RegisterServices(ui, orchestrator, new FakeTimeProvider(),
             [new OwnerPaneView("today"), new OwnerPaneView("workstreams", "Queue", PaneGroup.Manage)]);
+        ui.Renderer.SetRendererInfo(new RendererInfo("Server", isInteractive: true));
         var home = ui.Render<MainLayout>(p => p.Add(c => c.Body, builder =>
         {
             builder.OpenComponent<Home>(0);
             builder.CloseComponent();
         }));
 
+        // Act
         await home.FindAll("main button").Single(button => button.TextContent == action).ClickAsync(new());
 
+        // Assert
         Assert.Empty(home.FindAll("p[role=status]"));
         Assert.Equal(message, home.Find($".toast[data-severity='{severity}'] > span").TextContent);
         if (queueJob is not null)
