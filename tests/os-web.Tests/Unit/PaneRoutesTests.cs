@@ -89,46 +89,65 @@ public sealed class PaneRoutesTests
     }
 
     [Fact]
-    public void ManageAndSettingsHaveSeparateLandingsAndCanonicalSectionUrls()
+    public void ConnectionsAndPagesHaveTheirOwnDestinationsAndKeepTheirEarlierLinks()
     {
-        var routes = new PaneRoutes([new ManagePaneView([new ConnectionsSection(), new CustomPagesSection()]), new SettingsPaneView()]);
+        var routes = new PaneRoutes([new TayOs.Components.Panes.Settings.ConnectionsPaneView(), new PagesPaneView(), new SettingsPaneView()]);
 
         Assert.Equal(new PaneDestination("settings"), routes.Match("settings"));
-        Assert.Equal(new PaneDestination("manage"), routes.Match("manage"));
         Assert.Equal("./settings", routes.LandingHref("settings"));
-        Assert.Equal("./manage", routes.LandingHref("manage"));
-        Assert.Equal(CustomPagesSection.Destination, routes.Match("settings/pages?source=bookmark"));
-        Assert.Equal("./settings/pages", routes.Href(CustomPagesSection.Destination));
+        Assert.Equal(ConnectionRoutes.List, routes.Match("connections"));
+        Assert.Equal("./connections", routes.LandingHref(ConnectionRoutes.PaneId));
+        Assert.Equal(PagesPaneView.Destination, routes.Match("pages"));
+        Assert.Equal("./pages", routes.LandingHref(PagesPaneView.PaneId));
+        Assert.Equal("./pages", routes.Href(PagesPaneView.Destination));
+
+        Assert.Equal(PagesPaneView.Destination, routes.Match("settings/pages?source=bookmark"));
+        Assert.Equal(ConnectionRoutes.List, routes.Match("settings/connections"));
         Assert.Equal(ConnectionRoutes.Item("accounts", "work"), routes.Match("settings/connections/accounts/work?accounts=connected"));
-        Assert.Equal("./settings/connections/accounts/work", routes.Href(ConnectionRoutes.Item("accounts", "work")));
+        Assert.Equal("./connections/accounts/work", routes.Href(ConnectionRoutes.Item("accounts", "work")));
+        Assert.Equal(ConnectionRoutes.List, routes.Match("manage"));
+        Assert.Equal(ConnectionRoutes.List, routes.Match("manage?accounts=connected"));
         Assert.Null(routes.Match("manage/connections"));
+        Assert.Null(routes.Match("manage/pages"));
+        Assert.Null(routes.Match("pages/connections"));
+    }
+
+    [Fact]
+    public void ARouteAtAnotherSegmentOnlyMatchesAndReservesThatPath()
+    {
+        var routes = new PaneRoutes([new TayOs.Components.Panes.Settings.ConnectionsPaneView(), new SettingsPaneView()]);
+
+        Assert.Throws<InvalidOperationException>(() => routes.ValidateReservedRoute(["manage"]));
+        Assert.Throws<InvalidOperationException>(() => routes.ValidateReservedRoute(["settings", "connections"]));
+        routes.ValidateReservedRoute(["manage", "connections"]);
     }
 
     [Theory]
     [InlineData("", "./#dashboard-heading")]
     [InlineData("mail/analysis", "./mail/analysis#dashboard-heading")]
     [InlineData("settings", "./settings#dashboard-heading")]
-    [InlineData("settings/connections/accounts", "./settings/connections/accounts#dashboard-heading")]
-    [InlineData("settings/connections/accounts/add", "./settings/connections#dashboard-heading")]
-    [InlineData("settings/accounts", "./settings/connections#dashboard-heading")]
-    [InlineData("//outside.test", "./settings/connections#dashboard-heading")]
-    [InlineData("mail/%2f%2foutside.test", "./settings/connections#dashboard-heading")]
-    [InlineData("mail?returnTo=//outside.test", "./settings/connections#dashboard-heading")]
+    [InlineData("settings/connections/accounts", "./connections/accounts#dashboard-heading")]
+    [InlineData("settings/connections/accounts/add", "./connections#dashboard-heading")]
+    [InlineData("settings/accounts", "./connections#dashboard-heading")]
+    [InlineData("//outside.test", "./connections#dashboard-heading")]
+    [InlineData("mail/%2f%2foutside.test", "./connections#dashboard-heading")]
+    [InlineData("mail?returnTo=//outside.test", "./connections#dashboard-heading")]
     public void AccountSetupIsDistinctFromAccountsAndOnlyReturnsToKnownPanePaths(string returnTo, string back)
     {
-        var routes = new PaneRoutes([new TodayPaneView(), new SettingsPaneView(), new ManagePaneView([new ConnectionsSection(),
-            new AccountsSection(new(new Dictionary<string, AccountProvider>()))]), new MailPaneView()]);
+        var routes = new PaneRoutes([new TodayPaneView(), new SettingsPaneView(), new TayOs.Components.Panes.Settings.ConnectionsPaneView(),
+            new MailPaneView()]);
         var add = AccountSetupLinks.Destination;
         Assert.Equal(ConnectionRoutes.Add("accounts"), add);
         Assert.Equal(add, routes.Match("settings/connections/accounts/add?intent=mail"));
-        Assert.Equal("./settings/connections/accounts/add", routes.Href(add));
+        Assert.Equal("./connections/accounts/add", routes.Href(add));
         Assert.Equal(ConnectionRoutes.Group("accounts"), AccountSetupLinks.AccountsDestination);
-        Assert.Equal("./settings/connections/accounts", routes.Href(AccountSetupLinks.AccountsDestination));
+        Assert.Equal("./connections/accounts", routes.Href(AccountSetupLinks.AccountsDestination));
         Assert.Null(routes.Match("accounts"));
         Assert.Null(routes.Match("accounts/add"));
         Assert.Null(routes.Match("settings/accounts"));
         Assert.Null(routes.Match("settings/accounts/add"));
         Assert.Null(routes.Match("settings/connections/accounts/work/remove"));
+        Assert.Null(routes.Match("connections/accounts/work/remove"));
         Assert.Equal(back, AccountSetupContext.Read(routes, "mail", returnTo).BackLink);
     }
 

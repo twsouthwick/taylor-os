@@ -46,7 +46,7 @@ public sealed class SkiConnectionsTests
         settings.RenameAsync(15, "Stevens", Arg.Any<CancellationToken>()).Returns(true);
         settings.RemoveAsync(15, Arg.Any<CancellationToken>()).Returns(true);
         bunit.Services.AddLogging().AddSingleton(settings).AddSingleton(Substitute.For<IPaneFailures>())
-            .AddSingleton(new PaneRoutes([new ManagePaneView([new TayOs.Components.Panes.Settings.ConnectionsSection(), new SkiResortsSection()])]));
+            .AddSingleton(new PaneRoutes([new TayOs.Components.Panes.Settings.ConnectionsPaneView()]));
         bunit.AddCurrentUser(owner);
 
         var detail = bunit.Render<DetailHost>(parameters => parameters
@@ -75,7 +75,7 @@ public sealed class SkiConnectionsTests
         settings.ListAsync(Arg.Any<CancellationToken>()).Returns([Stevens]);
         settings.ReadSearchAsync(Arg.Any<CancellationToken>()).Returns(new SkiPlaceSearchStatus("Open-Meteo", true));
         bunit.Services.AddLogging().AddSingleton(settings).AddSingleton(Substitute.For<IPaneFailures>())
-            .AddSingleton(new PaneRoutes([new ManagePaneView([new TayOs.Components.Panes.Settings.ConnectionsSection(), new SkiResortsSection()])]));
+            .AddSingleton(new PaneRoutes([new TayOs.Components.Panes.Settings.ConnectionsPaneView()]));
         bunit.AddCurrentUser(owner);
 
         var detail = bunit.Render<DetailHost>(parameters => parameters

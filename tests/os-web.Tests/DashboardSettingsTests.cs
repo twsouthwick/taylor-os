@@ -192,24 +192,29 @@ public sealed class DashboardSettingsTests
         Assert.All(catalog.Styles, style => Assert.Contains($":root[data-design=\"{style.Id}\"]", stylesheet));
     }
 
-    [Fact]
-    public void ManagementBookmarksSelectManageInTheDashboardNavigation()
+    [Theory]
+    [InlineData("connections", "./connections")]
+    [InlineData("connections/accounts/work?accounts=connected", "./connections")]
+    [InlineData("pages", "./pages")]
+    [InlineData("settings", "./settings")]
+    [InlineData("manage", "./connections")]
+    [InlineData("settings/connections/accounts/work?accounts=connected", "./connections")]
+    [InlineData("settings/pages", "./pages")]
+    public void ConnectionsPagesAndSettingsLinksSelectTheirOwnNavigationEntry(string path, string entry)
     {
         using var ui = new BunitContext();
         ui.AddDashboardShell();
-        ui.Services.AddSettingsSection<ConnectionsSection>().AddSettingsSection<CustomPagesSection>()
-            .AddPaneView<ManagePaneView>().AddPaneView<SettingsPaneView>();
+        ui.Services.AddPaneView<TayOs.Components.Panes.Settings.ConnectionsPaneView>().AddPaneView<PagesPaneView>()
+            .AddPaneView<SettingsPaneView>();
         var tabs = ui.Services.GetRequiredService<PaneViewManager>().Compose(new([], null, default, default));
 
-        var navigation = ui.Services.GetRequiredService<NavigationManager>();
-        navigation.NavigateTo("manage");
-        var shell = ui.Render<DashboardShell>(parameters => parameters.Add(component => component.Tabs, tabs));
-        Assert.Equal(["./settings/connections", "./settings/pages"],
-            shell.FindAll("nav[aria-label='Manage sections'] a").Select(link => link.GetAttribute("href")));
+        ui.Services.GetRequiredService<NavigationManager>().NavigateTo(path);
+        var shell = ui.Render<DashboardShell>(parameters => parameters.Add(component => component.Tabs, tabs)
+            .Add(component => component.ShowActivePane, false));
 
-        shell.Render(parameters => parameters.Add(component => component.ShowActivePane, false));
-        navigation.NavigateTo("settings/connections/accounts/work?accounts=connected");
-        Assert.Equal("./manage", shell.Find("#pane-list a[aria-current=true]").GetAttribute("href"));
+        Assert.Equal(["./connections", "./pages", "./settings"],
+            shell.FindAll("#pane-list a").Select(link => link.GetAttribute("href")));
+        Assert.Equal(entry, Assert.Single(shell.FindAll("#pane-list a[aria-current=true]")).GetAttribute("href"));
     }
 
     private static BunitContext CreateDashboardContext()

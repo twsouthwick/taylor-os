@@ -49,7 +49,6 @@ internal static class PaneViewExtensions
         return services.AddSharedPaneInputs()
             .AddTodayPaneInputs().AddPaneView<TodayPaneView>().AddPaneView<NewspaperPaneView>().AddPaneView<CustomPagePaneView>()
             .AddPaneView<OnboardingPaneView>()
-            .AddSettingsSection<ConnectionsSection>()
             .AddAccountsPaneInputs()
             .AddWeatherPaneInputs()
             .AddTrafficPaneInputs()
@@ -61,8 +60,8 @@ internal static class PaneViewExtensions
             .AddMessagesPaneInputs()
             .AddAgentsPaneInputs()
             .AddPaneView<Workstreams.TasksPaneView>()
-            .AddSettingsSection<CustomPagesSection>()
-            .AddPaneView<ManagePaneView>()
+            .AddPaneView<ConnectionsPaneView>()
+            .AddPaneView<PagesPaneView>()
             .AddSettingsPaneInputs();
     }
 }

@@ -227,7 +227,7 @@ public sealed class SkiTabTests
 
         var empty = tab.Find("[data-state=ski-empty]");
         Assert.Contains("No ski resorts yet.", empty.TextContent);
-        Assert.Equal("./settings/connections/ski-resorts/add", empty.QuerySelector("a")!.GetAttribute("href"));
+        Assert.Equal("./connections/ski-resorts/add", empty.QuerySelector("a")!.GetAttribute("href"));
         Assert.Empty(tab.FindAll(".ski-resort"));
     }
 
@@ -422,7 +422,7 @@ public sealed class SkiTabTests
     {
         var tab = await RenderSnowDepthAsync(new SnowDepthFake(new ProviderDisabledException("USDA NRCS SNOTEL")), SkiElevationUnit.Feet);
 
-        Assert.Equal("USDA NRCS SNOTEL isn't available. Check its setup in Manage under Connections before trying again.",
+        Assert.Equal("USDA NRCS SNOTEL isn't available. Check its setup in Connections before trying again.",
             tab.Find("[data-state=snow-depth-unavailable]").TextContent);
     }
 
@@ -443,8 +443,8 @@ public sealed class SkiTabTests
         Assert.Equal("Turn on USDA NRCS SNOTEL to see measured snow depth near this resort.",
             region.QuerySelector(".ski-snow-setup__text")!.TextContent);
         var link = region.QuerySelector("a")!;
-        Assert.Equal("./settings/connections/ski-resorts/~s~fixture-snow-depth", link.GetAttribute("href"));
-        Assert.Equal("Turn on in Manage › Connections › Ski resorts", Normalize(link.TextContent));
+        Assert.Equal("./connections/ski-resorts/~s~fixture-snow-depth", link.GetAttribute("href"));
+        Assert.Equal("Turn on in Connections › Ski resorts", Normalize(link.TextContent));
         Assert.Empty(cards[1].QuerySelectorAll(".ski-resort__region"));
     }
 
@@ -533,7 +533,7 @@ public sealed class SkiTabTests
         context.Services.AddLogging().AddSingleton<ISkiPaneInputs>(inputs)
             .AddSingleton(failures)
             .AddSingleton<TimeProvider>(new FakeTimeProvider(Today))
-            .AddSingleton(new PaneRoutes([new SkiPaneView(), new ManagePaneView([new TayOs.Components.Panes.Settings.ConnectionsSection(), new SkiResortsSection()])]))
+            .AddSingleton(new PaneRoutes([new SkiPaneView(), new TayOs.Components.Panes.Settings.ConnectionsPaneView()]))
             .AddSingleton(changes)
             .AddSingleton<IOwnerChanges>(changes);
         foreach (var region in regions)

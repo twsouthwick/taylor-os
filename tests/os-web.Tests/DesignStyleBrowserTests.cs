@@ -56,6 +56,7 @@ public sealed class DesignStyleBrowserTests
     [InlineData("cupertino", 1920)]
     public async Task AgentsSectionsFitAndCanBeOpenedWithTheKeyboard(string style, int width)
     {
+        // Arrange
         var designs = new FakeDesignStyles();
         designs.Save(Alice, style);
         var now = new DateTimeOffset(2026, 12, 29, 12, 0, 0, TimeSpan.Zero);
@@ -82,9 +83,11 @@ public sealed class DesignStyleBrowserTests
         var page = await OpenAsync(browser, origin, Alice, new() { Width = width, Height = 850 });
         await page.RouteAsync("**/*", route => route.Request.Url.StartsWith(origin.AbsoluteUri, StringComparison.Ordinal)
             ? route.FallbackAsync() : route.AbortAsync());
+        // Act
         await page.GotoAsync(new Uri(origin, "/agents").AbsoluteUri);
-        await ReadyAsync(page);
+        await page.WaitForDashboardNavigationReadyAsync();
 
+        // Assert
         var sections = page.GetByRole(AriaRole.Navigation, new() { Name = "Agents sections" });
         var activity = sections.GetByRole(AriaRole.Button, new() { Name = "Activity", Exact = true });
         var myAgents = sections.GetByRole(AriaRole.Button, new() { Name = "My agents", Exact = true });
@@ -153,6 +156,7 @@ public sealed class DesignStyleBrowserTests
     [InlineData("cupertino", 1920)]
     public async Task AgentEditorStacksRowsFitsAndMovesFocusPredictably(string style, int width)
     {
+        // Arrange
         var designs = new FakeDesignStyles();
         designs.Save(Alice, style);
         var agents = Substitute.For<IUserAgents>();
@@ -179,9 +183,11 @@ public sealed class DesignStyleBrowserTests
         var page = await OpenAsync(browser, origin, Alice, new() { Width = width, Height = 850 });
         await page.RouteAsync("**/*", route => route.Request.Url.StartsWith(origin.AbsoluteUri, StringComparison.Ordinal)
             ? route.FallbackAsync() : route.AbortAsync());
+        // Act
         await page.GotoAsync(new Uri(origin, "/agents").AbsoluteUri);
-        await ReadyAsync(page);
+        await page.WaitForDashboardNavigationReadyAsync();
 
+        // Assert
         await page.GetByRole(AriaRole.Navigation, new() { Name = "Agents sections" })
             .GetByRole(AriaRole.Button, new() { Name = "My agents", Exact = true }).ClickAsync();
         var builtInButton = page.GetByRole(AriaRole.List, new() { Name = "Agent definitions" })
@@ -251,6 +257,7 @@ public sealed class DesignStyleBrowserTests
     [InlineData("cupertino", 1440)]
     public async Task RunTreeFitsAndRestoresSelectedNode(string style, int width)
     {
+        // Arrange
         var designs = new FakeDesignStyles();
         designs.Save(Alice, style);
         var run = Guid.NewGuid();
@@ -275,9 +282,11 @@ public sealed class DesignStyleBrowserTests
         await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
         var page = await OpenAsync(browser, origin, Alice, new() { Width = width, Height = 850 });
         var address = new Uri(origin, $"/agents/runs/{run:D}/nodes/5").AbsoluteUri;
+        // Act
         await page.GotoAsync(address);
-        await ReadyAsync(page);
+        await page.WaitForDashboardNavigationReadyAsync();
 
+        // Assert
         var selected = page.GetByRole(AriaRole.Tree, new() { Name = "Run agent tree" }).Locator("[aria-selected=true]");
         var excerpt = page.GetByText("<strong>Fixture excerpt</strong>", new() { Exact = true });
         await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
@@ -290,7 +299,7 @@ public sealed class DesignStyleBrowserTests
                 node.scrollWidth <= node.clientWidth + 1
             """));
         await page.ReloadAsync();
-        await ReadyAsync(page);
+        await page.WaitForDashboardNavigationReadyAsync();
         await Expect(selected).ToContainTextAsync("Research");
         await Expect(excerpt).ToBeVisibleAsync();
     }
@@ -304,6 +313,7 @@ public sealed class DesignStyleBrowserTests
     [InlineData("cupertino", 1280)]
     public async Task SkiAvalancheDangerFitsAndLinksToTheAuthoritativeForecast(string style, int width)
     {
+        // Arrange
         var designs = new FakeDesignStyles();
         designs.Save(Alice, style);
         await using var app = await StartAsync(designs, showSki: true);
@@ -311,9 +321,11 @@ public sealed class DesignStyleBrowserTests
         await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
         var origin = new Uri(app.Urls.Single());
         var page = await OpenAsync(browser, origin, Alice, new() { Width = width, Height = 850 });
+        // Act
         await page.GotoAsync(new Uri(origin, "/ski").AbsoluteUri);
-        await ReadyAsync(page);
+        await page.WaitForDashboardNavigationReadyAsync();
 
+        // Assert
         await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
         var region = page.Locator("[data-region=avalanche-danger]");
         await Expect(region.GetByText("3 - Considerable", new() { Exact = true })).ToBeVisibleAsync();
@@ -336,11 +348,13 @@ public sealed class DesignStyleBrowserTests
     [InlineData("cupertino", 1280, "10px")]
     public async Task DesignFollowsTheOwnerAcrossReloadsNavigationAndBrowsers(string style, int width, string fieldRadius)
     {
+        // Arrange
         var designs = new FakeDesignStyles();
         await using var app = await StartAsync(designs);
         var origin = new Uri(app.Urls.Single());
         var settings = new Uri(origin, "/settings").AbsoluteUri;
-        var manage = new Uri(origin, "/manage").AbsoluteUri;
+        var connections = new Uri(origin, "/connections").AbsoluteUri;
+        var pages = new Uri(origin, "/pages").AbsoluteUri;
         var appearance = new Uri(origin, "/settings/appearance").AbsoluteUri;
         using var playwright = await Playwright.CreateAsync();
         await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
@@ -348,10 +362,8 @@ public sealed class DesignStyleBrowserTests
 
         var page = await OpenAsync(browser, origin, Alice, viewport);
         Assert.Contains("data-design=\"taylor\"", await (await page.GotoAsync(settings))!.TextAsync());
-        await ReadyAsync(page);
-        var index = page.GetByRole(AriaRole.Navigation, new() { Name = "Manage sections" });
+        await page.WaitForDashboardNavigationReadyAsync();
         var design = page.GetByLabel("Design");
-        await Expect(index).ToHaveCountAsync(0);
         await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Account" })).ToBeVisibleAsync();
         var revision = page.Locator(".settings-revision code");
         await Expect(revision).ToHaveTextAsync(FixtureRevision);
@@ -359,7 +371,10 @@ public sealed class DesignStyleBrowserTests
         Assert.True(await revision.EvaluateAsync<bool>("code => code.getBoundingClientRect().right <= window.innerWidth"));
         await Expect(design).ToHaveValueAsync("taylor");
 
+        // Act
         await design.SelectOptionAsync(style);
+
+        // Assert
         await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
         Assert.Equal(style, designs.Saved(Alice));
         Assert.Null(await page.EvaluateAsync<string?>("localStorage.getItem('taylor-os.design')"));
@@ -368,32 +383,37 @@ public sealed class DesignStyleBrowserTests
         var dashboardNav = page.GetByRole(AriaRole.Navigation, new() { Name = "Dashboard navigation" });
         if (width <= 896)
             await page.Locator(".pane-list-toggle").ClickAsync();
-        await dashboardNav.GetByRole(AriaRole.Link, new() { Name = "Manage", Exact = true }).ClickAsync();
-        await Expect(page).ToHaveURLAsync(manage);
+        await Expect(dashboardNav.GetByRole(AriaRole.Link, new() { Name = "Manage", Exact = true })).ToHaveCountAsync(0);
+        await dashboardNav.GetByRole(AriaRole.Link, new() { Name = "Connections", Exact = true }).ClickAsync();
+        await Expect(page).ToHaveURLAsync(connections);
         await Expect(revision).ToHaveCountAsync(0);
-        await Expect(index.GetByRole(AriaRole.Link, new() { Name = "Connections" })).ToBeVisibleAsync();
-        await Expect(index.GetByRole(AriaRole.Link, new() { Name = "Pages" })).ToBeVisibleAsync();
-        await AssertSingleLineAsync(index.GetByText(OtherSection.SectionSummary, new() { Exact = true }));
+        await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Dashboard: Connections", Level = 1 })).ToBeAttachedAsync();
+        await Expect(page.Locator("main").GetByRole(AriaRole.Heading, new() { Name = "Connections", Level = 2 })).ToBeVisibleAsync();
+        Assert.True(await page.EvaluateAsync<bool>("document.documentElement.scrollWidth <= window.innerWidth"));
 
         // Interactive navigation keeps the style the server rendered.
-        await index.GetByRole(AriaRole.Link, new() { Name = "Other" }).ClickAsync();
-        await Expect(page).ToHaveURLAsync(new Uri(origin, "/settings/other").AbsoluteUri);
+        if (width <= 896)
+            await page.Locator(".pane-list-toggle").ClickAsync();
+        await dashboardNav.GetByRole(AriaRole.Link, new() { Name = "Pages", Exact = true }).ClickAsync();
+        await Expect(page).ToHaveURLAsync(pages);
+        await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Dashboard: Pages", Level = 1 })).ToBeAttachedAsync();
         await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
+        Assert.True(await page.EvaluateAsync<bool>("document.documentElement.scrollWidth <= window.innerWidth"));
 
         Assert.Contains($"data-design=\"{style}\"", await (await page.ReloadAsync())!.TextAsync());
-        await ReadyAsync(page);
+        await page.WaitForDashboardNavigationReadyAsync();
         await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
 
         // Another browser with no local state gets the owner's style in its first response.
         var elsewhere = await OpenAsync(browser, origin, Alice, viewport);
         Assert.Contains($"data-design=\"{style}\"", await (await elsewhere.GotoAsync(appearance))!.TextAsync());
-        await ReadyAsync(elsewhere);
+        await elsewhere.WaitForDashboardNavigationReadyAsync();
         await Expect(elsewhere.GetByLabel("Design")).ToHaveValueAsync(style);
 
         // A different owner gets their own style, even with an experimental browser key from earlier work.
         var other = await OpenAsync(browser, origin, Bob, viewport, preseed: "localStorage.setItem('taylor-os.design', 'material')");
         Assert.Contains("data-design=\"taylor\"", await (await other.GotoAsync(appearance))!.TextAsync());
-        await ReadyAsync(other);
+        await other.WaitForDashboardNavigationReadyAsync();
         await Expect(other.Locator("html")).ToHaveAttributeAsync("data-design", "taylor");
         await Expect(other.GetByLabel("Design")).ToHaveValueAsync("taylor");
         Assert.Null(designs.Saved(Bob));
@@ -404,6 +424,7 @@ public sealed class DesignStyleBrowserTests
     [InlineData("cupertino", true)]
     public async Task DesignKeepsFieldsAndNavigationTappableOnPhones(string style, bool keepsLargeFieldsOnDesktop)
     {
+        // Arrange
         var designs = new FakeDesignStyles();
         designs.Save(Alice, style);
         await using var app = await StartAsync(designs);
@@ -412,13 +433,16 @@ public sealed class DesignStyleBrowserTests
         await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
         var page = await OpenAsync(browser, origin, Alice, new() { Width = 390, Height = 850 });
         await page.GotoAsync(new Uri(origin, "/settings/appearance").AbsoluteUri);
-        await ReadyAsync(page);
+        await page.WaitForDashboardNavigationReadyAsync();
 
         var panel = page.Locator("main.tab-panel");
         await panel.EvaluateAsync("panel => { panel.appendChild(document.createElement('input')); }");
         var field = panel.GetByRole(AriaRole.Textbox);
         var brand = page.Locator(".masthead a.brand");
+        // Act
         await page.Locator(".pane-list-toggle").ClickAsync();
+
+        // Assert
         var destination = page.GetByRole(AriaRole.Navigation, new() { Name = "Dashboard navigation" }).GetByRole(AriaRole.Link, new() { Name = "Settings" });
 
         foreach (var target in new[] { field, page.GetByLabel("Design"), brand, destination })
@@ -435,6 +459,7 @@ public sealed class DesignStyleBrowserTests
     [InlineData(1280)]
     public async Task FailedSaveKeepsTheSavedStyleAndSaysSo(int width)
     {
+        // Arrange
         var designs = new FakeDesignStyles { FailNextSave = new TimeoutException() };
         await using var app = await StartAsync(designs);
         var origin = new Uri(app.Urls.Single());
@@ -442,11 +467,13 @@ public sealed class DesignStyleBrowserTests
         await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
         var page = await OpenAsync(browser, origin, Alice, new() { Width = width, Height = 850 });
         await page.GotoAsync(new Uri(origin, "/settings/appearance").AbsoluteUri);
-        await ReadyAsync(page);
+        await page.WaitForDashboardNavigationReadyAsync();
 
         var design = page.GetByLabel("Design");
+        // Act
         await design.SelectOptionAsync("material");
 
+        // Assert
         await Expect(page.GetByText("Your design style could not be saved. The previous style is still selected.")).ToBeVisibleAsync();
         await Expect(design).ToHaveValueAsync("taylor");
         await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", "taylor");
@@ -457,6 +484,7 @@ public sealed class DesignStyleBrowserTests
     [InlineData(390)]
     public async Task BriefDisconnectRejoinsTheExistingCircuit(int width)
     {
+        // Arrange
         var designs = new FakeDesignStyles();
         await using var app = await StartAsync(designs);
         var origin = new Uri(app.Urls.Single());
@@ -466,10 +494,13 @@ public sealed class DesignStyleBrowserTests
         var socket = new TaskCompletionSource<IWebSocketRoute>(TaskCreationOptions.RunContinuationsAsynchronously);
         await RouteCircuitsAsync(page, socket);
         await page.GotoAsync(new Uri(origin, "/settings/appearance").AbsoluteUri);
-        await ReadyAsync(page);
+        await page.WaitForDashboardNavigationReadyAsync();
         await page.EvaluateAsync("window.recoveryTestMarker = true");
 
+        // Act
         await (await socket.Task.WaitAsync(TimeSpan.FromSeconds(10))).CloseAsync(new() { Code = 1011 });
+
+        // Assert
         var dialog = page.GetByRole(AriaRole.Dialog, new() { Name = "Dashboard connection" });
         await Expect(dialog).ToBeVisibleAsync();
         await Expect(dialog).ToBeHiddenAsync();
@@ -483,6 +514,7 @@ public sealed class DesignStyleBrowserTests
     [InlineData(390, 1280)]
     public async Task RestartRecoversInTheVisibleTabAfterStaleSessionNegotiation(int phoneWidth, int desktopWidth)
     {
+        // Arrange
         var designs = new FakeDesignStyles();
         await using var app = await StartAsync(designs);
         var origin = new Uri(app.Urls.Single());
@@ -510,7 +542,7 @@ public sealed class DesignStyleBrowserTests
             ? new() { Status = 200, Body = "Healthy" }
             : new() { Status = 503, Body = "Unhealthy" }));
         await page.GotoAsync(address);
-        await ReadyAsync(page);
+        await page.WaitForDashboardNavigationReadyAsync();
         await page.EvaluateAsync("""
             () => {
                 window.recoveryVisibilityChanges = 0;
@@ -527,11 +559,13 @@ public sealed class DesignStyleBrowserTests
             }
         };
 
+        // Act
         down.SetResult();
         var unavailable = page.WaitForResponseAsync(response => response.Url.EndsWith("/health", StringComparison.Ordinal) && response.Status == 503);
         await (await socket.Task.WaitAsync(TimeSpan.FromSeconds(10))).CloseAsync(new() { Code = 1011 });
         await unavailable;
 
+        // Assert
         var attempts = attemptsWhileDown.ToArray();
         Assert.Equal(3, attempts.Length);
         for (var i = 1; i < attempts.Length; i++)
@@ -557,7 +591,7 @@ public sealed class DesignStyleBrowserTests
         ready.SetResult();
         await stale;
         Assert.Equal(200, (await reload).Status);
-        await ReadyAsync(page);
+        await page.WaitForDashboardNavigationReadyAsync();
 
         Assert.Equal(address, page.Url);
         Assert.Equal(1, Volatile.Read(ref navigationCount));
@@ -572,13 +606,6 @@ public sealed class DesignStyleBrowserTests
             route.ConnectToServer();
             connected.TrySetResult(route);
         });
-
-    // The first circuit in a cold test host can take longer to connect than Playwright's default wait.
-    private static Task ReadyAsync(IPage page) =>
-        Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync(new() { Timeout = 30_000 });
-
-    private static async Task AssertSingleLineAsync(ILocator summary) =>
-        Assert.True(await summary.EvaluateAsync<bool>("summary => summary.clientHeight <= parseFloat(getComputedStyle(summary).lineHeight) + 1"));
 
     private static async Task<IPage> OpenAsync(IBrowser browser, Uri origin, Guid owner, ViewportSize viewport, string? preseed = null)
     {
@@ -604,9 +631,10 @@ public sealed class DesignStyleBrowserTests
         builder.Services.AddAuthentication("fixture").AddScheme<AuthenticationSchemeOptions, FixtureAuthentication>("fixture", _ => { });
         builder.Services.AddAuthorizationBuilder().AddPolicy(OwnerIdentity.Policy, policy => policy.RequireAuthenticatedUser());
         builder.Services.AddAntiforgery();
-        builder.Services.AddPaneNotifications().AddPaneView<SettingsPaneView>().AddPaneView<ManagePaneView>()
+        builder.Services.AddPaneNotifications().AddPaneView<SettingsPaneView>()
             .AddSingleton(new SettingsBuildInfo(FixtureRevision))
-            .AddSettingsSection<ConnectionsSection>().AddSettingsSection<CustomPagesSection>().AddSettingsSection<OtherSection>();
+            .AddPaneView<TayOs.Components.Panes.Settings.ConnectionsPaneView>().AddPaneView<PagesPaneView>()
+            .AddScoped<ConnectionGroups>();
         if (agents is not null)
         {
             builder.Services.AddPaneView<AgentsPaneView>();
@@ -699,21 +727,6 @@ public sealed class DesignStyleBrowserTests
     }
 
     private const string FixtureRevision = "0123456789abcdef0123456789abcdef0123456789ABCDEF0123456789ABCDEF";
-
-    private sealed class OtherSection : SettingsSectionView<OtherTab>
-    {
-        public const string SectionSummary = "Manage example data, preferences and notifications";
-        public override string Id => "other";
-        public override string Title => "Other";
-        public override string Icon => "";
-        public override string Summary => SectionSummary;
-        public override UserFeatureRequirement ConfiguredWhen => UserFeatureRequirement.Never;
-    }
-
-    private sealed class OtherTab : ControlPane
-    {
-        protected override IEnumerable<PaneControl> DescribeControls() => [new PaneTextControl("other", PaneRegion.Main, "Other settings")];
-    }
 
     private sealed class FixtureAuthentication(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
         : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
