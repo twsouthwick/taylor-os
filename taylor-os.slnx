@@ -39,6 +39,7 @@
     <Project Path="src/Providers/TayOs.Provider.DriveBC/TayOs.Provider.DriveBC.csproj" />
     <Project Path="src/Providers/TayOs.Provider.Ibi511/TayOs.Provider.Ibi511.csproj" />
     <Project Path="src/Providers/TayOs.Provider.AvalancheOrg/TayOs.Provider.AvalancheOrg.csproj" />
+    <Project Path="src/Providers/TayOs.Provider.AvalancheCanada/TayOs.Provider.AvalancheCanada.csproj" />
     <Project Path="src/Providers/TayOs.Provider.TripCheck/TayOs.Provider.TripCheck.csproj" />
   </Folder>
   <Folder Name="/tests/">

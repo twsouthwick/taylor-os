@@ -25,6 +25,9 @@ public sealed record AvalancheDanger(string Zone, string Center, AvalancheDanger
     /// </summary>
     public bool LinksToCenterSite { get; init; }
 
+    /// <summary>The source publishes this as its highest rating for the entire forecast area.</summary>
+    public bool IsAreaHighestRating { get; init; }
+
     public (string Label, string Color) Scale => Level switch
     {
         AvalancheDangerLevel.Low => ("1 - Low", "#55b64f"),
