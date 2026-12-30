@@ -2,10 +2,11 @@ using TayOs.Services;
 
 namespace TayOs.Components.Panes.Today;
 
-/// <summary>Manage › Settings › Pages: create, rename, restyle, reorder, hide and delete the owner's custom pages.</summary>
+/// <summary>Manage › Pages: create, rename, restyle, reorder, hide and delete the owner's custom pages.</summary>
 public sealed class CustomPagesSection : SettingsSectionView<CustomPagesSettingsTab>
 {
     public const string SectionId = "pages";
+    public static PaneDestination Destination { get; } = ManagePaneView.Destination(SectionId);
 
     public override string Id => SectionId;
     public override string Title => "Pages";

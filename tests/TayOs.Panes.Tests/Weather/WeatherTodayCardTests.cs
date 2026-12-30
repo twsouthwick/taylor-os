@@ -323,7 +323,7 @@ public sealed class WeatherTodayCardTests
         context.Services.AddLogging().AddSingleton<IWeatherPaneInputs>(inputs)
             .AddSingleton<TimeProvider>(clock ?? new(WeatherFakes.Now)).AddSingleton(Substitute.For<IPaneFailures>())
             .AddSingleton<IOwnerChanges>(changes ?? new FakeOwnerChanges(OwnerId))
-            .AddSingleton(new PaneRoutes([new WeatherPaneView(), new SettingsPaneView([new TayOs.Components.Panes.Settings.ConnectionsSection(), new WeatherPlacesSection()])]));
+            .AddSingleton(new PaneRoutes([new WeatherPaneView(), new ManagePaneView([new TayOs.Components.Panes.Settings.ConnectionsSection(), new WeatherPlacesSection()])]));
         context.AddCurrentUser();
         return context;
     }

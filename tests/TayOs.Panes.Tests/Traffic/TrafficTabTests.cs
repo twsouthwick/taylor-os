@@ -219,7 +219,7 @@ public sealed class TrafficTabTests
         context.Services.AddLogging().AddSingleton<ITrafficPaneInputs>(inputs)
             .AddSingleton(Failures())
             .AddSingleton(clock ?? new FakeTimeProvider(Now))
-            .AddSingleton(new PaneRoutes([new SettingsPaneView([new TayOs.Components.Panes.Settings.ConnectionsSection(), new TrafficCamerasSection()])]))
+            .AddSingleton(new PaneRoutes([new ManagePaneView([new TayOs.Components.Panes.Settings.ConnectionsSection(), new TrafficCamerasSection()])]))
             .AddSingleton(changes)
             .AddSingleton<IOwnerChanges>(changes);
         context.AddCurrentUser(OwnerId);

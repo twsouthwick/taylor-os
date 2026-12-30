@@ -86,11 +86,12 @@ public sealed class PaneRouteParameter
     }
 }
 
-/// <summary>A detail path relative to the pane's canonical segment.</summary>
+/// <summary>A canonical detail path, relative to the pane's segment unless it specifies its own segment.</summary>
 public sealed class PaneDetailRoute
 {
     internal (string Literal, PaneRouteParameter? Parameter)[] Segments { get; }
     internal string? Section { get; }
+    internal string? RouteSegment { get; private init; }
 
     private PaneDetailRoute(string section)
     {
@@ -105,7 +106,9 @@ public sealed class PaneDetailRoute
     internal PaneDetailRoute WithinSection(string section) => new(section,
         [(section, null), .. Segments], Section);
 
-    private PaneDetailRoute(string section, (string, PaneRouteParameter?)[] segments, string? detail)
+    internal PaneDetailRoute AtSegment(string segment) => new(Section, Segments, Detail) { RouteSegment = segment };
+
+    private PaneDetailRoute(string? section, (string, PaneRouteParameter?)[] segments, string? detail)
     {
         Section = section;
         Segments = segments;
@@ -151,7 +154,12 @@ public sealed class PaneRoutes
     private readonly IPaneView? _default;
     private readonly IPaneView? _setup;
 
-    private sealed record RouteEntry(string PaneId, bool HasRoot, IReadOnlyList<PaneDetailRoute> Details);
+    private sealed class RouteEntry(string? primaryPaneId, bool hasRoot = false)
+    {
+        public string? PrimaryPaneId { get; } = primaryPaneId;
+        public string? Root { get; } = hasRoot ? primaryPaneId : null;
+        public List<(string PaneId, PaneDetailRoute Route)> Details { get; } = [];
+    }
 
     public PaneRoutes(IEnumerable<IPaneView> panes)
     {
@@ -161,20 +169,30 @@ public sealed class PaneRoutes
         _setup = views.SingleOrDefault(pane => pane.IsSetupLanding);
 
         foreach (var pane in views)
-            AddRoute(pane.RouteSegment, new(pane.Id, pane.HasRootRoute, pane.DetailRoutes));
+        {
+            ValidateSegment(pane.RouteSegment, pane.Id);
+            _bySegment.Add(pane.RouteSegment, new(pane.Id, pane.HasRootRoute));
+        }
+
+        foreach (var pane in views)
+        {
+            foreach (var detail in pane.DetailRoutes)
+            {
+                var segment = detail.RouteSegment ?? pane.RouteSegment;
+                ValidateSegment(segment, pane.Id);
+                if (!_bySegment.TryGetValue(segment, out var entry))
+                    _bySegment.Add(segment, entry = new(null));
+                if (entry.Details.Any(existing => Overlaps(detail, existing.Route)))
+                    throw new InvalidOperationException($"Overlapping detail routes for pane '{pane.Id}' at '{segment}'.");
+                entry.Details.Add((pane.Id, detail));
+            }
+        }
     }
 
-    private void AddRoute(string segment, RouteEntry entry)
+    private static void ValidateSegment(string segment, string paneId)
     {
         if (!IsSafeSegment(segment))
-            throw new InvalidOperationException($"Invalid route segment '{segment}' for pane '{entry.PaneId}'.");
-        _bySegment.Add(segment, entry);
-
-        var details = entry.Details;
-        for (var i = 0; i < details.Count; i++)
-            for (var j = 0; j < i; j++)
-                if (Overlaps(details[i], details[j]))
-                    throw new InvalidOperationException($"Overlapping detail routes for pane '{entry.PaneId}' at '{segment}'.");
+            throw new InvalidOperationException($"Invalid route segment '{segment}' for pane '{paneId}'.");
     }
 
     public PaneDestination? Match(string relativeUri) => Match(relativeUri, defaultPaneConfirmed: true);
@@ -201,8 +219,7 @@ public sealed class PaneRoutes
         if (segments.Any(segment => !IsSafeSegment(segment)) || !_bySegment.TryGetValue(segments[0], out var entry))
             return null;
 
-        var destination = new PaneDestination(entry.PaneId);
-        if (segments.Length == 1 && setupLandingHidden && entry.PaneId == _setup?.Id)
+        if (segments.Length == 1 && setupLandingHidden && _setup is not null && entry.Root == _setup.Id)
             return defaultPaneConfirmed switch
             {
                 true when _default is not null => new(_default.Id),
@@ -210,9 +227,9 @@ public sealed class PaneRoutes
                 _ => null,
             };
         if (segments.Length == 1)
-            return entry.HasRoot ? destination : null;
-        foreach (var detail in entry.Details)
-            if (Bind(detail, segments.AsSpan(1), destination) is { } bound)
+            return entry.Root is { } root ? new(root) : null;
+        foreach (var (paneId, detail) in entry.Details)
+            if (Bind(detail, segments.AsSpan(1), new(paneId)) is { } bound)
                 return bound;
 
         return null;
@@ -234,7 +251,12 @@ public sealed class PaneRoutes
         if (!_byId.TryGetValue(paneId, out var pane))
             return null;
         if (pane.SetupDestination is { } setup)
-            return new(pane.Title, Href(setup), $"Set up {pane.Title} in Settings") { Icon = pane.Icon };
+        {
+            var label = _byId.TryGetValue(setup.PaneId, out var targetPane)
+                ? $"Set up {pane.Title} in {targetPane.Title}"
+                : $"Set up {pane.Title}";
+            return new(pane.Title, Href(setup), label) { Icon = pane.Icon };
+        }
         if (_setup is null || !setupLandingHidden)
             return new(pane.Title, _setup is null ? null : Href(_setup.LandingDestination), _setup?.Title) { Icon = pane.Icon };
         return !defaultPaneConfirmed && _setup.SetupDestination is { } fallback && _byId.TryGetValue(fallback.PaneId, out var target)
@@ -258,7 +280,7 @@ public sealed class PaneRoutes
             var segments = detail.Segments.Select(segment => segment.Parameter is { } parameter
                 ? parameter.Format(destination) : segment.Literal).ToArray();
             if (segments.All(IsSafeSegment) && Bind(detail, segments, new(pane.Id)) == destination)
-                return $"./{pane.RouteSegment}/{string.Join('/', segments)}";
+                return $"./{detail.RouteSegment ?? pane.RouteSegment}/{string.Join('/', segments)}";
         }
 
         // A view or section without an item opens the pane's canonical path; the shell keeps the destination in memory.
@@ -274,11 +296,13 @@ public sealed class PaneRoutes
         {
             if (parts.Count == 0 || parts[0] is { } first && !SameSegment(first, segment))
                 continue;
-            if ((parts.Count == 1 && (entry.HasRoot || prefix)) || entry.Details.Any(route =>
-                (prefix ? route.Segments.Length >= parts.Count - 1 : route.Segments.Length == parts.Count - 1)
-                && parts.Skip(1).Select((part, i) => part is null || route.Segments[i].Parameter is not null
-                    || SameSegment(part, route.Segments[i].Literal)).All(matches => matches)))
-                throw new InvalidOperationException($"Pane '{entry.PaneId}' overlaps reserved path '/{string.Join('/', parts.Select(part => part ?? "*"))}'.");
+            var paneId = (parts.Count == 1 ? prefix ? entry.PrimaryPaneId : entry.Root : null)
+                ?? entry.Details.FirstOrDefault(detail =>
+                    (prefix ? detail.Route.Segments.Length >= parts.Count - 1 : detail.Route.Segments.Length == parts.Count - 1)
+                    && parts.Skip(1).Select((part, i) => part is null || detail.Route.Segments[i].Parameter is not null
+                        || SameSegment(part, detail.Route.Segments[i].Literal)).All(matches => matches)).PaneId;
+            if (paneId is not null)
+                throw new InvalidOperationException($"Pane '{paneId}' overlaps reserved path '/{string.Join('/', parts.Select(part => part ?? "*"))}'.");
         }
     }
 

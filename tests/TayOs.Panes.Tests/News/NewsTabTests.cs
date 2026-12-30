@@ -58,7 +58,7 @@ public sealed class NewsTabTests
         hasList = true;
         Assert.True(await section.ConfiguredWhen.ReadAsync(user, failures, NullLogger.Instance, default));
 
-        var routes = new PaneRoutes([reader, new SettingsPaneView([new TayOs.Components.Panes.Settings.ConnectionsSection(), section])]);
+        var routes = new PaneRoutes([reader, new ManagePaneView([new TayOs.Components.Panes.Settings.ConnectionsSection(), section])]);
         var setup = Assert.IsType<PaneButtonControl>(Assert.Single(section.SetupActions)).Button;
         Assert.Equal(("Follow a feed", routes.Href(ConnectionRoutes.Add("news")), true),
             (setup.Text, setup.Href, setup.SameTab));

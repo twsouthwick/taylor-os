@@ -8,6 +8,7 @@ using TayOs.Components;
 using TayOs.Components.Layout;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Appearance;
+using TayOs.Components.Panes.Settings;
 using TayOs.Components.Panes.Today;
 using TayOs.Services;
 using TayOs.Tests.Infrastructure;
@@ -48,15 +49,26 @@ public sealed class DashboardSettingsTests
         Assert.Empty(ui.Render<MainLayout>().FindAll("header .masthead-settings"));
     }
 
-    [Fact]
-    public void AppearanceHasThemeAndSignOutInTheSharedShell()
+    [Theory]
+    [InlineData("0123456789abcdef0123456789abcdef01234567", true)]
+    [InlineData("0123456789abcdef0123456789abcdef0123456789ABCDEF0123456789ABCDEF", true)]
+    [InlineData("0123456789abcdef0123456789abcdef0123456z", false)]
+    [InlineData("0123456", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void SettingsShowsTheSignedInAccountAppearanceAndOnlyValidFullRevisions(string? revision, bool visible)
     {
         using var ui = CreateDashboardContext();
-        var settings = ui.Render<AppearanceSettingsTab>(parameters => parameters
-            .Add(tab => tab.Title, "Appearance").Add(tab => tab.Context, new([], null, default, default)));
+        ui.AddAuthorization().SetAuthorized("owner@example.test");
+        var settings = ui.Render(new SettingsPaneView(new(revision)).Content(new([], null, default, default)));
 
+        Assert.Equal("Account", settings.Find("#settings-account").TextContent);
+        Assert.Contains("owner@example.test", settings.Markup);
+        Assert.Equal("Appearance", settings.Find("[aria-label='Appearance'] h2").TextContent);
         Assert.Single(settings.FindAll("theme-picker"));
         Assert.Equal("Sign out", settings.Find("form[method='post'][action='auth/sign-out'] button[type='submit']").TextContent);
+        Assert.Empty(settings.FindAll("a[href*='connections'], a[href*='pages'], footer"));
+        Assert.Equal(visible ? [Assert.IsType<string>(revision)] : [], settings.FindAll(".settings-revision code").Select(code => code.TextContent));
     }
 
     [Fact]
@@ -181,30 +193,23 @@ public sealed class DashboardSettingsTests
     }
 
     [Fact]
-    public void SettingsIndexAndSectionDetailsUseTheSameDashboardPane()
+    public void ManagementBookmarksSelectManageInTheDashboardNavigation()
     {
         using var ui = new BunitContext();
         ui.AddDashboardShell();
-        ui.Services.AddSettingsSection<SecondSection>().AddSettingsSection<FirstSection>()
-            .AddSettingsSection<SecondSection>().AddPaneView<SettingsPaneView>();
-        var routes = ui.Services.GetRequiredService<PaneRoutes>();
+        ui.Services.AddSettingsSection<ConnectionsSection>().AddSettingsSection<CustomPagesSection>()
+            .AddPaneView<ManagePaneView>().AddPaneView<SettingsPaneView>();
         var tabs = ui.Services.GetRequiredService<PaneViewManager>().Compose(new([], null, default, default));
-        Assert.Null(routes.Match("settings/first/unknown"));
-        Assert.Equal(new("settings", "first", ItemId: "edit"), routes.Match("settings/first/edit"));
 
         var navigation = ui.Services.GetRequiredService<NavigationManager>();
-        navigation.NavigateTo("settings");
+        navigation.NavigateTo("manage");
         var shell = ui.Render<DashboardShell>(parameters => parameters.Add(component => component.Tabs, tabs));
-        Assert.Equal(["Second", "First"], shell.FindAll("nav[aria-label='Settings sections'] a").Select(link => link.TextContent.Trim()));
-        Assert.Empty(shell.FindAll("[aria-label='Main content']"));
+        Assert.Equal(["./settings/connections", "./settings/pages"],
+            shell.FindAll("nav[aria-label='Manage sections'] a").Select(link => link.GetAttribute("href")));
 
-        navigation.NavigateTo("settings/first/edit");
-        Assert.Equal("First", shell.Find(".settings-sections [aria-current=page]").TextContent.Trim());
-        Assert.Equal("Selected detail: edit", shell.Find("[aria-label='Main content']").TextContent);
-
-        navigation.NavigateTo("settings/second");
-        Assert.Equal("Selected detail: none", shell.Find("[aria-label='Main content']").TextContent);
-        Assert.Equal("Second", shell.Find(".settings-sections [aria-current=page]").TextContent.Trim());
+        shell.Render(parameters => parameters.Add(component => component.ShowActivePane, false));
+        navigation.NavigateTo("settings/connections/accounts/work?accounts=connected");
+        Assert.Equal("./manage", shell.Find("#pane-list a[aria-current=true]").GetAttribute("href"));
     }
 
     private static BunitContext CreateDashboardContext()
@@ -213,7 +218,7 @@ public sealed class DashboardSettingsTests
         var failures = Substitute.For<IPaneFailures>();
         failures.IsTransient(Arg.Any<Exception>()).Returns(call => call.Arg<Exception>() is TimeoutException);
         ui.Services.AddSingleton(failures);
-        ui.Services.AddSettingsSection<AppearanceSection>().AddPaneView<TodayPaneView>().AddPaneView<SettingsPaneView>();
+        ui.Services.AddPaneView<TodayPaneView>().AddPaneView<SettingsPaneView>();
         return ui;
     }
 
@@ -231,26 +236,4 @@ public sealed class DashboardSettingsTests
             .AddChildContent<AppearanceSettingsTab>(tab => tab
                 .Add(pane => pane.Title, "Appearance").Add(pane => pane.Context, new([], null, default, default))));
 
-    private sealed class FirstSection : SettingsSectionView<FixtureSettingsTab>
-    {
-        public override string Id => "first";
-        public override string Title => "First";
-        public override string Icon => "";
-        public override UserFeatureRequirement ConfiguredWhen => UserFeatureRequirement.Never;
-        public override IReadOnlyList<PaneDetailRoute> DetailRoutes => [PaneDetailRoute.ForSection("edit")];
-    }
-
-    private sealed class SecondSection : SettingsSectionView<FixtureSettingsTab>
-    {
-        public override string Id => "second";
-        public override string Title => "Second";
-        public override string Icon => "";
-        public override UserFeatureRequirement ConfiguredWhen => UserFeatureRequirement.Never;
-    }
-
-    private sealed class FixtureSettingsTab : ControlPane
-    {
-        protected override IEnumerable<PaneControl> DescribeControls() =>
-            [new PaneTextControl("detail", PaneRegion.Main, $"Selected detail: {Navigation?.Current.ItemId ?? "none"}")];
-    }
 }
