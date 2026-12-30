@@ -115,7 +115,6 @@ TayOs.Panes.Tests/Weather/WeatherTodayCardTests.cs
 TayOs.Panes.Tests/Workstreams/JobComponentTests.cs
 TayOs.Panes.Tests/Workstreams/JobLogStateTests.cs
 TayOs.Panes.Tests/Workstreams/TasksTabTests.cs
-TayOs.Provider.CalDav.Tests/CalDavProviderTests.cs
 TayOs.Provider.Google.Tests/GmailMailFoldersFeatureTests.cs
 TayOs.Provider.Google.Tests/GmailMailboxCleanupWriterTests.cs
 TayOs.Provider.Google.Tests/GmailRawMessageFeatureTests.cs
@@ -123,7 +122,6 @@ TayOs.Provider.Google.Tests/GmailReaderTests.cs
 TayOs.Provider.Google.Tests/GoogleCalendarProviderTests.cs
 TayOs.Provider.Google.Tests/GoogleConfigurationTests.cs
 TayOs.Provider.Google.Tests/GoogleTaskFeaturesTests.cs
-TayOs.Provider.Ics.Tests/IcsProviderTests.cs
 TayOs.Provider.Microsoft.Tests/GraphCalendarChangesTests.cs
 TayOs.Provider.Microsoft.Tests/GraphCalendarProviderTests.cs
 TayOs.Provider.Microsoft.Tests/GraphConfigurationTests.cs

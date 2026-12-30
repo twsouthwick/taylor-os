@@ -1,16 +1,11 @@
 using System.Net;
 using System.Net.Http.Headers;
-using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Primitives;
 using TayOs.Accounts;
 using TayOs.Calendar;
-using TayOs.Data;
-using TayOs.Plugins;
 using TayOs.Services;
-using Xunit;
 using TayOs.Testing.Fakes;
+using Xunit;
 
 namespace TayOs.Provider.Ics.Tests;
 
@@ -21,12 +16,19 @@ public sealed class IcsProviderTests
     private static DateTimeOffset Day(int day) => new(2027, 3, day, 0, 0, 0, TimeSpan.Zero);
 
     [Fact]
-    public async Task ExpandsExceptionsWithCalendarTimeZonesAndPreservesFloatingAndDateOnlyEvents()
+    public async Task AFeedExpandsExceptionsAndPreservesFloatingAndDateOnlyEvents()
     {
-        using var host = CreateHost();
+        // Arrange
+        await using var host = CreateHost();
         using var client = Client(_ => Response());
         var feature = Assert.IsAssignableFrom<ICalendarReadFeature>((await BindAsync(host, client)).Features.Get<ICalendarReadFeature>());
-        var calendar = Assert.Single(await feature.ReadCalendarsAsync(Day(28), Day(31).AddDays(3), default));
+        var localZone = TimeZoneInfo.FindSystemTimeZoneById("America/New_York");
+
+        // Act
+        var calendars = await feature.ReadCalendarsAsync(Day(28), Day(31).AddDays(3), default);
+
+        // Assert
+        var calendar = Assert.Single(calendars);
         Assert.Equal("My school", calendar.Name);
         Assert.Equal(["School holiday", "Practice", "Morning bell", "Moved practice", "Market", "Practice"],
             calendar.Events.Select(item => item.Title));
@@ -42,11 +44,26 @@ public sealed class IcsProviderTests
         var bell = calendar.Events[2];
         Assert.True(bell.IsFloating);
         Assert.Equal("free", bell.Availability);
-        var local = bell.ResolveFloating(TimeZoneInfo.FindSystemTimeZoneById("America/New_York"));
+        var local = bell.ResolveFloating(localZone);
         Assert.Equal(Day(28).AddHours(12.75), local.Start.ToUniversalTime());
         Assert.Equal(TimeSpan.FromMinutes(15), local.End - local.Start);
         Assert.Equal(calendar.Events.Length, calendar.Events.DistinctBy(item => item.Id).Count());
-        var earlier = Assert.Single(await feature.ReadCalendarsAsync(Day(27), Day(28), default));
+    }
+
+    [Fact]
+    public async Task AnEarlierWindowIncludesTheFirstPractice()
+    {
+        // Arrange
+        await using var host = CreateHost();
+        using var client = Client(_ => Response());
+        var feature = Assert.IsAssignableFrom<ICalendarReadFeature>((await BindAsync(host, client)).Features.Get<ICalendarReadFeature>());
+        await feature.ReadCalendarsAsync(Day(28), Day(31).AddDays(3), default);
+
+        // Act
+        var calendars = await feature.ReadCalendarsAsync(Day(27), Day(28), default);
+
+        // Assert
+        var earlier = Assert.Single(calendars);
         Assert.Equal(Day(27).AddHours(7.5), Assert.Single(earlier.Events, item => item.Title == "Practice").Start);
     }
 
@@ -54,11 +71,16 @@ public sealed class IcsProviderTests
     [InlineData(false, true, false)]
     [InlineData(true, false, false)]
     [InlineData(true, true, true)]
-    public async Task BindsOnlyCalendarReadOnMatchingAllowedRow(bool ownRow, bool allowed, bool read)
+    public async Task AGrantForThisProviderBindsOnlyTheAllowedCalendarReadFeature(bool ownRow, bool allowed, bool read)
     {
-        using var host = CreateHost();
+        // Arrange
+        await using var host = CreateHost();
         using var client = Client(_ => throw new InvalidOperationException("Binding must not fetch."));
+
+        // Act
         var account = await BindAsync(host, client, ownRow, allowed);
+
+        // Assert
         Assert.Equal(read, account.Features.Get<ICalendarReadFeature>() is not null);
         Assert.Null(account.Features.Get<ICalendarWriteFeature>());
     }
@@ -66,6 +88,7 @@ public sealed class IcsProviderTests
     [Fact]
     public async Task RangeOverrideShiftsSubsequentInstancesButNotTheEarlierSlot()
     {
+        // Arrange
         const string body = """
             BEGIN:VCALENDAR
             VERSION:2.0
@@ -86,10 +109,15 @@ public sealed class IcsProviderTests
             END:VEVENT
             END:VCALENDAR
             """;
-        using var host = CreateHost();
+        await using var host = CreateHost();
         using var client = Client(_ => new(HttpStatusCode.OK) { Content = new StringContent(body) });
         var feature = (await BindAsync(host, client)).Features.Get<ICalendarReadFeature>()!;
-        var calendar = Assert.Single(await feature.ReadCalendarsAsync(Day(27), Day(30), default));
+
+        // Act
+        var calendars = await feature.ReadCalendarsAsync(Day(27), Day(30), default);
+
+        // Assert
+        var calendar = Assert.Single(calendars);
         Assert.Equal([Day(27).AddHours(9), Day(28).AddHours(11), Day(29).AddHours(11)],
             calendar.Events.Select(item => item.Start));
         Assert.Equal(Day(29).AddHours(13), calendar.Events[2].End);
@@ -102,8 +130,9 @@ public sealed class IcsProviderTests
     [InlineData("20270313T023000", "DURATION:P1DT2H", 26)]
     [InlineData("20270313T033000", "DURATION:P1DT2H", 25)]
     [InlineData("20270314T013000", "DTEND:20270314T033000", 1)]
-    public async Task ResolvesFloatingDurationsAcrossDaylightSaving(string start, string end, int elapsedHours)
+    public async Task FloatingDurationsRespectDaylightSavingTransitions(string start, string end, int elapsedHours)
     {
+        // Arrange
         var body = $"""
             BEGIN:VCALENDAR
             VERSION:2.0
@@ -115,36 +144,40 @@ public sealed class IcsProviderTests
             END:VEVENT
             END:VCALENDAR
             """;
-        using var host = CreateHost();
+        await using var host = CreateHost();
         using var client = Client(_ => new(HttpStatusCode.OK) { Content = new StringContent(body) });
         var feature = (await BindAsync(host, client)).Features.Get<ICalendarReadFeature>()!;
-        var calendar = Assert.Single(await feature.ReadCalendarsAsync(Day(13), Day(16), default));
+        var zone = TimeZoneInfo.FindSystemTimeZoneById("America/Los_Angeles");
+
+        // Act
+        var calendars = await feature.ReadCalendarsAsync(Day(13), Day(16), default);
+
+        // Assert
+        var calendar = Assert.Single(calendars);
         var item = Assert.Single(calendar.Events);
         Assert.True(item.IsFloating);
-        var resolved = item.ResolveFloating(TimeZoneInfo.FindSystemTimeZoneById("America/Los_Angeles"));
+        var resolved = item.ResolveFloating(zone);
         Assert.Equal(TimeSpan.FromHours(elapsedHours), resolved.End - resolved.Start);
     }
 
     [Fact]
-    public async Task UsesBothValidatorsAndReexpandsNotModifiedDataForNewWindows()
+    public async Task ANotModifiedFeedReexpandsForTheNewWindowUsingBothValidators()
     {
-        using var host = CreateHost();
-        var requests = 0;
+        // Arrange
+        await using var host = CreateHost();
+        var requests = new List<(Uri? Address, string[] ETags, DateTimeOffset? Modified)>();
         var modified = Day(26);
         using var client = Client(request =>
         {
-            Assert.Equal(Link, request.RequestUri!.AbsoluteUri);
-            if (++requests == 1)
+            requests.Add((request.RequestUri, [.. request.Headers.IfNoneMatch.Select(tag => tag.Tag)], request.Headers.IfModifiedSince));
+            if (requests.Count == 1)
             {
-                Assert.Empty(request.Headers.IfNoneMatch);
                 var ok = Response();
                 ok.Headers.ETag = new("\"school\"");
                 ok.Content.Headers.LastModified = modified;
                 return ok;
             }
-            Assert.Equal("\"school\"", Assert.Single(request.Headers.IfNoneMatch).Tag);
-            Assert.Equal(modified, request.Headers.IfModifiedSince);
-            return requests == 2 ? new(HttpStatusCode.OK) { Content = new StringContent("not a calendar") }
+            return requests.Count == 2 ? new(HttpStatusCode.OK) { Content = new StringContent("not a calendar") }
                 : new(HttpStatusCode.NotModified);
         });
 
@@ -152,8 +185,22 @@ public sealed class IcsProviderTests
         var feature = account.Features.Get<ICalendarReadFeature>()!;
         var first = Assert.Single(await feature.ReadCalendarsAsync(Day(27), Day(28), default));
         Assert.Contains(first.Events, item => item.Title == "Practice");
-        await Assert.ThrowsAsync<CalendarPayloadException>(() => feature.ReadCalendarsAsync(Day(28), Day(31), default));
-        var later = Assert.Single(await feature.ReadCalendarsAsync(Day(30), Day(31), default));
+        var malformed = await Record.ExceptionAsync(() => feature.ReadCalendarsAsync(Day(28), Day(31), default));
+
+        // Act
+        var calendars = await feature.ReadCalendarsAsync(Day(30), Day(31), default);
+
+        // Assert
+        Assert.IsType<CalendarPayloadException>(malformed);
+        Assert.Equal(3, requests.Count);
+        Assert.All(requests, request => Assert.Equal(Link, request.Address?.AbsoluteUri));
+        Assert.Empty(requests[0].ETags);
+        Assert.All(requests.Skip(1), request =>
+        {
+            Assert.Equal("\"school\"", Assert.Single(request.ETags));
+            Assert.Equal(modified, request.Modified);
+        });
+        var later = Assert.Single(calendars);
         Assert.Equal(["Moved practice", "Market"], later.Events.Select(e => e.Title));
     }
 
@@ -161,71 +208,119 @@ public sealed class IcsProviderTests
     [InlineData("not a calendar")]
     [InlineData("BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\nEND:VCALENDAR")]
     [InlineData("BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\nWHAT??\nEND:VEVENT\nEND:VCALENDAR")]
-    public async Task RejectsMalformedResponsesWithoutLeakingInput(string body)
+    public async Task AMalformedFeedFailsWithoutLeakingTheInput(string body)
     {
-        using var host = CreateHost();
+        // Arrange
+        await using var host = CreateHost();
         using var client = Client(_ => new(HttpStatusCode.OK) { Content = new StringContent(body) });
         var account = await BindAsync(host, client);
-        var error = await Assert.ThrowsAsync<CalendarPayloadException>(() => account.Features.Get<ICalendarReadFeature>()!
+        // Act
+        var error = await Record.ExceptionAsync(() => account.Features.Get<ICalendarReadFeature>()!
             .ReadCalendarsAsync(Day(27), Day(28), default));
-        Assert.Null(error.InnerException);
-        Assert.DoesNotContain("secret", error.ToString(), StringComparison.Ordinal);
-        Assert.DoesNotContain(body, error.ToString(), StringComparison.Ordinal);
+
+        // Assert
+        var failure = Assert.IsType<CalendarPayloadException>(error);
+        Assert.Null(failure.InnerException);
+        Assert.DoesNotContain("secret", failure.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(body, failure.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task RejectsOversizedResponseEvenWithoutContentLength()
+    public async Task AnOversizedFeedFailsEvenWithoutContentLength()
     {
-        using var host = CreateHost();
+        // Arrange
+        await using var host = CreateHost();
         using var client = Client(_ => new(HttpStatusCode.OK)
         {
             Content = new StreamContent(new NonSeekableStream(new byte[4 * 1024 * 1024 + 1]))
         });
         var account = await BindAsync(host, client);
-        await Assert.ThrowsAsync<CalendarPayloadException>(() => account.Features.Get<ICalendarReadFeature>()!
-            .ReadCalendarsAsync(Day(27), Day(28), default));
+        var feature = account.Features.Get<ICalendarReadFeature>()!;
+
+        // Act & Assert
+        await Assert.ThrowsAsync<CalendarPayloadException>(() => feature.ReadCalendarsAsync(Day(27), Day(28), default));
     }
 
     [Fact]
-    public async Task WebcalRewritesToHttpsAndVerificationReturnsOnlyOpaqueIdAndPublishedName()
+    public async Task VerifyingCalendarReadReturnsOnlyAnOpaqueIdAndThePublishedName()
     {
-        using var host = CreateHost();
+        // Arrange
+        await using var host = CreateHost();
         var provider = Assert.IsAssignableFrom<ICredentialAccountProvider>(
             host.Services.GetRequiredKeyedService<IAccountProvider>("ics"));
-        var credential = provider.Validate(new Dictionary<string, string> { ["link"] = "webcal" + Link["https".Length..] });
-        Assert.Equal(Link, credential?.Address.AbsoluteUri);
-        Assert.DoesNotContain("secret", credential!.ToString(), StringComparison.Ordinal);
-        Assert.Null(provider.Validate(new Dictionary<string, string> { ["link"] = "http://example.test/cal.ics" }));
         using var client = Client(request =>
         {
             Assert.Equal(Link, request.RequestUri!.AbsoluteUri);
             Assert.Equal(new MediaTypeWithQualityHeaderValue("text/calendar"), Assert.Single(request.Headers.Accept));
             return Response();
         });
+
+        // Act
         var profile = await provider.VerifyAsync(client, ConnectedAccountAccess.CalendarRead, default);
+
+        // Assert
         Assert.NotNull(profile);
         Assert.Equal("School calendar", profile.DisplayName);
         Assert.Matches("^[A-F0-9]{64}$", profile.Id);
-        Assert.Null(await provider.VerifyAsync(client, ConnectedAccountAccess.CalendarWrite, default));
     }
 
-    private static IHost CreateHost()
+    [Fact]
+    public async Task VerifyingCalendarWriteDoesNotFetchTheFeed()
     {
-        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
-        builder.Services.AddSingleton<TimeProvider>(new TestClock());
-        builder.TayOs.AddIcs();
-        return builder.Build();
+        // Arrange
+        await using var host = CreateHost();
+        var provider = Assert.IsAssignableFrom<ICredentialAccountProvider>(
+            host.Services.GetRequiredKeyedService<IAccountProvider>("ics"));
+        using var client = Client(_ => throw new InvalidOperationException("Unsupported access must not fetch."));
+
+        // Act
+        var profile = await provider.VerifyAsync(client, ConnectedAccountAccess.CalendarWrite, default);
+
+        // Assert
+        Assert.Null(profile);
     }
 
-    private static async Task<IConnectedAccount> BindAsync(IHost host, HttpClient client, bool ownRow = true, bool allowed = true)
+    [Fact]
+    public async Task AWebcalLinkRewritesToHttpsWithoutPrintingTheCredential()
     {
-        // Match the same provider-private row boundary as the production chain.
-        var type = typeof(IcsExtensions).Assembly.GetType("TayOs.Provider.Ics.IcsAccountRow", throwOnError: true)!;
-        var row = ownRow ? Assert.IsAssignableFrom<CredentialAccountRow>(Activator.CreateInstance(type)) : new OtherRow();
-        var context = new Context(host.Services, client, row, allowed);
-        await host.Services.GetRequiredService<IFeatureChain<IAccountFeatureContext>>().AddFeaturesAsync(context, default);
-        return context.Host;
+        // Arrange
+        await using var host = CreateHost();
+        var provider = Assert.IsAssignableFrom<ICredentialAccountProvider>(
+            host.Services.GetRequiredKeyedService<IAccountProvider>("ics"));
+
+        // Act
+        var credential = provider.Validate(new Dictionary<string, string> { ["link"] = "webcal" + Link["https".Length..] });
+
+        // Assert
+        Assert.Equal(Link, credential?.Address.AbsoluteUri);
+        Assert.DoesNotContain("secret", credential!.ToString(), StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task APlainHttpLinkIsRejected()
+    {
+        // Arrange
+        await using var host = CreateHost();
+        var provider = Assert.IsAssignableFrom<ICredentialAccountProvider>(
+            host.Services.GetRequiredKeyedService<IAccountProvider>("ics"));
+
+        // Act
+        var credential = provider.Validate(new Dictionary<string, string> { ["link"] = "http://example.test/cal.ics" });
+
+        // Assert
+        Assert.Null(credential);
+    }
+
+    private static ProviderAccountTestHost CreateHost() => new(tayOs =>
+    {
+        tayOs.Builder.Services.AddSingleton<TimeProvider>(new TestClock());
+        tayOs.AddIcs();
+    });
+
+    private static Task<IConnectedAccount> BindAsync(ProviderAccountTestHost host, HttpClient client,
+        bool ownRow = true, bool allowed = true) =>
+        host.BindCredentialAsync("ics", new("school", "My school"), new(new(Link)), client,
+            allowed ? ConnectedAccountAccess.CalendarRead : ConnectedAccountAccess.None, ownRow);
 
     private static HttpClient Client(Func<HttpRequestMessage, HttpResponseMessage> send) =>
         new(new ScriptedHttpHandler(send)) { BaseAddress = new(Link) };
@@ -235,29 +330,6 @@ public sealed class IcsProviderTests
         Content = new StreamContent(File.OpenRead(Path.Combine(AppContext.BaseDirectory, "Fixtures", "School.ics")))
     };
 
-    private sealed class Context(IServiceProvider services, HttpClient client, ProviderAccountRow row, bool allowed) : IAccountFeatureContext
-    {
-        public IConnectedAccount Host { get; } = new Account();
-        public IServiceProvider Services => services;
-        public ConnectedAccountAccess Access => allowed ? ConnectedAccountAccess.CalendarRead : ConnectedAccountAccess.None;
-        public Guid Revision => Guid.Empty;
-        public IAccessTokenSource Tokens => throw new InvalidOperationException("Credential accounts do not use OAuth.");
-        public HttpClient Http => client;
-        public bool IsCurrentClient => true;
-        public bool Allows(Type feature) => allowed && feature == typeof(ICalendarReadFeature);
-        public TRow? ProviderRow<TRow>() where TRow : class => row as TRow;
-    }
-
-    private sealed class Account : IConnectedAccount
-    {
-        public string Alias => "synthetic";
-        public AccountProviderKind Provider => new("ics", "ICS calendar");
-        public string DisplayName => "My school";
-        public IFeatureCollection Features { get; } = new FeatureCollection();
-        public IChangeToken ChangeToken => new CancellationChangeToken(CancellationToken.None);
-    }
-
-    private sealed class OtherRow : CredentialAccountRow;
     private sealed class TestClock : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => Day(28);
