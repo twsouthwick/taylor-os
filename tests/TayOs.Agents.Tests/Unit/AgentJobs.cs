@@ -14,10 +14,7 @@ internal sealed class AgentJobs(InMemoryAgentRunRecordStore records, TimeProvide
 {
     private readonly Dictionary<Guid, string?> _payloads = [];
     private readonly Dictionary<Guid, JobResult> _partials = [];
-    private readonly DbContextOptions _options = new DbContextOptionsBuilder()
-        .UseInMemoryDatabase($"agent-jobs-{Guid.NewGuid():N}")
-        .ConfigureWarnings(warnings => warnings.Ignore(InMemoryEventId.TransactionIgnoredWarning))
-        .Options;
+    private readonly string _database = $"agent-jobs-{Guid.NewGuid():N}";
     private TayOsTestHost.OpenedUser? _user;
     private long _sequence;
 
@@ -59,7 +56,13 @@ internal sealed class AgentJobs(InMemoryAgentRunRecordStore records, TimeProvide
         var decision = new JobAdmissionDecision(null) { ProtectedInput = request.Detail };
         if (Admit && User.Services.GetServices<IJobAdmissionPolicy>().SingleOrDefault(policy => policy.Kind == request.Kind) is { } admission)
         {
-            await using var db = new OwnerContext(_options, User.Id);
+            // The owner's database holds the module's registered model but none of its rows; saved agents live in the fakes.
+            var options = new DbContextOptionsBuilder()
+                .UseInMemoryDatabase(_database)
+                .ConfigureWarnings(warnings => warnings.Ignore(InMemoryEventId.TransactionIgnoredWarning))
+                .UseModelPlugins(User.Services.GetServices<IDbModelBuilderPlugin>())
+                .Options;
+            await using var db = new OwnerContext(options, User.Id);
             decision = await admission.AdmitAsync(User, request, db, ct);
         }
         var now = time.GetUtcNow();
@@ -173,8 +176,17 @@ internal sealed class AgentJobs(InMemoryAgentRunRecordStore records, TimeProvide
     {
         public OwnerContext(DbContextOptions options, Guid owner) : base(options) => BindOwner(owner);
 
-        protected override void ConfigurePlatform(ModelBuilder modelBuilder) { }
+        protected override void ConfigurePlatform(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<Owner>().ToTable(PlatformTables.Owners).HasKey(owner => owner.Id);
+            MapPlatformTables(modelBuilder);
+        }
 
         public override Task LockOwnerAsync(CancellationToken ct) => Task.CompletedTask;
+    }
+
+    private sealed class Owner
+    {
+        public Guid Id { get; set; }
     }
 }
