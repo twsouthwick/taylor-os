@@ -1,8 +1,0 @@
-@if (Revision is { Length: 40 or 64 } revision && revision.All(char.IsAsciiHexDigit))
-{
-    <footer class="app-footer">Git revision: <code>@revision</code></footer>
-}
-
-@code {
-    [Parameter] public string? Revision { get; set; }
-}

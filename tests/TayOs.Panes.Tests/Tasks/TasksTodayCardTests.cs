@@ -207,7 +207,7 @@ public sealed class TasksTodayCardTests
         ui.Services.AddSingleton(Substitute.For<IPaneFailures>());
         ui.Services.AddSingleton<TimeProvider>(clock ?? new FakeTimeProvider(Now));
         ui.Services.AddSingleton(new AccountPaneProviders(new Dictionary<string, AccountProvider>()));
-        ui.Services.AddSettingsSection<TayOs.Components.Panes.Settings.ConnectionsSection>().AddSettingsSection<AccountsSection>().AddPaneView<TasksPaneView>().AddPaneView<SettingsPaneView>();
+        ui.Services.AddSettingsSection<TayOs.Components.Panes.Settings.ConnectionsSection>().AddSettingsSection<AccountsSection>().AddPaneView<TasksPaneView>().AddPaneView<ManagePaneView>();
         ui.JSInterop.SetupModule("./_content/TayOs.Panes/tasks.js").Setup<string>("getTimeZone").SetResult("America/Los_Angeles");
         return ui;
     }

@@ -111,7 +111,7 @@ public sealed class NewsTab : ControlPane
                     return Task.CompletedTask;
                 })) { ExcerptOnlyFeeds = NewsLabels.ExcerptOnlyFeeds(stories) })
             : new PaneStateControl("no-stories", PaneRegion.Main, PaneStateKind.Empty,
-                "No saved news entries yet. Open News sources in Settings to check refresh status or refresh your feeds.");
+                "No saved news entries yet. Open News sources in Manage to check refresh status or refresh your feeds.");
         var selected = stories.FirstOrDefault(entry => (entry.SubscriptionId, entry.Key) == _story);
         yield return PaneControl.For<StoryDetail, StoryDetailData>("story-detail", PaneRegion.Detail,
             new(selected, selected is not null && AllowsArticleText(selected)));

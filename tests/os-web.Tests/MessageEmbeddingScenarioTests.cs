@@ -381,7 +381,7 @@ public sealed class MessageEmbeddingScenarioTests(PostgresFixture postgres)
             var result = Assert.Single(await test.Orchestrator.GetAllAsync(), job => job.Id == id);
             Assert.Equal((status, error), (result.Status, result.ErrorCode));
             if (error is not null)
-                Assert.Contains("Settings under Connections", result.Message, StringComparison.Ordinal);
+                Assert.Contains("Manage under Connections", result.Message, StringComparison.Ordinal);
         }
     }
 

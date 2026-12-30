@@ -16,7 +16,7 @@ public sealed record IntegrationProvider(string Id, string DisplayName)
     public IReadOnlyList<Type> SetupCapabilities { get; init; } = [];
 
     /// <summary>
-    /// Whether the owner must set the provider up in Settings before it runs. Leave it off for providers that act only on
+    /// Whether the owner must set the provider up in Manage before it runs. Leave it off for providers that act only on
     /// what the owner configures (accounts, followed sources, saved places or cameras): adding one is the setup. Turn it on
     /// for providers with nothing of their own to configure, such as AI services that would otherwise read owner data.
     /// </summary>
@@ -67,7 +67,7 @@ public interface IUserProviders
 }
 
 public sealed class ProviderDisabledException(string providerName)
-    : Exception($"{providerName} isn't available. Check its setup in Settings under Connections before trying again.")
+    : Exception($"{providerName} isn't available. Check its setup in Manage under Connections before trying again.")
 {
     public string ProviderName { get; } = providerName;
 }

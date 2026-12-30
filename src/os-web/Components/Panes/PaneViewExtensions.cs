@@ -1,7 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Components.Panes.Accounts;
 using TayOs.Components.Panes.Agents;
-using TayOs.Components.Panes.Appearance;
 using TayOs.Components.Panes.Calendar;
 using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Messages;
@@ -63,7 +62,7 @@ internal static class PaneViewExtensions
             .AddAgentsPaneInputs()
             .AddPaneView<Workstreams.TasksPaneView>()
             .AddSettingsSection<CustomPagesSection>()
-            .AddAppearancePaneInputs()
-            .AddPaneView<SettingsPaneView>();
+            .AddPaneView<ManagePaneView>()
+            .AddSettingsPaneInputs();
     }
 }

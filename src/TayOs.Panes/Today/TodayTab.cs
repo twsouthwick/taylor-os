@@ -287,8 +287,8 @@ public abstract class TodayPagePane : PageLayoutPane
     /// </summary>
     private protected PaneControl? DescribeDeletedPage() => !PageMissing ? null :
         new PaneStateControl("page-deleted", PaneRegion.Main, PaneStateKind.Empty,
-            $"You deleted your {Title} page. Add it again from Settings › Pages.",
-            new("Open Settings › Pages", Bind(new PaneDestination("settings", CustomPagesSection.SectionId), NavigateAsync)));
+            $"You deleted your {Title} page. Add it again from Manage › Pages.",
+            new("Open Manage › Pages", Bind(CustomPagesSection.Destination, NavigateAsync)));
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {

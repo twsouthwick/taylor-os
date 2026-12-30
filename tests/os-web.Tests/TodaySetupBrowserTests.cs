@@ -175,7 +175,7 @@ public sealed class TodaySetupBrowserTests
         await page.GotoAsync(new Uri(origin, "/settings/connections").AbsoluteUri);
         await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
         await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
-        var sections = page.GetByRole(AriaRole.Navigation, new() { Name = "Settings sections" });
+        var sections = page.GetByRole(AriaRole.Navigation, new() { Name = "Manage sections" });
         await Expect(sections.GetByRole(AriaRole.Link, new() { Name = "Providers", IncludeHidden = true })).ToHaveCountAsync(0);
         var assistance = page.GetByRole(AriaRole.Region, new() { Name = "AI and assistance", Exact = true });
         var service = assistance.GetByRole(AriaRole.Link, new() { Name = "Fixture assistant Off" });
@@ -272,7 +272,7 @@ public sealed class TodaySetupBrowserTests
         await Expect(unavailable.GetByRole(AriaRole.Heading, new() { Name = "Weather isn't available yet" })).ToBeVisibleAsync();
         await Expect(unavailable.GetByRole(AriaRole.Link)).ToHaveCountAsync(1);
         await AssertNoGapsAsync(page, width);
-        await unavailable.GetByRole(AriaRole.Link, new() { Name = "Set up Weather in Settings" }).PressAsync("Enter");
+        await unavailable.GetByRole(AriaRole.Link, new() { Name = "Set up Weather in Manage" }).PressAsync("Enter");
         await Expect(page).ToHaveURLAsync(new Uri(origin, "/settings/connections/weather/add").AbsoluteUri);
         await page.GoBackAsync();
         await Expect(unavailable.GetByRole(AriaRole.Heading, new() { Name = "Weather isn't available yet" })).ToBeVisibleAsync();
@@ -379,34 +379,31 @@ public sealed class TodaySetupBrowserTests
 
     private static async Task AssertSettingsKeyboardAsync(IPage page, Uri origin, int width)
     {
-        var sections = page.GetByRole(AriaRole.Navigation, new() { Name = "Settings sections" });
+        var sections = page.GetByRole(AriaRole.Navigation, new() { Name = "Manage sections" });
         var phone = width <= 896;
         await CloseConnectionAsync(page, width);
         await Expect(page).ToHaveURLAsync(new Uri(origin, "/settings/connections").AbsoluteUri);
         if (phone)
         {
-            await page.Locator("main").GetByRole(AriaRole.Link, new() { Name = "Settings", Exact = true }).PressAsync("Enter");
-            await Expect(page).ToHaveURLAsync(new Uri(origin, "/settings").AbsoluteUri);
+            await page.Locator("main").GetByRole(AriaRole.Link, new() { Name = "Manage", Exact = true }).PressAsync("Enter");
+            await Expect(page).ToHaveURLAsync(new Uri(origin, "/manage").AbsoluteUri);
         }
 
         var connections = sections.GetByRole(AriaRole.Link, new() { Name = "Connections" });
         var pages = sections.GetByRole(AriaRole.Link, new() { Name = "Pages", Exact = true });
         var appearance = sections.GetByRole(AriaRole.Link, new() { Name = "Appearance" });
+        await Expect(appearance).ToHaveCountAsync(0);
         Assert.True(await page.EvaluateAsync<int>("document.documentElement.scrollWidth") <= width);
         if (phone)
             Assert.True((await connections.BoundingBoxAsync())?.Height >= 44);
         await connections.FocusAsync();
         await page.Keyboard.PressAsync("Tab");
         await Expect(pages).ToBeFocusedAsync();
-        await page.Keyboard.PressAsync("Tab");
-        await Expect(appearance).ToBeFocusedAsync();
-        await page.Keyboard.PressAsync("Shift+Tab");
-        await Expect(pages).ToBeFocusedAsync();
         await page.Keyboard.PressAsync("Enter");
         await Expect(page).ToHaveURLAsync(new Uri(origin, "/settings/pages").AbsoluteUri);
         await Expect(page.GetByRole(AriaRole.Button, new() { Name = "New page", Exact = true })).ToBeVisibleAsync();
         if (phone)
-            await page.Locator("main").GetByRole(AriaRole.Link, new() { Name = "Settings", Exact = true }).PressAsync("Enter");
+            await page.Locator("main").GetByRole(AriaRole.Link, new() { Name = "Manage", Exact = true }).PressAsync("Enter");
         await connections.FocusAsync();
         await page.Keyboard.PressAsync("Enter");
         await Expect(page).ToHaveURLAsync(new Uri(origin, "/settings/connections").AbsoluteUri);
@@ -445,7 +442,7 @@ public sealed class TodaySetupBrowserTests
         else
         {
             var breadcrumb = page.GetByRole(AriaRole.Navigation, new() { Name = "Breadcrumb" });
-            await Expect(breadcrumb).ToHaveTextAsync(new System.Text.RegularExpressions.Regex(@"^\s*Settings\s*›\s*Connections\s*$"));
+            await Expect(breadcrumb).ToHaveTextAsync(new System.Text.RegularExpressions.Regex(@"^\s*Manage\s*›\s*Connections\s*$"));
             await breadcrumb.GetByRole(AriaRole.Link, new() { Name = "Connections" }).PressAsync("Enter");
         }
     }
@@ -591,9 +588,9 @@ public sealed class TodaySetupBrowserTests
         builder.TayOs.AddTodayAccountSource<IInboxChangesFeature>().AddTodaySourceRequirement<FixtureWeatherSource>();
         builder.Services.AddPaneNotifications()
             .AddPaneView<TodayPaneView>().AddPaneView<CustomPagePaneView>().AddPaneView<OnboardingPaneView>().AddPaneView<WeatherPaneView>()
-            .AddPaneView<NewsPaneView>().AddPaneView<SettingsPaneView>()
+            .AddPaneView<NewsPaneView>().AddPaneView<ManagePaneView>()
             .AddSettingsSection<TayOs.Components.Panes.Settings.ConnectionsSection>().AddSettingsSection<AccountsSection>().AddSettingsSection<WeatherPlacesSection>()
-            .AddSettingsSection<NewsSourcesSection>().AddSettingsSection<CustomPagesSection>().AddSettingsSection<AppearanceSection>()
+            .AddSettingsSection<NewsSourcesSection>().AddSettingsSection<CustomPagesSection>()
             .AddScoped<ConnectionGroups>().AddSingleton<IConnectionGroup, AccountConnectionGroup>()
             .AddSingleton<IConnectionGroup, WeatherConnections>().AddSingleton<IConnectionGroup, NewsConnections>();
         if (fixture.ShowSki)
