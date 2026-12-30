@@ -45,6 +45,7 @@ Start with the [developer quick start](../DEVELOPER.md#developer-quick-start). F
 - Run the .NET unit tests, which need no container runtime, database or credentials:
   - `dotnet test taylor-os.slnx --filter 'Category!=Integration'`
 - Mark tests with `[Trait("Category", "Unit")]`, `[PostgresFact]`/`[PostgresTheory]`, or `[Trait("Category", "Integration")]` for other Aspire tests. See the [test README](../tests/os-web.Tests/README.md) for projects, conventions and the Aspire end-to-end set.
+- Follow the [test structure conventions](../tests/os-web.Tests/README.md#test-structure) for new and touched tests: sentence-style behavior names, explicit `// Arrange`, `// Act` and `// Assert`, one Act, and outcome assertions through public APIs using `TayOsTestHost` for modules and providers. Use PostgreSQL only for the database behaviors listed there. Coverage is [report-only](../tests/os-web.Tests/README.md#coverage-report).
 
 ## Adding a dashboard pane
 

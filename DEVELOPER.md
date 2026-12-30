@@ -19,7 +19,10 @@ For self-hosting and production operations, see the [README](README.md) and
    [dashboard](docs/developer/dashboard.md), [data and persistence](docs/developer/data-and-persistence.md),
    [feature chains](docs/developer/features-and-chains.md), or
    [connected accounts and providers](docs/developer/connected-accounts-and-providers.md) guide.
-   Use the [test README](tests/os-web.Tests/README.md) to select focused checks.
+   Use the [test README](tests/os-web.Tests/README.md) to select focused checks and follow the
+   [test structure conventions](tests/os-web.Tests/README.md#test-structure): sentence-style names,
+   explicit Arrange/Act/Assert with one Act, and outcome assertions through public APIs. Use
+   PostgreSQL only for behavior that needs it; [coverage is report-only](tests/os-web.Tests/README.md#coverage-report).
 
 ## Repository map
 

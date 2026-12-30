@@ -23,12 +23,14 @@ jobs:
     name: .NET build and test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - &checkout
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Detect .NET-relevant changes
+      - &detect_dotnet_changes
+        name: Detect .NET-relevant changes
         id: changes
         shell: bash
         env:
@@ -56,18 +58,21 @@ jobs:
             echo "Only extension files changed; .NET build and test were skipped." >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - uses: actions/setup-dotnet@v6
+      - &setup_dotnet
+        uses: actions/setup-dotnet@v6
         if: steps.changes.outputs.dotnet == 'true'
         with:
           global-json-file: global.json
 
-      - name: Install Aspire CLI
+      - &install_aspire
+        name: Install Aspire CLI
         if: steps.changes.outputs.dotnet == 'true'
         run: |
           dotnet tool install Aspire.Cli --version 17.0.2 --tool-path "$RUNNER_TEMP/aspire"
           echo "$RUNNER_TEMP/aspire" >> "$GITHUB_PATH"
 
-      - name: Trust the ASP.NET Core developer certificate
+      - &trust_dev_cert
+        name: Trust the ASP.NET Core developer certificate
         if: steps.changes.outputs.dotnet == 'true'
         # Aspire serves AppHost HTTPS endpoints with the trusted developer certificate; OpenSSL finds it via SSL_CERT_DIR.
         # Exit code 4 means only some clients (such as browsers) were configured; the Authelia test fails if
@@ -77,18 +82,21 @@ jobs:
           echo "SSL_CERT_DIR=$SSL_CERT_DIR" >> "$GITHUB_ENV"
           dotnet dev-certs https --trust || [ $? -eq 4 ]
 
-      - uses: actions/cache@v6
+      - &cache_nuget
+        uses: actions/cache@v6
         if: steps.changes.outputs.dotnet == 'true'
         with:
           path: ${{ env.NUGET_PACKAGES }}
           key: nuget-${{ runner.os }}-${{ hashFiles('global.json', 'nuget.config', 'Directory.Build.props', 'Directory.Build.targets', 'Directory.Packages.props', '**/*.csproj', '**/packages.lock.json') }}
           restore-keys: nuget-${{ runner.os }}-
 
-      - name: Restore
+      - &restore
+        name: Restore
         if: steps.changes.outputs.dotnet == 'true'
         run: dotnet restore taylor-os.slnx -p:TreatWarningsAsErrors=true -p:WarningsNotAsErrors=NU1900
 
-      - name: Build
+      - &build
+        name: Build
         if: steps.changes.outputs.dotnet == 'true'
         run: dotnet build taylor-os.slnx --no-restore --configuration Release -p:TreatWarningsAsErrors=true
 
@@ -142,8 +150,7 @@ jobs:
             dotnet test "$project" --configuration Release --no-build \
               --filter 'Database!=Postgres' \
               --logger "trx;LogFileName=$(basename "$project" .csproj).trx" \
-              --results-directory "$RUNNER_TEMP/TestResults/$project" \
-              --collect "XPlat Code Coverage"
+              --results-directory "$RUNNER_TEMP/TestResults/$project"
           done <<< "$TEST_PROJECTS"
 
       - name: Test PostgreSQL via AppHost
@@ -159,8 +166,7 @@ jobs:
             dotnet test "$project" --configuration Release --no-build \
               --filter 'Database=Postgres' \
               --logger 'trx;LogFileName=postgres.trx' \
-              --results-directory "$results/$project" \
-              --collect "XPlat Code Coverage" || status=$?
+              --results-directory "$results/$project" || status=$?
           done <<< "$TEST_PROJECTS"
           python3 - "$results" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
           import sys
@@ -186,3 +192,26 @@ jobs:
           name: dotnet-test-results
           path: ${{ runner.temp }}/TestResults
           if-no-files-found: warn
+
+  coverage:
+    # Report-only; keep this job off the required build and test path.
+    name: .NET coverage report
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - *checkout
+      - *detect_dotnet_changes
+      - *setup_dotnet
+      - *install_aspire
+      - *trust_dev_cert
+      - *cache_nuget
+      - *restore
+      - *build
+
+      - name: Report line coverage
+        if: steps.changes.outputs.dotnet == 'true'
+        run: |
+          if ! python3 scripts/test-coverage.py --configuration Release --no-build --postgres >> "$GITHUB_STEP_SUMMARY"; then
+            echo "Coverage report unavailable; see the coverage step log." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
