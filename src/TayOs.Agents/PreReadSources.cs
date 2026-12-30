@@ -41,6 +41,6 @@ internal static class PreReadSources
 
     internal sealed record Section(string Label, AgentReadItem[]? Items)
     {
-        public IEnumerable<AgentRunSource> Sources => Items?.Select(item => item.Source(Label)) ?? [];
+        public IEnumerable<SourceAttribution> Sources => Items?.Select(item => item.Source(Label)) ?? [];
     }
 }

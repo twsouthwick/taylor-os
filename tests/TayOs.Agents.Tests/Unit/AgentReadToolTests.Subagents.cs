@@ -84,7 +84,7 @@ public sealed partial class AgentReadToolTests
         Assert.Equal(("5", 1, 1, 500), (leafStep.Progress.Title, leafStep.Progress.ToolCalls,
             leafStep.Progress.SourcesRead, leafStep.OutputExcerpt.Length));
         var leafSource = Assert.Single(leafStep.Sources);
-        var combined = outcome.Result.GetSection<AgentRunSource[]>(AgentRunJobHandler.SourcesSection)!;
+        var combined = outcome.Result.GetSection<SourceAttribution[]>(AgentRunJobHandler.SourcesSection)!;
         Assert.Equal(2, combined.Length);
         Assert.Contains(leafSource, combined);
         Assert.Equal(13, test.Checkpoints.Count);

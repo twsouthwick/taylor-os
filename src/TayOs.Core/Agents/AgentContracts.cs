@@ -65,11 +65,11 @@ public sealed record AgentRunCall(AgentRunCallStatus Status, DateTimeOffset? Sta
     int? SourceCount)
 {
     public int? ToolCalls { get; init; }
-    public IReadOnlyList<AgentRunSource> Sources { get; init; } = [];
+    public IReadOnlyList<SourceAttribution> Sources { get; init; } = [];
     public string? OutputExcerpt { get; init; }
 }
 
-public sealed record AgentRunResult(string Revision, DateTimeOffset? CompletedAt, string? Text, IReadOnlyList<AgentRunSource> Sources)
+public sealed record AgentRunResult(string Revision, DateTimeOffset? CompletedAt, string? Text, IReadOnlyList<SourceAttribution> Sources)
 {
     public IReadOnlyList<string> SourceStatuses { get; init; } = [];
 

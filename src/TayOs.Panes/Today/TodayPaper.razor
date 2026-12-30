@@ -68,14 +68,14 @@
                 <time datetime="@Edition.Date.ToString("yyyy-MM-dd")">@Edition.Date.ToString("D")</time>
                 <span>@(_desk ? "Desk Edition" : "Front Page")</span>
                 <span>Prepared <time datetime="@Edition.PreparedAt.ToString("O")">@Time.Format(Edition.PreparedAt, "t")</time> · @Edition.Zone.Id</span>
-                @if (PaperPrint.Weather(Edition) is { } weather)
+                @foreach (var text in Edition.Masthead.Select(content => content.Text).OfType<string>())
                 {
-                    <span class="paper-weather">@weather</span>
+                    <span class="paper-masthead-text">@text</span>
                 }
             </div>
-            @foreach (var weatherNotice in PaperPrint.WeatherNotices(Edition))
+            @foreach (var mastheadNotice in Edition.Masthead.Select(content => content.Notice).OfType<string>())
             {
-                <p class="paper-zone-note">@weatherNotice.Text</p>
+                <p class="paper-zone-note">@mastheadNotice</p>
             }
             @if (Edition.ZoneNotice is { } notice)
             {

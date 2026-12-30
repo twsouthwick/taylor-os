@@ -24,7 +24,7 @@ internal static class NewsDigestAgent
             : string.Join("\n\n", digest.Developments.Select(development => string.Join(" ",
                 development.Statements.Select(statement => statement.Text))));
         var links = digest.Developments.SelectMany(development => development.Sources)
-            .Select(source => new AgentRunSource(source.Publisher, source.Url)).Distinct().ToArray();
+            .Select(source => new SourceAttribution(source.Publisher, source.Url)).Distinct().ToArray();
         return new(text, links);
     }
 

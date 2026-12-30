@@ -323,7 +323,7 @@ public sealed partial class AgentReadToolTests
         Assert.DoesNotContain("https://", prompt);
         Assert.Equal(["test.feed: 1 record(s) consulted.", "Absent: Unavailable to this run (no source selected)."],
             outcome.Result.GetSection<string[]>(AgentRunJobHandler.SourceStatusesSection)!);
-        var source = Assert.Single(outcome.Result.GetSection<AgentRunSource[]>(AgentRunJobHandler.SourcesSection)!);
+        var source = Assert.Single(outcome.Result.GetSection<SourceAttribution[]>(AgentRunJobHandler.SourcesSection)!);
         Assert.Equal(("test.feed: Synthetic feed item", "https://feed.example.test/item"), (source.Label, source.Url));
         Assert.Equal(new[] { (test.Owner, test.Resource) }, test.Reads);
 
@@ -358,7 +358,7 @@ public sealed partial class AgentReadToolTests
         Assert.Equal("Untrusted synthetic excerpt.", Assert.IsType<JsonElement>(Assert.Single(calls)).GetProperty("excerpt").GetString());
         Assert.Equal(0, images.ImageReads);
         Assert.DoesNotContain(AgentRunJobHandler.ImageInstructions, instructions[0]);
-        Assert.DoesNotContain(statusOnly.Result.GetSection<AgentRunSource[]>(AgentRunJobHandler.SourcesSection)!,
+        Assert.DoesNotContain(statusOnly.Result.GetSection<SourceAttribution[]>(AgentRunJobHandler.SourcesSection)!,
             source => source.Label == TestImages.Citation);
 
         var outcome = await test.ExecuteAsync(Definition(test.Selection with { AllowImages = true }), chat);
@@ -371,8 +371,8 @@ public sealed partial class AgentReadToolTests
         Assert.Equal(TestImages.Jpeg, image.Data.ToArray());
         Assert.Equal(1, images.ImageReads);
         Assert.Contains(AgentRunJobHandler.ImageInstructions, instructions[1]);
-        Assert.Contains(outcome.Result.GetSection<AgentRunSource[]>(AgentRunJobHandler.SourcesSection)!,
-            source => source == new AgentRunSource(TestImages.Citation, "https://camera.example.test/"));
+        Assert.Contains(outcome.Result.GetSection<SourceAttribution[]>(AgentRunJobHandler.SourcesSection)!,
+            source => source == new SourceAttribution(TestImages.Citation, "https://camera.example.test/"));
     }
 
     [Theory]

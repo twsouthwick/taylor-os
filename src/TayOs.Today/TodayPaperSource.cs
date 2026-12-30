@@ -1,10 +1,10 @@
 using TayOs.Papers;
-using TayOs.Services.Weather;
 using static TayOs.Today.PaperSourceState;
 
 namespace TayOs.Today;
 
 internal sealed class TodayPaperSource(IEnumerable<ITodayPaperContributor> contributors,
+    IEnumerable<ITodayPaperMastheadContributor> mastheadContributors,
     TodayPaperFailures failures, TimeProvider clock, ILogger<TodayPaperSource> logger) : ITodayPaperSource
 {
     public async Task<TodayPaperEdition> ReadAsync(ITayOsUser user, TimeZoneInfo zone, string? zoneNotice, CancellationToken ct)
@@ -19,31 +19,16 @@ internal sealed class TodayPaperSource(IEnumerable<ITodayPaperContributor> contr
 
         var allSections = Task.WhenAll(ordered.Select(async item => new PaperEditionSection(item.Section,
             await ReadSectionAsync(item.Section.Label, () => item.Owner.ReadAsync(context, ct)))));
-        var weather = ReadWeatherAsync(context, ct);
-        await Task.WhenAll(allSections, weather);
+        var masthead = Task.WhenAll(mastheadContributors.Select(owner => owner.ReadAsync(context, ct)));
+        await Task.WhenAll(allSections, masthead);
         var sections = await allSections;
         var lead = sections.Zip(ordered)
             .SelectMany(pair => pair.First.Content.Items.Select(story => (Story: story, Rank: pair.Second.Owner.LeadRank(story, context))))
             .Where(item => item.Rank.HasValue).OrderBy(item => item.Rank).Select(item => item.Story).FirstOrDefault();
-        return TodayPaperEdition.FromSections(context.Now, zone, zoneNotice, sections, lead) with { Weather = await weather };
-    }
-
-    private async Task<PaperSection<DailyWeather>> ReadWeatherAsync(PaperReadContext context, CancellationToken ct)
-    {
-        if (context.User?.Features.Get<IDailyWeather>() is not { } daily)
-            return Section<DailyWeather>(Disabled, "Weather is disabled.");
-
-        try
+        return TodayPaperEdition.FromSections(context.Now, zone, zoneNotice, sections, lead) with
         {
-            return await daily.ReadAsync(context.Date, ct) is { } forecast
-                ? new([forecast], [])
-                : Section<DailyWeather>(Missing, "No default weather place is saved.");
-        }
-        catch (Exception ex) when (ex is DailyWeatherUnavailableException || failures.IsUnavailable(ex))
-        {
-            LogUnavailable("Weather", ex);
-            return Section<DailyWeather>(Failed, "The weather forecast could not be loaded.");
-        }
+            Masthead = (await masthead).OfType<PaperMastheadContent>().ToArray(),
+        };
     }
 
     private async Task<PaperSection<T>> ReadSectionAsync<T>(string source, Func<Task<PaperSection<T>>> read)

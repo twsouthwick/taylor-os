@@ -2,8 +2,8 @@ using TayOs.Services;
 
 namespace TayOs.Models;
 
-/// <summary>Attribution supplied by a host-bound tool, never by the model.</summary>
-public sealed record AgentRunSource(string Label, string? Url = null)
+/// <summary>Attribution supplied by a trusted application source, never by the model.</summary>
+public sealed record SourceAttribution(string Label, string? Url = null)
 {
     public Uri? SafeLink()
     {
