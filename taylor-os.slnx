@@ -18,6 +18,7 @@
     <Project Path="src/Providers/TayOs.Provider.CalDav/TayOs.Provider.CalDav.csproj" />
     <Project Path="src/Providers/TayOs.Provider.Google/TayOs.Provider.Google.csproj" />
     <Project Path="src/Providers/TayOs.Provider.Ics/TayOs.Provider.Ics.csproj" />
+    <Project Path="src/Providers/TayOs.Provider.Immich/TayOs.Provider.Immich.csproj" />
     <Project Path="src/TayOs.Jobs/TayOs.Jobs.csproj" />
     <Project Path="src/TayOs.Mail/TayOs.Mail.csproj" />
     <Project Path="src/Providers/TayOs.Provider.Microsoft/TayOs.Provider.Microsoft.csproj" />
@@ -31,6 +32,7 @@
     <Project Path="src/TayOs.Traffic/TayOs.Traffic.csproj" />
     <Project Path="src/TayOs.Weather/TayOs.Weather.csproj" />
     <Project Path="src/TayOs.Tasks/TayOs.Tasks.csproj" />
+    <Project Path="src/TayOs.Photos/TayOs.Photos.csproj" />
     <Project Path="src/Providers/TayOs.Provider.Noaa/TayOs.Provider.Noaa.csproj" />
     <Project Path="src/Providers/TayOs.Provider.Nrcs/TayOs.Provider.Nrcs.csproj" />
     <Project Path="src/Providers/TayOs.Provider.OpenMeteo/TayOs.Provider.OpenMeteo.csproj" />
@@ -51,6 +53,7 @@
     <Project Path="tests/TayOs.Provider.CalDav.Tests/TayOs.Provider.CalDav.Tests.csproj" />
     <Project Path="tests/TayOs.Provider.Google.Tests/TayOs.Provider.Google.Tests.csproj" />
     <Project Path="tests/TayOs.Provider.Ics.Tests/TayOs.Provider.Ics.Tests.csproj" />
+    <Project Path="tests/TayOs.Provider.Immich.Tests/TayOs.Provider.Immich.Tests.csproj" />
     <Project Path="tests/TayOs.Provider.Microsoft.Tests/TayOs.Provider.Microsoft.Tests.csproj" />
     <Project Path="tests/TayOs.Panes.Tests/TayOs.Panes.Tests.csproj" />
     <Project Path="tests/TayOs.Data.Tests/TayOs.Data.Tests.csproj" />

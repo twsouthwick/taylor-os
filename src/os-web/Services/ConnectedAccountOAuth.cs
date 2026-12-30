@@ -447,7 +447,7 @@ internal static class CredentialAccountEndpoints
 
             try
             {
-                if (provider.Validate(input) is not { } validated || http.Normalize(validated) is not { } normalized)
+                if (provider.Validate(input) is not { } validated || http.Normalize(validated, provider.CredentialHeader) is not { } normalized)
                     return Outcome("credential-invalid");
                 credential = normalized;
                 if (await http.ResolveAsync(credential, ct) is { } pin)

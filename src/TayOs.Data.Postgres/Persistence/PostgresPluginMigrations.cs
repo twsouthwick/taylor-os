@@ -13,6 +13,7 @@ internal static class PostgresPluginMigrations
         services.AddPostgresPluginMigrations<CalendarMigrationsDbContext>(CalendarMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<GoogleMigrationsDbContext>(GoogleMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<IcsMigrationsDbContext>(IcsMigrationsDbContext.PluginName);
+        services.AddPostgresPluginMigrations<ImmichMigrationsDbContext>(ImmichMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<JobsMigrationsDbContext>(JobsMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<MailMigrationsDbContext>(MailMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<MicrosoftMigrationsDbContext>(MicrosoftMigrationsDbContext.PluginName);
@@ -100,6 +101,13 @@ internal sealed class IcsMigrationsDbContext(
     : PluginMigrationsDbContext(options, PostgresPluginMigrations.ModelPlugin(plugins, PluginName))
 {
     internal const string PluginName = "ics";
+}
+
+internal sealed class ImmichMigrationsDbContext(
+    DbContextOptions<ImmichMigrationsDbContext> options, IEnumerable<IDbModelBuilderPlugin> plugins)
+    : PluginMigrationsDbContext(options, PostgresPluginMigrations.ModelPlugin(plugins, PluginName))
+{
+    internal const string PluginName = "immich";
 }
 
 internal sealed class MailMigrationsDbContext(
