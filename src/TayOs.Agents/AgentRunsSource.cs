@@ -180,7 +180,7 @@ internal sealed class AgentRunHistory(ITayOsUser user, IJobStateStore jobStates,
                 }
                 else if (result?.Summaries is [ { Value: { } textSummary } ])
                 {
-                    var sources = result.GetSection<AgentRunSource[]>(AgentRunJobHandler.SourcesSection) ?? [];
+                    var sources = result.GetSection<SourceAttribution[]>(AgentRunJobHandler.SourcesSection) ?? [];
                     var card = ReadCard(job, result);
                     return new(revision, job.CompletedAt, AiJobReplies.Clean(textSummary, AgentRunJobHandler.MaxOutputLength), sources)
                     {

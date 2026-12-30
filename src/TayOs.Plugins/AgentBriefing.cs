@@ -16,9 +16,9 @@ public sealed record AgentExcerpt(string Reference, string Title, DateTimeOffset
 /// <summary>A bounded excerpt for the model and a separate citation link for the host.</summary>
 public sealed record AgentReadItem(AgentExcerpt Excerpt, string? Link = null)
 {
-    public AgentRunSource Source(string category)
+    public SourceAttribution Source(string category)
     {
-        var source = new AgentRunSource($"{category}: {Excerpt.Title}", Link);
+        var source = new SourceAttribution($"{category}: {Excerpt.Title}", Link);
         return source with { Url = source.SafeLink()?.AbsoluteUri };
     }
 }

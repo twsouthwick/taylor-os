@@ -193,7 +193,7 @@ internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToo
     private const int MaxCalls = 24;
     private readonly SemaphoreSlim _serial = new(1);
     private readonly HashSet<AgentRunToolBindings.Binding> _readBindings = [];
-    private readonly List<AgentRunSource> _imageSources = [];
+    private readonly List<SourceAttribution> _imageSources = [];
     private volatile bool _closed;
     private int _calls;
     private int _sourcesRead;
@@ -210,7 +210,7 @@ internal sealed class AgentRunToolSession(IServiceProvider services, AgentRunToo
     public Func<CancellationToken, Task>? OnSourceRead { get; set; }
 
     /// <summary>The citations of the images sent to the model. Read only after CloseAsync has drained tool calls.</summary>
-    public IReadOnlyList<AgentRunSource> ImageSources => _imageSources;
+    public IReadOnlyList<SourceAttribution> ImageSources => _imageSources;
 
     public async Task CloseAsync(CancellationToken ct)
     {

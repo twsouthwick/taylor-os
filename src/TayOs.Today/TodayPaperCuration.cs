@@ -55,7 +55,7 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, IEn
                 section.Content.Items.Select(story => (owners[section.Descriptor.Id], story))), ct);
             return Save(new(edition.PreparedAt, edition.Zone.Id, edition.ZoneNotice, edition.Sections.Select(section =>
                 section.Descriptor.KeepAll ? section : section with { Content = section.Content with { Items = [] } }).ToArray(),
-                null, null, edition.Weather), "Saved the edition without using Copilot.");
+                null, null, edition.Masthead), "Saved the edition without using Copilot.");
         }
 
         var candidateAccess = candidates.Values.Select(candidate => (candidate.Owner, candidate.Value.Story)).ToArray();
@@ -110,7 +110,7 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, IEn
             Content = section.Content with { Items = selected[section.Descriptor.Id] },
         }).ToArray();
         var snapshot = new TodayPaperSnapshot(edition.PreparedAt, edition.Zone.Id, edition.ZoneNotice, sections, lead,
-            new(clock.GetUtcNow(), selection.Standfirst, selection.Layout), edition.Weather);
+            new(clock.GetUtcNow(), selection.Standfirst, selection.Layout), edition.Masthead);
         context.Log.LogInformation("Curated {Selected} of {Candidates} saved stories with {FullText} full-text stories.",
             selection.Stories.Count, candidates.Count, nominated);
         return Save(snapshot, $"Curated {selection.Stories.Count} of {candidates.Count} saved stories.");

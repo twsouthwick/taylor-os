@@ -28,7 +28,7 @@ public sealed record AgentWorkflow(BuiltInAgentDefinition Definition, JobKind Ki
 }
 
 /// <summary>The text, source links and source statuses agent run history shows for a workflow run.</summary>
-public sealed record AgentWorkflowResult(string Text, IReadOnlyList<AgentRunSource> Sources)
+public sealed record AgentWorkflowResult(string Text, IReadOnlyList<SourceAttribution> Sources)
 {
     public IReadOnlyList<string> SourceStatuses { get; init; } = [];
 }

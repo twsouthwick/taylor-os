@@ -280,7 +280,7 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
             ResultProjector = projection switch
             {
                 "projected" => (result, message) => new($"{message} {result.SuccessfulSteps}",
-                    [new AgentRunSource("Example", "https://example.test/projected")]) { SourceStatuses = ["Example: Available."] },
+                    [new SourceAttribution("Example", "https://example.test/projected")]) { SourceStatuses = ["Example: Available."] },
                 "unreadable" => (_, _) => null,
                 _ => null
             }
@@ -378,7 +378,7 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         Assert.False(await history.CancelAsync(success, default));
         var succeeded = (await history.ReadAsync(success, default))!;
         Assert.Equal(("v1", "Manual", WorkItemStatus.Completed), (succeeded.Run.Revision, succeeded.Run.Trigger, succeeded.Run.Status));
-        Assert.Equal(new AgentRunSource($"Feed: {feed.FeedId}"), Assert.Single(succeeded.Result!.Sources));
+        Assert.Equal(new SourceAttribution($"Feed: {feed.FeedId}"), Assert.Single(succeeded.Result!.Sources));
 
         agent.Respond = _ => Task.FromResult("A different definition's result.");
         await runs.StartAsync("other-definition", definition with { Id = "other", Tools = [] }, AgentRunTrigger.Manual, true, default);

@@ -17,7 +17,7 @@ internal sealed record AgentRunStepProgress(string Path, string Title, AgentRunS
     DateTimeOffset StartedAt, DateTimeOffset? CompletedAt = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int ToolCalls = 0, int SourcesRead = 0);
 
-internal sealed record AgentRunStep(AgentRunStepProgress Progress, string Revision, AgentRunSource[] Sources, string OutputExcerpt);
+internal sealed record AgentRunStep(AgentRunStepProgress Progress, string Revision, SourceAttribution[] Sources, string OutputExcerpt);
 
 internal sealed record AgentRunAttempt(Guid JobId, int Number);
 internal sealed record AgentRunCheckpoint(Guid JobId, int Attempt, AgentRunStepProgress[] Steps) : IWorkItemProgressDetail;
@@ -190,7 +190,7 @@ internal sealed class AgentRunTurns(JobContext context, AgentRunToolBindings too
             throw AiJobReplies.InvalidOutput();
         }
         var sources = sections is not null ? sections.SelectMany(section => section.Sources)
-            : node.Tools.Where(session.WasRead).Select(binding => new AgentRunSource(
+            : node.Tools.Where(session.WasRead).Select(binding => new SourceAttribution(
                 AiJobReplies.Clean(binding.Scope.DescribeResource(binding.Resource), 160))).Concat(session.ImageSources);
         return new(output, cardResult, sections, sources.Distinct().ToArray());
 
@@ -360,7 +360,7 @@ internal sealed class AgentRunTurns(JobContext context, AgentRunToolBindings too
         return task;
     }
 
-    private sealed record TurnResult(string Output, AgentRunCard? Card, PreReadSources.Section[]? Sections, AgentRunSource[] Sources);
+    private sealed record TurnResult(string Output, AgentRunCard? Card, PreReadSources.Section[]? Sections, SourceAttribution[] Sources);
 
     private sealed class ParentTurn(AgentRunTurns run, CancellationToken turnToken)
     {

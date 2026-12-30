@@ -100,10 +100,10 @@ public sealed partial class AgentsTabTests
         var latest = Run(WorkItemStatus.Failed) with { Message = "Check the source permissions." };
         var sources = new[]
         {
-            new AgentRunSource("Example", "https://example.test/article"),
-            new AgentRunSource("<img src=bad>", "javascript:alert(1)"),
-            new AgentRunSource("Credential-bearing link", "https://user:secret@example.test/"),
-            new AgentRunSource("Relative link", "/account/delete")
+            new SourceAttribution("Example", "https://example.test/article"),
+            new SourceAttribution("<img src=bad>", "javascript:alert(1)"),
+            new SourceAttribution("Credential-bearing link", "https://user:secret@example.test/"),
+            new SourceAttribution("Relative link", "/account/delete")
         };
         var source = Substitute.For<IAgentRunHistory>();
         source.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([latest], 50));
@@ -147,7 +147,7 @@ public sealed partial class AgentsTabTests
     {
         var latest = Run(WorkItemStatus.Completed);
         var card = Card.Create().Text("**Summary**", heading: true).Facts(new Fact("Unread", "3")).Build(fallbackText: "Unread: 3");
-        var sources = new[] { new AgentRunSource("Example", "https://example.test/article") };
+        var sources = new[] { new SourceAttribution("Example", "https://example.test/article") };
         var source = Substitute.For<IAgentRunHistory>();
         source.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([latest], null));
         source.ReadAsync(latest.Id, Arg.Any<CancellationToken>()).Returns(new AgentRunDetail(latest,

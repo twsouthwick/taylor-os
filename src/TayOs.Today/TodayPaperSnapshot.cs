@@ -1,5 +1,5 @@
 using System.Text.Json;
-using TayOs.Services.Weather;
+using System.Text.Json.Serialization;
 
 namespace TayOs.Today;
 
@@ -7,7 +7,7 @@ internal sealed record PaperStoryRef(string SectionId, int Index);
 
 internal sealed record TodayPaperSnapshot(DateTimeOffset PreparedAt, string ZoneId, string? ZoneNotice,
     IReadOnlyList<PaperEditionSection> Sections, PaperStoryRef? Lead, PaperCuration? Curation,
-    PaperSection<DailyWeather>? Weather = null)
+    [property: JsonRequired] IReadOnlyList<PaperMastheadContent> Masthead)
 {
     internal const string SectionName = "todayPaper";
 
@@ -24,6 +24,8 @@ internal sealed record TodayPaperSnapshot(DateTimeOffset PreparedAt, string Zone
     {
         if (Sections is null)
             throw new JsonException("The saved Today Paper is missing its sections.");
+        if (Masthead is null)
+            throw new JsonException("The saved Today Paper is missing its masthead.");
 
         PaperStory? lead = null;
         if (Lead is { } reference && Sections.FirstOrDefault(section => section.Descriptor.Id == reference.SectionId) is { } section
@@ -31,7 +33,7 @@ internal sealed record TodayPaperSnapshot(DateTimeOffset PreparedAt, string Zone
             lead = section.Content.Items[reference.Index];
 
         return TodayPaperEdition.FromSections(PreparedAt, TodayPaperTime.FindZone(ZoneId) ?? TimeZoneInfo.Utc,
-            ZoneNotice, Sections, lead) with { Curation = Curation, Weather = Weather ?? new([], []) };
+            ZoneNotice, Sections, lead) with { Curation = Curation, Masthead = Masthead };
     }
 }
 

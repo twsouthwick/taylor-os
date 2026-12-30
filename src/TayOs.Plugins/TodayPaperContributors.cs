@@ -17,6 +17,13 @@ public static class TodayPaperContributorExtensions
 {
     extension(ITayOsBuilder builder)
     {
+        public ITayOsBuilder AddTodayPaperMastheadContributor<T>()
+            where T : class, ITodayPaperMastheadContributor
+        {
+            builder.Builder.Services.TryAddEnumerable(ServiceDescriptor.Scoped<ITodayPaperMastheadContributor, T>());
+            return builder;
+        }
+
         public ITayOsBuilder AddTodayPaperContributor<T>()
             where T : class, ITodayPaperContributor
         {
