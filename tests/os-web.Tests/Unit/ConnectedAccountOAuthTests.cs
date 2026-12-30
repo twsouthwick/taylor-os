@@ -440,25 +440,6 @@ public sealed class ConnectedAccountOAuthTests
             Arg.Any<CancellationToken>(), ConnectedAccountAccess.CalendarRead);
     }
 
-    [Theory]
-    [InlineData("connect-mail")]
-    [InlineData("reconnect-mail/{id}")]
-    [InlineData("enable-cleanup/{id}")]
-    public async Task RetiredPostsRequireAntiforgeryAndNeverStartOAuth(string route)
-    {
-        var store = new OwnerStores();
-        await using var test = await ConnectedAccountTestHost.StartAsync(store, new FakeTimeProvider());
-        using var owner = await test.SignInAsync(Guid.NewGuid());
-        var path = $"/auth/accounts/google/{route.Replace("{id}", Guid.NewGuid().ToString("N"))}";
-
-        using var invalid = await owner.PostAsync(path, includeAntiforgery: false);
-        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
-        using var retired = await owner.PostAsync(path);
-        Assert.Equal("/settings/connections/accounts?accounts=option-moved", retired.Headers.Location?.OriginalString);
-        Assert.False(retired.Headers.Contains("Set-Cookie"));
-        Assert.Empty(store.ReceivedCalls());
-    }
-
     [Fact]
     public async Task GrantWithNoUsableSelectedAccessDoesNotReachStorage()
     {

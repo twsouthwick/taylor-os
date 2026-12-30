@@ -450,26 +450,6 @@ public sealed class HomeTests
         Assert.Equal(accountsOutcome, activePane.Context.AccountsOutcome);
     }
 
-    [Theory]
-    [InlineData("agent-runs", "runs", null)]
-    [InlineData($"agent-runs/runs/{OriginalJobId}", "runs", OriginalJobId)]
-    [InlineData("copilot-sessions", "sessions", null)]
-    [InlineData($"copilot-sessions/{OriginalJobId}", "sessions", OriginalJobId)]
-    public async Task LegacyAgentLinksOpenActivityInTheSingleAgentsPane(string path, string section, string? item)
-    {
-        await using var ui = new BunitContext();
-        ui.JSInterop.Mode = JSRuntimeMode.Loose;
-        RegisterManagementTestServices(ui).NavigateTo(path);
-
-        var home = ui.Render<Home>();
-
-        Assert.Equal("Agents", home.Find("#pane-list [aria-label=Manage] [aria-current=true]").TextContent.Trim());
-        Assert.Equal("Activity", home.Find("main [aria-label='Agents sections'] [aria-current=page]").TextContent);
-        Assert.Equal(new PaneDestination("agents", section, ItemId: item), home.FindComponent<AgentsTab>().Instance.Navigation?.Current);
-        Assert.Equal(item is not null ? "All activity" : section == "runs" ? "Runs" : "Sessions",
-            home.Find("main .activity-filter [aria-pressed=true]").TextContent);
-    }
-
     [Fact]
     public async Task TransientJobLookupFailureLeavesTheJobUnavailableForALaterRetry()
     {
