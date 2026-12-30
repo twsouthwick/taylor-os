@@ -47,7 +47,7 @@
             <ul class="tasks-today__notices" aria-label="Task account status">
                 @foreach (var notice in notices)
                 {
-                    <li @key="notice.Key" data-state="@notice.State">
+                    <li @key="(notice.Key, notice.State)" data-state="@notice.State">
                         @notice.Text
                         @if (notice.Reconnect)
                         {
@@ -219,6 +219,8 @@
         {
             var name = source.DisplayName;
             var alias = source.Source.AccountAlias;
+            if (source.IsReadOnlySource)
+                yield return new(alias, "tasks-today-read-only", $"{name}: Read-only source");
             var status = CurrentStatus(source);
             if (status == TaskSourceStatus.Fresh) continue;
             yield return status switch
