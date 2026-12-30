@@ -6,7 +6,7 @@
     @if (!Mailbox.CanMoveMail)
     {
         <span>This account doesn't allow Taylor OS to move mail. You'll still confirm a preview before anything moves.</span>
-        <MissingAccountAccess Alias="@Mailbox.Alias" Access="ConnectedAccountAccess.MailWrite" />
+        <MissingAccountAccess Alias="@Mailbox.Alias" Access="MailAccountAccess.Write" Label="Move mail" />
     }
     else
     {

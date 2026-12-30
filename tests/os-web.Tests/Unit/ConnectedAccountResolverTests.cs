@@ -18,8 +18,9 @@ namespace TayOs.Tests;
 [Trait("Category", "Unit")]
 public sealed class ConnectedAccountResolverTests
 {
-    private const ConnectedAccountAccess Mail = ConnectedAccountAccess.MailRead;
-    private const ConnectedAccountAccess Calendar = ConnectedAccountAccess.CalendarRead;
+    private static readonly ConnectedAccountAccess Mail = MailAccountAccess.Read;
+    private static readonly ConnectedAccountAccess Calendar = CalendarAccountAccess.Read;
+    private static readonly ConnectedAccountAccess All = new(TestAccountProviders.Areas.Select(area => area.Id));
     private static readonly Guid Owner = Guid.NewGuid();
     private readonly FakeTimeProvider _time = new(DateTimeOffset.Parse("2026-12-19T12:00:00Z"));
     private readonly OwnerStores _accounts = new();
@@ -36,9 +37,9 @@ public sealed class ConnectedAccountResolverTests
             // Only Outlook supports calendar writes.
             var writes = provider == ConnectedAccountProviders.Graph;
             data.Add(provider, Mail, true, false, false, false);
-            data.Add(provider, Mail | ConnectedAccountAccess.MailWrite, true, false, false, true);
+            data.Add(provider, Mail | MailAccountAccess.Write, true, false, false, true);
             data.Add(provider, Mail | Calendar, true, true, false, false);
-            data.Add(provider, ConnectedAccountAccess.All, true, true, writes, true);
+            data.Add(provider, All, true, true, writes, true);
             data.Add(provider, Calendar, false, true, false, false);
             data.Add(provider, ConnectedAccountAccess.None, false, false, false, false);
         }
@@ -71,10 +72,33 @@ public sealed class ConnectedAccountResolverTests
     }
 
     [Fact]
+    public async Task AStoredAreaMustBeRegisteredEvenWhenAProviderMapsItToAFeature()
+    {
+        // Arrange
+        const string known = "home.read";
+        const string unknown = "retired.read";
+        Seed(Owner, "alias-1", ConnectedAccountProviders.Google, new(known, unknown));
+        var resolver = CreateResolver(configure: builder => builder
+            .AddAccountAccessArea(new(known, "Home", "Read home status."))
+            .AddAccountScopes(ConnectedAccountProviders.Google, known, ["home"], typeof(RegisteredAreaFeature))
+            .AddAccountScopes(ConnectedAccountProviders.Google, unknown, ["retired"], typeof(UnregisteredAreaFeature))
+            .AddFeatureProvider<IAccountFeatureContext, AddAreaFeatures>());
+
+        // Act
+        var account = await resolver.GetAsync("alias-1", default);
+
+        // Assert
+        Assert.NotNull(account);
+        Assert.Equal(new ConnectedAccountAccess(known), account.Access);
+        Assert.NotNull(account.Features.Get<RegisteredAreaFeature>());
+        Assert.Null(account.Features.Get<UnregisteredAreaFeature>());
+    }
+
+    [Fact]
     public async Task ADenialLinkRemovesTheFeatureAndRecordsTheDenial()
     {
-        Seed(Owner, "alias-1", ConnectedAccountProviders.Graph, Mail | Calendar | ConnectedAccountAccess.CalendarWrite);
-        Seed(Owner, "alias-2", ConnectedAccountProviders.Graph, ConnectedAccountAccess.All);
+        Seed(Owner, "alias-1", ConnectedAccountProviders.Graph, Mail | Calendar | CalendarAccountAccess.Write);
+        Seed(Owner, "alias-2", ConnectedAccountProviders.Graph, All);
         var resolver = CreateResolver(configure: tayOs => tayOs.AddFeatureProvider<IAccountFeatureContext, DenyFirstCalendarWrites>(order: 10));
 
         var denied = (await resolver.GetAsync("alias-1", default))!;
@@ -195,7 +219,7 @@ public sealed class ConnectedAccountResolverTests
     [Fact]
     public async Task CalendarWritesNeedTheirScopeInTheCalendarGrant()
     {
-        Seed(Owner, "alias-1", ConnectedAccountProviders.Graph, ConnectedAccountAccess.All);
+        Seed(Owner, "alias-1", ConnectedAccountProviders.Graph, All);
 
         // Calendar sync is registered, but calendar changes and their write scope aren't.
         var account = (await CreateResolver(registerCalendarChanges: false).GetAsync("alias-1", default))!;
@@ -450,7 +474,7 @@ public sealed class ConnectedAccountResolverTests
 
     private void Seed(Guid owner, string alias, string provider, ConnectedAccountAccess access, bool cleanupEnabled = false)
     {
-        var grant = Grant(alias, provider, access | (cleanupEnabled ? ConnectedAccountAccess.MailWrite : 0));
+        var grant = Grant(alias, provider, access | (cleanupEnabled ? MailAccountAccess.Write : default));
         _accounts[owner].GetGrantAsync(alias, Arg.Any<CancellationToken>()).Returns(grant);
         _accounts[owner].GetReconnectTargetAsync(alias, Arg.Any<CancellationToken>()).Returns(new ReconnectTarget(alias, grant.Revision));
     }
@@ -475,6 +499,7 @@ public sealed class ConnectedAccountResolverTests
         var builder = Host.CreateEmptyApplicationBuilder(null);
         var services = builder.Services.AddSingleton<TimeProvider>(_time).AddOptions();
         builder.RegisterTestAccountProviders();
+        builder.TayOs.AddTestAccessAreas();
         builder.TayOs.AddAccountFeatures().AddAccountBindingClients();
         configure?.Invoke(builder.TayOs);
         services.RemoveAllKeyed<IMailboxCleanupWriter>(ConnectedAccountProviders.Graph);
@@ -486,10 +511,12 @@ public sealed class ConnectedAccountResolverTests
             var registered = provider.GetRequiredService<IOptions<ConnectedAccountScopeOptions>>().Value;
             var options = new ConnectedAccountScopeOptions();
             foreach (var request in registered.Requests.Where(request => request.Provider != ConnectedAccountProviders.Graph
-                || ((registerCalendar || request.Access is not (ConnectedAccountAccess.CalendarRead or ConnectedAccountAccess.CalendarWrite))
-                    && (registerCalendarChanges || request.Access != ConnectedAccountAccess.CalendarWrite)
-                    && (registerCleanup || request.Access != ConnectedAccountAccess.MailWrite))))
+                || ((registerCalendar || request.Access is not (CalendarAccountAccess.ReadId or CalendarAccountAccess.WriteId))
+                    && (registerCalendarChanges || request.Access != CalendarAccountAccess.WriteId)
+                    && (registerCleanup || request.Access != MailAccountAccess.WriteId))))
             {
+                if (registered.Area(request.Access) is { } area)
+                    options.RegisterAccessArea(area);
                 options.Add(request.Provider, request.Access, request.Scopes, request.Features);
             }
             return new ConnectedAccountScopes(Options.Create(options));
@@ -537,6 +564,18 @@ public sealed class ConnectedAccountResolverTests
     private sealed class OtherProviderRow : ProviderAccountRow;
 
     private sealed class UncoveredFeature;
+    private sealed class RegisteredAreaFeature;
+    private sealed class UnregisteredAreaFeature;
+
+    private sealed class AddAreaFeatures : IFeatureProvider<IAccountFeatureContext>
+    {
+        public ValueTask AddFeaturesAsync(IAccountFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+        {
+            context.Bind(() => new RegisteredAreaFeature());
+            context.Host.Features.Set(new UnregisteredAreaFeature());
+            return next();
+        }
+    }
 
     private sealed class DenyFirstCalendarWrites : IFeatureProvider<IAccountFeatureContext>
     {

@@ -288,15 +288,15 @@ public sealed partial class TodayTabTests
         var orchestrator = new FakeOrchestrator();
         var calendars = new FakeCalendars([])
         {
-            MissingRead = [new("mail-only", "Mail only", ConnectedAccountAccess.CalendarRead)]
+            MissingRead = [new("mail-only", "Mail only", CalendarAccountAccess.Read, "Read calendar")]
         };
         var inbox = new FakeInbox(new PaneInboxToday([Gmail with { CanReadMail = false }], new(PaneInboxGroup.NeedsYou, 0, [])));
         await using var context = CreateContext(calendars, inbox, orchestrator);
         var tab = Render(context);
 
-        Assert.Equal("./connections/accounts/mail-only?accounts=change&account=mail-only&addAccess=2",
+        Assert.Equal("./connections/accounts/mail-only?accounts=change&account=mail-only&addAccess=calendar.read",
             tab.FindAll("a").Single(link => link.TextContent == "Add read calendar access").GetAttribute("href"));
-        Assert.Equal("./connections/accounts/gmail-1?accounts=change&account=gmail-1&addAccess=1",
+        Assert.Equal("./connections/accounts/gmail-1?accounts=change&account=gmail-1&addAccess=mail.read",
             tab.FindAll("a").Single(link => link.TextContent == "Add read mail access").GetAttribute("href"));
         await ToggleSources(tab);
         Assert.Empty(tab.FindAll("#today-sources .today-refresh, #today-sources .pane-refresh"));

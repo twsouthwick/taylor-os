@@ -28,7 +28,7 @@ internal sealed class SyncInboxJobHandler(
             var grant = await accounts.GetGrantAsync(alias, ct)
                 ?? throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
             fence = fence with { GrantRevision = grant.Revision };
-            if (!grant.Access.HasFlag(ConnectedAccountAccess.MailRead))
+            if (!grant.Access.Contains(MailAccountAccess.Read))
             {
                 throw new JobFailedException("mail_read_access_required", "Add read mail access for this account before syncing its Inbox.");
             }

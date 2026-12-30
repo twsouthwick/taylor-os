@@ -26,10 +26,10 @@ public static class TestProviderExtensions
 
             builder.AddIntegrationProvider(TestAccounts.Provider)
                 .AddDbModelPlugin<TestFeatureModel>()
-                .AddLocalAccountAccess(TestAccounts.Kind.Id, ConnectedAccountAccess.TasksRead, typeof(ITaskReadFeature))
-                .AddLocalAccountAccess(TestAccounts.Kind.Id, ConnectedAccountAccess.MailRead,
+                .AddLocalAccountAccess(TestAccounts.Kind.Id, TasksAccountAccess.ReadId, typeof(ITaskReadFeature))
+                .AddLocalAccountAccess(TestAccounts.Kind.Id, MailAccountAccess.ReadId,
                     typeof(IInboxChangesFeature), typeof(IMessageBodyFeature))
-                .AddLocalAccountAccess(TestAccounts.Kind.Id, ConnectedAccountAccess.CalendarRead, typeof(ICalendarReadFeature))
+                .AddLocalAccountAccess(TestAccounts.Kind.Id, CalendarAccountAccess.ReadId, typeof(ICalendarReadFeature))
                 .AddFeatureProvider<IUserFeatureContext, TestSettingsLink>()
                 .AddFeatureProvider<IUserFeatureContext, TestNewsSources>(order: 1)
                 .AddFeatureProvider<IFeedFeatureContext, TestNewsLink>()

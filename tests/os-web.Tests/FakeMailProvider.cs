@@ -200,11 +200,11 @@ internal sealed class FakeMailProvider
     {
         var features = context.Host.Features;
         var account = ProviderAccountKey.For(context);
-        if (context.Access.HasFlag(ConnectedAccountAccess.MailRead))
+        if (context.Access.Contains(MailAccountAccess.Read))
         {
             features.Set<IInboxChangesFeature>(new Inbox(context, this, account));
         }
-        if (BindsMoves && context.Access.HasFlag(ConnectedAccountAccess.MailWrite))
+        if (BindsMoves && context.Access.Contains(MailAccountAccess.Write))
         {
             features.Set<IMailMoveFeature>(new MailMoveFeature(context, new Writer(this, account)));
         }
@@ -216,11 +216,11 @@ internal sealed class FakeMailProvider
         {
             features.Set(raw);
         }
-        if (context.Access.HasFlag(ConnectedAccountAccess.MailRead) && MessageBodies?.Invoke(context) is { } bodies)
+        if (context.Access.Contains(MailAccountAccess.Read) && MessageBodies?.Invoke(context) is { } bodies)
         {
             features.Set(bodies);
         }
-        if (context.Access.HasFlag(ConnectedAccountAccess.MailRead) && Folders?.Invoke(context) is { } folders)
+        if (context.Access.Contains(MailAccountAccess.Read) && Folders?.Invoke(context) is { } folders)
         {
             features.Set(folders);
         }
@@ -452,6 +452,8 @@ internal static class TestAccountResolver
         var services = builder.Services.AddOptions().AddSingleton<ConnectedAccountScopes>().AddSingleton(TimeProvider.System);
         var settings = TestAccountProviders.Settings();
         var kind = settings.Kind(ConnectedAccountProviders.Google)!;
+        builder.TayOs.AddTestAccessAreas()
+            .AddAccountScopes(kind.Id, CalendarAccountAccess.ReadId, ["calendar.read"], typeof(ICalendarReadFeature));
         services.AddSingleton(new AccountProviderDefinition(kind, _ => AccountProviderConfiguration.NotConfigured(kind)));
         services.AddKeyedSingleton<IAccountProvider>(kind.Id, new TestAccountProvider(kind));
         var user = TestAccountStores.User(Guid.NewGuid(), new Dictionary<string, IProviderAccountStore> { [kind.Id] = accounts });

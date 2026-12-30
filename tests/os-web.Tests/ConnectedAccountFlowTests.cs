@@ -105,7 +105,7 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         store = await OpenStoreAsync(new EphemeralDataProtectionProvider());
         var unreadable = Assert.Single(await store.LoadAllAsync(default));
         var reconnect = $"/auth/accounts/google/reconnect/{connected.ConnectionId}";
-        start = await host.BeginAsync(browser, reconnect, ConnectedAccountAccess.CalendarRead);
+        start = await host.BeginAsync(browser, reconnect, CalendarAccountAccess.Read);
 
         // Act
         var reconnectedOutcome = await browser.CallbackAsync(host.Authorize(start, mailbox, "new"));
@@ -114,8 +114,8 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         Assert.Equal("/connections/accounts?accounts=connected", connectedOutcome);
         Assert.Equal("provider-subject", initial.ProviderAccountId);
         Assert.Equal("synthetic-refresh-initial", initial.Tokens.RefreshToken);
-        Assert.Equal(ConnectedAccountAccess.MailRead | ConnectedAccountAccess.MailWrite | ConnectedAccountAccess.CalendarRead
-            | ConnectedAccountAccess.TasksRead | ConnectedAccountAccess.TasksWrite, initial.Access);
+        Assert.Equal(MailAccountAccess.Read | MailAccountAccess.Write | CalendarAccountAccess.Read
+            | TasksAccountAccess.Read | TasksAccountAccess.Write, initial.Access);
         Assert.True(unreadable.IsUnreadable);
         Assert.Equal(connected.ConnectionId, unreadable.ConnectionId);
         Assert.Equal(connected.Revision, unreadable.Revision);
@@ -126,7 +126,7 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         Assert.False(renewed.IsUnreadable);
         Assert.NotEqual(initial.Revision, renewed.Revision);
         Assert.Equal("synthetic-refresh-new", renewed.Tokens.RefreshToken);
-        Assert.Equal(ConnectedAccountAccess.CalendarRead, renewed.Access);
+        Assert.Equal(CalendarAccountAccess.Read, renewed.Access);
         Assert.Equal(browser.Session.SessionId, (await browser.ReadSessionAsync()).SessionId);
 
         var remove = $"/auth/accounts/remove/{connected.ConnectionId}";
@@ -171,10 +171,10 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         {
             Assert.NotNull(tab.Find($"form[action='{connect}']"));
             Assert.Single(tab.FindAll($"form[action='{reconnect}']"));
-            Assert.NotNull(tab.Find($"form[action='{connect}'] input[name=mailAccess][value='4'][checked]"));
-            Assert.NotNull(tab.Find($"form[action='{connect}'] input[name=calendarAccess][value='2'][checked]"));
-            Assert.NotNull(tab.Find($"form[action='{reconnect}'] input[name=mailAccess][value='0'][checked]"));
-            Assert.NotNull(tab.Find($"form[action='{reconnect}'] input[name=calendarAccess][value='2'][checked]"));
+            Assert.NotNull(tab.Find($"form[action='{connect}'] input[name='access.mail.read'][value='mail.write'][checked]"));
+            Assert.NotNull(tab.Find($"form[action='{connect}'] input[name='access.calendar.read'][value='calendar.read'][checked]"));
+            Assert.NotNull(tab.Find($"form[action='{reconnect}'] input[name='access.mail.read'][value='0'][checked]"));
+            Assert.NotNull(tab.Find($"form[action='{reconnect}'] input[name='access.calendar.read'][value='calendar.read'][checked]"));
             Assert.Empty(tab.FindAll($"form[action='{remove}']"));
             Assert.Equal(2, tab.FindAll("input[name='__RequestVerificationToken']").Count);
             Assert.Contains("revoke consent", tab.Find(".accounts-outcome").TextContent, StringComparison.OrdinalIgnoreCase);

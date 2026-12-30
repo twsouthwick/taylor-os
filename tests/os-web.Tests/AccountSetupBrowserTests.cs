@@ -32,10 +32,10 @@ namespace TayOs.Tests;
 public sealed class AccountSetupBrowserTests
 {
     private static readonly AccountProvider Source = new("Fixture Calendar", "/unused/connect",
-        [new(ConnectedAccountAccess.CalendarRead, ["calendar.read"]), new(ConnectedAccountAccess.CalendarWrite, ["calendar.write"])],
+        [new(TestAccountProviders.CalendarRead, ["calendar.read"]), new(TestAccountProviders.CalendarWrite, ["calendar.write"])],
         ["openid"]);
     private static readonly AccountProvider Other = new("Fixture Mail", "/unused/other",
-        [new(ConnectedAccountAccess.MailRead, ["mail.read"])], ["openid"]);
+        [new(TestAccountProviders.MailRead, ["mail.read"])], ["openid"]);
 
     [BrowserTheory]
     [InlineData(390, "material")]
@@ -146,8 +146,8 @@ public sealed class AccountSetupBrowserTests
         await page.GotoAsync(new Uri(origin, "/calendar").AbsoluteUri);
         await EnterSetupAsync(page, "Connect an account", width);
         await Expect(page.Locator("#add-account input[name=connect-provider]")).ToHaveCountAsync(1);
-        await Expect(page.Locator("#add-account input[name=calendarAccess][value='2']")).ToBeCheckedAsync();
-        await Expect(page.Locator("#add-account input[name=calendarAccess][value='8']")).Not.ToBeCheckedAsync();
+        await Expect(page.Locator("#add-account input[name='access.calendar.read'][value='calendar.read']")).ToBeCheckedAsync();
+        await Expect(page.Locator("#add-account input[name='access.calendar.read'][value='calendar.write']")).Not.ToBeCheckedAsync();
         await CancelAsync(page, origin, "/calendar#dashboard-heading");
 
         accounts.Providers = [];
@@ -180,7 +180,7 @@ public sealed class AccountSetupBrowserTests
 
     private static PaneAccount Saved(string alias, AccountProvider provider) =>
         new(alias, $"Fixture {alias}", provider.Label, $"/unused/{alias}/change", $"/unused/{alias}/remove",
-            ConnectedAccountAccess.MailRead, provider);
+            MailAccountAccess.Read, provider);
 
     private static async Task<WebApplication> StartAsync(FixtureAccounts accounts, FakeDesignStyles? designs = null)
     {

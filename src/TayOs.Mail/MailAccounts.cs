@@ -7,7 +7,8 @@ internal sealed record MailGrant
     public required string Provider { get; init; }
     public Guid Revision { get; init; }
     public long CacheGeneration { get; init; }
-    public ConnectedAccountAccess Access { get; init; }
+    public required string[] AccessIds { get; init; }
+    public ConnectedAccountAccess Access => new(AccessIds);
     public bool CanMoveMail { get; init; }
 }
 

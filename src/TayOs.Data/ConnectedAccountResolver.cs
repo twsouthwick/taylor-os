@@ -31,6 +31,7 @@ internal sealed class ConnectedAccountResolver(
             return unreadable;
         }
 
+        grant = grant with { Access = grant.Access & scopes.Supported(grant.Provider) };
         var policy = user.Providers;
         var registration = new IntegrationProvider(kind.Id, kind.Label);
         await policy.RequireEnabledAsync(registration, ct);

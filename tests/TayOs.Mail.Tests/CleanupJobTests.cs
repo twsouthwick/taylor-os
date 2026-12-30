@@ -13,7 +13,7 @@ namespace TayOs.Mail.Tests;
 [Trait("Category", "Unit")]
 public sealed class CleanupJobTests
 {
-    private const ConnectedAccountAccess CanMove = ConnectedAccountAccess.MailRead | ConnectedAccountAccess.MailWrite;
+    private static readonly ConnectedAccountAccess CanMove = MailAccountAccess.Read | MailAccountAccess.Write;
     private static readonly Uri Endpoint = new("https://lists.example.test/unsubscribe?token=encoded");
 
     [Fact]
@@ -21,7 +21,7 @@ public sealed class CleanupJobTests
     {
         // Arrange
         var mover = new ScriptedMover();
-        await using var test = await CreateAsync(access: ConnectedAccountAccess.MailRead, mover: mover);
+        await using var test = await CreateAsync(access: MailAccountAccess.Read, mover: mover);
         test.Cleanup.Suggest("n1");
         var preview = Guid.NewGuid();
 

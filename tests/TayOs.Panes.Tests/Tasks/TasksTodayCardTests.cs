@@ -121,7 +121,7 @@ public sealed class TasksTodayCardTests
     {
         var inputs = new Inputs(new([Source("work", "Work", TaskSourceStatus.Stale,
             List("work", "Projects", ("Saved task", new DateDue(new(2026, 12, 23)), false)))],
-            [new("missing", "Mail only", ConnectedAccountAccess.TasksRead)]));
+            [new("missing", "Mail only", TasksAccountAccess.Read)]));
         using var ui = CreateContext(inputs);
         var card = Render(ui, hiddenPanes: new HashSet<string> { TasksPaneView.PaneId });
 
@@ -138,7 +138,7 @@ public sealed class TasksTodayCardTests
             Source("stale", "Stale", TaskSourceStatus.Stale, List("stale", "Inbox", ("Saved task", new DateDue(new(2026, 12, 20)), false))),
             Source("failed", "Failed", TaskSourceStatus.Unavailable, List("failed", "Inbox", ("Hidden", new DateDue(new(2026, 12, 20)), false))),
             Source("reconnect", "Reconnect", TaskSourceStatus.Reconnect)
-        ], [new("missing", "Mail only", ConnectedAccountAccess.TasksRead)]));
+        ], [new("missing", "Mail only", TasksAccountAccess.Read)]));
         using var ui = CreateContext(inputs);
         var card = Render(ui);
 

@@ -1,3 +1,5 @@
+using TayOs.Accounts;
+
 namespace TayOs.Mail;
 
 public static class MailModule
@@ -9,6 +11,11 @@ public static class MailModule
         /// read API the dashboard panes use.
         /// </summary>
         public ITayOsBuilder AddMail() => builder
+            .AddAccountAccessArea(new(MailAccountAccess.ReadId, "Read mail", "Read messages without moving them.")
+                { GroupLabel = "Mail", WriteId = MailAccountAccess.WriteId })
+            .AddAccountAccessArea(new(MailAccountAccess.WriteId, "Move mail",
+                "Read messages and move them between folders, for example during cleanup.")
+                { ChoiceLabel = "Read and move", SummaryLabel = "read and move" })
             .AddMailModel()
             .AddMailProtection()
             .AddMailPlatform()

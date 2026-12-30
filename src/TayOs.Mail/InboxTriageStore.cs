@@ -114,7 +114,7 @@ internal sealed class InboxTriageStore(ITayOsUser user, ProtectedCache cache, Ti
         IQueryable<ConnectedAccountState> accounts, IQueryable<JobState> jobs) =>
         Consented(states).Where(s => s.SyncId != null && s.CompletedSyncId != s.SyncId
             && accounts.Any(a => a.OwnerId == s.OwnerId && a.Alias == s.MailboxAlias && a.Revision == s.GrantRevision
-                && (a.Access & ConnectedAccountAccess.MailRead) != 0)
+                && ConnectedAccountState.HasAccess(a.AccessIds, MailAccountAccess.ReadId))
             && syncs.Any(sync => sync.OwnerId == s.OwnerId && sync.MailboxAlias == s.MailboxAlias
                 && sync.Status == InboxSyncStatus.Succeeded
                 && !jobs.Any(j => j.OwnerId == s.OwnerId && j.ConnectionAlias == s.MailboxAlias && j.Kind == MailJobKinds.TriageInbox

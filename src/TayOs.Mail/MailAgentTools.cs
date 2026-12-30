@@ -12,7 +12,7 @@ internal sealed class MailAgentScope(ITayOsUser user)
         var choices = new List<AgentToolScopeOption>();
         foreach (var account in await user.ReadAccountsAsync(ct))
         {
-            if (!account.Access.HasFlag(ConnectedAccountAccess.MailRead))
+            if (!account.Access.Contains(MailAccountAccess.Read))
             {
                 choices.Add(new(account.Alias, $"{account.DisplayName} (no read mail access)", Disabled: true));
             }

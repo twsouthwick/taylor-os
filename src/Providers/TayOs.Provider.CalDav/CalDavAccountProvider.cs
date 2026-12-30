@@ -54,14 +54,14 @@ internal sealed class CalDavAccountProvider : ICredentialAccountProvider
 
     public async Task<ProviderAccount?> VerifyAsync(HttpClient client, ConnectedAccountAccess access, CancellationToken ct)
     {
-        const ConnectedAccountAccess supported = ConnectedAccountAccess.CalendarRead | ConnectedAccountAccess.TasksRead;
-        if (access == ConnectedAccountAccess.None || (access & ~supported) != 0)
+        var supported = CalendarAccountAccess.Read | TasksAccountAccess.Read;
+        if (access.IsEmpty || !supported.Contains(access))
             return null;
 
         try
         {
             var home = await CalDavDiscovery.DiscoverAsync(client, ct);
-            var collections = access.HasFlag(ConnectedAccountAccess.CalendarRead)
+            var collections = access.Contains(CalendarAccountAccess.Read)
                 ? await CalDavDiscovery.ListCalendarsAsync(client, home.Home, ct)
                 : await CalDavDiscovery.ListTaskListsAsync(client, home.Home, ct);
             if (collections is null)

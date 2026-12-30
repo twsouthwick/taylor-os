@@ -15,8 +15,8 @@ internal static class AccountConnectionTestExtensions
 
     public static async Task<string> SaveAsync(this AccountConnections accounts, string provider, ReconnectTarget? target,
         ProviderAccount profile, DelegatedTokens tokens, CancellationToken ct,
-        ConnectedAccountAccess access = ConnectedAccountAccess.MailRead) =>
-        (await accounts.GetStore(provider).SaveGrantAsync(target, profile, tokens, ct, access)).Outcome;
+        ConnectedAccountAccess? access = null) =>
+        (await accounts.GetStore(provider).SaveGrantAsync(target, profile, tokens, ct, access ?? MailAccountAccess.Read)).Outcome;
 }
 
 /// <summary>Opens each owner's user once for a test, as a request or job would, and disposes them with the test.</summary>

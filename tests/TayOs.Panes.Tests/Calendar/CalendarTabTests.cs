@@ -299,7 +299,7 @@ public sealed class CalendarTabTests
     public async Task ConnectsMissingCalendarAccessFromTheDrawer(bool hasReadableCalendar)
     {
         _source.ReadAsync(Arg.Any<CancellationToken>()).Returns(hasReadableCalendar ? [Account("readable", "Readable", "work")] : []);
-        IReadOnlyList<PaneAccessGap> gaps = [new("outlook", "Work Outlook", ConnectedAccountAccess.CalendarRead)];
+        IReadOnlyList<PaneAccessGap> gaps = [new("outlook", "Work Outlook", CalendarAccountAccess.Read, "Read calendar")];
         _source.ReadMissingReadAccessAsync(Arg.Any<CancellationToken>()).Returns(gaps);
         await using var ui = CreateContext();
         var tab = Render(ui);
@@ -309,7 +309,7 @@ public sealed class CalendarTabTests
         Assert.All(links, link =>
         {
             Assert.Equal("Add read calendar access", link.TextContent);
-            Assert.Equal("./connections/accounts/outlook?accounts=change&account=outlook&addAccess=2", link.GetAttribute("href"));
+            Assert.Equal("./connections/accounts/outlook?accounts=change&account=outlook&addAccess=calendar.read", link.GetAttribute("href"));
         });
         Assert.Contains("can't read calendars for Work Outlook", tab.Markup);
         Assert.Equal(hasReadableCalendar, tab.FindAll(".drawer .pane-refresh").Count > 0);

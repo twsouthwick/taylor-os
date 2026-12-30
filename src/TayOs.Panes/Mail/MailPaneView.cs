@@ -30,7 +30,7 @@ public sealed class MailPaneView : ControlPaneView<MailTab>, IPaneView
         static (user, ct) => user.ReadAccountsAsync(ct));
     public PaneDestination? SetupDestination => AccountSetupLinks.AccountsDestination;
     public IReadOnlyList<PaneDetailRoute> DetailRoutes => Routes;
-    public AccountSetupIntent AccountSetup => new(ConnectedAccountAccess.MailRead,
+    public AccountSetupIntent AccountSetup => new(MailAccountAccess.Read,
         "Read-only mail access lets Taylor OS sync your Inbox without moving messages.", "Open Mail");
 
     public IEnumerable<PaneControl> TodayControls => [PaneControl.For<InboxDigestCard>("inbox-digest", PaneRegion.Side)];

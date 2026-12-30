@@ -16,7 +16,7 @@ partial class IcsMigrationsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261230184515_InitialCreate";
+    public override string LastMigrationId => "20261230202331_GrantAccessAreaIds";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -66,8 +66,10 @@ partial class IcsMigrationsDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(64)
                     .HasColumnType("character varying(64)");
 
-                b.Property<int>("Access")
-                    .HasColumnType("integer");
+                b.PrimitiveCollection<string[]>("AccessIds")
+                    .IsRequired()
+                    .HasColumnType("text[]")
+                    .HasColumnName("Access");
 
                 b.Property<bool>("CredentialRejected")
                     .HasColumnType("boolean");
