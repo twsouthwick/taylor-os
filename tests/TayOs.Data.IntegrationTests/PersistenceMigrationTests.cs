@@ -208,11 +208,20 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
 
         await contribution.Entered.WaitAsync(cancellationToken);
         var activeWhileHeld = contribution.Active;
+        bool lockFreeWhileHeld;
+        await using (var independent = new NpgsqlConnection(testDatabase.ConnectionString))
+        {
+            await independent.OpenAsync(cancellationToken);
+            await using var probe = new NpgsqlCommand(
+                "SELECT pg_catalog.pg_try_advisory_lock(pg_catalog.hashtextextended('taylor-os:database-migrator', 0))", independent);
+            lockFreeWhileHeld = (bool)(await probe.ExecuteScalarAsync(cancellationToken))!;
+        }
         contribution.Proceed();
         await runs;
 
         // Assert
         Assert.Equal(1, activeWhileHeld);
+        Assert.False(lockFreeWhileHeld, "A running migration must hold the database lock.");
         Assert.Equal(2, contribution.Runs);
         Assert.Equal(1, contribution.MostAtOnce);
         await using var migrated = dbFactory.CreateDbContext();
