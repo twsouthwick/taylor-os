@@ -3,7 +3,7 @@
     flex-direction: column;
     gap: 0.2rem;
     padding-block: 0.5rem;
-    border-block-end: 1px solid var(--line);
+    border-block-end: var(--separator);
 }
 
 .action-item:last-child {
@@ -30,7 +30,7 @@
     border: none;
     background: none;
     color: var(--accent);
-    font-weight: 400;
+    font-weight: normal;
     text-align: start;
     overflow-wrap: anywhere;
 }

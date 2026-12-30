@@ -28,7 +28,7 @@
 .account-access__row h4 {
     margin: 0;
     font-size: 0.9375rem;
-    font-weight: 650;
+    font-weight: var(--subheading-weight);
 }
 
 .account-access__row p {
@@ -59,7 +59,7 @@
     text-align: center;
     padding: 0.4rem clamp(0.4rem, 2vw, 0.75rem);
     font-size: 0.8125rem;
-    font-weight: 600;
+    font-weight: var(--weight-label);
     cursor: pointer;
 }
 
@@ -131,7 +131,7 @@
 
 .account-access__details :is(th, td) {
     padding: 0.25rem 0.5rem;
-    border-top: 1px solid var(--line);
+    border-top: var(--separator);
     text-align: start;
     vertical-align: top;
 }

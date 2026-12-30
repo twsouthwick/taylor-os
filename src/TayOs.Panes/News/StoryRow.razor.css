@@ -6,10 +6,10 @@
     min-height: 68px;
     padding: 0.55rem 0.75rem;
     border: none;
-    border-block-end: 1px solid var(--line);
+    border-block-end: var(--separator);
     border-radius: 0;
     background: transparent;
-    font-weight: 400;
+    font-weight: normal;
     text-align: start;
 }
 

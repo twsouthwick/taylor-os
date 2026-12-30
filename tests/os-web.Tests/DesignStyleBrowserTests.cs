@@ -350,6 +350,8 @@ public sealed class DesignStyleBrowserTests
     {
         // Arrange
         var designs = new FakeDesignStyles();
+        var initial = style == "fluent" ? "material" : "fluent";
+        designs.Save(Alice, initial);
         await using var app = await StartAsync(designs);
         var origin = new Uri(app.Urls.Single());
         var settings = new Uri(origin, "/settings").AbsoluteUri;
@@ -361,7 +363,7 @@ public sealed class DesignStyleBrowserTests
         var viewport = new ViewportSize { Width = width, Height = 850 };
 
         var page = await OpenAsync(browser, origin, Alice, viewport);
-        Assert.Contains("data-design=\"taylor\"", await (await page.GotoAsync(settings))!.TextAsync());
+        Assert.Contains($"data-design=\"{initial}\"", await (await page.GotoAsync(settings))!.TextAsync());
         await page.WaitForDashboardNavigationReadyAsync();
         var design = page.GetByLabel("Design");
         await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Account" })).ToBeVisibleAsync();
@@ -373,7 +375,7 @@ public sealed class DesignStyleBrowserTests
         await copyRevision.PressAsync("Enter");
         await Expect(page.GetByRole(AriaRole.Status).Filter(new() { HasText = "Revision copied." })).ToBeVisibleAsync();
         Assert.Equal(FixtureRevision, await page.EvaluateAsync<string>("navigator.clipboard.readText()"));
-        await Expect(design).ToHaveValueAsync("taylor");
+        await Expect(design).ToHaveValueAsync(initial);
 
         // Act
         await design.SelectOptionAsync(style);
@@ -428,10 +430,10 @@ public sealed class DesignStyleBrowserTests
 
         // A different owner gets their own style, even with an experimental browser key from earlier work.
         var other = await OpenAsync(browser, origin, Bob, viewport, preseed: "localStorage.setItem('taylor-os.design', 'material')");
-        Assert.Contains("data-design=\"taylor\"", await (await other.GotoAsync(appearance))!.TextAsync());
+        Assert.Contains("data-design=\"fluent\"", await (await other.GotoAsync(appearance))!.TextAsync());
         await other.WaitForDashboardNavigationReadyAsync();
-        await Expect(other.Locator("html")).ToHaveAttributeAsync("data-design", "taylor");
-        await Expect(other.GetByLabel("Design")).ToHaveValueAsync("taylor");
+        await Expect(other.Locator("html")).ToHaveAttributeAsync("data-design", "fluent");
+        await Expect(other.GetByLabel("Design")).ToHaveValueAsync("fluent");
         Assert.Null(designs.Saved(Bob));
     }
 
@@ -526,6 +528,127 @@ public sealed class DesignStyleBrowserTests
     }
 
     [BrowserTheory]
+    [InlineData(390)]
+    [InlineData(1280)]
+    public async Task UnknownSavedStyleRendersFluentFromTheFirstResponse(int width)
+    {
+        // Arrange
+        var designs = new FakeDesignStyles();
+        designs.Save(Alice, "taylor");
+        await using var app = await StartAsync(designs);
+        var origin = new Uri(app.Urls.Single());
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
+        var page = await OpenAsync(browser, origin, Alice, new() { Width = width, Height = 850 });
+
+        // Act
+        var response = await page.GotoAsync(new Uri(origin, "/settings/appearance").AbsoluteUri);
+        await page.WaitForDashboardNavigationReadyAsync();
+
+        // Assert
+        Assert.Contains("data-design=\"fluent\"", await response!.TextAsync());
+        var design = page.GetByLabel("Design");
+        await Expect(design).ToHaveValueAsync("fluent");
+        Assert.Equal(["Fluent", "Material", "Cupertino"], await design.Locator("option").AllTextContentsAsync());
+        await Expect(page.GetByRole(AriaRole.Alert)).ToHaveCountAsync(0);
+        Assert.Equal("taylor", designs.Saved(Alice));
+
+        // Signed-out pages have no attribute, and an unknown value matches no style rule; both get Fluent's tokens.
+        var tokens = await page.EvaluateAsync<string[]>(
+            """
+            () => [undefined, "taylor", "fluent"].map(value => {
+                const html = document.documentElement;
+                if (value === undefined) html.removeAttribute("data-design"); else html.dataset.design = value;
+                const style = getComputedStyle(html);
+                return ["--radius-field", "--radius-nav", "--nav-selected-bg", "--button-bg", "--separator", "--focus-ring", "--font-body"]
+                    .map(token => style.getPropertyValue(token)).join("|");
+            })
+            """);
+        Assert.Single(tokens.Distinct());
+    }
+
+    [BrowserTheory]
+    [InlineData("sage")]
+    [InlineData("midnight")]
+    public async Task EachStyleIsVisiblyDistinctAndKeepsTextReadable(string theme)
+    {
+        // Arrange
+        var designs = new FakeDesignStyles();
+        await designs.DisplayFor(Alice).SetThemeAsync(theme, default);
+        await using var app = await StartAsync(designs);
+        var origin = new Uri(app.Urls.Single());
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
+        var page = await OpenAsync(browser, origin, Alice, new() { Width = 1280, Height = 850 });
+        await page.GotoAsync(new Uri(origin, "/settings/appearance").AbsoluteUri);
+        await page.WaitForDashboardNavigationReadyAsync();
+        await page.Locator("main.tab-panel").EvaluateAsync(
+            """
+            panel => panel.insertAdjacentHTML("beforeend", `<div id="style-probe"><h2>Probe</h2>
+                <button type="button" id="probe-secondary">Secondary</button>
+                <button type="button" class="button-primary" id="probe-primary">Primary</button>
+                <input id="probe-field" aria-label="Probe field" value="Text">
+                <input id="probe-switch" type="checkbox" role="switch" aria-label="Probe switch"></div>`)
+            """);
+        var styles = new Dictionary<string, Dictionary<string, string>>();
+        var contrast = new Dictionary<string, double[]>();
+
+        // Act
+        foreach (var style in new[] { "fluent", "material", "cupertino" })
+        {
+            await page.GetByLabel("Design").SelectOptionAsync(style);
+            await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
+            await page.Locator("#probe-field").FocusAsync();
+            styles[style] = await page.EvaluateAsync<Dictionary<string, string>>(
+                """
+                () => {
+                    const read = (selector, properties) => {
+                        const style = getComputedStyle(document.querySelector(selector));
+                        return properties.map(property => style.getPropertyValue(property)).join("|");
+                    };
+                    return {
+                        navigation: read(".tab-button.active", ["background-color", "color", "border-top-left-radius", "box-shadow"]),
+                        card: read(".settings-appearance", ["background-color", "border-top-color", "border-top-left-radius", "box-shadow"]),
+                        lists: read("html", ["--separator", "--list-row-padding"]),
+                        heading: read("#style-probe h2", ["font-size", "font-weight", "letter-spacing", "font-family"]),
+                        secondary: read("#probe-secondary", ["background-color", "color", "border-top-color", "border-top-left-radius", "font-weight"]),
+                        primary: read("#probe-primary", ["border-top-left-radius", "font-weight", "letter-spacing", "min-height"]),
+                        destructive: read("html", ["--button-destructive-bg", "--button-destructive-border-color"]),
+                        field: read("#probe-field", ["background-color", "border-top-color", "border-bottom-color", "border-bottom-left-radius", "outline-style", "outline-width", "outline-offset", "box-shadow"]),
+                        switch: read("#probe-switch", ["width", "height", "background-color", "border-top-color"]),
+                    };
+                }
+                """);
+            contrast[style] = await page.EvaluateAsync<double[]>(
+                """
+                () => {
+                    const channels = value => {
+                        const numbers = value.match(/[\d.]+/g).map(Number);
+                        return value.startsWith("color(") ? numbers.slice(0, 3) : numbers.slice(0, 3).map(n => n / 255);
+                    };
+                    const luminance = value => {
+                        const [r, g, b] = channels(value).map(c => c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+                        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                    };
+                    const ratio = selector => {
+                        const style = getComputedStyle(document.querySelector(selector));
+                        const [a, b] = [luminance(style.color), luminance(style.backgroundColor)].sort((x, y) => y - x);
+                        return (a + 0.05) / (b + 0.05);
+                    };
+                    return [".tab-button.active", "#probe-secondary", "#probe-primary", "#probe-field"].map(ratio);
+                }
+                """);
+        }
+
+        // Assert
+        foreach (var part in styles["fluent"].Keys)
+            Assert.True(styles.Values.Select(style => style[part]).Distinct().Count() == 3,
+                $"The {part} looks the same in two styles: {string.Join(" / ", styles.Values.Select(style => style[part]))}");
+        foreach (var (style, ratios) in contrast)
+            Assert.True(ratios.All(ratio => ratio >= 4.5), $"{style} on {theme}: {string.Join(", ", ratios)}");
+    }
+
+    [BrowserTheory]
     [InlineData(1280)]
     public async Task FailedSaveKeepsTheSavedStyleAndSaysSo(int width)
     {
@@ -545,8 +668,8 @@ public sealed class DesignStyleBrowserTests
 
         // Assert
         await Expect(page.GetByText("Your design style could not be saved. The previous style is still selected.")).ToBeVisibleAsync();
-        await Expect(design).ToHaveValueAsync("taylor");
-        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", "taylor");
+        await Expect(design).ToHaveValueAsync("fluent");
+        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", "fluent");
         Assert.Null(designs.Saved(Alice));
     }
 

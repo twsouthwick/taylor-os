@@ -9,7 +9,7 @@
 
 .news-access > summary {
     cursor: pointer;
-    font-weight: 600;
+    font-weight: var(--weight-label);
 }
 
 .news-access-row {

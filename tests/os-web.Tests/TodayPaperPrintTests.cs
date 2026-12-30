@@ -220,7 +220,7 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
         }
     }
 
-    private async Task<(IPage Page, PaperPrintFit Fit)> ComposeAsync(TodayPaperEdition edition, int width = 1280, string design = "taylor")
+    private async Task<(IPage Page, PaperPrintFit Fit)> ComposeAsync(TodayPaperEdition edition, int width = 1280, string design = "fluent")
     {
         var html = await RenderAsync(edition, design);
         var page = await _browser!.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 1000 } });

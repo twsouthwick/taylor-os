@@ -5,41 +5,13 @@
     gap: .5rem;
     min-block-size: var(--touch-target);
     padding: .2rem .5rem;
-    border-block-end: 1px solid var(--control-border, GrayText);
+    border-block-end: var(--separator);
     cursor: pointer;
 }
 
 .provider-switch__copy {
     display: grid;
     overflow-wrap: anywhere;
-}
-
-.provider-switch input {
-    appearance: none;
-    display: grid;
-    align-items: center;
-    box-sizing: border-box;
-    inline-size: 2.25rem;
-    block-size: 1.25rem;
-    margin: 0;
-    padding-inline: .15rem;
-    color: inherit;
-    border: 1px solid currentColor;
-    border-radius: var(--radius-pill);
-    cursor: inherit;
-}
-
-.provider-switch input::before {
-    content: "";
-    inline-size: .75rem;
-    block-size: .75rem;
-    border: 1px solid currentColor;
-    border-radius: 50%;
-    background: currentColor;
-}
-
-.provider-switch input:checked::before {
-    justify-self: end;
 }
 
 .provider-switch:focus-within {

@@ -50,9 +50,10 @@
     display: grid;
     gap: var(--space-3);
     padding: var(--space-3);
-    border: var(--control-border-width) solid var(--line);
+    border: var(--card-border);
     border-radius: var(--radius-card);
     background: var(--surface-card);
+    box-shadow: var(--card-shadow);
 }
 
 .layout-editor__header {
