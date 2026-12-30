@@ -4,6 +4,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Primitives;
 using TayOs.Plugins;
 using TayOs.Services;
+using TayOs.Testing.Fakes;
 using Xunit;
 
 namespace TayOs.Provider.Microsoft.Tests;
@@ -29,10 +30,9 @@ internal static class MicrosoftTestServices
         string connectionId = "alias", string providerAccountId = "subject",
         bool isCurrentClient = true, Func<Type, bool>? allows = null, bool matchingProvider = true)
     {
-        // The row type is internal to the provider, as it is for every account the host binds.
-        var rowType = typeof(MicrosoftExtensions).Assembly.GetType("TayOs.Provider.Microsoft.MicrosoftAccountRow", true)!;
-        var row = Activator.CreateInstance(rowType)!;
-        rowType.GetProperty("ProviderAccountId")!.SetValue(row, providerAccountId);
+        // The provider saves its own row type through its public registration, as it does for every account the host binds.
+        var row = ProviderAccountTestHost.DelegatedRow(tayOs => tayOs.AddMicrosoft(), ConnectedAccountProviders.Graph,
+            providerAccountId);
         var context = new Context(services, new Account(connectionId), tokens, client, isCurrentClient,
             matchingProvider ? row : new object(), allows);
         services.GetRequiredService<IFeatureChain<IAccountFeatureContext>>().AddFeaturesAsync(context, default)

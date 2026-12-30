@@ -168,18 +168,23 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
     [PostgresFact]
     public async Task ConcurrentMigratorsTakeTurnsOnTheDatabaseLock()
     {
+        // Arrange
         await using var testDatabase = await postgres.CreateEmptyAsync();
         var dbFactory = testDatabase.CreateContextFactory();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var cancellationToken = timeout.Token;
         var contribution = new OverlapRecorder();
+        var acquiring = new List<Task>();
         ServiceProvider Instance()
         {
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            acquiring.Add(started.Task);
             var services = new ServiceCollection();
             services.AddLogging();
             services.AddSingleton(dbFactory);
             services.AddSingleton<IDatabaseMigration>(contribution);
             services.AddPostgresDatabaseMigrator();
+            services.AddSingleton<IDatabaseMigrationLock>(new SignalingLock(new PostgresDatabaseMigrationLock(dbFactory), started));
             return services.BuildServiceProvider();
         }
 
@@ -188,18 +193,12 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
         Task Start(ServiceProvider instance) =>
             instance.GetServices<IHostedService>().OfType<DatabaseMigrator>().Single().StartingAsync(cancellationToken);
 
+        // Act
         Task runs;
         await using (await new PostgresDatabaseMigrationLock(dbFactory).AcquireAsync(cancellationToken))
         {
             runs = Task.WhenAll(Start(first), Start(second));
-            await using var connection = new NpgsqlConnection(testDatabase.ConnectionString);
-            await connection.OpenAsync(cancellationToken);
-            await using var waiting = new NpgsqlCommand(
-                "SELECT count(*) FROM pg_catalog.pg_locks WHERE locktype = 'advisory' AND NOT granted", connection);
-            while (!runs.IsCompleted && !Equals(2L, await waiting.ExecuteScalarAsync(cancellationToken)))
-            {
-                await Task.Delay(20, cancellationToken);
-            }
+            await Task.WhenAll(acquiring).WaitAsync(cancellationToken);
 
             Assert.False(runs.IsCompleted, "Both migrators must wait for the lock.");
             Assert.Equal(0, contribution.Runs);
@@ -207,15 +206,47 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
             Assert.NotEmpty(await db.Database.GetPendingMigrationsAsync(cancellationToken));
         }
 
+        await contribution.Entered.WaitAsync(cancellationToken);
+        var activeWhileHeld = contribution.Active;
+        bool lockFreeWhileHeld;
+        await using (var independent = new NpgsqlConnection(testDatabase.ConnectionString))
+        {
+            await independent.OpenAsync(cancellationToken);
+            await using var probe = new NpgsqlCommand(
+                "SELECT pg_catalog.pg_try_advisory_lock(pg_catalog.hashtextextended('taylor-os:database-migrator', 0))", independent);
+            lockFreeWhileHeld = (bool)(await probe.ExecuteScalarAsync(cancellationToken))!;
+        }
+        contribution.Proceed();
         await runs;
+
+        // Assert
+        Assert.Equal(1, activeWhileHeld);
+        Assert.False(lockFreeWhileHeld, "A running migration must hold the database lock.");
         Assert.Equal(2, contribution.Runs);
         Assert.Equal(1, contribution.MostAtOnce);
         await using var migrated = dbFactory.CreateDbContext();
         Assert.Empty(await migrated.Database.GetPendingMigrationsAsync(cancellationToken));
     }
 
+    /// <summary>Signals when a migrator starts to acquire the real database lock.</summary>
+    private sealed class SignalingLock(IDatabaseMigrationLock inner, TaskCompletionSource started) : IDatabaseMigrationLock
+    {
+        public Task<IAsyncDisposable> AcquireAsync(CancellationToken cancellationToken)
+        {
+            var acquired = inner.AcquireAsync(cancellationToken);
+            started.TrySetResult();
+            return acquired;
+        }
+    }
+
+    /// <summary>
+    /// Records how many migrations run at once. The first run holds its migrator's lock until the test lets it proceed,
+    /// so a second migrator that didn't wait for the lock would be counted alongside it.
+    /// </summary>
     private sealed class OverlapRecorder : IDatabaseMigration
     {
+        private readonly TaskCompletionSource _entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _proceed = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private int _active;
         private int _runs;
         private int _mostAtOnce;
@@ -226,7 +257,13 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
 
         public int Runs => _runs;
 
+        public int Active => Volatile.Read(ref _active);
+
         public int MostAtOnce => _mostAtOnce;
+
+        public Task Entered => _entered.Task;
+
+        public void Proceed() => _proceed.TrySetResult();
 
         public async ValueTask<DbContext> CreateContextAsync(CancellationToken cancellationToken)
         {
@@ -236,7 +273,8 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
             {
             }
 
-            await Task.Delay(100, cancellationToken);
+            _entered.TrySetResult();
+            await _proceed.Task.WaitAsync(cancellationToken);
             Interlocked.Decrement(ref _active);
             Interlocked.Increment(ref _runs);
             return new DbContext(new DbContextOptionsBuilder().UseNpgsql("Host=127.0.0.1;Database=unused").Options);
