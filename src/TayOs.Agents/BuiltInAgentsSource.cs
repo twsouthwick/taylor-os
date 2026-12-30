@@ -5,12 +5,11 @@ namespace TayOs.Agents;
 
 internal sealed class BuiltInAgents(BuiltInAgentCatalog definitions, AgentRunToolBindings tools,
     AgentRunService runs, AgentSourceChoices choices, AgentWorkflows workflows, ITayOsUser user,
-    IOwnerChangePublisher changes) : IBuiltInAgents
+    IOwnerChangePublisher changes, IHiddenBuiltInAgentStore hiddenAgents) : IBuiltInAgents
 {
     public async Task<BuiltInAgentsPage> LoadAsync(CancellationToken ct)
     {
-        await using var db = await user.Data.CreateDbContextAsync(ct);
-        var hidden = await db.Set<HiddenBuiltInAgent>().Select(row => row.AgentId).ToHashSetAsync(ct);
+        var hidden = await hiddenAgents.ListAsync(user, ct);
         var catalog = tools.Catalog().ToDictionary(tool => tool.Id, StringComparer.Ordinal);
         var availableByScope = new Dictionary<Type, IReadOnlyList<BuiltInSourceOption>>();
         var cards = new List<BuiltInAgentCard>();
@@ -43,25 +42,10 @@ internal sealed class BuiltInAgents(BuiltInAgentCatalog definitions, AgentRunToo
         {
             return error.UserMessage;
         }
-        await using var locked = await user.Data.CreateOwnerLockedAsync(ct);
-        var owner = locked.Db.RequiredOwnerId;
-        var rows = locked.Db.Set<HiddenBuiltInAgent>();
-        var existing = await rows.SingleOrDefaultAsync(row => row.AgentId == id, ct);
-        if (hidden == (existing is not null))
+        if (await hiddenAgents.SetHiddenAsync(user, id, hidden, ct))
         {
-            return null;
+            changes.Publish(user.Id, ChangeTopic.AgentDefinitions);
         }
-        if (existing is null)
-        {
-            rows.Add(new() { OwnerId = owner, AgentId = id });
-        }
-        else
-        {
-            rows.Remove(existing);
-        }
-        await locked.Db.SaveChangesAsync(ct);
-        await locked.CommitAsync(ct);
-        changes.Publish(owner, ChangeTopic.AgentDefinitions);
         return null;
     }
 

@@ -29,6 +29,9 @@ keep PostgreSQL tests for translation, transactions, and constraints.
 `InMemoryAgentScheduleStore` implements `IAgentScheduleStore` and `IDueAgentSchedules`, keyed by owner, so
 Agents tests can assert saved schedules without PostgreSQL. A single lock stands in for the owner lock; the
 queue-admission checks that share the owner transaction stay in PostgreSQL tests.
+`InMemoryPrivateAgentStore` implements `IPrivateAgentStore` the same way, with a semaphore standing in for the
+owner lock so a write's change runs alone, and `InMemoryHiddenBuiltInAgentStore` keeps each owner's hidden
+built-in agent IDs.
 For system work such as a schedule, register `InMemoryOwnerScopes` as `IOwnerScopeFactory`
 and resolve its `IScheduledWork` from `host.Services`, then call `RunOnceAsync` for one tick.
 Each owner added to it gets its own `InMemoryJobQueue` behind `user.Jobs`; opening any other owner

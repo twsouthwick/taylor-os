@@ -22,13 +22,16 @@ internal sealed class UserAgentsLink : IFeatureProvider<IUserFeatureContext>
 /// Creates a user's Agents stores from the services they need. The user scope is passed only to tool bindings, which hand
 /// it to the tools they read.
 /// </summary>
-internal sealed class UserAgentsFactory(IServiceProvider services, IAgentScheduleStore schedules, IAgentSourceAccess access,
+internal sealed class UserAgentsFactory(IServiceProvider services, IAgentScheduleStore schedules,
+    IPrivateAgentStore privateAgents, IHiddenBuiltInAgentStore hiddenBuiltIns, IAgentSourceAccess access,
     IOwnerChangePublisher changes, TimeProvider time, ILoggerFactory loggers, BuiltInAgentCatalog builtIns,
     AgentWorkflows workflows, IOptionsMonitor<AgentRunOptions> options, IDataProtectionProvider? protection = null,
     ITransientFailureDetector? failures = null, IJobStateStore? jobStates = null)
 {
     public IServiceProvider Services => services;
     public IAgentScheduleStore ScheduleRows => schedules;
+    public IPrivateAgentStore PrivateAgentRows => privateAgents;
+    public IHiddenBuiltInAgentStore HiddenBuiltIns => hiddenBuiltIns;
     public IAgentSourceAccess Access => access;
     public IOwnerChangePublisher Changes => changes;
     public TimeProvider Time => time;
@@ -53,19 +56,19 @@ internal sealed class UserAgents(ITayOsUser user, UserAgentsFactory deps) : IUse
 
     internal AgentScheduleService ScheduleService => field ??= new(user, deps.ScheduleRows, deps.Protection, deps.Changes,
         deps.Time, deps.Loggers.CreateLogger<AgentScheduleService>());
-    internal PrivateAgentStore PrivateStore => field ??= new(user, deps.Protection, deps.Changes,
-        deps.Loggers.CreateLogger<PrivateAgentStore>(), deps.BuiltIns, ScheduleService);
+    internal PrivateAgentService PrivateStore => field ??= new(user, deps.PrivateAgentRows, deps.Protection, deps.Changes,
+        deps.Loggers.CreateLogger<PrivateAgentService>(), deps.BuiltIns, ScheduleService);
     internal AgentRunToolBindings Tools => field ??= new(user, deps.Services, deps.Access, deps.Failures);
     internal AgentSourceChoices Sources => field ??= new(deps.Options, user);
     internal AgentRunService Runs => field ??= new(user, RunStore, Tools, deps.Workflows);
     internal AgentScheduleDispatcher Dispatcher => field ??= new(ScheduleService, Runs, deps.Options, deps.Time);
     internal AgentWorkflowEntryPoints Workflows => field ??= new(Runs, deps.BuiltIns, deps.Workflows);
-    internal AgentDefinitionReviews Reviews => field ??= new(user, user.Jobs, deps.JobStates, Tools, Sources);
+    internal AgentDefinitionReviews Reviews => field ??= new(user, () => deps.JobStates, Tools, Sources);
 
-    public IAgentRunHistory History => field ??= new AgentRunHistory(user, deps.JobStates, user.Jobs, deps.Workflows,
+    public IAgentRunHistory History => field ??= new AgentRunHistory(user, () => deps.JobStates, deps.Workflows,
         deps.Loggers.CreateLogger<AgentRunHistory>());
     public IBuiltInAgents BuiltIn => field ??= new BuiltInAgents(deps.BuiltIns, Tools, Runs, Sources, deps.Workflows, user,
-        deps.Changes);
+        deps.Changes, deps.HiddenBuiltIns);
     public IPrivateAgents PrivateAgents => field ??= new PrivateAgents(PrivateStore, Tools, Sources, deps.BuiltIns, Runs,
         Reviews, BuiltIn, ScheduleService);
     public IAgentSchedules Schedules => field ??= new AgentSchedules(ScheduleService, deps.BuiltIns, PrivateStore, Tools,
@@ -89,6 +92,8 @@ internal static class UserAgentsRegistration
         internal ITayOsBuilder AddUserAgents()
         {
             builder.Builder.Services.TryAddScoped<UserAgentsFactory>();
+            builder.Builder.Services.TryAddSingleton<IPrivateAgentStore, PrivateAgentDbStore>();
+            builder.Builder.Services.TryAddSingleton<IHiddenBuiltInAgentStore, HiddenBuiltInAgentDbStore>();
             return builder.AddFeatureProvider<IUserFeatureContext, UserAgentsLink>();
         }
     }

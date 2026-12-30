@@ -1,0 +1,287 @@
+using TayOs.Models;
+using TayOs.Services;
+using TayOs.Services.Agents;
+using TayOs.Testing.Fakes;
+using Xunit;
+
+namespace TayOs.Tests.Unit;
+
+[Trait("Category", "Unit")]
+public sealed class PrivateAgentTests
+{
+    [Fact]
+    public async Task SavingANewPrivateAgentListsItAtItsFirstRevisionAndPublishesTheChange()
+    {
+        // Arrange
+        var store = new InMemoryPrivateAgentStore();
+        await using var host = new AgentUnitHost { PrivateAgents = store }.Build();
+        await using var user = await host.OpenUserAsync();
+
+        // Act
+        await user.Agents.PrivateAgents.SaveAsync(Draft("Mine"), default);
+
+        // Assert
+        var card = Assert.Single((await user.Agents.PrivateAgents.LoadAsync(default)).Agents);
+        Assert.Equal((1, "Mine", "Read nothing.", false), (card.Draft.Revision, card.Draft.Title, card.Draft.Instructions, card.Archived));
+        var (owner, row) = Assert.Single(store.Rows);
+        Assert.Equal((user.Id, card.Draft.Id!.Value, 1), (owner, row.AgentId, row.Revision));
+        Assert.DoesNotContain("Read nothing.", row.ProtectedConfiguration, StringComparison.Ordinal);
+        Assert.Contains((user.Id, ChangeTopic.AgentDefinitions), host.Changes.Published);
+    }
+
+    [Fact]
+    public async Task SavingAChangeAddsARevisionAndKeepsTheEarlierOne()
+    {
+        // Arrange
+        var store = new InMemoryPrivateAgentStore();
+        await using var host = new AgentUnitHost { PrivateAgents = store }.Build();
+        await using var user = await host.OpenUserAsync();
+        var saved = await SaveAsync(user, "Mine");
+
+        // Act
+        await user.Agents.PrivateAgents.SaveAsync(saved with { Title = "Renamed" }, default);
+
+        // Assert
+        var card = Assert.Single((await user.Agents.PrivateAgents.LoadAsync(default)).Agents);
+        Assert.Equal((saved.Id, 2, "Renamed"), (card.Draft.Id, card.Draft.Revision, card.Draft.Title));
+        Assert.Equal([1, 2], store.Rows.Select(entry => entry.Row.Revision));
+    }
+
+    [Fact]
+    public async Task SavingFromAnOlderRevisionIsRejectedAsStale()
+    {
+        // Arrange
+        var store = new InMemoryPrivateAgentStore();
+        await using var host = new AgentUnitHost { PrivateAgents = store }.Build();
+        await using var user = await host.OpenUserAsync();
+        var saved = await SaveAsync(user, "Mine");
+        await user.Agents.PrivateAgents.SaveAsync(saved with { Title = "Newer" }, default);
+
+        // Act
+        var error = await Record.ExceptionAsync(() => user.Agents.PrivateAgents.SaveAsync(saved with { Title = "Older" }, default));
+
+        // Assert
+        Assert.StartsWith("This agent changed since you opened it.", Assert.IsType<PrivateAgentException>(error).Message,
+            StringComparison.Ordinal);
+        Assert.Equal("Newer", Assert.Single((await user.Agents.PrivateAgents.LoadAsync(default)).Agents).Draft.Title);
+    }
+
+    [Fact]
+    public async Task SavingAnInvalidNameSavesNothing()
+    {
+        // Arrange
+        var store = new InMemoryPrivateAgentStore();
+        await using var host = new AgentUnitHost { PrivateAgents = store }.Build();
+        await using var user = await host.OpenUserAsync();
+
+        // Act
+        var error = await Record.ExceptionAsync(() => user.Agents.PrivateAgents.SaveAsync(Draft(" "), default));
+
+        // Assert
+        Assert.IsType<PrivateAgentException>(error);
+        Assert.Empty(store.Rows);
+        Assert.Empty(host.Changes.Published);
+    }
+
+    [Fact]
+    public async Task AnotherOwnerCannotSeeChangeOrArchiveAPrivateAgent()
+    {
+        // Arrange
+        var store = new InMemoryPrivateAgentStore();
+        await using var host = new AgentUnitHost { PrivateAgents = store }.Build();
+        await using var alice = await host.OpenUserAsync();
+        await using var bob = await host.OpenUserAsync();
+        var saved = await SaveAsync(alice, "Mine");
+
+        // Act
+        var errors = new[]
+        {
+            await Record.ExceptionAsync(() => bob.Agents.PrivateAgents.SaveAsync(saved with { Title = "Taken" }, default)),
+            await Record.ExceptionAsync(() => bob.Agents.PrivateAgents.ArchiveAsync(saved.Id!.Value, saved.Revision!.Value, default))
+        };
+
+        // Assert
+        Assert.All(errors, error => Assert.Equal("This private agent is unavailable or archived.",
+            Assert.IsType<PrivateAgentException>(error).Message));
+        Assert.Empty((await bob.Agents.PrivateAgents.LoadAsync(default)).Agents);
+        var row = Assert.Single(store.Rows);
+        Assert.Equal((alice.Id, 1, false), (row.OwnerId, row.Row.CurrentRevision, row.Row.Archived));
+    }
+
+    [Fact]
+    public async Task ArchivingAPrivateAgentPausesItsSchedulesEvenIfTheRequestIsCancelledAfterTheArchive()
+    {
+        // Arrange
+        var schedules = new InMemoryAgentScheduleStore();
+        var agents = new AfterNextWrite(new InMemoryPrivateAgentStore());
+        await using var host = new AgentUnitHost { Schedules = schedules, PrivateAgents = agents }.Build();
+        await using var user = await host.OpenUserAsync();
+        var saved = await SaveAsync(user, "Mine");
+        var schedule = await EnableScheduleAsync(user, schedules, $"private:{saved.Id:N}");
+        using var request = new CancellationTokenSource();
+        agents.Then = () => request.CancelAsync();
+
+        // Act
+        await user.Agents.PrivateAgents.ArchiveAsync(saved.Id!.Value, saved.Revision!.Value, request.Token);
+
+        // Assert
+        Assert.True(request.IsCancellationRequested);
+        Assert.True(Assert.Single((await user.Agents.PrivateAgents.LoadAsync(default)).Agents).Archived);
+        var row = Assert.Single(schedules.Rows).Row;
+        Assert.Equal((false, schedule.Revision + 1, (DateTimeOffset?)null), (row.Enabled, row.Revision, row.NextDueUtc));
+        Assert.Equal(("agent_definition_unavailable", "Paused because the agent was archived."), (row.LastErrorCode, row.LastError));
+        Assert.Contains((user.Id, ChangeTopic.AgentSchedules), host.Changes.Published);
+    }
+
+    [Fact]
+    public async Task ArchivingAPinnedSubagentPausesTheSchedulesOfAgentsThatUseIt()
+    {
+        // Arrange
+        var schedules = new InMemoryAgentScheduleStore();
+        await using var host = new AgentUnitHost { Schedules = schedules }.Build();
+        await using var user = await host.OpenUserAsync();
+        var helper = await SaveAsync(user, "Helper");
+        await user.Agents.PrivateAgents.SaveAsync(Draft("Lead") with
+        {
+            Subagents = [new("helper", "Helps the lead.", $"private:{helper.Id:N}", "1")]
+        }, default);
+        var lead = (await user.Agents.PrivateAgents.LoadAsync(default)).Agents.Single(card => card.Draft.Title == "Lead").Draft;
+        var schedule = await EnableScheduleAsync(user, schedules, $"private:{lead.Id:N}");
+
+        // Act
+        await user.Agents.PrivateAgents.ArchiveAsync(helper.Id!.Value, helper.Revision!.Value, default);
+
+        // Assert
+        var row = Assert.Single(schedules.Rows).Row;
+        Assert.Equal((false, schedule.Revision + 1), (row.Enabled, row.Revision));
+        Assert.StartsWith("Paused because a pinned subagent was archived.", row.LastError, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AScheduleRepairedAndEnabledAgainWhileAnArchiveFinishesStaysEnabled()
+    {
+        // Arrange
+        var schedules = new InMemoryAgentScheduleStore();
+        var agents = new AfterNextWrite(new InMemoryPrivateAgentStore());
+        await using var host = new AgentUnitHost { Schedules = schedules, PrivateAgents = agents }.Build();
+        await using var user = await host.OpenUserAsync();
+        var helper = await SaveAsync(user, "Helper");
+        await user.Agents.PrivateAgents.SaveAsync(Draft("Lead") with
+        {
+            Subagents = [new("helper", "Helps the lead.", $"private:{helper.Id:N}", "1")]
+        }, default);
+        var lead = (await user.Agents.PrivateAgents.LoadAsync(default)).Agents.Single(card => card.Draft.Title == "Lead").Draft;
+        var schedule = await EnableScheduleAsync(user, schedules, $"private:{lead.Id:N}");
+        // Once the archive commits, the owner removes the pin and enables the schedule again before its schedules pause.
+        agents.Then = async () =>
+        {
+            await user.Agents.PrivateAgents.SaveAsync(lead with { Subagents = [] }, default);
+            await user.Agents.Schedules.PauseAsync(schedule.Id, schedule.Revision, default);
+            await user.Agents.Schedules.EnableAsync(schedule.Id, schedule.Revision + 1, approved: true, default);
+        };
+
+        // Act
+        await user.Agents.PrivateAgents.ArchiveAsync(helper.Id!.Value, helper.Revision!.Value, default);
+
+        // Assert
+        var row = Assert.Single(schedules.Rows).Row;
+        Assert.Equal((true, schedule.Revision + 2, (string?)null), (row.Enabled, row.Revision, row.LastError));
+    }
+
+    [Fact]
+    public async Task ArchivingAnOlderRevisionKeepsTheAgentAndItsSchedules()
+    {
+        // Arrange
+        var schedules = new InMemoryAgentScheduleStore();
+        await using var host = new AgentUnitHost { Schedules = schedules }.Build();
+        await using var user = await host.OpenUserAsync();
+        var saved = await SaveAsync(user, "Mine");
+        var schedule = await EnableScheduleAsync(user, schedules, $"private:{saved.Id:N}");
+        await user.Agents.PrivateAgents.SaveAsync(saved with { Title = "Newer" }, default);
+
+        // Act
+        var error = await Record.ExceptionAsync(() => user.Agents.PrivateAgents.ArchiveAsync(saved.Id!.Value, 1, default));
+
+        // Assert
+        Assert.IsType<PrivateAgentException>(error);
+        Assert.False(Assert.Single((await user.Agents.PrivateAgents.LoadAsync(default)).Agents).Archived);
+        Assert.Equal(schedule, Assert.Single(schedules.Rows).Row);
+    }
+
+    [Fact]
+    public async Task TheSchedulesPageListsActivePrivateAgentsAtTheirCurrentRevision()
+    {
+        // Arrange
+        await using var host = new AgentUnitHost().Build();
+        await using var user = await host.OpenUserAsync();
+        var kept = await SaveAsync(user, "Kept");
+        var archived = await SaveAsync(user, "Archived");
+        await user.Agents.PrivateAgents.ArchiveAsync(archived.Id!.Value, archived.Revision!.Value, default);
+
+        // Act
+        var page = await user.Agents.Schedules.LoadAsync(default);
+
+        // Assert
+        var choice = Assert.Single(page.Agents, agent => agent.Key.StartsWith("private:", StringComparison.Ordinal));
+        Assert.Equal(($"private:{kept.Id:N}", "Kept", "1"), (choice.Key, choice.Title, choice.Revision));
+        Assert.Contains(page.Agents, agent => agent.Key == AgentUnitHost.AgentKey);
+    }
+
+    [Fact]
+    public async Task HidingABuiltInAgentMarksItHiddenOnlyForThatOwner()
+    {
+        // Arrange
+        await using var host = new AgentUnitHost().Build();
+        await using var alice = await host.OpenUserAsync();
+        await using var bob = await host.OpenUserAsync();
+
+        // Act
+        var error = await alice.Agents.BuiltIn.SetHiddenAsync(AgentUnitHost.Agent.Id, AgentUnitHost.Agent.Version, true, default);
+
+        // Assert
+        Assert.Null(error);
+        Assert.Equal([AgentUnitHost.Agent.Id], (await alice.Agents.BuiltIn.LoadAsync(default)).Agents
+            .Where(agent => agent.Hidden).Select(agent => agent.Id));
+        Assert.DoesNotContain((await bob.Agents.BuiltIn.LoadAsync(default)).Agents, agent => agent.Hidden);
+        Assert.Contains((alice.Id, ChangeTopic.AgentDefinitions), host.Changes.Published);
+    }
+
+    private static PrivateAgentDraft Draft(string title) => new(null, null, title, "Read nothing.", []);
+
+    private static async Task<PrivateAgentDraft> SaveAsync(TayOsTestHost.OpenedUser user, string title)
+    {
+        await user.Agents.PrivateAgents.SaveAsync(Draft(title), default);
+        return (await user.Agents.PrivateAgents.LoadAsync(default)).Agents.Single(card => card.Draft.Title == title).Draft;
+    }
+
+    private static async Task<AgentScheduleRow> EnableScheduleAsync(TayOsTestHost.OpenedUser user, InMemoryAgentScheduleStore store,
+        string agentKey)
+    {
+        await user.Agents.Schedules.SaveAsync(new(null, null, agentKey, "*/5 * * * *", "UTC", new Dictionary<string, string>()), default);
+        var saved = Assert.Single(store.Rows).Row;
+        await user.Agents.Schedules.EnableAsync(saved.Id, saved.Revision, approved: true, default);
+        var enabled = Assert.Single(store.Rows).Row;
+        Assert.True(enabled.Enabled);
+        return enabled;
+    }
+
+    /// <summary>Runs an action once the next write has committed, as if the owner acted right after it.</summary>
+    private sealed class AfterNextWrite(IPrivateAgentStore inner) : IPrivateAgentStore
+    {
+        public Func<Task>? Then { get; set; }
+
+        public Task<T> ReadAsync<T>(ITayOsUser user, Func<IPrivateAgentReader, CancellationToken, Task<T>> read,
+            CancellationToken ct) => inner.ReadAsync(user, read, ct);
+
+        public async Task WriteAsync(ITayOsUser user, Func<IPrivateAgentReader, CancellationToken, Task<PrivateAgentChange?>> change,
+            CancellationToken ct)
+        {
+            await inner.WriteAsync(user, change, ct);
+            if (Then is { } then)
+            {
+                Then = null;
+                await then();
+            }
+        }
+    }
+}

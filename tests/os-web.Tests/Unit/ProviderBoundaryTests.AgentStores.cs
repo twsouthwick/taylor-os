@@ -8,7 +8,11 @@ public sealed partial class ProviderBoundaryTests
 {
     // Store contracts that module tests replace. Each lives in Core and exchanges only Core and BCL types, so the
     // module's run model stays internal.
-    private static readonly Type[] AgentStoreContracts = [typeof(IAgentScheduleStore), typeof(IDueAgentSchedules)];
+    private static readonly Type[] AgentStoreContracts =
+    [
+        typeof(IAgentScheduleStore), typeof(IDueAgentSchedules), typeof(IPrivateAgentStore), typeof(IPrivateAgentReader),
+        typeof(IHiddenBuiltInAgentStore)
+    ];
 
     [Fact]
     public void AgentStoreContractsExchangeOnlyCoreAndFrameworkTypes()
@@ -25,7 +29,8 @@ public sealed partial class ProviderBoundaryTests
         Assert.All(AgentStoreContracts, contract => Assert.Same(core, contract.Assembly));
         Assert.All(exchanged, type => Assert.True(type.Assembly == core || type.Assembly == typeof(object).Assembly,
             $"{type.FullName} is from {type.Assembly.GetName().Name}."));
-        Assert.All(typeof(AgentScheduleRow).GetProperties().Select(property => property.PropertyType).SelectMany(Flatten),
+        Assert.All(new[] { typeof(AgentScheduleRow), typeof(PrivateAgentRevisionRow), typeof(SavePrivateAgentRevision) }
+            .SelectMany(row => row.GetProperties()).Select(property => property.PropertyType).SelectMany(Flatten),
             type => Assert.Same(typeof(object).Assembly, type.Assembly));
     }
 

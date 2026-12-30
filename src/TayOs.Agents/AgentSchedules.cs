@@ -227,30 +227,57 @@ internal sealed class AgentScheduleService(ITayOsUser user, IAgentScheduleStore 
         schedule.LastErrorCode = schedule.LastError = null;
     }
 
-    /// <summary>Pauses an archived agent's schedules in the archive's owner transaction.</summary>
-    internal async Task<bool> DisableForAgentAsync(TayOsDbContextBase db, string agentId,
-        IReadOnlySet<string> referencingAgents, CancellationToken ct)
+    /// <summary>Each schedule's revision. The archive reads them under its owner lock, which schedule changes also take.</summary>
+    internal async Task<IReadOnlyDictionary<Guid, int>> ReadRevisionsAsync(CancellationToken ct) =>
+        (await store.ListAsync(user, ct)).ToDictionary(schedule => schedule.Id, schedule => schedule.Revision);
+
+    /// <summary>
+    /// Pauses the enabled, unpinned schedules that run an archived private agent, directly or as a subagent. This runs
+    /// after the archive commits, so <paramref name="referencingAgents"/> only pauses a schedule still at its revision in
+    /// <paramref name="archivedRevisions"/>, read with it under the archive's lock. A schedule repaired and enabled again
+    /// in between stays enabled unless its saved run still uses the agent.
+    /// </summary>
+    internal async Task PauseForArchivedAgentAsync(string agentId, IReadOnlySet<string> referencingAgents,
+        IReadOnlyDictionary<Guid, int> archivedRevisions, CancellationToken ct)
     {
-        var schedules = await db.AgentSchedules.Where(row => row.Enabled && row.AgentVersion == null).ToListAsync(ct);
         var paused = false;
-        foreach (var schedule in schedules)
+        foreach (var schedule in await store.ListAsync(user, ct))
         {
-            var directlyArchived = schedule.AgentId == agentId;
-            if (!directlyArchived && !referencingAgents.Contains(schedule.AgentId)
-                && TryRead(schedule.Id, schedule.ProtectedConfiguration)?.Run?.Definition.Descendants()
-                    .Any(node => node.Definition.Id == agentId) != true)
+            if (!RunsArchivedAgent(schedule))
             {
                 continue;
             }
-            schedule.Enabled = false;
-            schedule.NextDueUtc = null;
-            schedule.Revision++;
-            schedule.LastErrorCode = directlyArchived ? "agent_definition_unavailable" : AgentSubagents.UnavailableCode;
-            schedule.LastError = directlyArchived ? "Paused because the agent was archived."
-                : "Paused because a pinned subagent was archived. Remove or replace its reference before enabling this schedule again.";
-            paused = true;
+            var updated = await store.UpdateAsync(user, schedule.Id, current =>
+            {
+                if (!RunsArchivedAgent(current))
+                {
+                    return null;
+                }
+                var directlyArchived = current.AgentId == agentId;
+                return current with
+                {
+                    Enabled = false,
+                    NextDueUtc = null,
+                    Revision = current.Revision + 1,
+                    LastErrorCode = directlyArchived ? "agent_definition_unavailable" : AgentSubagents.UnavailableCode,
+                    LastError = directlyArchived ? "Paused because the agent was archived."
+                        : "Paused because a pinned subagent was archived. Remove or replace its reference before enabling this schedule again."
+                };
+            }, ct);
+            paused |= updated is not null;
         }
-        return paused;
+        if (paused)
+        {
+            Publish();
+        }
+
+        bool RunsArchivedAgent(AgentScheduleRow schedule) =>
+            schedule.Enabled && schedule.AgentVersion is null
+            && (schedule.AgentId == agentId
+                || (archivedRevisions.TryGetValue(schedule.Id, out var revision) && revision == schedule.Revision
+                    && referencingAgents.Contains(schedule.AgentId))
+                || TryRead(schedule.Id, schedule.ProtectedConfiguration)?.Run?.Definition.Descendants()
+                    .Any(node => node.Definition.Id == agentId) == true);
     }
 
     private async Task<AgentScheduleRow> UpdateCurrentAsync(Guid id, int? expectedRevision,
