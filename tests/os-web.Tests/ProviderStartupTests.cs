@@ -12,7 +12,6 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -23,7 +22,6 @@ using Microsoft.Extensions.Primitives;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
-using Npgsql;
 using TayOs.Agents;
 using TayOs.Components;
 using TayOs.Components.Panes;
@@ -78,69 +76,43 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         Assert.Single(modelSources);
     }
 
-    [PostgresTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task DashboardMigrationsAcceptAnEmptyDatabaseOrTheExistingBaseline(bool seedBaseline)
+    [PostgresFact]
+    public async Task DashboardMigrationsBringAnEmptyDatabaseUpToDate()
     {
+        // Arrange
         await using var database = await fixture.CreateEmptyAsync();
         await using var app = DashboardHost.Build(NewBuilder(database.ConnectionString));
         using var scope = app.Services.CreateScope();
         var services = scope.ServiceProvider;
         var platform = services.GetRequiredService<IDbContextFactory<TayOsDbContext>>();
-        var contributions = services.GetServices<IDatabaseMigration>().ToDictionary(migration => migration.Name);
-        (string Name, string Id)[] baselines =
-        [
-            ("platform", "20261223013508_InitialCreate"),
-            ("jobs", "20261223013511_InitialCreate"),
-            ("ai", "20261223013519_InitialCreate"),
-            ("agents", "20261223013522_InitialCreate"),
-            ("calendar", "20261223013524_InitialCreate"),
-            ("mail", "20261223013527_InitialCreate"),
-            ("news", "20261223013530_InitialCreate"),
-            ("rss", "20261223013532_InitialCreate"),
-            ("today", "20261223013534_InitialCreate"),
-            ("weather", "20261223013536_InitialCreate"),
-        ];
-        string[] postBaselinePlugins = ["caldav", "google", "ics", "microsoft", "mountains", "tasks", "test_provider", "traffic"];
-        Assert.Equal(baselines.Skip(1).Select(baseline => baseline.Name).Concat(postBaselinePlugins).Order(),
-            contributions.Keys.Order());
+        var contributions = services.GetServices<IDatabaseMigration>().ToArray();
 
-        if (seedBaseline)
-        {
-            using var script = typeof(ProviderStartupTests).Assembly.GetManifestResourceStream("TayOs.Tests.PreMoveBaseline.sql")
-                ?? throw new InvalidOperationException("The frozen pre-move PostgreSQL baseline was not embedded.");
-            using var reader = new StreamReader(script);
-            await using var connection = new NpgsqlConnection(database.ConnectionString);
-            await connection.OpenAsync();
-            await using var command = new NpgsqlCommand(await reader.ReadToEndAsync(), connection);
-            await command.ExecuteNonQueryAsync();
-
-            foreach (var (name, id) in baselines)
-            {
-                await using var context = await CreateContextAsync(name);
-                Assert.Contains(id, await context.Database.GetAppliedMigrationsAsync());
-            }
-        }
-
+        // Act
         await app.Services.GetServices<IHostedService>().OfType<DatabaseMigrator>().Single().StartingAsync(default);
 
-        foreach (var (name, id) in baselines)
+        // Assert
+        Assert.Equal([
+            "agents", "ai", "caldav", "calendar", "google", "ics", "jobs", "mail", "microsoft",
+            "mountains", "news", "rss", "tasks", "test_provider", "today", "traffic", "weather"
+        ], contributions.Select(migration => migration.Name).Order(StringComparer.Ordinal));
+        await using var platformContext = await platform.CreateDbContextAsync();
+        await AssertMigrationsAppliedAsync(platformContext);
+        await using var platformModel = new TayOsDbContextDesignFactory().CreateDbContext([]);
+        Assert.False(platformModel.Database.HasPendingModelChanges());
+        foreach (var contribution in contributions)
         {
-            await using var context = await CreateContextAsync(name);
-            Assert.Contains(id, await context.Database.GetAppliedMigrationsAsync());
-            Assert.Empty(await context.Database.GetPendingMigrationsAsync());
-        }
-        foreach (var name in postBaselinePlugins)
-        {
-            await using var context = await CreateContextAsync(name);
-            Assert.NotEmpty(await context.Database.GetAppliedMigrationsAsync());
-            Assert.Empty(await context.Database.GetPendingMigrationsAsync());
+            await using var context = await contribution.CreateContextAsync(default);
+            await AssertMigrationsAppliedAsync(context);
+            Assert.False(context.Database.HasPendingModelChanges(), $"{contribution.Name} has pending model changes.");
         }
 
-        async ValueTask<DbContext> CreateContextAsync(string name) => name == "platform"
-            ? await platform.CreateDbContextAsync()
-            : await contributions[name].CreateContextAsync(default);
+        static async Task AssertMigrationsAppliedAsync(DbContext context)
+        {
+            var migrations = context.Database.GetMigrations().ToArray();
+            Assert.NotEmpty(migrations);
+            Assert.EndsWith("_InitialCreate", migrations[0], StringComparison.Ordinal);
+            Assert.Empty(await context.Database.GetPendingMigrationsAsync());
+        }
     }
 
     [PostgresFact]

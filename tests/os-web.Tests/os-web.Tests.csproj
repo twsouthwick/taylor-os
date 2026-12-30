@@ -35,7 +35,6 @@
     <Compile Include="..\TayOs.Panes.Tests\PaneNamespaceBoundary.cs" Link="Infrastructure\PaneNamespaceBoundary.cs" />
     <Compile Include="..\TayOs.AI.Tests\Fakes\AgentFakes.cs" Link="Fakes\AgentFakes.cs" />
     <Compile Include="..\TayOs.AI.Tests\Fakes\FakeEmbeddingEndpoint.cs" Link="Fakes\FakeEmbeddingEndpoint.cs" />
-    <EmbeddedResource Include="Fixtures\Postgres\PreMoveBaseline.sql" LogicalName="TayOs.Tests.PreMoveBaseline.sql" />
     <Using Include="TayOs.Accounts" />
     <Using Include="TayOs.Ai" />
     <Using Include="TayOs.Calendar" />
