@@ -162,8 +162,13 @@ requires a fresh read, never a replay. Date-only values never shift; classify ti
 `TaskDue.InTimeZone`. A timed value can be kept unchanged or replaced with a date-only value or
 no due date, but never sent as a timed write.
 
+Sources with no provider registration for Tasks write access appear as **Read-only source** in Tasks
+and on Today, with no change-access link. A provider that supports writes still requires the owner's
+write grant and a bound write feature before any change.
+
 Google Tasks binds both features from `GoogleAccountFeatures`, covered by `tasks.readonly` (read) and
-`tasks` (write). Reads page through every list and task, including tasks assigned from Docs or Chat, skip deleted and hidden tasks, and read `due`
+`tasks` (write). Reads page through every list and task, including tasks assigned from Docs or Chat,
+skip deleted and hidden tasks, and read `due`
 as the date it names, since Google keeps no time of day. Edits patch only the changed title, notes or
 due date (completion sets `status`), so subtasks, links, assignment, deadlines and position stay as
 Google has them, and send the task's etag as `If-Match`. A 409 or 412 returns the task as Google has it

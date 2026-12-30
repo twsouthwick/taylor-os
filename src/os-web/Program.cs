@@ -22,6 +22,7 @@ using TayOs.Provider.OpenMeteo;
 using TayOs.Provider.Test;
 using TayOs.Provider.Wsdot;
 using TayOs.Provider.DriveBC;
+using TayOs.Provider.AvalancheCanada;
 using TayOs.Provider.AvalancheOrg;
 using TayOs.Provider.TripCheck;
 
@@ -51,6 +52,7 @@ internal static class DashboardHost
             .AddDriveBC()
             .AddIbi511()
             .AddAvalancheOrg()
+            .AddAvalancheCanada()
             .AddTripCheck()
             .AddTestProvider();
 

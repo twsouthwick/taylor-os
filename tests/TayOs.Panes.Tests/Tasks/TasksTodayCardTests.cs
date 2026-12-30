@@ -24,6 +24,35 @@ public sealed class TasksTodayCardTests
     private readonly List<PaneDestination> _navigated = [];
 
     [Fact]
+    public void TodayLabelsOnlyInherentlyReadOnlyTaskSourcesAndKeepsTheMissingReadAccessLink()
+    {
+        // Arrange
+        var inputs = new Inputs(new([
+            Source("saved", "Saved", TaskSourceStatus.Stale,
+                List("saved", "Inbox", ("Saved task", new DateDue(new(2026, 12, 23)), false)))
+                with { IsReadOnlySource = true, CanChangeAccess = false },
+            Source("read", "Read grant", TaskSourceStatus.Fresh),
+            Source("write", "Write grant", TaskSourceStatus.Fresh) with { HasWriteGrant = true }
+        ], [new("missing", "Mail only", TasksAccountAccess.Read)]));
+        using var ui = CreateContext(inputs);
+
+        // Act
+        var card = Render(ui);
+
+        // Assert
+        card.WaitForAssertion(() =>
+        {
+            var notice = Assert.Single(card.FindAll("[data-state=tasks-today-read-only]"));
+            Assert.Equal("Saved: Read-only source", notice.TextContent.Trim());
+            Assert.Null(notice.QuerySelector("a"));
+            Assert.Contains("Saved: Refresh failed", card.Find("[data-state=tasks-today-stale]").TextContent);
+            Assert.Equal(["Saved task"], Titles(card));
+            Assert.Equal("./connections/accounts", card.Find("[data-state=tasks-today-no-access] a").GetAttribute("href"));
+            Assert.DoesNotContain("Change access", card.Markup);
+        });
+    }
+
+    [Fact]
     public void ClassifiesDueDatesInTheUsersTimeZoneAndKeepsDateOnlyDatesUnshifted()
     {
         var clock = new FakeTimeProvider(Now);

@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
+using TayOs.Accounts;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Plugins;
@@ -40,7 +41,7 @@ internal sealed class TasksTestHost : IAsyncDisposable
     public ITayOsUser User => _user;
     public ITaskMutations Mutations => _user.Tasks.Mutations;
 
-    public static async Task<TasksTestHost> CreateAsync()
+    public static async Task<TasksTestHost> CreateAsync(bool supportsWrites = true, bool credential = false)
     {
         var test = new TasksTestHost(Guid.NewGuid());
         try
@@ -49,7 +50,22 @@ internal sealed class TasksTestHost : IAsyncDisposable
                 .With<TimeProvider>(test.Clock)
                 .With<IDataProtectionProvider>(new EphemeralDataProtectionProvider())
                 .With<IJobStateStore>(Substitute.For<IJobStateStore>())
-                .Configure(builder => builder.AddTasks());
+                .Configure(builder =>
+                {
+                    builder.AddTasks();
+                    if (credential)
+                    {
+                        builder.AddCredentialAccountAccess(test._kind.Id, TasksAccountAccess.ReadId, typeof(ITaskReadFeature));
+                        if (supportsWrites)
+                            builder.AddCredentialAccountAccess(test._kind.Id, TasksAccountAccess.WriteId, typeof(ITaskWriteFeature));
+                    }
+                    else
+                    {
+                        builder.AddAccountScopes(test._kind.Id, TasksAccountAccess.ReadId, ["tasks.read"], typeof(ITaskReadFeature));
+                        if (supportsWrites)
+                            builder.AddAccountScopes(test._kind.Id, TasksAccountAccess.WriteId, ["tasks.write"], typeof(ITaskWriteFeature));
+                    }
+                });
             test._user = await test._host.OpenUserAsync(test.Owner,
                 features => features.Set<IUserAccountGrants>(test._grants));
             return test;

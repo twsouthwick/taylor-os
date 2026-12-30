@@ -19,11 +19,12 @@
                     @if (current || report.Level == AvalancheDangerLevel.NoRating)
                     {
                         <span class="avalanche-danger__swatch" style="--avalanche-color: @color" aria-hidden="true"></span>
-                        <strong>@label</strong>
+                        <strong>@(report.IsAreaHighestRating && report.Level != AvalancheDangerLevel.NoRating
+                            ? $"Highest rating for the area: {label}" : label)</strong>
                     }
                     else
                     {
-                        <strong>@(stale ? $"Last rating: {label}" : "No current rating")</strong>
+                        <strong>@(stale && !report.IsAreaHighestRating ? $"Last rating: {label}" : "No current rating")</strong>
                     }
                     @if (stale)
                     {

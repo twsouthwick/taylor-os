@@ -14,7 +14,7 @@
     <TayOsHostProjects>os-web</TayOsHostProjects>
     <TayOsPlatformProjects>TayOs.Jobs;TayOs.AI;TayOs.Data;TayOs.Data.Postgres</TayOsPlatformProjects>
     <TayOsModuleProjects>TayOs.Agents;TayOs.Calendar;TayOs.Mail;TayOs.Mountains;TayOs.News;TayOs.Tasks;TayOs.Today;TayOs.Traffic;TayOs.Weather</TayOsModuleProjects>
-    <TayOsProviderProjects>TayOs.Provider.CalDav;TayOs.Provider.DriveBC;TayOs.Provider.Google;TayOs.Provider.Ibi511;TayOs.Provider.Ics;TayOs.Provider.Microsoft;TayOs.Provider.Nrcs;TayOs.Provider.Rss;TayOs.Provider.Noaa;TayOs.Provider.OpenMeteo;TayOs.Provider.Test;TayOs.Provider.TripCheck;TayOs.Provider.Wsdot;TayOs.Provider.AvalancheOrg</TayOsProviderProjects>
+    <TayOsProviderProjects>TayOs.Provider.CalDav;TayOs.Provider.DriveBC;TayOs.Provider.Google;TayOs.Provider.Ibi511;TayOs.Provider.Ics;TayOs.Provider.Microsoft;TayOs.Provider.Nrcs;TayOs.Provider.Rss;TayOs.Provider.Noaa;TayOs.Provider.OpenMeteo;TayOs.Provider.Test;TayOs.Provider.TripCheck;TayOs.Provider.Wsdot;TayOs.Provider.AvalancheOrg;TayOs.Provider.AvalancheCanada</TayOsProviderProjects>
     <TayOsSharedProjects>TayOs.Core;TayOs.Plugins;TayOs.Panes;TayOs.ServiceDefaults;TayOs.AppHost</TayOsSharedProjects>
     <TayOsModuleTestProjects>TayOs.Calendar.Tests;TayOs.Mail.Tests;TayOs.Tasks.Tests</TayOsModuleTestProjects>
     <_TayOsImplementationProjects>;$(TayOsPlatformProjects);$(TayOsModuleProjects);$(TayOsProviderProjects);</_TayOsImplementationProjects>
@@ -56,6 +56,7 @@
     <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Provider.DriveBC'">Microsoft.Extensions.Http</TayOsAllowedPackages>
     <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Provider.Ibi511'">Microsoft.Extensions.Http;OpenTelemetry</TayOsAllowedPackages>
     <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Provider.AvalancheOrg'">Microsoft.Extensions.Http</TayOsAllowedPackages>
+    <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Provider.AvalancheCanada'">Microsoft.Extensions.Http</TayOsAllowedPackages>
     <TayOsAllowedPackages Condition="'$(MSBuildProjectName)' == 'TayOs.Provider.TripCheck'">Microsoft.Extensions.Http</TayOsAllowedPackages>
     <!-- Platform services may also use ASP.NET Core; modules and providers stay on the base framework. -->
     <TayOsAllowedFrameworks>Microsoft.NETCore.App</TayOsAllowedFrameworks>

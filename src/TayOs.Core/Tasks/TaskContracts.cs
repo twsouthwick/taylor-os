@@ -78,6 +78,8 @@ public sealed record TaskSourceSnapshot(TaskSourceKey Source, string DisplayName
 {
     public bool CanArchive { get; init; } = true;
     public bool CanChangeAccess { get; init; } = true;
+    /// <summary>Whether the provider offers no task write access, regardless of the account's grant.</summary>
+    public bool IsReadOnlySource { get; init; }
 }
 
 public interface ITaskSnapshots
