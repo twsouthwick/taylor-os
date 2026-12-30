@@ -60,6 +60,7 @@ public sealed class TodaySetupBrowserTests
     [InlineData(1280, "cupertino")]
     public async Task SavedSourcesExposeTheirManagementActions(int width, string style)
     {
+        // Arrange
         var designs = new FakeDesignStyles();
         designs.Save(Guid.Parse(FixtureAuthentication.Owner), style);
         var list = new NewsOpmlListView(Guid.NewGuid(), "https://news.example.test/list.opml", "Fixture list", null, null);
@@ -84,11 +85,14 @@ public sealed class TodaySetupBrowserTests
         async Task OpenAsync(string group)
         {
             await page.GotoAsync(new Uri(origin, "/connections/" + group).AbsoluteUri);
-            await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
+            await page.WaitForDashboardNavigationReadyAsync();
             await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
         }
 
+        // Act
         await OpenAsync("accounts/fixture");
+
+        // Assert
         await Expect(page.GetByRole(AriaRole.Button, new() { Name = "Remove account Fixture account" })).ToBeVisibleAsync();
         await OpenAsync("news");
         await Expect(page.GetByRole(AriaRole.Button, new() { Name = "Unfollow list" })).ToBeVisibleAsync();
@@ -122,6 +126,7 @@ public sealed class TodaySetupBrowserTests
     [InlineData(true, true)]
     public async Task DisabledAssistantNeedsAttentionOnlyAfterOptInAndWithAnActiveDependency(bool previouslyEnabled, bool dailyEditionEnabled)
     {
+        // Arrange
         await using var app = await StartAsync(new Fixture
         {
             ShowProviderSettings = true,
@@ -133,8 +138,12 @@ public sealed class TodaySetupBrowserTests
         var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = 1280, Height = 850 } });
         var origin = new Uri(app.Urls.Single());
         await page.Context.ServeSubresourcesAsync(origin);
+
+        // Act
         await page.GotoAsync(new Uri(origin, "/connections").AbsoluteUri);
-        await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
+        await page.WaitForDashboardNavigationReadyAsync();
+
+        // Assert
         var assistance = page.GetByRole(AriaRole.Region, new() { Name = "AI and assistance", Exact = true });
         var attention = page.Locator(".connections-attention");
         await Expect(assistance.GetByRole(AriaRole.Link, new() { Name = "Fixture assistant Off" })).ToBeVisibleAsync();
@@ -164,6 +173,7 @@ public sealed class TodaySetupBrowserTests
     [InlineData(1280, "cupertino")]
     public async Task ConnectionServiceSetupWorksWithKeyboardInSplitViewAndSheet(int width, string style)
     {
+        // Arrange
         var designs = new FakeDesignStyles();
         designs.Save(Guid.Parse(FixtureAuthentication.Owner), style);
         await using var app = await StartAsync(new Fixture { ShowProviderSettings = true, Designs = designs });
@@ -172,8 +182,12 @@ public sealed class TodaySetupBrowserTests
         var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 850 } });
         var origin = new Uri(app.Urls.Single());
         await page.Context.ServeSubresourcesAsync(origin);
+
+        // Act
         await page.GotoAsync(new Uri(origin, "/connections").AbsoluteUri);
-        await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
+        await page.WaitForDashboardNavigationReadyAsync();
+
+        // Assert
         await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
         await Expect(page.GetByRole(AriaRole.Link, new() { Name = "Providers", IncludeHidden = true })).ToHaveCountAsync(0);
         var assistance = page.GetByRole(AriaRole.Region, new() { Name = "AI and assistance", Exact = true });
@@ -219,6 +233,7 @@ public sealed class TodaySetupBrowserTests
     [InlineData(1280, "cupertino")]
     public async Task TodayShowsOnlyUsefulSectionsForEachFixture(int width, string style)
     {
+        // Arrange
         var designs = new FakeDesignStyles();
         designs.Save(Guid.Parse(FixtureAuthentication.Owner), style);
         var fixture = new Fixture { Designs = designs };
@@ -235,9 +250,12 @@ public sealed class TodaySetupBrowserTests
         await page.RouteAsync("**/*", route => new Uri(route.Request.Url).Authority == origin.Authority
             ? route.FallbackAsync() : route.AbortAsync());
 
-        // Zero sources: the root lands in onboarding, with one-action setup links and no Today link.
+        // Act
         await page.GotoAsync(new Uri(origin, "/").AbsoluteUri);
-        await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
+        await page.WaitForDashboardNavigationReadyAsync();
+
+        // Assert
+        // Zero sources: the root lands in onboarding, with one-action setup links and no Today link.
         await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
         await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Get started", Level = 2 })).ToBeVisibleAsync();
         await Expect(page.Locator("#pane-list [aria-current=true]")).ToHaveTextAsync("Get started");
@@ -265,7 +283,7 @@ public sealed class TodaySetupBrowserTests
 
         // A hidden reader's route explains itself and leads to its Settings section, without a link to the hidden Today.
         await page.GotoAsync(new Uri(origin, "/weather").AbsoluteUri);
-        await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
+        await page.WaitForDashboardNavigationReadyAsync();
         var unavailable = page.Locator("section.pane-unavailable");
         await Expect(unavailable.GetByRole(AriaRole.Heading, new() { Name = "Weather isn't available yet" })).ToBeVisibleAsync();
         await Expect(unavailable.GetByRole(AriaRole.Link)).ToHaveCountAsync(1);
@@ -275,8 +293,7 @@ public sealed class TodaySetupBrowserTests
         await page.GoBackAsync();
         await Expect(unavailable.GetByRole(AriaRole.Heading, new() { Name = "Weather isn't available yet" })).ToBeVisibleAsync();
         await page.GotoAsync(new Uri(origin, "/").AbsoluteUri);
-        // Wait for the interactive dashboard; a key press on the prerendered link can be lost while the circuit starts.
-        await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
+        await page.WaitForDashboardNavigationReadyAsync();
 
         await addPlace.PressAsync("Enter");
         await Expect(page).ToHaveURLAsync(new Uri(origin, "/connections/weather/add").AbsoluteUri);
@@ -450,7 +467,7 @@ public sealed class TodaySetupBrowserTests
     private static async Task OpenTodayAsync(IPage page, Uri origin)
     {
         await page.GotoAsync(new Uri(origin, "/").AbsoluteUri);
-        await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
+        await page.WaitForDashboardNavigationReadyAsync();
         await Expect(page.Locator(".page-layout.page-style-grid")).ToBeVisibleAsync();
         await Expect(page.Locator(".today-skeleton, [aria-busy=true]")).ToHaveCountAsync(0);
     }
@@ -489,6 +506,7 @@ public sealed class TodaySetupBrowserTests
     [InlineData(1280)]
     public async Task ThePrerenderedDashboardStaysVisibleWhileTheCircuitOpensItsUser(int width)
     {
+        // Arrange
         var fixture = new Fixture();
         fixture.CircuitOpening.Clear();
         await using var app = await StartAsync(fixture);
@@ -499,8 +517,11 @@ public sealed class TodaySetupBrowserTests
         await page.Context.ServeSubresourcesAsync(origin);
         var circuitStarted = page.WaitForWebSocketAsync();
 
+        // Act
         await page.GotoAsync(new Uri(origin, "/").AbsoluteUri);
         await circuitStarted;
+
+        // Assert
         var heading = page.GetByRole(AriaRole.Heading, new() { Name = "Get started", Level = 2 });
         await Expect(heading).ToBeVisibleAsync();
 
@@ -511,7 +532,7 @@ public sealed class TodaySetupBrowserTests
         await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToHaveCountAsync(0);
 
         fixture.CircuitOpening.Release();
-        await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
+        await page.WaitForDashboardNavigationReadyAsync();
         await Expect(heading).ToBeVisibleAsync();
     }
 
@@ -524,6 +545,7 @@ public sealed class TodaySetupBrowserTests
     [InlineData(1280, "cupertino")]
     public async Task SkiOnlyOwnersGetTodayWithoutNewspaper(int width, string style)
     {
+        // Arrange
         var designs = new FakeDesignStyles();
         designs.Save(Guid.Parse(FixtureAuthentication.Owner), style);
         var fixture = new Fixture { Designs = designs, ShowSki = true, SkiResortSaved = true };
@@ -547,7 +569,7 @@ public sealed class TodaySetupBrowserTests
         foreach (var path in new[] { "/", "/p/today", "/today" })
         {
             await page.GotoAsync(new Uri(origin, path).AbsoluteUri);
-            await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
+            await page.WaitForDashboardNavigationReadyAsync();
             await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
             await Expect(today).ToHaveCountAsync(1);
             await Expect(newspaper).ToHaveCountAsync(0);
@@ -556,7 +578,10 @@ public sealed class TodaySetupBrowserTests
             await AssertNoGapsAsync(page, width);
         }
 
+        // Act
         fixture.ChangeSkiResort(saved: false);
+
+        // Assert
         await Expect(today).ToHaveCountAsync(0);
         await Expect(ski).ToHaveCountAsync(0);
 
