@@ -81,6 +81,7 @@ public sealed class TodaySetupBrowserTests
         await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
         var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 850 } });
         var origin = new Uri(app.Urls.Single());
+        await page.Context.ServeSubresourcesAsync(origin);
 
         async Task OpenAsync(string group)
         {
