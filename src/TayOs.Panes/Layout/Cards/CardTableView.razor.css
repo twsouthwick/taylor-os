@@ -27,7 +27,7 @@
 }
 
 .card-table th {
-    font-weight: 600;
+    font-weight: var(--weight-label);
     background: var(--surface-muted);
 }
 

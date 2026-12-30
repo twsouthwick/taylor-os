@@ -19,13 +19,13 @@
 
 .task-editor__field label {
     font-size: 0.875rem;
-    font-weight: 600;
+    font-weight: var(--weight-label);
 }
 
 .task-editor__optional,
 .task-editor__hint {
     color: var(--text-muted);
-    font-weight: 400;
+    font-weight: normal;
 }
 
 .task-editor__hint {

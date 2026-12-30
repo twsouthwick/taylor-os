@@ -11,7 +11,7 @@
 }
 
 .traffic-modes button[aria-pressed="true"] {
-    font-weight: bold;
+    font-weight: var(--weight-strong);
     border-color: currentColor;
 }
 

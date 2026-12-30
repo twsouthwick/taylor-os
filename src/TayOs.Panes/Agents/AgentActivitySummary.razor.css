@@ -15,7 +15,7 @@
     background: var(--surface);
     color: inherit;
     text-align: start;
-    font-weight: 400;
+    font-weight: normal;
 }
 
 .activity-tile:hover {
@@ -30,7 +30,7 @@
 
 .activity-tile__count {
     font-size: 1.375rem;
-    font-weight: 700;
+    font-weight: var(--weight-strong);
     line-height: 1.2;
 }
 
@@ -41,7 +41,7 @@
 .activity-tile__label {
     color: var(--text-muted);
     font-size: 0.875rem;
-    font-weight: 600;
+    font-weight: var(--weight-label);
 }
 
 .activity-summary__clear {

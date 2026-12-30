@@ -2,9 +2,10 @@
     container: pane / inline-size;
     min-width: 0;
     padding: var(--panel-padding);
-    border: 1px solid var(--line);
+    border: 1px solid var(--pane-border-color);
     border-radius: var(--radius);
-    background: var(--surface);
+    background: var(--surface-pane);
+    box-shadow: var(--pane-shadow);
     overflow-wrap: anywhere;
 }
 
@@ -170,7 +171,7 @@
 
 .pane-layout__rail-label {
     flex: none;
-    font-weight: 600;
+    font-weight: var(--weight-label);
     white-space: nowrap;
 }
 
@@ -255,12 +256,12 @@
     justify-content: space-between;
     gap: 0.75rem;
     padding: 0.75rem 0;
-    border-block-end: 1px solid var(--line);
+    border-block-end: var(--separator);
     background: var(--surface);
 }
 
 .pane-layout__sheet-title {
-    font-weight: 600;
+    font-weight: var(--weight-label);
 }
 
 .pane-layout__sheet-title:focus {
@@ -281,7 +282,7 @@
     background: var(--surface-muted);
     color: var(--text);
     font: inherit;
-    font-weight: 600;
+    font-weight: var(--weight-label);
     cursor: pointer;
 }
 
@@ -302,7 +303,7 @@
     background: var(--accent);
     color: var(--on-accent);
     font: inherit;
-    font-weight: 600;
+    font-weight: var(--weight-label);
     cursor: pointer;
 }
 

@@ -45,7 +45,7 @@
 }
 
 .thread-message__sender {
-    font-weight: 600;
+    font-weight: var(--weight-label);
     color: var(--text);
 }
 

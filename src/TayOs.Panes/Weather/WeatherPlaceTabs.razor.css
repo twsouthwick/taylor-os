@@ -2,7 +2,7 @@
     position: relative;
     margin-inline: -0.25rem;
     padding: 0.25rem;
-    border-block-end: 1px solid var(--line);
+    border-block-end: var(--separator);
     background: var(--canvas);
 }
 
@@ -63,7 +63,7 @@
     border-radius: var(--radius-small) var(--radius-small) 0 0;
     background: transparent;
     color: var(--text-muted);
-    font-weight: 600;
+    font-weight: var(--weight-label);
 }
 
 .weather-tabs__tab:hover {

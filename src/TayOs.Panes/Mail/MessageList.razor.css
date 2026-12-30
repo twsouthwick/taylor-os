@@ -9,7 +9,7 @@
 
 .folder-header {
     padding: 0.75rem 1rem;
-    border-bottom: 1px solid var(--line);
+    border-bottom: var(--separator);
 }
 
 .folder-header h3 {
@@ -27,7 +27,7 @@
 .message-row.placeholder {
     box-sizing: border-box;
     height: 64px;
-    border-bottom: 1px solid var(--line);
+    border-bottom: var(--separator);
     background: var(--surface-muted);
 }
 

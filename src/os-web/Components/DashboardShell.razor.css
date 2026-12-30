@@ -122,7 +122,7 @@
     gap: 0.4rem;
     color: var(--text-muted);
     font-size: 0.8125rem;
-    font-weight: 500;
+    font-weight: var(--weight-medium);
     text-decoration: none;
 }
 
@@ -174,6 +174,7 @@ a.header-status {
     border-color: transparent;
     background: transparent;
     color: var(--text-muted);
+    border-radius: var(--radius-nav);
     font-size: 0.9375rem;
     overflow-wrap: anywhere;
     text-align: start;
@@ -181,7 +182,6 @@ a.header-status {
 
 a.tab-button {
     display: block;
-    border-radius: var(--radius);
     text-decoration: none;
 }
 
@@ -197,9 +197,10 @@ a.tab-button {
 
 .tab-button.active,
 .tab-button.active:hover {
-    background: var(--accent-soft);
-    color: var(--accent);
-    font-weight: 700;
+    background: var(--nav-selected-bg);
+    color: var(--nav-selected-text);
+    font-weight: var(--nav-selected-weight);
+    box-shadow: var(--nav-selected-indicator);
 }
 
 .tab-panel {
@@ -222,15 +223,16 @@ a.tab-button {
     gap: 0.85rem;
     min-width: 0;
     padding: var(--panel-padding);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--surface);
+    border: var(--card-border);
+    border-radius: var(--radius-card);
+    background: var(--surface-card);
+    box-shadow: var(--card-shadow);
     overflow-wrap: anywhere;
 }
 
 .dashboard-shell ::deep .tab-section > h2 {
     padding-block-end: 0.625rem;
-    border-block-end: 1px solid var(--line);
+    border-block-end: var(--separator);
 }
 
 .dashboard-shell ::deep .tab-section > button,
@@ -253,8 +255,8 @@ a.tab-button {
     flex-wrap: wrap;
     justify-content: space-between;
     gap: 0.75rem;
-    border-bottom: 1px solid var(--line);
-    padding-bottom: 0.75rem;
+    border-bottom: var(--separator);
+    padding-bottom: var(--list-row-padding);
 }
 
 .dashboard-shell ::deep .detail-list > li:last-child {
@@ -278,7 +280,7 @@ a.tab-button {
     background: var(--accent-soft);
     color: var(--accent);
     font-size: 0.75rem;
-    font-weight: 600;
+    font-weight: var(--weight-label);
 }
 
 .dashboard-shell ::deep .detail-card {
@@ -425,5 +427,11 @@ a.tab-button {
 
     .tab-bar .tab-button {
         min-block-size: var(--control-height-large);
+    }
+}
+
+@media (forced-colors: active) {
+    .tab-button.active {
+        border-inline-start: var(--selected-indicator-width) solid Highlight;
     }
 }

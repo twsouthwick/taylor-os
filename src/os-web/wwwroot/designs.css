@@ -1,48 +1,70 @@
 /*
- * Design styles set shape, elevation, typography, density, strokes, focus and interaction states.
- * Palettes in themes.css set colors only. Panes and shared controls use these tokens instead of
- * literal values, so a style can restyle the whole dashboard from this file.
- * Taylor is the default and the fallback when <html> has no data-design attribute.
+ * Design styles set shape, elevation, typography, density, strokes, focus and interaction states, and how
+ * navigation, lists, cards, buttons, fields and switches present themselves. Palettes in themes.css set colors
+ * only, and these tokens derive every color from the palette. Panes and shared controls use these tokens instead
+ * of literal values, so a style can restyle the whole dashboard from this file.
+ *
+ * Fluent is defined on :root, so it's the default and the fallback for a missing or unknown data-design value.
+ * Material and Cupertino override tokens in their own rules. Fonts come from local stacks only; each style also
+ * differs in type scale, weights and tracking, so the styles stay distinct when their preferred fonts are missing.
  */
-:root,
-:root[data-design="taylor"] {
+
+/* Fluent: inspired by Fluent 2's small corners, stroked and layered surfaces, compact controls and accent bars. */
+:root {
     /* Shape */
     --radius-xsmall: 0.25rem;
-    --radius-small: 0.5rem;
-    --radius: 0.625rem;
+    --radius-small: 0.25rem;
+    --radius: 0.5rem;
     --radius-large: 0.75rem;
     --radius-pill: 999px;
-    /* Component shapes: buttons, text fields and selects, and cards. */
-    --radius-button: var(--radius-small);
-    --radius-field: var(--radius-small);
-    --radius-card: var(--radius-small);
+    /* Component shapes: buttons, text fields and selects, cards, and navigation items. */
+    --radius-button: var(--radius-xsmall);
+    --radius-field: var(--radius-xsmall);
+    --radius-card: var(--radius);
+    --radius-nav: var(--radius-xsmall);
 
-    /* Surfaces: a style can tint cards from the palette; it never sets its own colors. */
+    /* Surfaces: a pane's outer surface and the cards inside it. A style tints them from the palette. */
+    --surface-pane: var(--surface);
+    --pane-border-color: var(--line);
+    --pane-shadow: none;
     --surface-card: var(--surface);
+    --card-border-color: var(--line);
+    --card-border: 1px solid var(--card-border-color);
+    --card-shadow: var(--elevation-1);
 
     /* Elevation: raised controls, dialogs, and popovers or toasts. */
-    --elevation-1: 0 0.125rem 0.375rem var(--shadow);
-    --elevation-2: 0 3px 6px 2px var(--shadow);
-    --elevation-3: 0 0.5rem 1.5rem var(--shadow);
+    --elevation-1: 0 1px 2px var(--shadow), 0 0 2px var(--shadow);
+    --elevation-2: 0 2px 4px var(--shadow), 0 0 2px var(--shadow);
+    --elevation-3: 0 4px 8px var(--shadow), 0 0 2px var(--shadow);
     /* Surfaces docked to the bottom edge cast their shadow upward. */
-    --elevation-bar: 0 -1px 2px var(--shadow);
-    --elevation-sheet: 0 -0.5rem 1.5rem rgb(0 0 0 / 0.2);
+    --elevation-bar: 0 -1px 2px var(--shadow), 0 0 2px var(--shadow);
+    --elevation-sheet: 0 -4px 8px var(--shadow), 0 0 2px var(--shadow);
 
-    /* Typography */
-    --font-body: system-ui, sans-serif;
-    --font-heading: var(--font-body);
-    --font-mono: ui-monospace, monospace;
+    /* Typography: Segoe UI where available, then Selawik and Noto Sans; semibold, untracked headings. */
+    --font-body: "Segoe UI Variable Text", "Segoe UI", Selawik, "Noto Sans", "Open Sans", system-ui, sans-serif;
+    --font-heading: "Segoe UI Variable Display", var(--font-body);
+    --font-mono: "Cascadia Mono", ui-monospace, "Noto Sans Mono", monospace;
     /* Editorial type for the Newspaper page: a local serif stack. */
-    --font-editorial: Charter, "Bitstream Charter", "Sitka Text", Cambria, Georgia, serif;
-    --heading-weight: 650;
-    --subheading-weight: 700;
+    --font-editorial: "Sitka Text", Cambria, "Noto Serif", Georgia, serif;
+    --type-h1: clamp(1.5rem, 2.6vw, 1.75rem);
+    --type-h2: 1.25rem;
+    --type-h3: 1rem;
+    --heading-tracking: 0;
+    /* H1, H2 and H3-H5. */
+    --heading-weight: 600;
+    --title-weight: 600;
+    --subheading-weight: 600;
+    /* Emphasized labels, strong values and medium metadata in panes. */
+    --weight-label: 600;
+    --weight-strong: 700;
+    --weight-medium: 500;
 
     /* Density */
-    --control-height-small: 2rem;
-    --control-height: 2.25rem;
-    --control-height-large: 2.75rem;
+    --control-height-small: 1.75rem;
+    --control-height: 2rem;
+    --control-height-large: 2.5rem;
     --field-min-height: auto;
-    --control-padding: 0.4rem 0.7rem;
+    --control-padding: 0.25rem 0.625rem;
     --touch-target: 44px;
     --space-1: 0.25rem;
     --space-2: 0.5rem;
@@ -54,42 +76,97 @@
     --gutter: clamp(0.875rem, 3vw, 2rem);
     --panel-padding: clamp(0.875rem, 2.5vw, 1.5rem);
 
-    /* Strokes, focus and selection */
+    /* Strokes, focus and selection. The surface-colored inner ring separates the strong outer stroke from filled controls. */
     --control-border-width: 1px;
     --focus-ring-width: 2px;
-    --focus-ring-offset: 3px;
-    --focus-ring: var(--focus-ring-width) solid var(--accent);
-    --focus-ring-inner: none;
+    --focus-ring-offset: 1px;
+    --focus-ring: var(--focus-ring-width) solid var(--text);
+    --focus-ring-inner: 0 0 0 var(--focus-ring-offset) var(--surface);
     --selected-indicator-width: 3px;
     --selected-ring-width: 2px;
 
+    /* Navigation: a neutral selected item marked with an accent bar. */
+    --nav-selected-bg: var(--surface-muted);
+    --nav-selected-text: var(--text);
+    --nav-selected-indicator: inset var(--selected-indicator-width) 0 0 var(--accent);
+    /* Horizontal tabs and segmented navigation mark the selected item along its bottom edge. */
+    --tab-selected-indicator: inset 0 calc(-1 * var(--selected-indicator-width)) 0 var(--accent);
+    --nav-selected-weight: var(--weight-strong);
+
+    /* Lists: full-width dividers between compact rows. */
+    --separator-width: 1px;
+    --separator-color: var(--line);
+    --separator: var(--separator-width) solid var(--separator-color);
+    --list-row-padding: 0.5rem;
+
+    /* Buttons: outlined secondary buttons, filled primary buttons, and outlined destructive buttons. */
+    --button-bg: var(--surface);
+    --button-text: var(--text);
+    --button-border-color: var(--control-border);
+    --button-weight: 600;
+    --button-font-size: 0.875rem;
+    --button-tracking: 0;
+    --button-destructive-bg: transparent;
+    --button-destructive-border-color: currentColor;
+
+    /* Text fields and selects: a stroke with a stronger bottom edge, and an accent underline when focused. */
+    --field-bg: var(--surface);
+    --field-border-color: var(--control-border);
+    --field-border-bottom-color: var(--text-muted);
+    --field-focus-indicator: inset 0 -2px 0 var(--accent);
+
+    /* Switches: a small outlined track. */
+    --switch-width: 2.5rem;
+    --switch-height: 1.25rem;
+    --switch-thumb: 0.75rem;
+    --switch-thumb-checked: 0.75rem;
+    --switch-track: transparent;
+    --switch-track-border: var(--text-muted);
+    --switch-thumb-color: var(--text-muted);
+    --switch-track-checked: var(--accent);
+    --switch-thumb-checked-color: var(--on-accent);
+    --switch-thumb-shadow: none;
+
     /* Interaction states: hover and pressed backgrounds for neutral and accent-tinted controls. */
-    --state-hover: var(--surface-muted);
-    --state-pressed: var(--surface-muted);
-    --state-hover-accent: var(--accent-soft);
+    --state-hover: color-mix(in srgb, var(--text) 4%, var(--surface));
+    --state-pressed: color-mix(in srgb, var(--text) 8%, var(--surface));
+    --state-hover-accent: color-mix(in srgb, var(--accent) 8%, var(--surface));
     /* Hovered filled (primary) buttons: links and pane actions, then native buttons. */
-    --state-hover-filled: var(--state-hover-accent);
-    --state-hover-filled-text: var(--accent);
-    --state-hover-filled-button: var(--state-hover);
+    --state-hover-filled: color-mix(in srgb, var(--on-accent) 8%, var(--accent));
+    --state-hover-filled-text: var(--on-accent);
+    --state-hover-filled-button: var(--state-hover-filled);
+    --button-hover-bg: var(--state-hover);
+    --button-pressed-bg: var(--state-pressed);
+}
+
+@media (max-width: 56rem), (pointer: coarse) {
+    :root {
+        --control-height-large: max(2.5rem, var(--touch-target));
+        --field-min-height: var(--touch-target);
+    }
 }
 
 /*
- * Material: inspired by Material Design 3's shape scale, tonal surfaces, elevation levels and state layers.
- * Fonts come from local stacks only; Roboto is used when the device has it.
+ * Material: inspired by Material Design 3's shape scale, tonal surfaces, elevation levels, state layers, pill
+ * navigation indicators and filled text fields. Roboto is used when the device has it.
  */
 :root[data-design="material"] {
-    /* Shape: extra-small 4, small 8, medium 12 and large 16; fully rounded buttons and chips. */
-    --radius-xsmall: 0.25rem;
+    /* Shape: extra-small 4, small 8, medium 12 and large 16; fully rounded buttons, chips and navigation. */
     --radius-small: 0.5rem;
     --radius: 0.75rem;
     --radius-large: 1rem;
-    --radius-pill: 999px;
     --radius-button: var(--radius-pill);
-    --radius-field: var(--radius-xsmall);
+    /* Filled text fields round only their top corners. */
+    --radius-field: var(--radius-xsmall) var(--radius-xsmall) 0 0;
     --radius-card: var(--radius);
+    --radius-nav: var(--radius-pill);
 
-    /* Tonal surfaces: cards carry a light tint of the palette's accent. */
-    --surface-card: color-mix(in srgb, var(--accent) 5%, var(--surface));
+    /* Tonal surfaces: elevated, borderless panes and cards; cards are tinted with the palette's accent. */
+    --pane-border-color: transparent;
+    --pane-shadow: var(--elevation-1);
+    --surface-card: color-mix(in srgb, var(--accent) 6%, var(--surface));
+    --card-border-color: transparent;
+    --card-shadow: var(--elevation-1);
 
     /* Elevation levels 1-3: a tight key shadow under a softer ambient one. */
     --elevation-1: 0 1px 2px var(--shadow), 0 1px 3px 1px var(--shadow);
@@ -98,79 +175,91 @@
     --elevation-bar: 0 -1px 3px var(--shadow);
     --elevation-sheet: 0 -1px 3px var(--shadow), 0 -4px 8px 3px rgb(0 0 0 / 0.15);
 
-    /* Typography: regular headlines and medium titles. */
-    --font-body: Roboto, system-ui, sans-serif;
+    /* Typography: Roboto, then its Droid and Arimo relatives; large regular headlines and medium labels. */
+    --font-body: Roboto, "Roboto Flex", "Droid Sans", Arimo, "Liberation Sans", Arial, system-ui, sans-serif;
+    --font-heading: var(--font-body);
+    --font-mono: "Roboto Mono", "Droid Sans Mono", ui-monospace, monospace;
     --font-editorial: "Roboto Serif", "Noto Serif", Georgia, serif;
+    --type-h1: clamp(1.75rem, 3.2vw, 2.25rem);
+    --type-h2: 1.375rem;
+    --type-h3: 1rem;
+    --heading-tracking: 0;
     --heading-weight: 400;
+    --title-weight: 400;
     --subheading-weight: 500;
+    --weight-label: 500;
+    --weight-strong: 600;
 
     /* Density: 40px buttons and 48px touch targets. */
     --control-height-small: 2rem;
     --control-height: 2.5rem;
     --control-height-large: 3rem;
-    --control-padding: 0.5rem 0.75rem;
+    --control-padding: 0.5rem 1rem;
     --touch-target: 48px;
 
-    /* Focus: a thicker ring set close to the control. */
+    /* Focus: a thicker accent ring set close to the control. */
     --focus-ring-width: 3px;
     --focus-ring-offset: 2px;
+    --focus-ring: var(--focus-ring-width) solid var(--accent);
+    --focus-ring-inner: 0 0 0 0 transparent;
+
+    /* Navigation: a pill-shaped tonal indicator behind the selected item. */
+    --nav-selected-bg: var(--accent-soft);
+    --nav-selected-text: var(--accent);
+    --nav-selected-indicator: 0 0 0 0 transparent;
+    --tab-selected-indicator: var(--nav-selected-indicator);
+
+    /* Lists: no dividers; rows are separated by space and state layers. */
+    --separator-color: transparent;
+    --list-row-padding: 0.75rem;
+
+    /* Buttons: outlined pill secondaries with accent labels, and tonal destructive buttons. */
+    --button-text: var(--accent);
+    --button-tracking: 0.00714em;
+    --button-weight: 500;
+    --button-destructive-bg: color-mix(in srgb, var(--danger) 12%, var(--surface));
+    --button-destructive-border-color: transparent;
+
+    /* Text fields and selects: filled, with an active indicator along the bottom edge. */
+    --field-bg: color-mix(in srgb, var(--text) 6%, var(--surface));
+    --field-border-color: transparent;
+    --field-border-bottom-color: var(--text-muted);
+
+    /* Switches: a tall pill track whose thumb grows when on. */
+    --switch-width: 3.25rem;
+    --switch-height: 2rem;
+    --switch-thumb: 1rem;
+    --switch-thumb-checked: 1.5rem;
+    --switch-track: var(--surface-muted);
+    --switch-track-border: var(--control-border);
+    --switch-thumb-color: var(--control-border);
 
     /* State layers: 8% hover and 12% pressed overlays of the content color. */
     --state-hover: color-mix(in srgb, var(--text) 8%, var(--surface));
     --state-pressed: color-mix(in srgb, var(--text) 12%, var(--surface));
     --state-hover-accent: color-mix(in srgb, var(--accent) 12%, var(--surface));
     --state-hover-filled: color-mix(in srgb, var(--on-accent) 8%, var(--accent));
-    --state-hover-filled-text: var(--on-accent);
-    --state-hover-filled-button: var(--state-hover-filled);
+    --button-hover-bg: var(--state-hover-accent);
 }
 
-/* Fluent: inspired by Fluent 2's small corners, layered shadows and compact controls. */
-:root[data-design="fluent"] {
-    --radius-small: var(--radius-xsmall);
-    --radius: 0.5rem;
-    --radius-card: var(--radius);
-
-    --elevation-1: 0 1px 2px var(--shadow), 0 0 2px var(--shadow);
-    --elevation-2: 0 2px 4px var(--shadow), 0 0 2px var(--shadow);
-    --elevation-3: 0 4px 8px var(--shadow), 0 0 2px var(--shadow);
-    --elevation-bar: 0 -1px 2px var(--shadow), 0 0 2px var(--shadow);
-    --elevation-sheet: 0 -4px 8px var(--shadow), 0 0 2px var(--shadow);
-
-    --font-body: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
-    --font-editorial: "Sitka Text", Cambria, Georgia, serif;
-    --heading-weight: 600;
-    --subheading-weight: 600;
-
-    --control-height-small: 1.75rem;
-    --control-height: 2rem;
-    --control-height-large: 2.5rem;
-    --control-padding: 0.25rem 0.625rem;
-
-    /* The surface-colored inner ring separates the strong outer stroke from filled controls. */
-    --focus-ring-offset: 1px;
-    --focus-ring: var(--focus-ring-width) solid var(--text);
-    --focus-ring-inner: 0 0 0 var(--focus-ring-offset) var(--surface);
-
-    --state-hover: color-mix(in srgb, var(--text) 3%, var(--surface));
-    --state-pressed: color-mix(in srgb, var(--text) 6%, var(--surface));
-    --state-hover-accent: color-mix(in srgb, var(--accent) 8%, var(--surface));
-    --state-hover-filled: color-mix(in srgb, var(--on-accent) 5%, var(--accent));
-    --state-hover-filled-text: var(--on-accent);
-    --state-hover-filled-button: var(--state-hover-filled);
-}
-
-@media (max-width: 56rem), (pointer: coarse) {
-    :root[data-design="fluent"] {
-        --control-height-large: max(2.5rem, var(--touch-target));
-        --field-min-height: var(--touch-target);
-    }
-}
-
-/* Cupertino: rounded groups, hairline separators and restrained elevation. */
+/*
+ * Cupertino: inspired by Apple's grouped lists: content groups sit on the page background, with hairline
+ * separators, tinted buttons, a filled selected item, large bold titles, 44px controls and green switches.
+ */
 :root[data-design="cupertino"] {
     --radius-small: 0.625rem;
     --radius: 0.75rem;
+    --radius-large: 1rem;
+    --radius-button: var(--radius-small);
+    --radius-field: var(--radius-small);
     --radius-card: var(--radius);
+    --radius-nav: var(--radius-small);
+
+    /* Grouped surfaces: panes take the page background; cards are borderless, unshadowed groups on it. */
+    --surface-pane: var(--canvas);
+    --pane-border-color: transparent;
+    --card-border-color: transparent;
+    --card-shadow: none;
 
     --elevation-1: none;
     --elevation-2: 0 2px 8px var(--shadow);
@@ -178,21 +267,70 @@
     --elevation-bar: none;
     --elevation-sheet: 0 -2px 8px var(--shadow);
 
-    --font-body: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    /* Typography: the Apple system font, then Helvetica and its local clones; bold, tightly tracked titles. */
+    --font-body: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Helvetica, "Nimbus Sans", "TeX Gyre Heros", Inter, system-ui, sans-serif;
+    --font-heading: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", Helvetica, "Nimbus Sans", "TeX Gyre Heros", Inter, system-ui, sans-serif;
+    --font-mono: ui-monospace, "SF Mono", Menlo, "Nimbus Mono PS", monospace;
     --font-editorial: "New York", ui-serif, "Iowan Old Style", Georgia, serif;
+    --type-h1: clamp(1.75rem, 3.4vw, 2.125rem);
+    --type-h2: 1.375rem;
+    --type-h3: 1.0625rem;
+    --heading-tracking: -0.022em;
     --heading-weight: 700;
+    --title-weight: 700;
     --subheading-weight: 600;
 
     --control-height-small: var(--touch-target);
     --control-height: var(--touch-target);
     --control-height-large: max(3rem, var(--touch-target));
     --field-min-height: var(--touch-target);
+    --control-padding: 0.5rem 0.875rem;
 
-    /* Keep the default 1px strokes and accent focus ring for contrast. */
-    --state-hover: color-mix(in srgb, var(--text) 4%, var(--surface));
-    --state-pressed: color-mix(in srgb, var(--text) 8%, var(--surface));
+    /* Focus: a wide, soft accent halo that hugs the control. */
+    --focus-ring-width: 4px;
+    --focus-ring-offset: 0px;
+    --focus-ring: var(--focus-ring-width) solid color-mix(in srgb, var(--accent) 70%, var(--canvas));
+    --focus-ring-inner: 0 0 0 0 transparent;
+
+    /* Navigation: the selected item is filled with the accent. */
+    --nav-selected-bg: var(--accent);
+    --nav-selected-text: var(--on-accent);
+    --nav-selected-indicator: 0 0 0 0 transparent;
+    --tab-selected-indicator: var(--nav-selected-indicator);
+
+    /* Lists: hairline dividers between tall rows. */
+    --separator-width: 0.5px;
+    --list-row-padding: 0.75rem;
+
+    /* Buttons: borderless, accent-tinted secondaries and plain destructive labels. */
+    --button-bg: color-mix(in srgb, var(--accent) 12%, var(--surface));
+    --button-text: var(--accent);
+    --button-border-color: transparent;
+    --button-weight: 500;
+    --button-font-size: 0.9375rem;
+    --button-tracking: -0.01em;
+    --button-destructive-border-color: transparent;
+
+    /* Text fields and selects: rounded and evenly stroked, with no underline. */
+    --field-border-bottom-color: var(--field-border-color);
+    --field-focus-indicator: 0 0 0 0 transparent;
+
+    /* Switches: a wide pill that fills green, with a raised round thumb. */
+    --switch-width: 3.1875rem;
+    --switch-height: 1.9375rem;
+    --switch-thumb: 1.6875rem;
+    --switch-thumb-checked: 1.6875rem;
+    --switch-track: color-mix(in srgb, var(--text) 16%, var(--surface));
+    --switch-track-border: transparent;
+    --switch-thumb-color: var(--surface);
+    --switch-track-checked: var(--success);
+    --switch-thumb-checked-color: var(--surface);
+    --switch-thumb-shadow: 0 2px 4px color-mix(in srgb, var(--text) 25%, transparent);
+
+    --state-hover: color-mix(in srgb, var(--text) 5%, var(--surface));
+    --state-pressed: color-mix(in srgb, var(--text) 10%, var(--surface));
     --state-hover-accent: color-mix(in srgb, var(--accent) 10%, var(--surface));
-    --state-hover-filled: color-mix(in srgb, var(--on-accent) 5%, var(--accent));
-    --state-hover-filled-text: var(--on-accent);
-    --state-hover-filled-button: var(--state-hover-filled);
+    --state-hover-filled: color-mix(in srgb, var(--on-accent) 8%, var(--accent));
+    --button-hover-bg: color-mix(in srgb, var(--accent) 20%, var(--surface));
+    --button-pressed-bg: color-mix(in srgb, var(--accent) 24%, var(--surface));
 }
