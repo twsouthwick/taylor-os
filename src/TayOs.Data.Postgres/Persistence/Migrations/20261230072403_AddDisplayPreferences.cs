@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace TayOs.Data.Postgres.Persistence.Migrations;
 
 /// <inheritdoc />
-public partial class _20261230072403_AddDisplayPreferences : Migration
+internal partial class _20261230072403_AddDisplayPreferences : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)

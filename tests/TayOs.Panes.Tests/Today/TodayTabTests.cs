@@ -336,6 +336,28 @@ public sealed partial class TodayTabTests
     }
 
     [Fact]
+    public async Task ACustomPageUsingTheTodayTemplateKeepsTheDeviceTimeZone()
+    {
+        // Arrange
+        var (context, layouts, _, _) = EditorContext();
+        await using var _ = context;
+        AddPages(context, new CustomPage("t2", "Work day", "star", "grid", 0, false, PageLayout.Empty) { TemplateId = "today" });
+        layouts.Saved["t2"] = NowNext;
+        context.Services.AddCascadingValue(_ => new PaneNavigation(CustomPagePaneView.Destination("t2"), default));
+        var preferences = Substitute.For<IUserDisplayPreferences>();
+        preferences.GetAsync(Arg.Any<CancellationToken>()).Returns(
+            new DisplayPreferences("sage", TimeZoneInfo.FindSystemTimeZoneById("Pacific/Honolulu")));
+        context.Services.AddSingleton(preferences);
+
+        // Act
+        var tab = Render(context, OwnerContext());
+
+        // Assert
+        tab.WaitForAssertion(() => Assert.Equal("Mon, Mar 9", tab.Find(".pane-command-bar__badge").TextContent));
+        Assert.Contains("Time zone: UTC", tab.Markup);
+    }
+
+    [Fact]
     public async Task AgendaShowsOwnedEventsConflictsAndFreeTimeInTheDeviceTimeZone()
     {
         var calendars = new FakeCalendars(Account(

@@ -21,7 +21,7 @@ internal sealed class UserDisplayPreferences(ITayOsUser user, IOwnerChangePublis
         await using var db = await user.Data.CreatePlatformDbContextAsync(ct);
         var saved = await db.DashboardPreferences.Select(row => new { row.Theme, row.DisplayTimeZone }).SingleOrDefaultAsync(ct);
         return new(saved?.Theme is { } theme && DashboardTheme.IsAvailable(theme) ? theme : DashboardTheme.DefaultId,
-            saved?.DisplayTimeZone is { } zoneId ? CalendarAgenda.FindZone(zoneId) : null);
+            saved?.DisplayTimeZone is { } zoneId && TimeZoneInfo.TryFindSystemTimeZoneById(zoneId, out var zone) ? zone : null);
     }
 
     public Task SetThemeAsync(string themeId, CancellationToken ct)

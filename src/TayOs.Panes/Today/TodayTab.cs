@@ -22,7 +22,8 @@ public sealed class TodayTab : TodayPagePane
     protected override string? Badge => State.Today?.ToString("ddd, MMM d");
     protected override string HomePageId => TodayPaneView.PaneId;
     protected override PageLayout DefaultLayout => _defaultLayout ??= CreateDefaultLayout();
-    private protected override IUserDisplayPreferences? DisplayPreferences => User?.Features.Get<IUserDisplayPreferences>();
+    private protected override IUserDisplayPreferences? DisplayPreferences =>
+        PageId == HomePageId ? User?.Features.Get<IUserDisplayPreferences>() : null;
 
     protected override void OnInitialized()
     {

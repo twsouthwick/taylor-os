@@ -24,11 +24,13 @@ public sealed class CalendarTabTests
     private readonly IAgentOrchestratorService _orchestrator = Substitute.For<IAgentOrchestratorService>();
     private BunitJSModuleInterop? _module;
 
-    [Fact]
-    public async Task ResettingTheDisplayTimeZoneReturnsCalendarEventsToDeviceTime()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ResettingTheDisplayTimeZoneReturnsCalendarEventsToDeviceTime(bool floating)
     {
         // Arrange
-        var review = Event("Review", 0, 1);
+        var review = Event("Review", 0, 1) with { IsFloating = floating };
         _source.ReadAsync(Arg.Any<CancellationToken>()).Returns(new[] { Account("work", "Work", "primary", review) });
         var zone = TimeZoneInfo.FindSystemTimeZoneById("America/Los_Angeles");
         var preferences = Substitute.For<IUserDisplayPreferences>();
@@ -36,7 +38,7 @@ public sealed class CalendarTabTests
         await using var ui = CreateContext(narrow: true);
         ui.Services.AddSingleton(preferences);
         var tab = Render(ui);
-        var localTime = TimeZoneInfo.ConvertTime(review.Start, zone).ToString("t");
+        var localTime = (floating ? review.Start : TimeZoneInfo.ConvertTime(review.Start, zone)).ToString("t");
         tab.WaitForAssertion(() => Assert.Contains(localTime, tab.Find(".timed .slot button").GetAttribute("aria-label")));
         await tab.Find(".timed .slot button").ClickAsync(new());
         Assert.Contains(localTime, tab.Find("#calendar-event-detail").TextContent);
@@ -48,7 +50,7 @@ public sealed class CalendarTabTests
 
         // Assert
         tab.WaitForAssertion(() => Assert.Contains($"{review.Start:t}", tab.Find(".timed .slot button").GetAttribute("aria-label")));
-        Assert.Contains($" ({TimeZoneInfo.Utc.Id})", tab.Find("#calendar-event-detail dd").TextContent);
+        Assert.Equal($"{review.Start:t} – {review.End:t} (UTC)", tab.Find("#calendar-event-detail dd").TextContent);
         Assert.Empty(_orchestrator.ReceivedCalls());
     }
 
