@@ -127,11 +127,13 @@ internal sealed class ImmichAccountProvider : ICredentialAccountProvider
         value.Length is > 0 and <= 64 && value.All(c => char.IsAsciiLetter(c) || c == '.');
 
     private static ServerVersion? ReadVersion(JsonElement root) =>
-        root.ValueKind == JsonValueKind.Object
-        && root.TryGetProperty("major", out var major) && major.TryGetInt32(out var majorValue) && majorValue >= 0
-        && root.TryGetProperty("minor", out var minor) && minor.TryGetInt32(out var minorValue) && minorValue >= 0
-        && root.TryGetProperty("patch", out var patch) && patch.TryGetInt32(out var patchValue) && patchValue >= 0
-            ? new(majorValue, minorValue, patchValue) : null;
+        root.ValueKind == JsonValueKind.Object && ReadComponent(root, "major") is { } major
+        && ReadComponent(root, "minor") is { } minor && ReadComponent(root, "patch") is { } patch
+            ? new(major, minor, patch) : null;
+
+    private static int? ReadComponent(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number
+        && value.TryGetInt32(out var number) && number >= 0 ? number : null;
 
     private static string[]? ReadPermissions(JsonElement root)
     {

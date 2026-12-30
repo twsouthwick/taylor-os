@@ -316,7 +316,22 @@ internal sealed class CredentialAccountHttp(IHttpMessageHandlerFactory handlers,
     {
         using var deadline = new CancellationTokenSource(Timeout, time);
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
-        var token = cancellation.Token;
+        try
+        {
+            return await VerifyWithinAsync(provider, credential, input, access, checkProvider, cancellation.Token);
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            // The host's deadline, not the owner, ended verification, so the server is slow or unreachable.
+            return (credential, new CredentialVerification.Refused(
+                $"{provider.Kind.Label} didn't respond in time. Try again when the server is reachable."));
+        }
+    }
+
+    private async Task<(ServerAccountCredential Credential, CredentialVerification Verification)?> VerifyWithinAsync(
+        ICredentialAccountProvider provider, ServerAccountCredential credential, IReadOnlyDictionary<string, string> input,
+        ConnectedAccountAccess access, Func<CancellationToken, Task> checkProvider, CancellationToken token)
+    {
         var header = provider.CredentialHeader;
         if (!CredentialHeaders.IsAllowed(header))
             return null;

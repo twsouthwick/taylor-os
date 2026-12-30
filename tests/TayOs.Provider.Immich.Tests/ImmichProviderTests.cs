@@ -139,6 +139,26 @@ public sealed class ImmichProviderTests
     }
 
     [Theory]
+    [InlineData("""{"major":"4","minor":0,"patch":1}""")]
+    [InlineData("""{"major":4,"minor":null,"patch":1}""")]
+    [InlineData("""{"major":4.5,"minor":0,"patch":1}""")]
+    [InlineData("""[4,0,1]""")]
+    public async Task AMalformedVersionResponseFailsVerificationWithoutSendingTheKeyFurther(string version)
+    {
+        // Arrange
+        await using var host = CreateHost();
+        var fake = new FakeServer { Version = version };
+        using var client = fake.Client(new(new Uri(Server + "/"), Key), "x-api-key");
+
+        // Act
+        var result = await Provider(host).CheckAsync(client, PhotosAccountAccess.Read, default);
+
+        // Assert
+        Assert.Null(result);
+        Assert.Equal(["/immich/api/server/version"], fake.Requests);
+    }
+
+    [Theory]
     [InlineData(null, "temporarily unavailable")]
     [InlineData(HttpStatusCode.BadGateway, "temporarily unavailable")]
     [InlineData(HttpStatusCode.Unauthorized, "rejected the API key")]

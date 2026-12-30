@@ -630,7 +630,66 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         Assert.DoesNotContain(logs, line => line.Contains(OldSecret, StringComparison.Ordinal));
     }
 
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task AServerThatDoesNotRespondBeforeTheVerificationDeadlineIsReportedAsUnavailable()
+    {
+        // Arrange
+        var clock = new FakeTimeProvider();
+        using var transport = new ResponseTransport(_ => new(HttpStatusCode.OK));
+        var http = new CredentialAccountHttp(new StubHandlerFactory(transport), clock, new CredentialPrivateNetwork());
+        var provider = new SlowProvider();
+        var verifying = http.VerifyAsync(provider, new(new Uri(Address), OldSecret), Fields(OldSecret), CalendarAccountAccess.Read,
+            default, _ => Task.CompletedTask);
+        await Task.WhenAny(provider.Started.Task, verifying);
+        Assert.True(provider.Started.Task.IsCompleted);
+
+        // Act
+        clock.Advance(CredentialAccountHttp.Timeout);
+        var verified = await verifying;
+
+        // Assert
+        Assert.Equal("Synthetic server didn't respond in time. Try again when the server is reachable.",
+            Assert.IsType<CredentialVerification.Refused>(verified?.Verification).Reason);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task CancellingVerificationIsNotReportedAsAnUnavailableServer()
+    {
+        // Arrange
+        using var transport = new ResponseTransport(_ => new(HttpStatusCode.OK));
+        var http = new CredentialAccountHttp(new StubHandlerFactory(transport), new FakeTimeProvider(), new CredentialPrivateNetwork());
+        var provider = new SlowProvider();
+        using var cancellation = new CancellationTokenSource();
+        var verifying = http.VerifyAsync(provider, new(new Uri(Address), OldSecret), Fields(OldSecret), CalendarAccountAccess.Read,
+            cancellation.Token, _ => Task.CompletedTask);
+        await Task.WhenAny(provider.Started.Task, verifying);
+        Assert.True(provider.Started.Task.IsCompleted);
+
+        // Act
+        await cancellation.CancelAsync();
+
+        // Assert
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => verifying);
+    }
+
     private static Dictionary<string, string> Fields(string key) => new() { ["key"] = key };
+
+    private sealed class SlowProvider : ICredentialAccountProvider
+    {
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public AccountProviderKind Kind => FakeProvider.ServerKind;
+
+        public ServerAccountCredential? Validate(IReadOnlyDictionary<string, string> fields) => new(new Uri(Address), fields["key"]);
+
+        public async Task<ProviderAccount?> VerifyAsync(HttpClient client, ConnectedAccountAccess access, CancellationToken ct)
+        {
+            Started.SetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            return null;
+        }
+    }
 
     [Fact]
     [Trait("Category", "Unit")]
