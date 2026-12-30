@@ -264,16 +264,15 @@ public sealed class TaskMutationTests
         var source = await RefreshedAsync(test, "Personal");
         var task = Item(source);
         using var cancellation = new CancellationTokenSource();
-        test.Provider.AfterPrepare = () =>
-        {
-            cancellation.Cancel();
-            return Task.CompletedTask;
-        };
+        // The checkpoint publishes the source change once it is saved, before the provider is contacted.
+        using var checkpointed = test.User.Changes.Watch(TaskChangeTopics.Sources("Personal"))
+            .RegisterChangeCallback(_ => cancellation.Cancel(), null);
 
         // Act
         var result = await test.Mutations.SetCompletedAsync(source.Source, task.Key, task.Version, true, cancellation.Token);
 
         // Assert
+        Assert.True(cancellation.IsCancellationRequested);
         Assert.True(result is TaskWriteUnavailable);
         Assert.Empty(test.Provider.Writes);
         Assert.Equal(TaskSourceStatus.Fresh, (await test.SourceAsync("Personal")).Status);

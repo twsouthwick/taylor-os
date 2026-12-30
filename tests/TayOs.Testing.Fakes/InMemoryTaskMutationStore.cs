@@ -5,7 +5,7 @@ namespace TayOs.Testing.Fakes;
 /// <summary>
 /// One owner's Tasks connections, saved sources and queued writes. Connections are added by the test; a fence holds its
 /// lease until <see cref="LoseLease"/> is called for its job. A single lock stands in for the owner lock, and it models no
-/// transactions; keep PostgreSQL tests for those.
+/// transactions; keep PostgreSQL tests for those. Like a database call, each store call throws once its token is cancelled.
 /// </summary>
 public sealed class InMemoryTaskMutationStore(Guid ownerId) : ITaskMutationStore
 {
@@ -72,6 +72,7 @@ public sealed class InMemoryTaskMutationStore(Guid ownerId) : ITaskMutationStore
 
     public Task<IReadOnlyList<TaskAccount>> ReadAccountsAsync(CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         lock (_gate)
             return Task.FromResult<IReadOnlyList<TaskAccount>>([.. _accounts.OrderBy(entry => entry.Key, StringComparer.Ordinal)
                 .Select(entry => new TaskAccount(entry.Key, entry.Value.DisplayName, entry.Value.Revision, entry.Value.Write))]);
@@ -79,6 +80,7 @@ public sealed class InMemoryTaskMutationStore(Guid ownerId) : ITaskMutationStore
 
     public Task<TaskStoredSource?> ReadSourceAsync(string alias, Guid revision, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         lock (_gate)
         {
             if (!_accounts.TryGetValue(alias, out var account) || account.Revision != revision)
@@ -92,6 +94,7 @@ public sealed class InMemoryTaskMutationStore(Guid ownerId) : ITaskMutationStore
 
     public Task<TaskWriteTarget> ReadWriteTargetAsync(TaskSourceKey source, TaskListKey list, string? taskId, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         lock (_gate)
         {
             _sources.TryGetValue(source.AccountAlias, out var saved);
@@ -104,12 +107,14 @@ public sealed class InMemoryTaskMutationStore(Guid ownerId) : ITaskMutationStore
 
     public Task<TaskWriteRequest?> ReadQueuedWriteAsync(Guid jobId, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         lock (_gate)
             return Task.FromResult(_queued.GetValueOrDefault(jobId));
     }
 
     public Task<TaskRefreshStart> BeginRefreshAsync(string alias, TaskJobFence fence, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         lock (_gate)
         {
             if (!_accounts.TryGetValue(alias, out var account))
@@ -128,6 +133,7 @@ public sealed class InMemoryTaskMutationStore(Guid ownerId) : ITaskMutationStore
     public Task<TaskFenceResult> RecordRefreshAsync(TaskSourceKey source, Guid? generation, TaskRefreshRecord record, TaskJobFence fence,
         CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         lock (_gate)
         {
             if (!HoldsLease(fence))
@@ -168,6 +174,7 @@ public sealed class InMemoryTaskMutationStore(Guid ownerId) : ITaskMutationStore
     public Task<TaskFenceResult> CheckpointAsync(TaskSourceKey source, Guid generation, Guid attempt, TaskJobFence? fence,
         CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         lock (_gate)
         {
             if (!CanWrite(source))
@@ -184,6 +191,7 @@ public sealed class InMemoryTaskMutationStore(Guid ownerId) : ITaskMutationStore
 
     public Task<ITaskWriteHold> HoldSendAsync(TaskSourceKey source, Guid attempt, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         lock (_gate)
         {
             _sources.TryGetValue(source.AccountAlias, out var saved);
@@ -198,6 +206,7 @@ public sealed class InMemoryTaskMutationStore(Guid ownerId) : ITaskMutationStore
     public Task<bool> ReplaceListAsync(TaskSourceKey source, TaskListKey list, IReadOnlyList<TaskItem> items, Guid receipt,
         CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         lock (_gate)
         {
             if (!_sources.TryGetValue(source.AccountAlias, out var saved) || saved.State.Generation != receipt ||
