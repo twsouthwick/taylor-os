@@ -9,7 +9,7 @@ the [README](../README.md#set-up). Provider details link to the
 Taylor OS is configured only through environment variables (in this stack, `.env` and
 [`compose.yaml`](compose.yaml)). App settings files, user secrets and the dashboard never hold
 provider credentials. Hosted connections are separate grants that each person makes in
-**Manage → Connections**.
+**Connections**.
 
 ## Provider matrix
 
@@ -24,12 +24,12 @@ unset.
 | Data Protection certificate (required outside Development) | `DataProtection__CertificatePath`, `DataProtection__CertificatePassword` | Encrypts the key ring that protects tokens, cursors, snippets, job results and cache entries | The app doesn't start. |
 | Sign-in (OIDC) | `TAYOS_OIDC_AUTHORITY`, `TAYOS_OIDC_ISSUER`, `TAYOS_OIDC_CLIENT_ID`, `TAYOS_OIDC_CLIENT_SECRET` | Signing in; every data surface is per signed-in owner | The app starts with sign-in and data surfaces disabled. |
 | Redis cache | `ConnectionStrings__cache` | A shared second-level cache for content Taylor OS can fetch again | In-memory cache only. See [Cache (Redis)](../README.md#cache-redis). |
-| Outlook (Microsoft Graph) | `GRAPH_CLIENT_ID`, `GRAPH_TENANT_ID` or `GRAPH_AUTHORITY`, `GRAPH_CLIENT_SECRET`, `TAYOS_CONNECTED_ACCOUNTS_ORIGIN` | Connecting Outlook in **Manage → Connections**: selectable mail, calendar and Microsoft To Do read/write access | Outlook can't be connected; existing connections can still be removed. |
+| Outlook (Microsoft Graph) | `GRAPH_CLIENT_ID`, `GRAPH_TENANT_ID` or `GRAPH_AUTHORITY`, `GRAPH_CLIENT_SECRET`, `TAYOS_CONNECTED_ACCOUNTS_ORIGIN` | Connecting Outlook in **Connections**: selectable mail, calendar and Microsoft To Do read/write access | Outlook can't be connected; existing connections can still be removed. |
 | Gmail, Google Calendar and Google Tasks | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `TAYOS_CONNECTED_ACCOUNTS_ORIGIN` | Connecting Gmail: selectable mail read/move, calendar read and tasks read/change access | Gmail can't be connected. |
 | Copilot | `COPILOT_GITHUB_TOKEN` | Classify, summarize, the Messages digest and agentic cleanup, all under one server token | Those jobs fail with "Copilot isn't configured"; nothing falls back to sample output. |
 | Embeddings | `EMBEDDINGS_ENDPOINT`, `EMBEDDINGS_MODEL`, `EMBEDDINGS_KEY`, optional `EMBEDDINGS_DIMENSIONS` and `EMBEDDINGS_SIMILARITY_THRESHOLD` | The semantic Inbox index, **More like this** and grouping cleanup by meaning | Cleanup groups by exact sender and subject only. See [optional integrations](../docs/developer/development.md#configure-optional-integrations). |
 | Private News feeds | `News__InternalFeeds__<n>__OwnerId`, `__Url`, `__Address` | One exact LAN feed URL for one owner | News fetches only public addresses. See [News subscriptions](../src/os-web/Data/README.md#news-subscriptions). |
-| Keyed providers | `Providers__<provider-id>__ApiKey` (AppHost parameter `<provider-id>-api-key`) | One shared API key for a provider that needs one, used for every owner | Manage › Connections lists the provider as not configured, and it makes no requests. |
+| Keyed providers | `Providers__<provider-id>__ApiKey` (AppHost parameter `<provider-id>-api-key`) | One shared API key for a provider that needs one, used for every owner | Connections lists the provider as not configured, and it makes no requests. |
 
 For Traffic cameras, configure `idaho-511-api-key` and `udot-traffic-api-key` independently with keys
 from the [Idaho 511](https://511.idaho.gov/developers/doc) and [UDOT Traffic](https://www.udottraffic.utah.gov/developers/doc)
@@ -90,7 +90,7 @@ Revoke a leaked provider credential at the provider first, then rotate it here.
 2. On first sign-in, Taylor OS creates an empty owner for their issuer and subject. Email is only
    display text, so two people with the same email stay separate, and a changed email keeps the
    same data. Changing the issuer (for example `AUTH_HOST`) gives everyone a new, empty owner.
-3. Each person connects their own mailboxes in **Manage → Connections** and selects the access they want to grant.
+3. Each person connects their own mailboxes in **Connections** and selects the access they want to grant.
    Move mail access makes cleanup available; each cleanup still requires a confirmed preview.
    If Entra requires admin consent, an administrator approves the app
    once for the tenant. For a Google app in Testing, add each person as a test user. Connecting a
@@ -98,7 +98,7 @@ Revoke a leaked provider credential at the provider first, then rotate it here.
    selected mailbox in Today's **Inbox digest**.
 4. **Remove a person** by disabling them in the sign-in provider and restarting Taylor OS, which
    revokes every session. This keeps their data. To delete mailbox data, they (or you, while they
-   can still sign in) remove each connection in **Manage → Connections** first, which deletes its tokens, Inbox
+   can still sign in) remove each connection in **Connections** first, which deletes its tokens, Inbox
    copy, suggestions, embeddings, plans and jobs without changing the mailbox. Account removal
    doesn't revoke the grant at the provider; revoke it in the provider's consent settings. Deleting
    a whole owner and the rest of their data (News, digests, job history) has no supported
@@ -176,7 +176,7 @@ enable a schedule.
 ### Provider setup
 
 Server configuration makes a provider available; it doesn't make it run for anyone. In
-**Manage → Connections**, a signed-in owner can add what a provider uses: an account, feed,
+**Connections**, a signed-in owner can add what a provider uses: an account, feed,
 weather place or traffic camera. Services that require a separate opt-in have an **On/Off** switch
 where they're used. GitHub Copilot and embeddings are under **AI and assistance**; NOAA radar and
 alerts are under **Weather places**; DriveBC is under **Traffic cameras**.
@@ -331,7 +331,7 @@ the app exits without running against the old schema. There are no automatic dow
 
 The `DropSharedConnectedAccounts` migration intentionally discards legacy connected accounts,
 including grants and data tied to those connections by foreign keys. After this upgrade, users
-must reconnect their Google or Microsoft accounts in **Manage > Connections**.
+must reconnect their Google or Microsoft accounts in **Connections**.
 
 ### One-time reset for pre-baseline databases
 

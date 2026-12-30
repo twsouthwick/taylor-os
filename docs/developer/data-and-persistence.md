@@ -196,13 +196,13 @@ foreign key to a News table.
 
 `TayOs.Traffic` owns `traffic.cameras`, with its own `traffic.__ef_migrations_traffic` history. Camera providers
 register each `ITrafficCameraCatalog` and `ITrafficSnapshotReader` with `TryAddEnumerable`, and the host adapts
-`user.TrafficCameras` and every registered catalog to the Traffic cameras group in Manage › Connections in `TrafficPaneSource`. A saved
+`user.TrafficCameras` and every registered catalog to the Traffic cameras group in Connections in `TrafficPaneSource`. A saved
 camera's `Source` is its provider ID and selects its catalog and snapshot reader; a camera whose source is no longer
 registered shows as unavailable and can still be removed. Search, route browsing, the map and nearby results combine every
 catalog the owner can use, each checked on its own: a source that's off or can't be read gets its own notice and doesn't
 block the others. Every result and saved camera shows its source's name, route groups keep source-scoped opaque IDs, and
 groups are labeled with their source when more than one source lists them. Shared Traffic code never names a provider.
-The Traffic cameras group in Manage › Connections claims
+The Traffic cameras group in Connections claims
 providers declaring `ITrafficCameraCatalog` in their capabilities or setup capabilities. A catalog is read when the
 owner searches, browses, maps, or saves a camera there, or has saved places for nearby results. When the provider
 supports browsing, **Browse by route** lists its groups and counts from the same cached catalog as search. A selected
@@ -229,7 +229,7 @@ its own source's `TrafficImageCredit` (for WSDOT, a link to its camera page) and
 
 `TayOs.Mountains` owns `mountains.resorts`, with its own `mountains.__ef_migrations_mountains` history. Each owner can
 save up to 12 resorts with a name, coordinates, optional elevation in metres and an optional `https` conditions link.
-The host adapts `user.SkiResorts` to the Ski resorts group in Manage › Connections and the **Ski** pane in `SkiPaneSource`. Manage adds
+The host adapts `user.SkiResorts` to the Ski resorts group in Connections and the **Ski** pane in `SkiPaneSource`. Connections adds
 resorts through Core `IWeatherPlaceSearch`, so `TayOs.Mountains` doesn't reference `TayOs.Weather`; renaming changes
 only the display name. `SkiConnections` describes the saved resorts for Connections, reusing the tab's
 add, rename and remove controls. The Ski pane, registered after Traffic, is shown once the owner has saved a resort and lists a
@@ -238,7 +238,7 @@ when it's Celsius (otherwise from the browser's region), and its conditions link
 
 `TayOs.Traffic` also owns `traffic.preferences`, one row per owner, whose `NearbyResortCameras` choice is off until the
 owner turns on **Show nearby traffic cameras on ski resorts** in the Traffic cameras connection's add flow and
-camera catalog in Manage › Connections (shown when the Mountains module is registered). Traffic binds `INearbyTrafficCameras` on each saved resort while a camera catalog is registered,
+camera catalog in Connections (shown when the Mountains module is registered). Traffic binds `INearbyTrafficCameras` on each saved resort while a camera catalog is registered,
 without reading anything. While the choice is off, reading it returns a turned-off result without checking providers or
 reading any catalog, locations feed or snapshot, and the resort card links to turn it on. Once it's on and the card is
 shown, it lists up to four located cameras within 25 km, nearest first, from every
@@ -264,7 +264,7 @@ every saved place's forecast, alerts and radar. The module's `LatestWeatherLink`
 place's features to record the latest successful read or failure per owner and place in memory, and
 binds `ILatestWeatherFeature`. The job publishes `WeatherChangeTopics.Readings` after each place, and
 the pane and the Today card read those readings through `ReadLatestAsync` before any live read.
-Manage › Connections › Weather places offers search only when an owner has enabled a registered place-search
+Connections › Weather places offers search only when an owner has enabled a registered place-search
 provider. A save sets the new place as the default if there is no default, in the same owner-locked
 write. It requests the same refresh job, which coalesces with any active refresh. The job checks once
 for places saved during its initial pass and reads those too. Until readings
@@ -314,7 +314,7 @@ owner can change. If the helper needs a lookup, it reads one page through `pages
 (`IFeedSourcePageReader`), which applies News's SSRF, robots, size and timeout rules. Don't use
 an `HttpClient`.
 
-The News sources group in Manage lists the registered helpers generically and shows nothing extra when
+The News sources group in Connections lists the registered helpers generically and shows nothing extra when
 there are none. News checks every candidate like a typed feed URL and shows a blocked address as
 unusable, and the preview fetch applies the same outbound policy as any feed. When no feed is found, News shows an actionable message. Choosing a
 candidate runs the unsaved preview chain. The feed is followed through the usual

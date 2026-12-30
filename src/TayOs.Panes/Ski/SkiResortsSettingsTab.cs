@@ -114,7 +114,7 @@ public sealed class SkiResortsSettingsTab : ControlPane
         if (!search.Enabled)
         {
             yield return new PaneStateControl("ski-search-off", PaneRegion.Main, PaneStateKind.Notice,
-                $"Check {search.ProviderName} in Manage to search for places and add ski resorts.",
+                $"Check {search.ProviderName} in Connections to search for places and add ski resorts.",
                 new("Open Connections", default)
                     { Href = Routes.Href(ConnectionRoutes.List), SameTab = true });
             yield break;

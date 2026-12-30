@@ -97,7 +97,7 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         var mailbox = host.Provider.Seed(ownerId, "provider-subject", "synthetic@example.test");
         const string connect = "/auth/accounts/google/connect";
         var start = await host.BeginAsync(browser, connect);
-        Assert.Equal("/settings/connections/accounts?accounts=connected", await browser.CallbackAsync(host.Authorize(start, mailbox, "initial")));
+        Assert.Equal("/connections/accounts?accounts=connected", await browser.CallbackAsync(host.Authorize(start, mailbox, "initial")));
         var connected = Assert.Single(await store.LoadAllAsync(default));
         var initial = Assert.IsType<AccountGrant>(await store.GetGrantAsync(connected.ConnectionId, default));
         Assert.Equal("provider-subject", initial.ProviderAccountId);
@@ -107,7 +107,7 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
 
         var reconnect = $"/auth/accounts/google/reconnect/{connected.ConnectionId}";
         start = await host.BeginAsync(browser, reconnect, ConnectedAccountAccess.CalendarRead);
-        Assert.Equal("/settings/connections/accounts?accounts=reconnected", await browser.CallbackAsync(host.Authorize(start, mailbox, "new")));
+        Assert.Equal("/connections/accounts?accounts=reconnected", await browser.CallbackAsync(host.Authorize(start, mailbox, "new")));
         var renewed = Assert.IsType<AccountGrant>(await store.GetGrantAsync(connected.ConnectionId, default));
         Assert.NotEqual(initial.Revision, renewed.Revision);
         Assert.Equal("synthetic-refresh-new", renewed.Tokens.RefreshToken);
@@ -117,7 +117,7 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         var remove = $"/auth/accounts/remove/{connected.ConnectionId}";
         await AssertAccountFormsAsync(host.Settings, store, ownerId, changes, connect, reconnect, remove);
         using var removed = await browser.PostAsync(remove);
-        Assert.Equal("/settings/connections/accounts?accounts=removed-google", removed.Headers.Location?.OriginalString);
+        Assert.Equal("/connections/accounts?accounts=removed-google", removed.Headers.Location?.OriginalString);
         Assert.Empty(await store.LoadAllAsync(default));
         Assert.Equal(2, host.Provider.ExchangeAttempts);
         Assert.Empty(host.Provider.AttemptedWrites);
@@ -144,7 +144,7 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         await new AccountsPaneInputs.Link().BindAsync(user, component.Services);
         var context = new PaneViewContext([], "removed-google", default, default)
         {
-            AccountSetup = AccountSetupContext.Read(new PaneRoutes([new ManagePaneView(component.Services.GetServices<ISettingsSection>())]), null, null)
+            AccountSetup = AccountSetupContext.Read(new PaneRoutes([new TayOs.Components.Panes.Settings.ConnectionsPaneView()]), null, null)
         };
         var tab = component.Render<AccountsTab>(parameters => parameters.Add(t => t.Title, "Accounts").Add(t => t.Context, context)
             .AddCascadingValue(new PaneNavigation(AccountSetupLinks.Destination, default)));
