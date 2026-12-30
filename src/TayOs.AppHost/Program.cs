@@ -68,8 +68,10 @@ if (!isSignInTest)
 
     var graph = builder.AddMicrosoftClient("graph");
     var google = builder.AddGoogleClient("google");
+    var github = builder.AddGitHubClient("github");
     web.WithReference(graph)
         .WithReference(google)
+        .WithReference(github)
         .WithConnectedAccountOrigin(isRunMode ? web.GetEndpoint("https", KnownNetworkIdentifiers.LocalhostNetwork) : null);
 
     // Local schema viewer only; the Testing environment used by Aspire tests skips it.

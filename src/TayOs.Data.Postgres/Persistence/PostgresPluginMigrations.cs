@@ -11,6 +11,7 @@ internal static class PostgresPluginMigrations
         services.AddPostgresPluginMigrations<AiMigrationsDbContext>(AiMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<CalDavMigrationsDbContext>(CalDavMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<CalendarMigrationsDbContext>(CalendarMigrationsDbContext.PluginName);
+        services.AddPostgresPluginMigrations<GitHubMigrationsDbContext>(GitHubMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<GoogleMigrationsDbContext>(GoogleMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<IcsMigrationsDbContext>(IcsMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<JobsMigrationsDbContext>(JobsMigrationsDbContext.PluginName);
@@ -79,6 +80,13 @@ internal sealed class JobsMigrationsDbContext(
     : PluginMigrationsDbContext(options, PostgresPluginMigrations.ModelPlugin(plugins, PluginName))
 {
     internal const string PluginName = "jobs";
+}
+
+internal sealed class GitHubMigrationsDbContext(
+    DbContextOptions<GitHubMigrationsDbContext> options, IEnumerable<IDbModelBuilderPlugin> plugins)
+    : PluginMigrationsDbContext(options, PostgresPluginMigrations.ModelPlugin(plugins, PluginName))
+{
+    internal const string PluginName = "github";
 }
 
 internal sealed class GoogleMigrationsDbContext(
