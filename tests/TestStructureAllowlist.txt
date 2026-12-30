@@ -18,12 +18,8 @@ TayOs.Agents.Tests/AgentRunTests.Schedules.cs
 TayOs.Agents.Tests/AgentRunTests.Subagents.cs
 TayOs.Agents.Tests/AgentRunTests.cs
 TayOs.Agents.Tests/Unit/AgentDefinitionReviewTests.cs
-TayOs.Agents.Tests/Unit/AgentReadToolTests.Subagents.cs
-TayOs.Agents.Tests/Unit/AgentReadToolTests.cs
 TayOs.Agents.Tests/Unit/AgentRunAdmissionTests.cs
 TayOs.Agents.Tests/Unit/AgentRunCardTests.cs
-TayOs.Agents.Tests/Unit/AgentRunDeadlineTests.cs
-TayOs.Agents.Tests/Unit/AgentRunTreeTests.cs
 TayOs.Agents.Tests/Unit/AgentRunViewTests.cs
 TayOs.Agents.Tests/Unit/BuiltInAgentTests.cs
 TayOs.Agents.Tests/Unit/CronScheduleTests.cs

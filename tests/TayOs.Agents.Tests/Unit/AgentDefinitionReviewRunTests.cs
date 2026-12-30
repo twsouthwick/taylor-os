@@ -20,7 +20,7 @@ public sealed class AgentDefinitionReviewRunTests
     {
         // Arrange
         var owner = Guid.NewGuid();
-        var test = new AgentUnitHost { Sources = new(owner, new AgentFeedTarget(Guid.NewGuid())) };
+        var test = new AgentUnitHost { Sources = new(owner, new AgentFeedResource(Guid.NewGuid())) };
         await using var host = test.Build();
         var (alice, jobs) = await test.OpenAsync(host, ownerId: owner);
         var (bob, _) = await test.OpenAsync(host);
@@ -44,7 +44,7 @@ public sealed class AgentDefinitionReviewRunTests
     {
         // Arrange
         var owner = Guid.NewGuid();
-        var sources = new TestSources(owner, new AgentFeedTarget(Guid.NewGuid()));
+        var sources = new TestSources(owner, new AgentFeedResource(Guid.NewGuid()));
         var chat = new ScriptedChatClient(Proposals);
         var test = new AgentUnitHost { Sources = sources };
         await using var host = test.Build();
@@ -80,7 +80,7 @@ public sealed class AgentDefinitionReviewRunTests
     {
         // Arrange
         var owner = Guid.NewGuid();
-        var test = new AgentUnitHost { Sources = new(owner, new AgentFeedTarget(Guid.NewGuid())) };
+        var test = new AgentUnitHost { Sources = new(owner, new AgentFeedResource(Guid.NewGuid())) };
         await using var host = test.Build();
         var (user, jobs) = await test.OpenAsync(host, new ScriptedChatClient("Here is a better version of your instructions."), owner);
         var review = await user.Agents.PrivateAgents.ReviewAsync(await DraftAsync(user), true, default);
@@ -102,7 +102,7 @@ public sealed class AgentDefinitionReviewRunTests
     {
         // Arrange
         var owner = Guid.NewGuid();
-        var test = new AgentUnitHost { Sources = new(owner, new AgentFeedTarget(Guid.NewGuid())), AllowHostedInference = allowHostedInference };
+        var test = new AgentUnitHost { Sources = new(owner, new AgentFeedResource(Guid.NewGuid())), AllowHostedInference = allowHostedInference };
         await using var host = test.Build();
         var (user, jobs) = await test.OpenAsync(host, ownerId: owner);
         var draft = await DraftAsync(user);
