@@ -1,0 +1,13 @@
+<Project InitialTargets="CheckCanonicalSolutionPath">
+  <!-- Mixed symlinked and physical paths break Razor and Static Web Assets during the build. -->
+  <Target Name="CheckCanonicalSolutionPath" Condition="$([MSBuild]::IsOSPlatform('Linux'))">
+    <Exec Command="pwd -P" WorkingDirectory="$(SolutionDir)" ConsoleToMSBuild="true" StandardOutputImportance="Low">
+      <Output TaskParameter="ConsoleOutput" ItemName="_CanonicalSolutionDirectory" />
+    </Exec>
+    <PropertyGroup>
+      <_CanonicalSolutionPath>@(_CanonicalSolutionDirectory)</_CanonicalSolutionPath>
+    </PropertyGroup>
+    <Error Condition="!$([System.String]::Copy('$(SolutionDir)').Equals('$([MSBuild]::EnsureTrailingSlash('$(_CanonicalSolutionPath)'))'))"
+           Text="The solution path '$(SolutionDir)' uses a symlink. Build from the canonical directory '$(_CanonicalSolutionPath)' using the relative solution path '$(SolutionFileName)'." />
+  </Target>
+</Project>
