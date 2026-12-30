@@ -34,7 +34,8 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
         var feed = new AgentFeedResource(Guid.NewGuid());
-        var access = new ToolAccess(alice, feed);
+        var otherFeed = new AgentFeedResource(Guid.NewGuid());
+        var access = new ToolAccess(alice, feed, otherFeed);
         var agent = new FakeAgent();
         var definition = new BuiltInAgentDefinition("test.agent", "v1", "Test agent", "Synthetic agent.", "Private configuration.",
             [new(TestAgentTools.Feed, true)]);
@@ -46,9 +47,12 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         var jobs = aliceScope.Jobs;
         var otherJobs = bobScope.Jobs;
         var id = await StartBuiltInAsync(aliceUser, definition, feed.FeedId.ToString());
-        // Replaying the request returns the first run rather than queuing another.
-        var replayed = await RequeueAsync(aliceUser, services.GetRequiredService<QueuedRequests>().Last(alice), replay: true);
+        // Replaying the request ID with a different, still-granted tool target returns the first run
+        // and keeps its saved snapshot rather than queuing another or replacing it.
+        var replayed = await RequeueAsync(aliceUser, services.GetRequiredService<QueuedRequests>().Last(alice),
+            input => input["Definition"]!["Tools"]![0]!["Target"]!["FeedId"] = otherFeed.FeedId.ToString(), replay: true);
         Assert.Equal(id.ToString(), replayed.Id);
+        access.Resolutions.Clear();
         Assert.Null(await bobUser.Agents.History.ReadAsync(id, default));
         Assert.False(await otherJobs.CancelAsync(id.ToString()));
 
