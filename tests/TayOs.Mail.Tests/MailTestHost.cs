@@ -37,27 +37,49 @@ internal sealed class MailTestHost : IAsyncDisposable
     public InMemoryInboxTriageRunStore Triage { get; }
     public InMemoryInboxTriageScheduleStore DueTriage { get; } = new();
     public Guid OwnerId => _owner;
+    public IReadOnlyList<(Guid Owner, ChangeTopic Topic)> Published => _host.Changes.Published;
+    public InMemoryCleanupPlans Cleanup { get; }
+    public InMemoryCleanupInstructions Instructions { get; }
+    public InMemoryCleanupAgentMail AgentMail { get; } = new();
+
+    /// <summary>Every checkpoint and write receipt the last job saved, in order.</summary>
+    public List<(string Message, JobResult Result, bool Receipt)> Checkpoints { get; } = [];
+
+    /// <summary>When set, the running job's checkpoints fail as if another worker took its lease.</summary>
+    public bool CheckpointLeaseLost { get; set; }
     private Action<IFeatureCollection> _seed = null!;
     private readonly TaskCompletionSource<TabWorkRequest> _queued = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>Completes with the first request a user queued through <see cref="Queue"/>.</summary>
     public Task<TabWorkRequest> FirstQueued => _queued.Task;
 
-    private MailTestHost()
+    private MailTestHost(TimeProvider time)
     {
         Inbox = new(_owner);
         Folders = new(_owner);
         Triage = new(Revision, Consent);
+        Cleanup = new(Revision, time);
+        Instructions = new(time);
     }
 
     public static async Task<MailTestHost> CreateAsync(IInboxChangesFeature? inbox = null, IMailFoldersFeature? folders = null,
         IInboxBriefingSource? briefings = null, IChatClient? chat = null,
         ConnectedAccountAccess access = ConnectedAccountAccess.MailRead, bool superseded = false, bool missingGrant = false,
-        bool embeddings = false, IConversationFeature? conversations = null)
+        bool embeddings = false, IConversationFeature? conversations = null, IMailMoveFeature? mover = null,
+        IRawMessageFeature? raw = null, IOneClickUnsubscribeVerifier? verifier = null, IOneClickUnsubscribeSender? sender = null,
+        TimeProvider? time = null)
     {
-        var test = new MailTestHost();
+        var test = new MailTestHost(time ?? TimeProvider.System);
         try
         {
+            if (time is not null)
+                test._host.With(time);
+            if (verifier is not null)
+                test._host.With(verifier);
+            if (sender is not null)
+                test._host.With(sender);
+            test._host.With<ICleanupPlans>(test.Cleanup).With<ICleanupPlanRuns>(test.Cleanup)
+                .With<ICleanupInstructions>(test.Instructions).With<ICleanupAgentMail>(test.AgentMail);
             test._host.With<IInboxStore>(test.Inbox).With<IMailFolderStore>(test.Folders)
                 .With<IInboxTriageRunStore>(test.Triage)
                 .With<IInboxTriageScheduleStore>(test.DueTriage)
@@ -96,6 +118,8 @@ internal sealed class MailTestHost : IAsyncDisposable
             features.Set(inbox);
             features.Set(folders);
             features.Set(conversations);
+            features.Set(mover);
+            features.Set(raw);
             account.Alias.Returns(Alias);
             account.Features.Returns(features);
             test._grants.Set(Alias, superseded ? Guid.NewGuid() : test.Revision, account);
@@ -130,10 +154,15 @@ internal sealed class MailTestHost : IAsyncDisposable
     public Task<JobOutcome> TriageAsync(CancellationToken ct = default) => RunAsync(MailJobKinds.TriageInbox,
         JsonSerializer.Serialize(new JobPayload<Guid>("mail", "Automatic Inbox triage", null, Consent)), ct);
 
-    private Task<JobOutcome> RunAsync(JobKind kind, string payload, CancellationToken ct)
+    /// <summary>Runs one attempt of a job with the given id, as the worker would after claiming it.</summary>
+    public Task<JobOutcome> RunAsync<TPayload>(JobKind kind, TPayload payload, Guid jobId, CancellationToken ct = default) =>
+        RunAsync(kind, JsonSerializer.Serialize(payload), ct, jobId);
+
+    private Task<JobOutcome> RunAsync(JobKind kind, string payload, CancellationToken ct, Guid? jobId = null)
     {
+        Checkpoints.Clear();
         var job = _user.Services.GetServices<JobRegistration>().Single(registration => registration.Kind == kind);
-        return job.RunAsync(_user.Services, payload, new Attempt(_user, kind, Guid.NewGuid()), ct);
+        return job.RunAsync(_user.Services, payload, new Attempt(this, kind, jobId ?? Guid.NewGuid()), ct);
     }
 
     /// <summary>The module's hosted services, which the test host never starts on its own.</summary>
@@ -160,14 +189,25 @@ internal sealed class MailTestHost : IAsyncDisposable
                 : throw new OwnerMissingException();
     }
 
-    private sealed class Attempt(ITayOsUser user, JobKind kind, Guid jobId)
-        : JobContext(new(jobId, Guid.NewGuid(), kind, 1, Alias, new(user.Id, jobId, Guid.NewGuid())),
-            user, JobConnection.Required, 0, 0, null)
+    private sealed class Attempt(MailTestHost test, JobKind kind, Guid jobId)
+        : JobContext(new(jobId, Guid.NewGuid(), kind, 1, Alias, new(test._user.Id, jobId, Guid.NewGuid())),
+            test._user, JobConnection.Required, 0, 0, null)
     {
         public override JobResult? PartialResult => null;
 
         protected override Task<bool> SaveCheckpointAsync(int checkpoint, int progress, string message, JobResult partialResult,
-            CancellationToken cancellationToken) => throw new NotSupportedException();
+            CancellationToken cancellationToken) => Save(message, partialResult, receipt: false);
+
+        protected override Task<bool> SaveWriteReceiptAsync(int checkpoint, int progress, string message, JobResult partialResult,
+            CancellationToken cancellationToken) => Save(message, partialResult, receipt: true);
+
+        private Task<bool> Save(string message, JobResult result, bool receipt)
+        {
+            if (test.CheckpointLeaseLost)
+                return Task.FromResult(false);
+            test.Checkpoints.Add((message, result, receipt));
+            return Task.FromResult(true);
+        }
     }
 
     private sealed class UserData(Guid owner) : IUserData

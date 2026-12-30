@@ -2,9 +2,6 @@ using Microsoft.AspNetCore.DataProtection;
 
 namespace TayOs.Mail;
 
-/// <summary>Raised when the connection or job changed while a preview checked one-click unsubscribe.</summary>
-internal sealed class UnsubscribeCheckStoppedException() : Exception("The preview's connection or job changed.");
-
 /// <summary>
 /// Verified one-click unsubscribe for a preview: which message each group checks, the saved checks, the owner's opt-in and
 /// the fence before each request. Only a group's newest deleted message carries its unsubscribe state.
@@ -35,7 +32,7 @@ internal sealed partial class CleanupPlanStore
     /// Runs before each raw read of a check: the preview's job must still hold its lease and the grant must be the one the
     /// preview was built for. Throws <see cref="UnsubscribeCheckStoppedException"/> or, on cancellation, <see cref="OperationCanceledException"/>.
     /// </summary>
-    public async Task EnsureUnsubscribeCheckCurrentAsync(string alias, Guid grantRevision, JobLease lease, CancellationToken ct)
+    public async Task EnsureUnsubscribeCheckCurrentAsync(string alias, Guid grantRevision, CleanupLease lease, CancellationToken ct)
     {
         await using var db = await user.Data.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
@@ -55,7 +52,7 @@ internal sealed partial class CleanupPlanStore
     /// Saves each checked group's result on its message while the preview is still prepared, its job holds the lease and
     /// the grant is current. Available endpoints are protected for the owner, mailbox and message. Nothing is selected.
     /// </summary>
-    public async Task<CleanupPlanView?> SaveUnsubscribeChecksAsync(Guid planId, JobLease lease,
+    public async Task<CleanupPlanView?> SaveUnsubscribeChecksAsync(Guid planId, CleanupLease lease,
         IReadOnlyList<(OneClickUnsubscribeCandidate Candidate, OneClickUnsubscribeResult Result)> checks, CancellationToken ct)
     {
         await using var db = await user.Data.CreateDbContextAsync(ct);
@@ -136,7 +133,7 @@ internal sealed partial class CleanupPlanStore
     /// not start another attempt: the existing receipt must still be Attempting.
     /// </summary>
     public async Task<(CleanupStartResult Result, Uri? Endpoint)> AuthorizeUnsubscribeSendAsync(Guid planId, string messageId,
-        JobLease lease, CancellationToken ct)
+        CleanupLease lease, CancellationToken ct)
     {
         await using var db = await user.Data.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
