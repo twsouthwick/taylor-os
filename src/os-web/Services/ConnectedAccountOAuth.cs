@@ -144,7 +144,8 @@ internal static class ConnectedAccountOAuth
                 ConnectedAccountScopes scopes, TimeProvider time) => BeginAsync(provider, null, context, antiforgery, settings, scopes, time));
             routes.MapPost("/{provider}/reconnect/{id:guid}", (string provider, Guid id, HttpContext context, IAntiforgery antiforgery,
                 ConnectedAccountScopes scopes, TimeProvider time) => BeginAsync(provider, id, context, antiforgery, settings, scopes, time));
-            CredentialAccountEndpoints.Map(routes);
+            if (settings.CredentialProviders.Count != 0)
+                CredentialAccountEndpoints.Map(routes);
             routes.MapPost("/remove/{id:guid}", async (Guid id, HttpContext context, IAntiforgery antiforgery,
                 IEnumerable<AccountProviderDefinition> providers) =>
             {
