@@ -245,16 +245,19 @@ public sealed class AccountsComponentTests
     }
 
     [Fact]
-    public async Task TabShowsTheConnectedCountInTheCommandBarAndConnectActionsBesideIt()
+    public async Task TheAccountsPaneShowsTheConnectedCountAndKeepsConnectFormsInTheMainContent()
     {
+        // Arrange
         await using var context = AccountsTabTests.CreateContext(new AccountsTabTests.FakeAccounts([AccountsTabTests.Gmail],
             [new("personal", "Personal mail", "Gmail", null, "/fake/remove/personal", ConnectedAccountAccess.MailRead),
              new("work", "Work mail", "Outlook", null, "/fake/remove/work", ConnectedAccountAccess.MailRead)]));
 
+        // Act
         var tab = AccountsTabTests.Render(context, setup: new(null, null, null, null));
 
-        Assert.Equal("2 connected", tab.Find(".pane-command-bar__badge").TextContent);
-        Assert.Empty(tab.FindAll(".pane-command-bar form"));
+        // Assert
+        Assert.Equal("2 connected", tab.Shell().Badge);
+        Assert.DoesNotContain(tab.Shell().Controls, control => control.Region is PaneRegion.CommandInfo or PaneRegion.CommandActions && control is not PaneButtonControl);
         var main = tab.Find("[aria-label='Main content']");
         Assert.Collection(main.Children,
             connect => Assert.NotNull(connect.QuerySelector("form[action='/fake/connect/gmail']")),

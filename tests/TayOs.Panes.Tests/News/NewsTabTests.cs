@@ -66,51 +66,111 @@ public sealed class NewsTabTests
     }
 
     [Fact]
-    public async Task ReaderRendersOwnerScopedStoriesAndSettingsOwnsSubscriptions()
+    public async Task TheReaderListsTheOwnersStoriesWithoutSelectingOne()
     {
-        var store = new FakeSubscriptions([Daily, Paused],
-        [
-            new(Daily.Id, "a", "Linked story", "Daily feed", "https://publisher.example/a", "Short excerpt",
-                ArticleAvailability.FullArticle, "Saved the full article."),
-            new(Daily.Id, "b", "Unlinked story", "Daily feed", null, null, null, null)
-        ]);
+        // Arrange
+        var store = StoryStore();
         await using var context = CreateContext(store);
 
+        // Act
         var tab = Render(context);
 
+        // Assert
         Assert.Equal([OwnerId], store.Owners.Distinct());
-        Assert.Equal("2 stories", tab.Find(".pane-command-bar__badge").TextContent);
+        Assert.Equal("2 stories", tab.Shell().Badge);
         Assert.Equal("All stories", tab.Find(".pane-rail-item[aria-current=page] .pane-rail-item__text").TextContent);
         Assert.Equal(["Linked story", "Unlinked story"], tab.FindAll(".story-row__title").Select(title => title.TextContent));
         Assert.Contains("Select a story to read it.", tab.Markup);
+    }
 
+    [Fact]
+    public async Task SelectingALinkedStoryShowsItsSavedArticleAndASafeLinkToTheSource()
+    {
+        // Arrange
+        await using var context = CreateContext(StoryStore());
+        var tab = Render(context);
+
+        // Act
         await SelectStory(tab, "Linked story");
+
+        // Assert
         var link = tab.Find(".pane-detail__actions a");
         Assert.Equal(("Open article", "https://publisher.example/a", "noreferrer", "_blank"),
             (link.TextContent, link.GetAttribute("href"), link.GetAttribute("rel"), link.GetAttribute("target")));
         Assert.Contains("Full article: Saved the full article.", Text(tab));
         Assert.Equal("Short excerpt", tab.Find(".news-excerpt").TextContent);
+    }
 
+    [Fact]
+    public async Task SelectingAStoryWithoutALinkShowsThatTheArticleIsUnavailable()
+    {
+        // Arrange
+        await using var context = CreateContext(StoryStore());
+        var tab = Render(context);
+
+        // Act
         await SelectStory(tab, "Unlinked story");
+
+        // Assert
         Assert.Contains("Unavailable: The article has not been checked yet.", Text(tab));
         Assert.Empty(tab.FindAll(".pane-detail__actions"));
+    }
 
+    [Fact]
+    public async Task TheReaderLinksToSettingsInsteadOfManagingSubscriptions()
+    {
+        // Arrange
+        await using var context = CreateContext(StoryStore());
+
+        // Act
+        var tab = Render(context);
+
+        // Assert
         Assert.Equal("./connections/news", tab.Find("a[href='./connections/news']").GetAttribute("href"));
         Assert.Empty(tab.FindAll(".feed-row, .news-add-form, .news-opml-form, .news-publishers"));
         Assert.DoesNotContain(tab.FindAll(".pane-rail-item"), item => item.TextContent.Contains("Subscriptions"));
+    }
+
+    [Fact]
+    public async Task SettingsListsSubscriptionsWithTheirStatusAndRefreshFailures()
+    {
+        // Arrange
+        await using var context = CreateContext(StoryStore());
         var sources = RenderSettings(context);
-        Assert.Empty(sources.FindAll(".story-row"));
+
+        // Act
         await SelectFeed(sources, "Paused feed");
+
+        // Assert
+        Assert.Empty(sources.FindAll(".story-row"));
         var rows = sources.FindAll(".feed-row").ToArray();
         Assert.Contains(rows, row => row.TextContent.Contains("Daily feed") && row.TextContent.Contains("Active") && row.TextContent.Contains("Reading"));
         Assert.Contains(rows, row => row.TextContent.Contains("Paused feed") && row.TextContent.Contains("Paused")
             && row.TextContent.Contains("Last refresh failed"));
         Assert.Contains("Last successful refresh: Never", Text(sources));
         Assert.Contains("Last refresh failed: The feed server returned HTTP 503.", Text(sources));
+    }
 
+    [Fact]
+    public async Task SelectingAFeedInSettingsShowsItsGroup()
+    {
+        // Arrange
+        await using var context = CreateContext(StoryStore());
+        var sources = RenderSettings(context);
+
+        // Act
         await SelectFeed(sources, "Daily feed");
+
+        // Assert
         Assert.Contains("Group: Reading", Text(sources));
     }
+
+    private static FakeSubscriptions StoryStore() => new([Daily, Paused],
+    [
+        new(Daily.Id, "a", "Linked story", "Daily feed", "https://publisher.example/a", "Short excerpt",
+            ArticleAvailability.FullArticle, "Saved the full article."),
+        new(Daily.Id, "b", "Unlinked story", "Daily feed", null, null, null, null)
+    ]);
 
     [Fact]
     public async Task ComposesSharedShellRegionsAndKeepsSelectionAcrossReloads()
