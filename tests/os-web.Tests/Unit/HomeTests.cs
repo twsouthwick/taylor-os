@@ -326,7 +326,7 @@ public sealed class HomeTests
 
         public IRenderedComponent<Home> Home { get; private set; } = null!;
 
-        public string CurrentPane => Home.FindComponent<OwnerPane>().Instance.Id;
+        public string? CurrentPane => Home.FindComponent<OwnerPane>().Instance.Id;
 
         /// <summary>Renders Home before any source is saved, so it opens on Get started.</summary>
         public static OnboardingFixture Start(bool todayAvailable)
