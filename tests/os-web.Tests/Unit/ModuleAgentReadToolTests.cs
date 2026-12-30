@@ -51,6 +51,7 @@ public sealed class ModuleAgentReadToolTests
     [Fact]
     public async Task AccountToolScopesResolveGrantsForTheHandedUserWithoutAmbientRegistration()
     {
+        // Arrange
         var user = TestUsers.Features(Guid.NewGuid());
         var mailRevision = Guid.NewGuid();
         var calendarRevision = Guid.NewGuid();
@@ -77,17 +78,28 @@ public sealed class ModuleAgentReadToolTests
         Assert.Null(scope.ServiceProvider.GetService<ITayOsUser>());
         await user.AddLinkedFeaturesAsync(scope.ServiceProvider);
         user.Features.Set(agenda);
+        user.SetAccountAgentToolScope<ICalendarReadFeature>("Account agenda", "Agenda account", "Connect an agenda account.");
 
         var mail = Assert.IsAssignableFrom<AgentToolScopeProvider<AgentAccountResource>>(
             user.GetAgentToolScope(typeof(AgentAccountResource)));
         var calendar = Assert.IsAssignableFrom<AgentToolScopeProvider<AgentCalendarResource>>(
             user.GetAgentToolScope(typeof(AgentCalendarResource)));
+        var accountFeature = Assert.IsAssignableFrom<AgentToolScopeProvider<AgentAccountResource<ICalendarReadFeature>>>(
+            user.GetAgentToolScope(typeof(AgentAccountResource<ICalendarReadFeature>)));
         var calendarSource = new AgentCalendarResource("calendar", "primary");
-        Assert.Equal(new AgentToolResourceGrant<AgentAccountResource>(new("inbox"), mailRevision),
-            await mail.ResolveAsync(user.Id, "inbox", default));
-        Assert.Equal(new AgentToolResourceGrant<AgentCalendarResource>(calendarSource, calendarRevision)
-            { SelectionRevision = selectionRevision },
-            await calendar.ResolveAsync(user.Id, JsonSerializer.Serialize(calendarSource), default));
+
+        // Act
+        var resolutions = await Task.WhenAll(
+            mail.ResolveResourceAsync(user.Id, "inbox", default),
+            calendar.ResolveResourceAsync(user.Id, JsonSerializer.Serialize(calendarSource), default),
+            accountFeature.ResolveResourceAsync(user.Id, "calendar", default));
+
+        // Assert
+        Assert.Equal(new AgentToolResourceGrant<AgentToolResource>(new AgentAccountResource("inbox"), mailRevision), resolutions[0]);
+        Assert.Equal(new AgentToolResourceGrant<AgentToolResource>(calendarSource, calendarRevision)
+            { SelectionRevision = selectionRevision }, resolutions[1]);
+        Assert.Equal(new AgentToolResourceGrant<AgentToolResource>(
+            new AgentAccountResource<ICalendarReadFeature>("calendar", calendarRevision), calendarRevision), resolutions[2]);
     }
 
     [Fact]

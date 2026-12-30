@@ -99,7 +99,7 @@ internal sealed class AgentRunToolBindings(ITayOsUser user, IServiceProvider ser
             {
                 foreach (var approval in node.Sources)
                 {
-                    tools.Add(await BindApprovedAsync(authorization.OwnerId, approval, ct));
+                    tools.Add(await BindApprovedAsync(authorization.OwnerId, approval, ct, node.Path));
                 }
             }
             catch (JobFailedException exception) when (node.Path != AgentSubagents.RootPath)
@@ -124,25 +124,25 @@ internal sealed class AgentRunToolBindings(ITayOsUser user, IServiceProvider ser
         }
         foreach (var tool in node.Tools)
         {
-            await RecheckAsync(node.OwnerId, tool, ct);
+            await RecheckAsync(node.OwnerId, tool, ct, node.Path);
         }
     }
 
-    internal async Task RecheckAsync(Guid owner, Binding expected, CancellationToken ct)
+    internal async Task RecheckAsync(Guid owner, Binding expected, CancellationToken ct, string? path = null)
     {
-        if (await BindApprovedAsync(owner, expected.Approval, ct) != expected)
+        if (await BindApprovedAsync(owner, expected.Approval, ct, path) != expected)
         {
-            throw AccessChanged();
+            throw AccessChanged(expected.Scope, path);
         }
     }
 
-    private async Task<Binding> BindApprovedAsync(Guid owner, AgentSourceApproval approval, CancellationToken ct)
+    private async Task<Binding> BindApprovedAsync(Guid owner, AgentSourceApproval approval, CancellationToken ct, string? path)
     {
-        var binding = await BindAsync(owner, approval.Selection, ct);
-        return binding.Approval == approval ? binding : throw AccessChanged();
+        var binding = await BindAsync(owner, approval.Selection, ct, path);
+        return binding.Approval == approval ? binding : throw AccessChanged(binding.Scope, path);
     }
 
-    private async Task<Binding> BindAsync(Guid owner, AgentRunToolSelection selection, CancellationToken ct)
+    private async Task<Binding> BindAsync(Guid owner, AgentRunToolSelection selection, CancellationToken ct, string? path = null)
     {
         ct.ThrowIfCancellationRequested();
         if (owner != user.Id || owner == Guid.Empty)
@@ -170,11 +170,21 @@ internal sealed class AgentRunToolBindings(ITayOsUser user, IServiceProvider ser
             throw new JobFailedException("agent_target_unavailable", "A selected tool could not check access to its source.");
         }
         return grant is not null
-            ? new(tool, new(selection, new(grant.Revision, grant.SelectionRevision)), grant.Resource, scope) : throw AccessChanged();
+            ? new(tool, new(selection, new(grant.Revision, grant.SelectionRevision)), grant.Resource, scope)
+            : throw AccessChanged(scope, path);
     }
 
-    internal static JobFailedException AccessChanged() => new("agent_target_access",
-        "The agent no longer has access to a selected source. Check the source and its permissions, then start a new run.");
+    internal static JobFailedException AccessChanged(AgentToolScopeProvider? scope = null, string? path = null)
+    {
+        if (scope?.AccessChangedGuidance is not { } guidance)
+        {
+            return new("agent_target_access",
+                "The agent no longer has access to a selected source. Check the source and its permissions, then start a new run.");
+        }
+        return path is null or AgentSubagents.RootPath
+            ? new("agent_target_access", $"The agent no longer has access to a selected source. {guidance}")
+            : new("agent_subagent_access", $"{AgentRunTurns.SubagentErrorLabel(path)} could not access a selected source. {guidance}");
+    }
 
     internal static JobFailedException ToolUnavailable() => new("agent_tool_not_configured",
         "A selected tool is missing or registered more than once. Check the agent's configured tools.");
@@ -349,7 +359,8 @@ internal sealed class AgentRunToolSession(Lazy<IAgentToolHandlerResolver> handle
             {
                 TransientJobException { ErrorCode: "agent_run_database" } => AgentRunJobHandler.AccessUnavailable(),
                 _ when failures.IsTransient(exception) => AgentRunJobHandler.AccessUnavailable(),
-                AgentToolAccessException or JobFailedException { ErrorCode: "agent_target_access" } => AgentRunToolBindings.AccessChanged(),
+                AgentToolAccessException or JobFailedException { ErrorCode: "agent_target_access" } =>
+                    AgentRunToolBindings.AccessChanged(selected.Scope, node.Path),
                 JobFailedException { ErrorCode: "agent_run_not_authorized" } => AgentRunToolBindings.NotAuthorized(),
                 JobFailedException { ErrorCode: "agent_inference_disabled" } => AgentRunJobHandler.InferenceDisabled(),
                 JobFailedException { ErrorCode: "agent_target_unavailable" } => new JobFailedException("agent_target_unavailable",

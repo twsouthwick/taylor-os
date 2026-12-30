@@ -48,7 +48,10 @@ internal sealed class ConnectedAccountScopes(IOptions<ConnectedAccountScopeOptio
             .Concat(Areas(registration.Kind.Id).Where(area => selected.Contains(area.Definition.Id)).SelectMany(area => area.Scopes))
             .Distinct(StringComparer.Ordinal)];
 
-    public ConnectedAccountAccess Granted(JsonElement response, string provider, ConnectedAccountAccess selected)
+    public ConnectedAccountAccess Granted(JsonElement response, string provider, ConnectedAccountAccess selected) =>
+        Granted(response, provider, selected, ' ');
+
+    public ConnectedAccountAccess Granted(JsonElement response, string provider, ConnectedAccountAccess selected, char delimiter)
     {
         selected &= Supported(provider);
         if (!response.TryGetProperty("scope", out var scope))
@@ -60,7 +63,9 @@ internal sealed class ConnectedAccountScopes(IOptions<ConnectedAccountScopeOptio
             return ConnectedAccountAccess.None;
         }
 
-        var returned = scope.GetString()!.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+        var splitOptions = delimiter == ' ' ? StringSplitOptions.RemoveEmptyEntries
+            : StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries;
+        var returned = scope.GetString()!.Split(delimiter, splitOptions)
             .Select(value => _options.Normalize(provider, value)).ToHashSet(StringComparer.Ordinal);
         var granted = new ConnectedAccountAccess(Areas(provider)
             .Where(area => area.Scopes.All(returned.Contains))

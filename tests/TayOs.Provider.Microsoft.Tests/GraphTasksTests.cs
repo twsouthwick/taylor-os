@@ -22,14 +22,31 @@ public sealed class GraphTasksTests
         new("Current", "Existing notes", new TaskDue(new TimedDue(new(2026, 8, 2, 14, 30, 0, TimeSpan.FromHours(-4))))),
         false, Tag);
 
+    [Fact]
+    public async Task TheReaderReturnsTaskListsFromEveryPage()
+    {
+        // Arrange
+        using var graph = new FakeGraph(
+            _ => Json(Page("""{"id":"work=","displayName":"Work"}""", $"https://graph.microsoft.com{ListsPath}?$skiptoken=lists")),
+            _ => Json(Page("""{"id":"personal","displayName":"Personal"}""")));
+
+        // Act
+        var lists = await graph.Reader.ListListsAsync(default);
+
+        // Assert
+        Assert.Equal([new TaskListInfo(List, "Work"), new(new("alias", "personal"), "Personal")], lists);
+        Assert.Equal([ListsPath, $"{ListsPath}?$skiptoken=lists"], graph.Calls.Select(call => call.Uri.PathAndQuery));
+        Assert.All(graph.Calls, call => Assert.Equal(HttpMethod.Get, call.Method));
+        AssertAuthorizedRequests(graph);
+    }
+
     [Theory]
     [InlineData("2026-08-02T00:00:00.0000000")]
     [InlineData("2026-08-02T04:00:00Z")]
-    public async Task ReadsAllPagesAndKeepsDateOnlyAndTimedDueValuesDistinct(string midnight)
+    public async Task TheReaderReturnsTasksFromEveryPageAndKeepsDateOnlyAndTimedDueValuesDistinct(string midnight)
     {
+        // Arrange
         using var graph = new FakeGraph(
-            _ => Json(Page("""{"id":"work=","displayName":"Work"}""", $"https://graph.microsoft.com{ListsPath}?$skiptoken=lists")),
-            _ => Json(Page("""{"id":"personal","displayName":"Personal"}""")),
             _ => Json(Page($$$"""
                 {"id":"task-1","@odata.etag":"W/\"old\"","title":"Planner-free","status":"notStarted",
                  "body":{"contentType":"html","content":"<h1>Shopping</h1><p>First &amp; second<br><strong>next</strong></p><script>not notes</script>"},
@@ -41,9 +58,11 @@ public sealed class GraphTasksTests
                  "dueDateTime":{"dateTime":"2026-08-02T14:30:00","timeZone":"America/New_York"}}
                 """)));
 
-        var lists = await graph.Reader.ListListsAsync(default);
-        Assert.Equal([new TaskListInfo(List, "Work"), new(new("alias", "personal"), "Personal")], lists);
-        Assert.Collection(await graph.Reader.ListTasksAsync(List, default),
+        // Act
+        var tasks = await graph.Reader.ListTasksAsync(List, default);
+
+        // Assert
+        Assert.Collection(tasks,
             task =>
             {
                 Assert.Equal(new TaskKey(List, "task-1"), task.Key);
@@ -60,9 +79,10 @@ public sealed class GraphTasksTests
                     at.EqualsExact(new DateTimeOffset(2026, 8, 2, 14, 30, 0, TimeSpan.FromHours(-4))));
                 Assert.True(task.IsCompleted);
             });
-        Assert.Equal([ListsPath, $"{ListsPath}?$skiptoken=lists", TasksPath, $"{ListsPath}('work=')/tasks?$skiptoken=tasks"],
+        Assert.Equal([TasksPath, $"{ListsPath}('work=')/tasks?$skiptoken=tasks"],
             graph.Calls.Select(call => call.Uri.PathAndQuery));
         Assert.All(graph.Calls, call => Assert.Equal(HttpMethod.Get, call.Method));
+        AssertAuthorizedRequests(graph);
     }
 
     [Theory]
@@ -71,74 +91,102 @@ public sealed class GraphTasksTests
     [InlineData("https://graph.microsoft.com/v1.0/me/todo/lists")]
     public async Task InvalidOrRepeatedNextLinkFailsInsteadOfReturningPartialData(string next)
     {
+        // Arrange
         using var graph = new FakeGraph(_ => Json(Page("""{"id":"work","displayName":"Work"}""", next)));
 
+        // Act
         await Assert.ThrowsAnyAsync<Exception>(() => graph.Reader.ListListsAsync(default));
+
+        // Assert
         Assert.Single(graph.Calls);
+        AssertAuthorizedRequests(graph);
     }
 
     [Fact]
-    public async Task EditAndCompletionPatchOnlyChangedFieldsAndUseTheTaskETag()
+    public async Task EditingATaskTitlePatchesOnlyTheTitleAndUsesTheTaskETag()
     {
-        using var graph = new FakeGraph(
-            _ => Json(TaskJson("task-1", "Updated")),
-            _ => Json(TaskJson("task-1", "Updated", completed: true)),
-            _ => Json(TaskJson("task-1", "Updated")));
+        // Arrange
+        using var graph = new FakeGraph(_ => Json(TaskJson("task-1", "Updated")));
         var write = await graph.Writer.PrepareAsync(default);
+        var fields = Current.Fields with { Title = "Updated" };
 
-        var edit = await write.EditAsync(Current, Current.Fields with { Title = "Updated" }, default);
+        // Act
+        var edit = await write.EditAsync(Current, fields, default);
+
+        // Assert
         Assert.True(edit is TaskItem { Fields.Title: "Updated", Version: "W/\"new\"" });
-        var done = await write.SetCompletedAsync(Current, true, default);
-        Assert.True(done is TaskItem { IsCompleted: true });
-        var reopened = await write.SetCompletedAsync(Current, false, default);
-        Assert.True(reopened is TaskItem { IsCompleted: false });
+        var call = Assert.Single(graph.Calls);
+        AssertTaskPatch(call);
+        AssertField(call, "title", "Updated");
+        AssertAuthorizedRequests(graph);
+    }
 
-        Assert.All(graph.Calls, call =>
-        {
-            Assert.Equal(HttpMethod.Patch, call.Method);
-            Assert.Equal(TasksPath + "/task-1", call.Uri.AbsolutePath);
-            Assert.Equal(Tag, call.IfMatch);
-        });
-        Assert.Collection(graph.Calls,
-            call => AssertField(call, "title", "Updated"),
-            call => AssertField(call, "status", "completed"),
-            call => AssertField(call, "status", "notStarted"));
+    [Theory]
+    [InlineData(true, "completed")]
+    [InlineData(false, "notStarted")]
+    public async Task SettingTaskCompletionPatchesOnlyTheStatusAndUsesTheTaskETag(bool completed, string status)
+    {
+        // Arrange
+        using var graph = new FakeGraph(_ => Json(TaskJson("task-1", "Updated", completed)));
+        var write = await graph.Writer.PrepareAsync(default);
+
+        // Act
+        var result = await write.SetCompletedAsync(Current, completed, default);
+
+        // Assert
+        Assert.True(result is TaskItem task && task.IsCompleted == completed);
+        var call = Assert.Single(graph.Calls);
+        AssertTaskPatch(call);
+        AssertField(call, "status", status);
+        AssertAuthorizedRequests(graph);
     }
 
     [Fact]
-    public async Task CreateEncodesNotesAndCalendarDateAndEditCanClearBoth()
+    public async Task CreatingATaskEncodesItsNotesAndCalendarDate()
     {
-        using var graph = new FakeGraph(
-            _ => Json(TaskJson("task-2", "New task"), HttpStatusCode.Created),
-            _ => Json(TaskJson("task-1", "Current")));
+        // Arrange
+        using var graph = new FakeGraph(_ => Json(TaskJson("task-2", "New task"), HttpStatusCode.Created));
         var write = await graph.Writer.PrepareAsync(default);
-        var date = new TaskDue(new DateDue(new(2026, 8, 2)));
+        var draft = new TaskDraft("New task", "<b>literal</b>\nnext", new TaskDue(new DateDue(new(2026, 8, 2))));
 
-        var created = await write.CreateAsync(List, new("New task", "<b>literal</b>\nnext", date), default);
+        // Act
+        var created = await write.CreateAsync(List, draft, default);
+
+        // Assert
         Assert.True(created is TaskItem { Key.TaskId: "task-2" });
-        Assert.True(await write.EditAsync(Current, Current.Fields with { Notes = null, Due = null }, default) is TaskItem);
+        var call = Assert.Single(graph.Calls);
+        Assert.Equal(HttpMethod.Post, call.Method);
+        Assert.Equal(TasksPath, call.Uri.AbsolutePath);
+        Assert.Null(call.IfMatch);
+        using var request = JsonDocument.Parse(call.Body!);
+        Assert.Equal(["title", "body", "dueDateTime"], request.RootElement.EnumerateObject().Select(field => field.Name));
+        Assert.Equal("New task", request.RootElement.GetProperty("title").GetString());
+        Assert.Equal("html", request.RootElement.GetProperty("body").GetProperty("contentType").GetString());
+        Assert.Equal("&lt;b&gt;literal&lt;/b&gt;<br>next", request.RootElement.GetProperty("body").GetProperty("content").GetString());
+        Assert.Equal("2026-08-02T00:00:00", request.RootElement.GetProperty("dueDateTime").GetProperty("dateTime").GetString());
+        Assert.Equal("UTC", request.RootElement.GetProperty("dueDateTime").GetProperty("timeZone").GetString());
+        AssertAuthorizedRequests(graph);
+    }
 
-        Assert.Collection(graph.Calls,
-            call =>
-            {
-                Assert.Equal(HttpMethod.Post, call.Method);
-                Assert.Equal(TasksPath, call.Uri.AbsolutePath);
-                Assert.Null(call.IfMatch);
-                using var request = JsonDocument.Parse(call.Body!);
-                Assert.Equal(["title", "body", "dueDateTime"], request.RootElement.EnumerateObject().Select(field => field.Name));
-                Assert.Equal("New task", request.RootElement.GetProperty("title").GetString());
-                Assert.Equal("html", request.RootElement.GetProperty("body").GetProperty("contentType").GetString());
-                Assert.Equal("&lt;b&gt;literal&lt;/b&gt;<br>next", request.RootElement.GetProperty("body").GetProperty("content").GetString());
-                Assert.Equal("2026-08-02T00:00:00", request.RootElement.GetProperty("dueDateTime").GetProperty("dateTime").GetString());
-                Assert.Equal("UTC", request.RootElement.GetProperty("dueDateTime").GetProperty("timeZone").GetString());
-            },
-            call =>
-            {
-                using var request = JsonDocument.Parse(call.Body!);
-                Assert.Equal(["body", "dueDateTime"], request.RootElement.EnumerateObject().Select(field => field.Name));
-                Assert.Equal("", request.RootElement.GetProperty("body").GetProperty("content").GetString());
-                Assert.Equal(JsonValueKind.Null, request.RootElement.GetProperty("dueDateTime").ValueKind);
-            });
+    [Fact]
+    public async Task EditingATaskCanClearItsNotesAndDueDate()
+    {
+        // Arrange
+        using var graph = new FakeGraph(_ => Json(TaskJson("task-1", "Current")));
+        var write = await graph.Writer.PrepareAsync(default);
+        var fields = Current.Fields with { Notes = null, Due = null };
+
+        // Act
+        var edited = await write.EditAsync(Current, fields, default);
+
+        // Assert
+        Assert.True(edited is TaskItem);
+        var call = Assert.Single(graph.Calls);
+        using var request = JsonDocument.Parse(call.Body!);
+        Assert.Equal(["body", "dueDateTime"], request.RootElement.EnumerateObject().Select(field => field.Name));
+        Assert.Equal("", request.RootElement.GetProperty("body").GetProperty("content").GetString());
+        Assert.Equal(JsonValueKind.Null, request.RootElement.GetProperty("dueDateTime").ValueKind);
+        AssertAuthorizedRequests(graph);
     }
 
     [Theory]
@@ -148,10 +196,14 @@ public sealed class GraphTasksTests
     [InlineData(HttpStatusCode.Forbidden)]
     public async Task ConflictsAndLostAccessAreNotRetried(HttpStatusCode status)
     {
+        // Arrange
         using var graph = new FakeGraph(_ => Json("""{"error":{"code":"synthetic"}}""", status));
         var write = await graph.Writer.PrepareAsync(default);
 
+        // Act
         var result = await write.SetCompletedAsync(Current, true, default);
+
+        // Assert
         Assert.True(status switch
         {
             HttpStatusCode.Conflict or HttpStatusCode.PreconditionFailed =>
@@ -162,6 +214,7 @@ public sealed class GraphTasksTests
         });
         Assert.Single(graph.Calls);
         Assert.Equal(1, graph.TokenReads);
+        AssertAuthorizedRequests(graph);
     }
 
     [Theory]
@@ -169,26 +222,64 @@ public sealed class GraphTasksTests
     [InlineData(HttpStatusCode.Forbidden)]
     public async Task RevokedReadFailsEvenAfterAnEarlierPage(HttpStatusCode status)
     {
+        // Arrange
         using var graph = new FakeGraph(
             _ => Json(Page("""{"id":"work","displayName":"Work"}""", $"https://graph.microsoft.com{ListsPath}?$skiptoken=next")),
             _ => Json("{}", status));
 
+        // Act
         var failure = await Assert.ThrowsAsync<AccountProviderException>(() => graph.Reader.ListListsAsync(default));
+
+        // Assert
         Assert.Equal(AccountProviderFailure.ReconnectRequired, failure.Failure);
         Assert.Equal(2, graph.Calls.Count);
+        AssertAuthorizedRequests(graph);
     }
 
     [Fact]
-    public async Task ACancelledOrUnfencedPatchDoesNotSend()
+    public async Task ACancelledTaskPatchDoesNotSendARequest()
     {
+        // Arrange
         using var graph = new FakeGraph();
         var write = await graph.Writer.PrepareAsync(default);
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
 
+        // Act
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => write.SetCompletedAsync(Current, true, cancelled.Token));
-        await Assert.ThrowsAnyAsync<Exception>(() => write.SetCompletedAsync(Current with { Version = "*" }, true, default));
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => write.CreateAsync(List with { AccountAlias = "other" }, Current.Fields with { Due = null }, default));
+
+        // Assert
+        Assert.Empty(graph.Calls);
+    }
+
+    [Fact]
+    public async Task ATaskPatchWithAWildcardETagDoesNotSendARequest()
+    {
+        // Arrange
+        using var graph = new FakeGraph();
+        var write = await graph.Writer.PrepareAsync(default);
+        var unfenced = Current with { Version = "*" };
+
+        // Act
+        await Assert.ThrowsAnyAsync<Exception>(() => write.SetCompletedAsync(unfenced, true, default));
+
+        // Assert
+        Assert.Empty(graph.Calls);
+    }
+
+    [Fact]
+    public async Task CreatingATaskInAnotherAccountDoesNotSendARequest()
+    {
+        // Arrange
+        using var graph = new FakeGraph();
+        var write = await graph.Writer.PrepareAsync(default);
+        var otherList = List with { AccountAlias = "other" };
+        var fields = Current.Fields with { Due = null };
+
+        // Act
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => write.CreateAsync(otherList, fields, default));
+
+        // Assert
         Assert.Empty(graph.Calls);
     }
 
@@ -199,9 +290,14 @@ public sealed class GraphTasksTests
     [InlineData(false, TasksAccountAccess.WriteId, false, false)]
     public void BindsOnlyTheFeaturesCoveredByTheMicrosoftRowAndGrant(bool microsoft, string? id, bool read, bool write)
     {
+        // Arrange
         using var graph = new FakeGraph();
-        var features = graph.Bind(microsoft, id is null ? default : new(id));
+        ConnectedAccountAccess access = id is null ? default : new(id);
 
+        // Act
+        var features = graph.Bind(microsoft, access);
+
+        // Assert
         Assert.Equal(read, features.Get<ITaskReadFeature>() is not null);
         Assert.Equal(write, features.Get<ITaskWriteFeature>() is not null);
         Assert.Empty(graph.Calls);
@@ -216,6 +312,16 @@ public sealed class GraphTasksTests
     private static HttpResponseMessage Json(string body, HttpStatusCode status = HttpStatusCode.OK) =>
         new(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
 
+    private static void AssertAuthorizedRequests(FakeGraph graph) =>
+        Assert.All(graph.Calls, call => Assert.Equal("Bearer synthetic-token", call.Authorization));
+
+    private static void AssertTaskPatch(Call call)
+    {
+        Assert.Equal(HttpMethod.Patch, call.Method);
+        Assert.Equal(TasksPath + "/task-1", call.Uri.AbsolutePath);
+        Assert.Equal(Tag, call.IfMatch);
+    }
+
     private static void AssertField(Call call, string name, string value)
     {
         using var request = JsonDocument.Parse(call.Body!);
@@ -224,7 +330,7 @@ public sealed class GraphTasksTests
         Assert.Equal(value, field.Value.GetString());
     }
 
-    private sealed record Call(HttpMethod Method, Uri Uri, string? IfMatch, string? Body);
+    private sealed record Call(HttpMethod Method, Uri Uri, string? IfMatch, string? Body, string? Authorization);
 
     private sealed class FakeGraph : HttpMessageHandler
     {
@@ -264,10 +370,10 @@ public sealed class GraphTasksTests
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            Assert.Equal("Bearer synthetic-token", request.Headers.Authorization?.ToString());
             var call = new Call(request.Method, Assert.IsType<Uri>(request.RequestUri),
                 request.Headers.IfMatch.SingleOrDefault()?.ToString(),
-                request.Content is { } content ? await content.ReadAsStringAsync(cancellationToken) : null);
+                request.Content is { } content ? await content.ReadAsStringAsync(cancellationToken) : null,
+                request.Headers.Authorization?.ToString());
             Calls.Add(call);
             Assert.True(responses.TryDequeue(out var response), "Unexpected Graph request.");
             return response(call);
