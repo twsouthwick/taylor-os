@@ -42,19 +42,20 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
 
     /// <summary>Starts the host with each signed-in user's scope resolving that user's store from <paramref name="stores"/>.</summary>
     public static async Task<ConnectedAccountTestHost> StartAsync(Func<Guid, IProviderAccountStore> stores, TimeProvider time,
-        string provider = "google", bool inMemory = true, Action<ITayOsBuilder>? configure = null, bool optIn = true)
+        string provider = "google", bool inMemory = true, Action<ITayOsBuilder>? configure = null, bool optIn = true,
+        AccountProviderRegistration? customOAuth = null, HttpMessageHandler? backchannel = null)
     {
         var variables = new Dictionary<string, string?>(StringComparer.Ordinal)
         {
             ["TAYOS_CONNECTED_ACCOUNTS_ORIGIN"] = Origin
         };
-        if (provider == "graph")
+        if (customOAuth is null && provider == "graph")
         {
             variables["GRAPH_CLIENT_ID"] = "5fbae74a-af4a-4a65-a481-941aaf461bf8";
             variables["GRAPH_TENANT_ID"] = "common";
             variables["GRAPH_CLIENT_SECRET"] = "synthetic";
         }
-        else
+        else if (customOAuth is null)
         {
             variables["GOOGLE_CLIENT_ID"] = "synthetic.apps.googleusercontent.com";
             variables["GOOGLE_CLIENT_SECRET"] = "synthetic";
@@ -63,6 +64,9 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" }).UseSettings(variables);
         builder.RegisterTestAccountProviders();
         builder.TayOs.AddTestAccessAreas();
+        if (customOAuth is not null)
+            builder.TayOs.AddAccountProvider<FakeAccountProvider, SyntheticAccountRow>(customOAuth.Kind,
+                _ => AccountProviderConfiguration.Valid(customOAuth));
         configure?.Invoke(builder.TayOs);
         var registration = Assert.Single(new ConnectedAccountSettings(builder.TayOs.AccountProviders, variables.GetValueOrDefault).Enabled);
         if (inMemory)
@@ -107,7 +111,7 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
         builder.Services.AddOptions<OAuthOptions>(registration.Scheme).Configure<FakeMailProvider>((options, provider) =>
         {
             options.TimeProvider = time;
-            options.Backchannel = new HttpClient(provider.OAuthEndpoints);
+            options.Backchannel = new HttpClient(backchannel ?? provider.OAuthEndpoints);
         });
 
         var app = builder.Build();
@@ -199,7 +203,7 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
         {
             Assert.Equal(("offline", "consent select_account"), (query["access_type"].ToString(), query["prompt"].ToString()));
         }
-        else
+        else if (Registration.ProviderId == "graph")
         {
             Assert.Equal("select_account", query["prompt"].ToString());
             Assert.False(query.ContainsKey("access_type"));
