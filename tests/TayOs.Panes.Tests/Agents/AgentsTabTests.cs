@@ -2303,7 +2303,7 @@ public sealed partial class AgentsTabTests
     public async Task AReviewStaysWithTheDraftAndIsOutdatedOnceTheDraftChanges()
     {
         // Arrange
-        await using var review = new DraftReviewFixture();
+        await using var review = new DraftReviewFixture(DraftReviewOutcome.Proposal);
         review.ReviewNewDraft();
         Show(review.Tab, "Schedules");
         Show(review.Tab, "My agents");
@@ -2322,7 +2322,7 @@ public sealed partial class AgentsTabTests
     public async Task ARefusedReviewKeepsTheEarlierProposal()
     {
         // Arrange
-        await using var review = new DraftReviewFixture();
+        await using var review = new DraftReviewFixture(DraftReviewOutcome.Proposal, DraftReviewOutcome.Refused);
         review.ReviewNewDraft();
         review.Section().QuerySelector("textarea")!.Change("Summarize my feed.");
 
@@ -2338,10 +2338,9 @@ public sealed partial class AgentsTabTests
     public async Task AnEmptyReviewClearsTheEarlierProposal()
     {
         // Arrange
-        await using var review = new DraftReviewFixture();
+        await using var review = new DraftReviewFixture(DraftReviewOutcome.Proposal, DraftReviewOutcome.Empty);
         review.ReviewNewDraft();
         review.Section().QuerySelector("textarea")!.Change("Summarize my feed.");
-        review.RequestReview();
 
         // Act
         review.RequestReview();
@@ -2355,12 +2354,8 @@ public sealed partial class AgentsTabTests
     public async Task AFailedReviewLeavesTheDraftUnchanged()
     {
         // Arrange
-        await using var review = new DraftReviewFixture();
-        review.ReviewNewDraft();
-        review.Section().QuerySelector("textarea")!.Change("Summarize my feed.");
-        review.RequestReview();
-        review.RequestReview();
-        review.Tab.WaitForAssertion(() => Assert.NotNull(review.Section().QuerySelector("[data-state='review-empty']")));
+        await using var review = new DraftReviewFixture(DraftReviewOutcome.Failed);
+        review.WriteNewDraft();
         review.RequestReview();
         var inProgress = review.Section().QuerySelector("[data-state='review-progress']");
 
@@ -2372,42 +2367,35 @@ public sealed partial class AgentsTabTests
         review.Tab.WaitForAssertion(() => Assert.Contains("didn't pass validation. Your draft wasn't changed.",
             review.Section().QuerySelector("[data-state='review-failed']")!.TextContent));
         Assert.Equal("Brief", review.Section().QuerySelector("input[maxlength='160']")!.GetAttribute("value"));
-        Assert.Equal("Summarize my feed.", review.Section().QuerySelector("textarea")!.GetAttribute("value"));
+        Assert.Equal("Summarize.", review.Section().QuerySelector("textarea")!.GetAttribute("value"));
     }
 
-    /// <summary>
-    /// A new draft whose reviews return, in order, a proposal, a refusal, an empty review and a review that fails after
-    /// it starts running.
-    /// </summary>
+    private enum DraftReviewOutcome
+    {
+        /// <summary>The review completes with one instructions proposal.</summary>
+        Proposal,
+        /// <summary>The review is refused before it starts.</summary>
+        Refused,
+        /// <summary>The review completes without proposals.</summary>
+        Empty,
+        /// <summary>The review starts running, then fails validation on its next read.</summary>
+        Failed,
+    }
+
+    /// <summary>A new draft whose reviews return the given outcomes, in order.</summary>
     private sealed class DraftReviewFixture : IAsyncDisposable
     {
         private readonly BunitContext _ui;
 
-        public DraftReviewFixture()
+        public DraftReviewFixture(params DraftReviewOutcome[] outcomes)
         {
             var history = Substitute.For<IAgentRunHistory>();
             history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
             var agents = Substitute.For<IPrivateAgents>();
             agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(new PrivateAgentsPage([], [], null));
             var sent = new PrivateAgentDraft(null, null, "Brief", "Summarize.", []);
-            var completed = Guid.NewGuid();
-            var empty = Guid.NewGuid();
-            var failed = Guid.NewGuid();
-            agents.ReviewAsync(Arg.Any<PrivateAgentDraft>(), true, Arg.Any<CancellationToken>()).Returns(
-                _ => new PrivateAgentReview(completed, sent, Progress(completed, WorkItemStatus.Completed)),
-                _ => throw new PrivateAgentException("Hosted inference for agent runs is disabled."),
-                _ => new PrivateAgentReview(empty, sent, Progress(empty, WorkItemStatus.Completed)),
-                _ => new PrivateAgentReview(failed, sent, Progress(failed, WorkItemStatus.Running)));
-            agents.ReadReviewAsync(completed, Arg.Any<CancellationToken>()).Returns(
-                new PrivateAgentReview(completed, sent, Progress(completed, WorkItemStatus.Completed))
-                {
-                    Proposals = [new(PrivateAgentReviewField.Instructions, null, "Bound the result.", "Summarize.", "Summarize briefly.")]
-                });
-            agents.ReadReviewAsync(empty, Arg.Any<CancellationToken>()).Returns(
-                new PrivateAgentReview(empty, sent, Progress(empty, WorkItemStatus.Completed)));
-            agents.ReadReviewAsync(failed, Arg.Any<CancellationToken>()).Returns(
-                new PrivateAgentReview(failed, sent, Progress(failed, WorkItemStatus.Running)),
-                new PrivateAgentReview(failed, sent, Progress(failed, WorkItemStatus.Failed)) { Error = "Copilot returned a result that didn't pass validation." });
+            var reviews = outcomes.Select(outcome => Review(agents, sent, outcome)).ToArray();
+            agents.ReviewAsync(Arg.Any<PrivateAgentDraft>(), true, Arg.Any<CancellationToken>()).Returns(reviews[0], reviews[1..]);
             _ui = CreateContext(history, Owner, out var changes, agents: agents);
             Changes = changes;
             Tab = Render(_ui, Owner);
@@ -2421,13 +2409,18 @@ public sealed partial class AgentsTabTests
 
         public AngleSharp.Dom.IElement Section() => Tab.Find("section[aria-label='My agents']");
 
-        /// <summary>Writes a new draft and waits for its first review's proposal.</summary>
-        public void ReviewNewDraft()
+        public void WriteNewDraft()
         {
             Show(Tab, "My agents");
             Button(Section(), "New agent").Click();
             Section().QuerySelector("input[maxlength='160']")!.Change("Brief");
             Section().QuerySelector("textarea")!.Change("Summarize.");
+        }
+
+        /// <summary>Writes a new draft and waits for its first review's proposal.</summary>
+        public void ReviewNewDraft()
+        {
+            WriteNewDraft();
             RequestReview();
             Tab.WaitForAssertion(() => Assert.Single(Section().QuerySelectorAll(".agent-proposal")));
         }
@@ -2439,6 +2432,33 @@ public sealed partial class AgentsTabTests
         }
 
         public ValueTask DisposeAsync() => _ui.DisposeAsync();
+
+        private static Func<NSubstitute.Core.CallInfo, Task<PrivateAgentReview>> Review(IPrivateAgents agents, PrivateAgentDraft sent,
+            DraftReviewOutcome outcome)
+        {
+            var id = Guid.NewGuid();
+            switch (outcome)
+            {
+                case DraftReviewOutcome.Refused:
+                    return _ => throw new PrivateAgentException("Hosted inference for agent runs is disabled.");
+                case DraftReviewOutcome.Proposal:
+                    agents.ReadReviewAsync(id, Arg.Any<CancellationToken>()).Returns(
+                        new PrivateAgentReview(id, sent, Progress(id, WorkItemStatus.Completed))
+                        {
+                            Proposals = [new(PrivateAgentReviewField.Instructions, null, "Bound the result.", "Summarize.", "Summarize briefly.")]
+                        });
+                    return _ => Task.FromResult(new PrivateAgentReview(id, sent, Progress(id, WorkItemStatus.Completed)));
+                case DraftReviewOutcome.Empty:
+                    agents.ReadReviewAsync(id, Arg.Any<CancellationToken>()).Returns(
+                        new PrivateAgentReview(id, sent, Progress(id, WorkItemStatus.Completed)));
+                    return _ => Task.FromResult(new PrivateAgentReview(id, sent, Progress(id, WorkItemStatus.Completed)));
+                default:
+                    agents.ReadReviewAsync(id, Arg.Any<CancellationToken>()).Returns(
+                        new PrivateAgentReview(id, sent, Progress(id, WorkItemStatus.Running)),
+                        new PrivateAgentReview(id, sent, Progress(id, WorkItemStatus.Failed)) { Error = "Copilot returned a result that didn't pass validation." });
+                    return _ => Task.FromResult(new PrivateAgentReview(id, sent, Progress(id, WorkItemStatus.Running)));
+            }
+        }
     }
 
     [Fact]

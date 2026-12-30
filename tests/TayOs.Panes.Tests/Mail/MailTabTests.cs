@@ -1041,11 +1041,26 @@ public sealed class MailTabTests
         await tab.InvokeAsync(() => PaneButton(tab, "Summarize with Copilot").Click());
 
         // Assert
-        Assert.Contains(CopilotDisclosure.MailData, tab.Find(".copilot-disclosure").TextContent);
         var (owner, request) = Assert.Single(orchestrator.Requests);
         Assert.Equal(OwnerId, owner);
         Assert.Equal((MailJobKinds.SummarizeMessages, "gmail-1", "a"), (request.Kind, request.ConnectionAlias, request.MessageId));
         Assert.Empty(inbox.Handled);
+    }
+
+    [Fact]
+    public async Task MailDisclosesWhatCopilotReceivesBeforeAnyMailIsSent()
+    {
+        // Arrange
+        var orchestrator = new FakeOrchestrator();
+        var inbox = new FakeInbox(Overview((PaneInboxGroup.NeedsYou, [Message("a", "Contract to sign", "Take action")])));
+        await using var context = CreateContext(inbox, orchestrator: orchestrator);
+
+        // Act
+        var tab = Render(context);
+
+        // Assert
+        Assert.Contains(CopilotDisclosure.MailData, tab.Find(".copilot-disclosure").TextContent);
+        Assert.Empty(orchestrator.Requests);
     }
 
     [Theory]
@@ -1109,17 +1124,22 @@ public sealed class MailTabTests
     }
 
     [Fact]
-    public async Task AnInvalidResultCardFallsBackToTheSummaryText()
+    public async Task AnInvalidResultCardReplacesTheShownCardWithTheSummaryText()
     {
         // Arrange
         await using var summary = await SummarizeAsync();
-        var carded = CardedSummary(summary.RequestId) with { ResultCardJson = JobCards.Invalid };
+        var carded = CardedSummary(summary.RequestId);
+        summary.Tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(carded)));
+        var shown = summary.Tab.FindAll(".message-summary .adaptive-card h3").Select(heading => heading.TextContent).ToArray();
 
         // Act
-        summary.Tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(carded)));
+        summary.Tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(carded with { ResultCardJson = JobCards.Invalid })));
 
         // Assert
+        Assert.Contains("Signature needed", shown);
         Assert.Equal("Asks for a signature by Friday.", summary.Tab.Find(".message-summary .generated-summary").TextContent);
+        Assert.DoesNotContain("Signature needed",
+            summary.Tab.FindAll(".message-summary .adaptive-card h3").Select(heading => heading.TextContent));
     }
 
     private static async Task<RequestedSummary> SummarizeAsync()

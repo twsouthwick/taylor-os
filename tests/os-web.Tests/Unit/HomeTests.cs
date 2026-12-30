@@ -168,12 +168,14 @@ public sealed class HomeTests
     public async Task AGetStartedUrlAfterTheFirstSourceShowsTheLandingPane(bool todayAvailable)
     {
         // Arrange
-        await using var onboarding = OnboardingFixture.StartConfigured(todayAvailable);
+        await using var onboarding = await OnboardingFixture.StartOnSettingsAsync(todayAvailable);
+        var before = onboarding.CurrentPane;
 
         // Act
         await onboarding.NavigateAsync("./get-started?accounts=connected");
 
         // Assert
+        Assert.Equal("settings", before);
         Assert.Equal(onboarding.Landing, onboarding.CurrentPane);
     }
 
@@ -200,9 +202,11 @@ public sealed class HomeTests
     public async Task AnUnreadableSourceSectionKeepsGetStartedHidden(bool todayAvailable)
     {
         // Arrange
-        await using var onboarding = OnboardingFixture.StartConfigured(todayAvailable);
+        await using var onboarding = await OnboardingFixture.StartOnSettingsAsync(todayAvailable);
         onboarding.Configured = null;
+        var renders = onboarding.Home.RenderCount;
         onboarding.PublishChange();
+        onboarding.Home.WaitForState(() => onboarding.Home.RenderCount > renders);
 
         // Act
         await onboarding.NavigateAsync("./");

@@ -464,24 +464,28 @@ public sealed class GraphCalendarChangesTests
         Assert.Equal(new[] { "Edit occurrence", "Cancel occurrence" }, resume.Actions.Select(a => a.Label));
     }
 
-    [Fact]
-    public async Task ResumedOccurrenceChangesEditThenCancelTheCopiedSeries()
+    [Theory]
+    [InlineData(0, "PATCH")]
+    [InlineData(1, "DELETE")]
+    public async Task EachResumedOccurrenceChangeIsAConditionalWriteToTheCopiedSeries(int index, string method)
     {
         // Arrange
         using var series = new OpenEndedSeries();
         await series.AddSeriesAsync();
         var resume = await series.Accounts.Destination.PreviewAsync(Import, series.Accounts.Source, default);
-
-        // Act
-        var ids = new List<string?>();
-        foreach (var action in resume.Actions)
+        foreach (var earlier in resume.Actions.Take(index))
         {
-            ids.Add(await series.Accounts.Destination.ApplyAsync(Destination, action, new Dictionary<string, string>(), Guard, default));
+            await series.Accounts.Destination.ApplyAsync(Destination, earlier, new Dictionary<string, string>(), Guard, default);
         }
 
+        // Act
+        var id = await series.Accounts.Destination.ApplyAsync(Destination, resume.Actions[index],
+            new Dictionary<string, string>(), Guard, default);
+
         // Assert
-        Assert.All(ids, Assert.Null);
-        Assert.Equal(new[] { HttpMethod.Post, HttpMethod.Patch, HttpMethod.Delete }, series.Order);
+        Assert.Null(id);
+        Assert.Equal(new HttpMethod(method), series.Order[^1]);
+        Assert.Equal(index + 2, series.Order.Count);
     }
 
     [Fact]
