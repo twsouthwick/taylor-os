@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
@@ -9,64 +10,54 @@ using TayOs.Services;
 
 namespace TayOs.Calendar;
 
-internal sealed record CalendarConnection(string Alias, Guid Revision, long Generation);
-
 internal sealed record CalendarChangePlan(Guid Owner, Guid PreviewId, DateTimeOffset Expires,
     CalendarChangeRequest Request, CalendarConnection Destination, CalendarConnection? Source,
     CalendarChangeSet Changes)
 {
+    /// <summary>The connections the preview read, which must be unchanged when it is saved and applied.</summary>
+    [JsonIgnore]
+    public CalendarConnection[] Connections => Source is null ? [Destination] : [Destination, Source];
+
     public JobResult InitialApplyResult() => new(Changes.Actions.Select(action =>
         new TabSummary(action.Key, action.Title, "Untouched", $"{action.Label}: {action.Details}", "Calendar")).ToArray(), [], 0, 0);
 }
 
-internal sealed class CalendarChangePlans(CalendarStore store,
-    IJobStateStore jobs, IDataProtectionProvider protection, ILogger<CalendarChangePlans> logger)
+internal sealed class CalendarChangePlans(ICalendarStore store,
+    IDataProtectionProvider protection, ILogger<CalendarChangePlans> logger)
 {
     internal async Task SaveAsync(CalendarChangePlan plan, JobLease lease, CancellationToken ct)
     {
-        await using var db = await store.OpenLockedAsync(ct);
-        if (!await jobs.HoldsLeaseAsync(db, lease, lockForCommit: true, ct))
-        {
-            throw new OperationCanceledException("The calendar preview was cancelled or its lease was lost.", ct);
-        }
-        if (!await store.IsCurrentAsync(db, plan, ct))
-        {
-            throw CalendarChangeSafety.Stale();
-        }
-
-        var row = await db.CalendarPlans.SingleOrDefaultAsync(p => p.PreviewId == plan.PreviewId, ct);
         var sealedPlan = Protector(protection, plan.Owner, plan.PreviewId).Protect(JsonSerializer.SerializeToUtf8Bytes(plan));
-        if (row is null)
+        switch (await store.SavePlanAsync(new(plan.Owner, plan.PreviewId, plan.Destination.Alias, plan.Expires, sealedPlan),
+            plan.Connections, CalendarChangeSafety.Fence(lease), ct))
         {
-            db.CalendarPlans.Add(new CalendarPlanRow { OwnerId = plan.Owner, PreviewId = plan.PreviewId,
-                ConnectionAlias = plan.Destination.Alias, Expires = plan.Expires, ProtectedPlan = sealedPlan });
+            case CalendarWriteResult.Saved:
+                return;
+            case CalendarWriteResult.LeaseLost:
+                throw new OperationCanceledException("The calendar preview was cancelled or its lease was lost.", ct);
+            default:
+                throw CalendarChangeSafety.Stale();
         }
-        else
-        {
-            row.Expires = plan.Expires;
-            row.ProtectedPlan = sealedPlan;
-        }
-        await db.SaveChangesAsync(ct);
-        await db.Database.CommitTransactionAsync(ct);
     }
 
-    internal async Task<CalendarChangePlan?> ReadCompletedAsync(Guid id, CancellationToken ct)
-    {
-        await using var db = await store.OpenAsync(ct);
-        return await ReadCompletedAsync(db, id, jobs, protection, logger, ct);
-    }
+    internal async Task<CalendarChangePlan?> ReadCompletedAsync(Guid id, CancellationToken ct) =>
+        Unseal(await store.ReadCompletedPlanAsync(id, ct), id, protection, logger);
 
     internal static async Task<CalendarChangePlan?> ReadCompletedAsync(TayOsDbContextBase db, Guid id, IJobStateStore jobs,
-        IDataProtectionProvider protection, ILogger<CalendarChangePlans> logger, CancellationToken ct)
+        IDataProtectionProvider protection, ILogger<CalendarChangePlans> logger, CancellationToken ct) =>
+        Unseal(await CalendarStore.ReadCompletedPlanAsync(db, id, jobs, ct), id, protection, logger);
+
+    private static CalendarChangePlan? Unseal(CalendarSealedPlan? row, Guid id, IDataProtectionProvider protection,
+        ILogger<CalendarChangePlans> logger)
     {
-        var row = await db.CalendarPlans.AsNoTracking().SingleOrDefaultAsync(p => p.PreviewId == id, ct);
-        if (row is null || !await jobs.IsCompletedAsync(db, id, CalendarJobKinds.PreviewCalendarChanges, row.ConnectionAlias, ct))
+        if (row is null || row.PreviewId != id)
         {
             return null;
         }
         try
         {
-            var plan = JsonSerializer.Deserialize<CalendarChangePlan>(Protector(protection, row.OwnerId, id).Unprotect(row.ProtectedPlan));
+            var plan = JsonSerializer.Deserialize<CalendarChangePlan>(
+                Protector(protection, row.OwnerId, id).Unprotect(row.ProtectedPlan));
             return plan is not null && plan.Owner == row.OwnerId && plan.PreviewId == id
                 && plan.Destination.Alias == row.ConnectionAlias && plan.Request.Destination.Connection == row.ConnectionAlias
                 && plan.Request.Source?.Connection == plan.Source?.Alias && plan.Changes.Actions.Length > 0 ? plan : null;

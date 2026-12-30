@@ -6,34 +6,31 @@ using TayOs.Services;
 
 namespace TayOs.Calendar;
 
-internal enum CalendarWriteResult { Saved, LeaseLost, ConnectionChanged }
-
-internal sealed record CalendarSettings(ConnectedAccountState Account, HashSet<string> Excluded, DateTimeOffset? SyncedAt)
-{
-    internal string? AgentSelectionRevisions { get; init; }
-}
-
 internal sealed class CalendarStore(ITayOsUser user, IConnectedAccountState accounts,
-    IJobStateStore jobs, TimeProvider clock)
+    IJobStateStore jobs, TimeProvider clock) : ICalendarStore
 {
-    internal Task<TayOsDbContextBase> OpenAsync(CancellationToken ct) => user.Data.CreateDbContextAsync(ct);
+    private Task<TayOsDbContextBase> OpenAsync(CancellationToken ct) => user.Data.CreateDbContextAsync(ct);
 
-    internal async Task<CalendarSettings[]> ReadAsync(string[]? providerIds, CancellationToken ct)
+    public async Task<IReadOnlyList<CalendarConnectionSettings>> ReadSettingsAsync(IReadOnlyCollection<string>? providerIds,
+        CancellationToken ct)
     {
         await using var db = await OpenAsync(ct);
         var readable = WithCalendar(accounts, db);
         if (providerIds is not null)
-            readable = readable.Where(account => providerIds.Contains(account.Provider));
+        {
+            var ids = providerIds.ToArray();
+            readable = readable.Where(account => ids.Contains(account.Provider));
+        }
         return await ReadSettingsAsync(db, readable, ct);
     }
 
-    internal async Task<CalendarSettings?> ReadAsync(string alias, CancellationToken ct)
+    public async Task<CalendarConnectionSettings?> ReadSettingsAsync(string alias, CancellationToken ct)
     {
         await using var db = await OpenAsync(ct);
         return (await ReadSettingsAsync(db, WithCalendar(accounts, db).Where(account => account.Alias == alias), ct)).SingleOrDefault();
     }
 
-    private static async Task<CalendarSettings[]> ReadSettingsAsync(TayOsDbContextBase db,
+    private static async Task<CalendarConnectionSettings[]> ReadSettingsAsync(TayOsDbContextBase db,
         IQueryable<ConnectedAccountState> accounts, CancellationToken ct)
     {
         var rows = await accounts
@@ -41,11 +38,13 @@ internal sealed class CalendarStore(ITayOsUser user, IConnectedAccountState acco
             .LeftJoin(db.CalendarSettings.AsNoTracking(), account => account.Alias, settings => settings.ConnectionAlias,
                 (account, settings) => new { Account = account, Settings = settings })
             .ToArrayAsync(ct);
-        return rows.Select(row => new CalendarSettings(row.Account, ParseExcluded(row.Settings?.ExcludedCalendarIds),
-            row.Settings?.SyncedAt) { AgentSelectionRevisions = row.Settings?.AgentSelectionRevisions }).ToArray();
+        return rows.Select(row => new CalendarConnectionSettings(
+            new(row.Account.Alias, row.Account.Revision, row.Account.CacheGeneration), row.Account.DisplayName, row.Account.Provider,
+            ParseExcluded(row.Settings?.ExcludedCalendarIds), ReadSelectionRevisions(row.Settings?.AgentSelectionRevisions),
+            row.Settings?.SyncedAt)).ToArray();
     }
 
-    internal async Task<CalendarConnection?> ReadConnectionAsync(string alias, CancellationToken ct)
+    public async Task<CalendarConnection?> ReadConnectionAsync(string alias, CancellationToken ct)
     {
         await using var db = await OpenAsync(ct);
         return await ReadConnectionAsync(db, alias, ct);
@@ -60,15 +59,23 @@ internal sealed class CalendarStore(ITayOsUser user, IConnectedAccountState acco
             .Select(account => new CalendarConnection(account.Alias, account.Revision, account.CacheGeneration))
             .SingleOrDefaultAsync(ct);
 
-    internal Task<bool> IsCurrentAsync(TayOsDbContextBase db, CalendarChangePlan plan, CancellationToken ct) =>
-        IsCurrentAsync(accounts, db, plan, ct);
+    private Task<bool> AreCurrentAsync(TayOsDbContextBase db, IReadOnlyCollection<CalendarConnection> connections, CancellationToken ct) =>
+        AreCurrentAsync(accounts, db, connections, ct);
 
-    internal static async Task<bool> IsCurrentAsync(IConnectedAccountState accounts, TayOsDbContextBase db,
-        CalendarChangePlan plan, CancellationToken ct) =>
-        plan.Destination == await ReadConnectionAsync(accounts, db, plan.Destination.Alias, ct)
-        && (plan.Source is null || plan.Source == await ReadConnectionAsync(accounts, db, plan.Source.Alias, ct));
+    internal static async Task<bool> AreCurrentAsync(IConnectedAccountState accounts, TayOsDbContextBase db,
+        IReadOnlyCollection<CalendarConnection> connections, CancellationToken ct)
+    {
+        foreach (var connection in connections)
+        {
+            if (connection != await ReadConnectionAsync(accounts, db, connection.Alias, ct))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
 
-    internal async Task<bool> SetIncludedAsync(CalendarConnection connection, string calendarId, bool included, CancellationToken ct)
+    public async Task<bool> SetIncludedAsync(CalendarConnection connection, string calendarId, bool included, CancellationToken ct)
     {
         await using var db = await OpenLockedAsync(ct);
         if (connection != await ReadConnectionAsync(db, connection.Alias, ct))
@@ -93,10 +100,10 @@ internal sealed class CalendarStore(ITayOsUser user, IConnectedAccountState acco
         return true;
     }
 
-    internal async Task<CalendarWriteResult> MarkSyncedAsync(JobLease lease, CalendarConnection connection, CancellationToken ct)
+    public async Task<CalendarWriteResult> MarkSyncedAsync(CalendarConnection connection, CalendarJobFence fence, CancellationToken ct)
     {
         await using var db = await OpenLockedAsync(ct);
-        if (!await jobs.HoldsLeaseAsync(db, lease, lockForCommit: true, ct))
+        if (!await jobs.HoldsLeaseAsync(db, Lease(fence), lockForCommit: true, ct))
         {
             return CalendarWriteResult.LeaseLost;
         }
@@ -111,7 +118,7 @@ internal sealed class CalendarStore(ITayOsUser user, IConnectedAccountState acco
         return CalendarWriteResult.Saved;
     }
 
-    internal async Task InvalidateCacheAsync(CalendarConnection connection, CancellationToken ct)
+    public async Task InvalidateCacheAsync(CalendarConnection connection, CancellationToken ct)
     {
         await using var db = await OpenLockedAsync(ct);
         if (connection == await ReadConnectionAsync(db, connection.Alias, ct))
@@ -121,7 +128,68 @@ internal sealed class CalendarStore(ITayOsUser user, IConnectedAccountState acco
         }
     }
 
-    internal async Task<TayOsDbContextBase> OpenLockedAsync(CancellationToken ct)
+    public async Task<CalendarWriteResult> SavePlanAsync(CalendarSealedPlan plan, IReadOnlyCollection<CalendarConnection> connections,
+        CalendarJobFence fence, CancellationToken ct)
+    {
+        await using var db = await OpenLockedAsync(ct);
+        if (!await jobs.HoldsLeaseAsync(db, Lease(fence), lockForCommit: true, ct))
+        {
+            return CalendarWriteResult.LeaseLost;
+        }
+        if (!await AreCurrentAsync(db, connections, ct))
+        {
+            return CalendarWriteResult.ConnectionChanged;
+        }
+
+        var row = await db.CalendarPlans.SingleOrDefaultAsync(p => p.PreviewId == plan.PreviewId, ct);
+        if (row is null)
+        {
+            db.CalendarPlans.Add(new CalendarPlanRow { OwnerId = plan.OwnerId, PreviewId = plan.PreviewId,
+                ConnectionAlias = plan.ConnectionAlias, Expires = plan.Expires, ProtectedPlan = plan.ProtectedPlan });
+        }
+        else
+        {
+            row.Expires = plan.Expires;
+            row.ProtectedPlan = plan.ProtectedPlan;
+        }
+        await db.SaveChangesAsync(ct);
+        await db.Database.CommitTransactionAsync(ct);
+        return CalendarWriteResult.Saved;
+    }
+
+    public async Task<CalendarSealedPlan?> ReadCompletedPlanAsync(Guid previewId, CancellationToken ct)
+    {
+        await using var db = await OpenAsync(ct);
+        return await ReadCompletedPlanAsync(db, previewId, jobs, ct);
+    }
+
+    internal static async Task<CalendarSealedPlan?> ReadCompletedPlanAsync(TayOsDbContextBase db, Guid previewId, IJobStateStore jobs,
+        CancellationToken ct)
+    {
+        var row = await db.CalendarPlans.AsNoTracking().SingleOrDefaultAsync(p => p.PreviewId == previewId, ct);
+        return row is null || !await jobs.IsCompletedAsync(db, previewId, CalendarJobKinds.PreviewCalendarChanges, row.ConnectionAlias, ct)
+            ? null : new(row.OwnerId, row.PreviewId, row.ConnectionAlias, row.Expires, row.ProtectedPlan);
+    }
+
+    public async Task<CalendarWriteHold> HoldWriteAsync(IReadOnlyCollection<CalendarConnection> connections, CalendarJobFence fence,
+        CancellationToken ct)
+    {
+        var db = await OpenLockedAsync(ct);
+        try
+        {
+            var result = !await jobs.HoldsLeaseAsync(db, Lease(fence), lockForCommit: false, ct) ? CalendarWriteResult.LeaseLost
+                : !await AreCurrentAsync(db, connections, ct) ? CalendarWriteResult.ConnectionChanged
+                : CalendarWriteResult.Saved;
+            return new(result, db.DisposeAsync);
+        }
+        catch
+        {
+            await db.DisposeAsync();
+            throw;
+        }
+    }
+
+    private async Task<TayOsDbContextBase> OpenLockedAsync(CancellationToken ct)
     {
         var db = await OpenAsync(ct);
         try
@@ -137,6 +205,8 @@ internal sealed class CalendarStore(ITayOsUser user, IConnectedAccountState acco
         }
     }
 
+    private static JobLease Lease(CalendarJobFence fence) => new(fence.OwnerId, fence.JobId, fence.LeaseToken);
+
     private static IQueryable<ConnectedAccountState> WithCalendar(IConnectedAccountState accounts, TayOsDbContextBase db) =>
         accounts.Query(db).Where(account => (account.Access & ConnectedAccountAccess.CalendarRead) != 0);
 
@@ -149,6 +219,6 @@ internal sealed class CalendarStore(ITayOsUser user, IConnectedAccountState acco
     private static HashSet<string> ParseExcluded(string? json) => json is null ? [] :
         JsonSerializer.Deserialize<HashSet<string>>(json) ?? throw new JsonException("The stored calendar selection is invalid.");
 
-    internal static Dictionary<string, Guid> ReadSelectionRevisions(string? json) => json is null ? [] :
+    private static Dictionary<string, Guid> ReadSelectionRevisions(string? json) => json is null ? [] :
         JsonSerializer.Deserialize<Dictionary<string, Guid>>(json) ?? throw new JsonException("The calendar selection revisions are invalid.");
 }

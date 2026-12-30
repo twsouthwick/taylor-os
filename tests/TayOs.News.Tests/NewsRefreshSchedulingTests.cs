@@ -43,9 +43,10 @@ public sealed class NewsRefreshSchedulingTests(PostgresFixture postgres)
         await using var otherUser = await services.OpenNewsUserAsync(other);
         var otherJobs = otherUser.Jobs;
         var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
-        using var scheduler = new NewsRefreshScheduler(services.GetRequiredService<IOwnerScopeFactory>(), Options.Create(new NewsRefreshOptions()), clock,
+        var scopes = services.GetRequiredService<IOwnerScopeFactory>();
+        using var scheduler = new NewsRefreshScheduler(scopes, new NewsRefreshDueOwners(scopes), Options.Create(new NewsRefreshOptions()), clock,
             services.GetRequiredService<ITransientFailureDetector>(), NullLogger<NewsRefreshScheduler>.Instance);
-        await Task.WhenAll(scheduler.EnqueueDueAsync(default), scheduler.EnqueueDueAsync(default));
+        await Task.WhenAll(scheduler.RunOnceAsync(default), scheduler.RunOnceAsync(default));
         var work = Assert.Single(await orchestrator.GetAllAsync());
         Assert.True(work.CanCancel);
         Assert.True(work.ReplaySafe);
@@ -79,7 +80,7 @@ public sealed class NewsRefreshSchedulingTests(PostgresFixture postgres)
                 Assert.InRange(stored.AvailableAt - stored.UpdatedAt, expected - TimeSpan.FromSeconds(1), expected + TimeSpan.FromSeconds(1));
 
                 clock.Advance(TimeSpan.FromHours(1));
-                await scheduler.EnqueueDueAsync(default);
+                await scheduler.RunOnceAsync(default);
                 Assert.Single(await orchestrator.GetAllAsync());
                 await db.Jobs.ExecuteUpdateAsync(setters => setters.SetProperty(job => job.AvailableAt, DateTimeOffset.UtcNow));
             }

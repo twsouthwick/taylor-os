@@ -90,9 +90,8 @@ internal sealed class CalendarChangeJobHandler(TimeProvider clock,
     private async Task<JobOutcome> ApplyAsync(Guid previewId, JobContext context, CancellationToken ct)
     {
         var (_, _, plans, safety) = UserCalendarStores.Of(context.User);
-        if (context.Checkpoint != 0
-            || await plans.ReadCompletedAsync(previewId, ct) is not { } plan || plan.Owner != context.User.Id
-            || plan.Destination.Alias != context.Job.ConnectionAlias || plan.Expires <= clock.GetUtcNow())
+        var plan = context.Checkpoint == 0 ? await plans.ReadCompletedAsync(previewId, ct) : null;
+        if (plan is null || !CalendarApplyPolicy.CanApply(plan, context, clock.GetUtcNow()))
         {
             throw Stale();
         }
@@ -292,7 +291,7 @@ internal sealed class CalendarApplyAdmission(IConnectedAccountState accounts, IJ
         if (request.Input is not null || request.PreviewJobId is not { } id
             || await CalendarChangePlans.ReadCompletedAsync(db, id, jobs, protection, logger, ct) is not { } plan
             || request.ConnectionAlias is { } alias && alias != plan.Destination.Alias
-            || plan.Expires <= await jobs.DatabaseTimeAsync(db, ct) || !await CalendarStore.IsCurrentAsync(accounts, db, plan, ct))
+            || plan.Expires <= await jobs.DatabaseTimeAsync(db, ct) || !await CalendarStore.AreCurrentAsync(accounts, db, plan.Connections, ct))
         {
             throw new CalendarChangeRejectedException(
                 "Confirm a current calendar preview. Create a fresh preview if it expired or the connection changed.");

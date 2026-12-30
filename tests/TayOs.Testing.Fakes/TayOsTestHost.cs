@@ -48,6 +48,16 @@ public sealed class TayOsTestHost : IAsyncDisposable
 
     public InMemoryOwnerChanges Changes { get; private set; }
 
+    /// <summary>The configured root services, for system work such as a schedule's <see cref="IScheduledWork"/>.</summary>
+    public IServiceProvider Services
+    {
+        get
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return _root ?? throw new InvalidOperationException("Configure the test host before resolving services.");
+        }
+    }
+
     public async Task<OpenedUser> OpenUserAsync(Guid? ownerId = null, Action<IFeatureCollection>? seed = null, CancellationToken ct = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
