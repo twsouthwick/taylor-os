@@ -193,8 +193,6 @@ os-web.Tests/InboxTriageDatabaseTests.cs
 os-web.Tests/MailFolderSyncScenarioTests.cs
 os-web.Tests/MailModuleTests.cs
 os-web.Tests/MessageBodySyncScenarioTests.cs
-os-web.Tests/MessageDigestTests.cs
-os-web.Tests/MessageEmbeddingScenarioTests.cs
 os-web.Tests/NewsDigestAgentTests.cs
 os-web.Tests/OwnerSignInTests.cs
 os-web.Tests/PaneDetailSheetBrowserTests.cs
