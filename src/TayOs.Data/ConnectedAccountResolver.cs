@@ -24,6 +24,13 @@ internal sealed class ConnectedAccountResolver(
         if ((grant.LocalProvider ?? providers.SingleOrDefault(provider => provider.Kind.Id == grant.Provider)?.Kind) is not { } kind)
             return null;
 
+        if (grant.IsUnreadable)
+        {
+            var unreadable = CreateAccount(kind);
+            unreadable.Features.Set(new AccountGrantUnreadable(grant.Access));
+            return unreadable;
+        }
+
         var policy = user.Providers;
         var registration = new IntegrationProvider(kind.Id, kind.Label);
         await policy.RequireEnabledAsync(registration, ct);
@@ -45,9 +52,7 @@ internal sealed class ConnectedAccountResolver(
             kind = provider.Kind;
         }
 
-        var account = new ConnectedAccount(grant.ConnectionId, kind,
-            string.IsNullOrEmpty(grant.DisplayName) ? kind.Label : grant.DisplayName,
-            services.GetRequiredService<FeatureHostLifetime>().CreateFeatures(), changed);
+        var account = CreateAccount(kind);
         account.Features.Set(new AccountAccess(grant.Access));
         try
         {
@@ -87,6 +92,10 @@ internal sealed class ConnectedAccountResolver(
             await FeatureHostLifetime.ReleaseAsync(account);
             throw;
         }
+
+        ConnectedAccount CreateAccount(AccountProviderKind providerKind) => new(grant.ConnectionId, providerKind,
+            string.IsNullOrEmpty(grant.DisplayName) ? providerKind.Label : grant.DisplayName,
+            services.GetRequiredService<FeatureHostLifetime>().CreateFeatures(), changed);
     }
 
     private sealed class OwnedClient(HttpClient client) : IAsyncDisposable
@@ -233,6 +242,9 @@ internal sealed class UserAccountGrants(ITayOsUser user, AccountConnections conn
         {
             return (null, AccountGrantBindingStatus.RevisionChanged, null);
         }
+
+        if (grant.IsUnreadable)
+            return (null, AccountGrantBindingStatus.ReconnectRequired, grant.Revision);
 
         var account = await services.GetRequiredService<IConnectedAccountBinder>().BindAsync(user, grant, changed, ct);
         return account switch

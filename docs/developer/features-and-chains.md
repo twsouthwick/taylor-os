@@ -46,6 +46,11 @@ invariants such as the [account grant filter](../../src/TayOs.Data/ConnectedAcco
 The host exposes its `Features` and `ChangeToken`, not its setup context. Account grants and token
 sources and feed credentials stay in their contexts; features capture only what they need.
 
+If a saved account grant can't be read, the owner still has a configured account keyed by
+its alias. It carries `AccountGrantUnreadable` instead of granted capabilities; no provider
+links run. Connections offers the provider's normal sign-in flow to replace the grant in
+place, or removal. Work bound to an unreadable account requires reconnecting before retry.
+
 Each host gets one fixed context:
 
 | Context | Host | Additional read-only setup |

@@ -24,6 +24,25 @@ public sealed class TasksTabTests
     private readonly IAgentOrchestratorService _jobs = Substitute.For<IAgentOrchestratorService>();
 
     [Fact]
+    public void AReadOnlyTaskSourceShowsItsSavedListWithoutAChangeAccessLink()
+    {
+        // Arrange
+        var source = Source("work", "Work", TaskSourceStatus.Fresh, List("work", ("Saved task", null, false, null)))
+            with { IsReadOnlySource = true, CanChangeAccess = false };
+        using var ui = CreateContext(new Inputs(new([source], [])), out _);
+
+        // Act
+        var tab = Render(ui);
+
+        // Assert
+        var notice = tab.Find("[data-state=task-write-access]");
+        Assert.Equal("Read-only source", notice.TextContent.Trim());
+        Assert.Null(notice.QuerySelector("a"));
+        Assert.Equal(["Saved task"], Titles(tab));
+        Assert.DoesNotContain(tab.FindAll("button"), button => button.TextContent.Trim() == "New task");
+    }
+
+    [Fact]
     public void GroupsListsByAccountAndShowsDueDatesOfIncompleteTasks()
     {
         // Arrange

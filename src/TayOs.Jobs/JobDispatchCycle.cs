@@ -89,6 +89,11 @@ internal sealed class JobDispatchCycle(
                 var registration = _handlers[job.Kind];
                 var context = new WorkerJobContext(job, user, registration.Connection, leases, log);
                 context.Log.LogInformation("Started.");
+                if (context.Connection is { } connection &&
+                    (await user.ReadAccountAsync(connection.Alias, execution.Token))?.Features.Get<AccountGrantUnreadable>() is not null)
+                {
+                    throw new JobReconnectException("Reconnect required. Reconnect this account in Connections before retrying.");
+                }
                 var outcome = await registration.RunAsync(services.GetRequiredService<IJobHandlerResolver>(),
                     job.Payload, context, execution.Token);
                 result = outcome.Result;

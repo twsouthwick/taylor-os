@@ -1,10 +1,18 @@
+using Microsoft.Extensions.Options;
+using TayOs.Accounts;
 using TayOs.Data;
+using TayOs.Plugins;
 using TayOs.Services;
 
 namespace TayOs.Tasks;
 
-internal sealed class TaskSnapshots(ITayOsUser user, ITaskMutationStore store) : ITaskSnapshots
+internal sealed class TaskSnapshots(ITayOsUser user, ITaskMutationStore store,
+    IOptions<ConnectedAccountScopeOptions> accessOptions) : ITaskSnapshots
 {
+    private readonly HashSet<string> _taskWriteProviders = accessOptions.Value.Requests
+        .Where(request => request.Access == ConnectedAccountAccess.TasksWrite && request.Features.Contains(typeof(ITaskWriteFeature)))
+        .Select(request => request.Provider).ToHashSet(StringComparer.Ordinal);
+
     public async Task<IReadOnlyList<TaskSourceSnapshot>> ReadAsync(CancellationToken ct)
     {
         var bound = (await user.ReadAccountsAsync(ct)).ToDictionary(account => account.Alias, StringComparer.Ordinal);
@@ -38,10 +46,15 @@ internal sealed class TaskSnapshots(ITayOsUser user, ITaskMutationStore store) :
 
             if (await store.ReadSourceAsync(state.Alias, state.Revision, ct) is not { } saved)
                 continue;
-            results.Add(new(source, account.DisplayName, state.HasWriteGrant &&
+            var supportsWrites = _taskWriteProviders.Contains(account.Provider.Id);
+            results.Add(new(source, account.DisplayName, supportsWrites && state.HasWriteGrant &&
                 account.Features.Get<ITaskWriteFeature>() is not null, saved.Status, saved.LastGoodAt,
                 saved.Status == TaskSourceStatus.Reconnect ? [] : saved.Lists)
-                { CanArchive = read.CanArchive, CanChangeAccess = account.Features.Get<LocalAccount>() is null });
+                {
+                    CanArchive = read.CanArchive,
+                    CanChangeAccess = supportsWrites && account.Features.Get<LocalAccount>() is null,
+                    IsReadOnlySource = !supportsWrites
+                });
         }
         return results;
     }

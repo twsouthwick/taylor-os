@@ -390,6 +390,37 @@ public sealed class TayOsUserFeaturesTests
         Assert.Throws<InvalidOperationException>(() => alice.CredentialAccountStore(ConnectedAccountProviders.Google));
     }
 
+    [Fact]
+    public async Task AnUnreadableGrantStaysKeyedWithoutProviderFeaturesAndRequiresReconnectForWork()
+    {
+        // Arrange
+        var builder = NewAccountBuilder();
+        var grant = AccountGrant.Unreadable("saved", "home", Guid.NewGuid(), ConnectedAccountAccess.MailRead, "Saved account");
+        var store = AddAccountStore(builder, "home", grant);
+        store.GetGrantAsync(grant.ConnectionId, Arg.Any<CancellationToken>()).Returns(grant);
+        var clients = Substitute.For<IAccountBindingClients>();
+        builder.Services.AddSingleton(clients);
+        builder.Services.AddSingleton<ConnectedAccountScopes>();
+        using var host = builder.Build();
+
+        // Act
+        await using var user = await host.Services.OpenUserAsync(Guid.NewGuid());
+
+        // Assert
+        var account = Assert.Single(user.Accounts);
+        Assert.Same(account, user.Account(grant.ConnectionId));
+        Assert.Equal("Saved account", account.DisplayName);
+        Assert.Equal(ConnectedAccountAccess.MailRead, account.Features.Get<AccountGrantUnreadable>()?.PreviousAccess);
+        Assert.Equal(ConnectedAccountAccess.None, account.Access);
+        Assert.Null(account.Conversations);
+        Assert.False(user.IsAccountProviderUnavailable(grant.ConnectionId));
+        Assert.Empty(clients.ReceivedCalls());
+        Assert.Equal((null, AccountGrantBindingStatus.ReconnectRequired),
+            await user.BindAccountAsync(grant.ConnectionId, grant.Revision, default));
+        Assert.Equal((null, AccountGrantBindingStatus.RevisionChanged),
+            await user.BindAccountAsync(grant.ConnectionId, Guid.NewGuid(), default));
+    }
+
     private sealed class StoreReader : IFeatureProvider<IUserFeatureContext>
     {
         public sealed record Seen(IProviderAccountStore Store);
