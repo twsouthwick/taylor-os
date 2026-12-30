@@ -40,6 +40,8 @@ Each owner added to it gets its own `InMemoryJobQueue` behind `user.Jobs`; openi
 fails as a removed owner. Pass a seed to `Add` to install an owner's features, such as its
 connected accounts, each time it's opened. `InMemoryNewsRefreshDueOwners` stands in for the News
 due-owner query, and `InMemoryAccountSyncDueConnections` for the account sync due-account query.
+`InMemoryTodayPaperSchedules` stands in for both `ITodayPaperDueOwners` and
+`ITodayPaperScheduleStore`, so a Today Paper tick reads and advances each owner's saved schedule.
 News reads each owner's followed sources through `Func<ITayOsUser, T>` factories for
 `INewsFeedStore`, `INewsOpmlListStore` and `INewsFetchCredentials`; register them before
 `AddNews()` to use `InMemoryNewsFeedStore`, `InMemoryNewsOpmlListStore` and
