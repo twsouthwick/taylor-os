@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using TayOs.Accounts;
 using TayOs.Components.Panes;
@@ -13,6 +14,32 @@ namespace TayOs.Panes.Tests.Accounts;
 [Trait("Category", "Unit")]
 public sealed class AccountConnectionsTests
 {
+    [Fact]
+    public async Task AnUnreadableAccountCountsAsConfiguredAndAppearsInConnectionsAsNeedingReconnect()
+    {
+        // Arrange
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var user = new TestCurrentUser(Guid.NewGuid(), services);
+        var provider = new AccountProviderKind("test", "Test account");
+        var account = Substitute.For<IConnectedAccount>();
+        account.Alias.Returns("saved");
+        account.Provider.Returns(provider);
+        account.DisplayName.Returns("Saved account");
+        account.Features.Returns(new FeatureCollection { [typeof(AccountGrantUnreadable)] = new AccountGrantUnreadable(ConnectedAccountAccess.MailRead) });
+        user.Features.SetKeyed(account.Alias, account);
+        var providers = new AccountPaneProviders(new Dictionary<string, AccountProvider>());
+
+        // Act
+        var rows = await new AccountConnectionGroup(providers).ReadAsync(user, new([], null, default, default), default);
+
+        // Assert
+        var row = Assert.Single(rows.Rows);
+        Assert.Equal("saved", row.Id);
+        Assert.Equal("Needs reconnect", row.Attention?.Label);
+        Assert.True(await new AccountsSection(providers).ConfiguredWhen.ReadAsync(
+            user, Substitute.For<IPaneFailures>(), NullLogger.Instance, default));
+    }
+
     [Fact]
     public async Task ReadsKeyedAccountsAndDistinguishesRecoveryReasons()
     {

@@ -316,27 +316,24 @@ replaces the last good Inbox copy, so a transient outage needs no recovery.
 
 Before pulling or starting a new image, choose the path for your database:
 
-- **Before the new `InitialCreate` baseline:** follow the [one-time reset](#one-time-reset-for-pre-baseline-databases).
-  There is no in-place upgrade and existing rows are not retained.
+- **Before the squashed `InitialCreate` baseline:** follow the [second one-time reset](#one-time-reset-for-pre-baseline-databases),
+  even if you already performed the first reset. There is no in-place upgrade and no rows are retained.
 - **On the new baseline or later:** follow [ordinary upgrades](#ordinary-upgrades); don't reset the database.
 - **Fresh install:** follow [Set up](../README.md#set-up). Start with an empty database; no reset is needed.
 
 If you're unsure which baseline an existing database uses, check its EF migration history for
-the [new platform migration](../src/TayOs.Data.Postgres/Persistence/Migrations/20261223013508_InitialCreate.cs),
-`20261223013508_InitialCreate`, before dropping anything.
+the [squashed platform migration](../src/TayOs.Data.Postgres/Persistence/Migrations/20261230184439_InitialCreate.cs),
+`20261230184439_InitialCreate`, before dropping anything.
 
 At startup, before it serves requests or starts background work, Taylor OS applies EF Core
 migrations under a PostgreSQL advisory lock and logs each one it applies. If a migration fails,
 the app exits without running against the old schema. There are no automatic down-migrations.
 
-The `DropSharedConnectedAccounts` migration intentionally discards legacy connected accounts,
-including grants and data tied to those connections by foreign keys. After this upgrade, users
-must reconnect their Google or Microsoft accounts in **Connections**.
-
 ### One-time reset for pre-baseline databases
 
-This reset ([#469](https://github.com/twsouthwick/taylor-os/issues/469)) discards all Taylor OS
-rows, including saved data, connected accounts, jobs and the Data Protection key ring.
+This second reset ([#920](https://github.com/twsouthwick/taylor-os/issues/920)) replaces the baseline
+from the [first reset (#469)](https://github.com/twsouthwick/taylor-os/issues/469). It discards all
+Taylor OS rows, including saved data, connected accounts, jobs and the Data Protection key ring.
 
 1. Stop all Taylor OS replicas (`docker compose stop taylor-os` in the stock stack). With
    PostgreSQL still running, take and verify an encrypted [backup](#backup-and-recovery). Keep it
@@ -357,6 +354,7 @@ rows, including saved data, connected accounts, jobs and the Data Protection key
 
 ### Ordinary upgrades
 
+After the reset, upgrade by applying new named migrations on top of the squashed baselines.
 Stop all Taylor OS replicas, then take and verify an encrypted [backup](#backup-and-recovery) with
 the exact previous image reference. Keep the existing database and [start the new image](#start-the-new-image).
 If you need to roll back either upgrade path, use the [restore procedure](#backup-and-recovery)
@@ -444,6 +442,21 @@ Useful signals:
 
 Don't raise log levels for `Microsoft.AspNetCore.Hosting.Diagnostics` or HTTP client logging in
 production; both can record URLs with codes or tokens.
+
+In Production, EF Core's SQL command category (`Microsoft.EntityFrameworkCore.Database.Command`)
+logs only warnings and errors, so failed commands still appear but routine successful SQL doesn't.
+Other application logs keep the `Information` default. To trace SQL temporarily, add this to the
+`taylor-os` environment in a Compose override, then run `docker compose up -d taylor-os`:
+
+```yaml
+services:
+  taylor-os:
+    environment:
+      Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command: Information
+```
+
+Command text is logged without parameter values. Leave sensitive-data logging off. When you're done,
+remove the setting and run `docker compose up -d taylor-os` again to restore the default.
 
 ## Network access
 

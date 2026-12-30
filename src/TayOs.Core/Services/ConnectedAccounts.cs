@@ -91,6 +91,9 @@ public static class ConnectedAccountExtensions
 /// <summary>The access granted when an account was bound, for display rather than authorization.</summary>
 public sealed record AccountAccess(ConnectedAccountAccess Granted);
 
+/// <summary>The saved sign-in is unreadable. Its previous access is shown only for reconnect, not granted.</summary>
+public sealed record AccountGrantUnreadable(ConnectedAccountAccess PreviousAccess);
+
 /// <summary>A provider-managed account with no connect, reconnect or removal flow in Accounts settings.</summary>
 public sealed record LocalAccount;
 
