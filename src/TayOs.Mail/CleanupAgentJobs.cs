@@ -357,8 +357,9 @@ internal sealed class AgenticCleanupTurnJobHandler(TimeProvider time, MailEmbedd
     public async Task<JobOutcome> RunAsync(JobPayload<CleanupChatTurn> payload, JobContext context, CancellationToken ct)
     {
         var mail = UserMail.Of(context.User);
-        var (accounts, plans, instructions, unsubscribe) = (mail.Accounts, mail.CleanupPlanStore, mail.CleanupInstructionStore,
-            mail.UnsubscribeChecks);
+        var (accounts, plans, views, instructions, unsubscribe) = (mail.Accounts, mail.CleanupRuns, mail.CleanupPlans,
+            mail.CleanupInstructions, mail.UnsubscribeChecks);
+        var lease = context.Job.Lease.ForCleanup();
         var runner = new CleanupAgentRunner(context.User.Features.GetRequiredFeature<IChatClient>(), mail.CleanupAgent, time);
         var alias = context.Job.ConnectionAlias ?? throw new InvalidOperationException("Agentic cleanup requires a connection.");
         var chat = payload.Input;
@@ -371,7 +372,7 @@ internal sealed class AgenticCleanupTurnJobHandler(TimeProvider time, MailEmbedd
 
         // A retry after the preview was saved returns that preview rather than asking Copilot again, so the reply and
         // the visible plan never disagree.
-        if (await plans.GetAsync(context.Job.Id, ct) is { } recovered)
+        if (await views.GetAsync(context.Job.Id, ct) is { } recovered)
         {
             var note = new TabSummary($"{context.Job.Id}-reply", "Taylor OS",
                 "This request was interrupted after Copilot proposed a preview, so Copilot's reply isn't available. The preview is below.",
@@ -397,8 +398,8 @@ internal sealed class AgenticCleanupTurnJobHandler(TimeProvider time, MailEmbedd
                 "Copilot replied without proposing cleanup. Nothing was changed.");
         }
 
-        var (result, plan, dropped) = await plans.SaveProposalAsync(alias, context.Job.Id, grant.Revision,
-            context.Job.Lease, proposal, ct, semantic);
+        var (result, plan, dropped) = await plans.SaveProposalAsync(alias, context.Job.Id, grant.Revision, lease, proposal,
+            semantic, ct);
         switch (result)
         {
             case CleanupBuildResult.ConnectionChanged:
@@ -409,7 +410,7 @@ internal sealed class AgenticCleanupTurnJobHandler(TimeProvider time, MailEmbedd
                 throw new OperationCanceledException("The cleanup turn was cancelled or lost its lease.");
         }
 
-        plan = await unsubscribe.RunAsync(alias, grant.Revision, plan!, context.Job.Lease, ct);
+        plan = await unsubscribe.RunAsync(alias, grant.Revision, plan!, lease, ct);
         var outcome = PreviewOutcome(payload, context, reply, plan, dropped, activity);
         return outcome with { Result = outcome.Result.WithCardIfAny(ReplyCard(turn.Reply, plan, activity.Count)) };
     }

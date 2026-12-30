@@ -160,7 +160,7 @@ internal static class FeedSourceLinks
     {
         /// <summary>Registers the user-owned News stores and followed sources, and the feed read policy.</summary>
         internal ITayOsBuilder AddNewsFeedSources() =>
-            tayOs.AddFeatureProvider<IUserFeatureContext, NewsUserLink>()
+            tayOs.AddNewsUser()
                 .AddFeatureProvider<IUserFeatureContext, UserFeedsLink>()
                 .AddFeaturePolicy<IFeedFeatureContext, NewsFeedReadPolicy>();
     }

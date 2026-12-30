@@ -1,0 +1,17 @@
+@inherits PaneControlComponent<CustomPageHeaderData>
+
+<header class="custom-page-head">
+    <div class="custom-page-head__title">
+        <span class="custom-page-head__icon" aria-hidden="true">@Model.Glyph</span>
+        <h3>@Model.Title</h3>
+        @if (Model.Badge is { } badge)
+        {
+            <StatusChip Tone="@badge.Tone">@badge.Text</StatusChip>
+        }
+    </div>
+    @if (Model.TemplateTitle is { } template)
+    {
+        <p class="custom-page-head__origin">From the @template template</p>
+    }
+    <PaneControlButton Button="@(new PaneButton("Open page", default) { Href = Model.OpenHref, SameTab = true, Kind = PaneActionKind.Primary, AccessibleLabel = $"Open {Model.Title}" })" />
+</header>

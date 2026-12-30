@@ -14,7 +14,7 @@ internal sealed class NewsRefreshJobHandler(
     public Task<JobOutcome> RunAsync(NewsRefreshPayload payload, JobContext context, CancellationToken ct)
     {
         var news = UserNews.Of(context.User);
-        return new NewsRefresh(news.RefreshStore, articleReader, logger, news.CredentialStore, cancellation, failures,
+        return new NewsRefresh(news.RefreshStore, articleReader, logger, news.FetchCredentials, cancellation, failures,
             news.OpmlSync, news.PublisherCatalog).RunAsync(payload, context, ct);
     }
 }
@@ -128,7 +128,7 @@ internal sealed class NewsRefresh(
         {
             // Only provider-contributed sources already bound in this job scope need local reauthorization.
             return context.User.Feed(id) is { } local && NewsLocalFeeds.IsLocal(local)
-                ? await store.RefreshLocalAsync(context, id, ct) : null;
+                ? await store.RefreshLocalAsync(Fence(context), id, ct) : null;
         }
         if (previous.FeedSignInRequired)
         {
@@ -197,15 +197,15 @@ internal sealed class NewsRefresh(
         var fromInternalFeed = response?.FromInternalFeed == true;
         var access = revision != Guid.Empty || feedSignInRequired || fromInternalFeed
             ? new NewsRefreshAccess(revision, feedSignInRequired, feedOrigin, expiredOrigin, fromInternalFeed) : null;
-        return await store.SaveAsync(context.Job.Lease, context.Job.ExecutionId, id, response?.StateUpdate,
-            response?.Entries, articles, error?.Message, error?.IsTransient ?? false, ct, access);
+        return await store.SaveAsync(Fence(context), id, new NewsRefreshSave(response?.StateUpdate,
+            response?.Entries, articles, error?.Message, error?.IsTransient ?? false, access), ct);
     }
 
     private async Task<(IReadOnlyDictionary<string, SourceArticle> Articles, string? ExpiredOrigin)> ReadArticlesAsync(
         Guid subscription, IReadOnlyCollection<FeedItem>? items, NewsRefreshState state, NewsPublisherSet? supported,
         IUserProviders providers, IntegrationProvider? provider, CancellationToken ct)
     {
-        async Task<SourceArticle> ReadArticleAsync(ArticleCandidate candidate, NewsRequestCredential? credential, CancellationToken token)
+        async Task<SourceArticle> ReadArticleAsync(NewsArticleCandidate candidate, NewsRequestCredential? credential, CancellationToken token)
         {
             if (await store.ReadAsync(subscription, token) is not { FeedSignInRequired: false } current
                 || current.CredentialRevision != state.CredentialRevision)
@@ -224,8 +224,8 @@ internal sealed class NewsRefresh(
 
         var candidates = await store.ReadCandidatesAsync(subscription, items, UsesPublisherExcerpt, ct);
         var articles = new ConcurrentDictionary<string, SourceArticle>();
-        var credentialed = new List<ArticleCandidate>();
-        var open = new List<ArticleCandidate>();
+        var credentialed = new List<NewsArticleCandidate>();
+        var open = new List<NewsArticleCandidate>();
         foreach (var candidate in candidates)
         {
             if (HasArticleAccess(candidate.Url))
@@ -282,7 +282,10 @@ internal sealed class NewsRefresh(
         return (articles, expired);
     }
 
-    private static SourceArticle Excerpt(ArticleCandidate candidate, string reason) => new(
+    private static NewsRefreshFence Fence(JobContext context) =>
+        new(context.Job.Lease.OwnerId, context.Job.Lease.JobId, context.Job.Lease.Token, context.Job.ExecutionId);
+
+    private static SourceArticle Excerpt(NewsArticleCandidate candidate, string reason) => new(
         string.IsNullOrWhiteSpace(candidate.Excerpt) ? ArticleAvailability.Unavailable : ArticleAvailability.FeedExcerptOnly,
         reason, null);
 

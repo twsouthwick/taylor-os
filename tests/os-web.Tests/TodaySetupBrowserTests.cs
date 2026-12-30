@@ -414,7 +414,7 @@ public sealed class TodaySetupBrowserTests
         await Expect(pages).ToBeFocusedAsync();
         await page.Keyboard.PressAsync("Enter");
         await Expect(page).ToHaveURLAsync(new Uri(origin, "/pages").AbsoluteUri);
-        await Expect(page.GetByRole(AriaRole.Button, new() { Name = "New page", Exact = true })).ToBeVisibleAsync();
+        await Expect(page.GetByRole(AriaRole.Link, new() { Name = "New page", Exact = true })).ToBeVisibleAsync();
         await Expect(pages).ToHaveAttributeAsync("aria-current", "true");
         await OpenNavigationAsync(page, phone);
         await connections.FocusAsync();

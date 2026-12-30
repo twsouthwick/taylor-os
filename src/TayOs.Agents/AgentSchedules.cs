@@ -521,7 +521,7 @@ internal sealed class AgentScheduleDispatcher(AgentScheduleService schedules, Ag
 /// </summary>
 internal sealed class AgentScheduleScheduler(IOwnerScopeFactory scopes, TimeProvider time, ILogger<AgentScheduleScheduler> logger,
     ITransientFailureDetector failures)
-    : BackgroundService
+    : BackgroundService, IScheduledWork
 {
     internal static readonly TimeSpan Poll = TimeSpan.FromSeconds(30);
 
@@ -547,6 +547,8 @@ internal sealed class AgentScheduleScheduler(IOwnerScopeFactory scopes, TimeProv
         {
         }
     }
+
+    public Task RunOnceAsync(CancellationToken ct) => DispatchDueAsync(ct);
 
     internal async Task<int> DispatchDueAsync(CancellationToken ct)
     {
@@ -592,7 +594,11 @@ internal static class AgentScheduleRegistration
             services.TryAddSingleton(TimeProvider.System);
             services.TryAddSingleton<IAgentScheduleStore, AgentScheduleDbStore>();
             services.TryAddScoped<IDueAgentSchedules, AgentScheduleDueReader>();
-            services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, AgentScheduleScheduler>());
+            services.TryAddSingleton<AgentScheduleScheduler>();
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, AgentScheduleScheduler>(
+                provider => provider.GetRequiredService<AgentScheduleScheduler>()));
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IScheduledWork, AgentScheduleScheduler>(
+                provider => provider.GetRequiredService<AgentScheduleScheduler>()));
             return builder;
         }
     }

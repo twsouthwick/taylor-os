@@ -136,7 +136,7 @@ internal sealed class PrepareBriefingCleanupJobHandler(MailEmbeddings embeddings
         var grant = await accounts.GetGrantAsync(alias, ct)
             ?? throw new JobReconnectException("Reconnect the account in Accounts before preparing cleanup.");
         var (result, plan, dropped) = await plans.SaveBriefingAsync(alias, context.Job.Id,
-            grant.Revision, context.Job.Lease, request, ct, embeddings.Settings?.Cleanup);
+            grant.Revision, context.Job.Lease.ForCleanup(), request, ct, embeddings.Settings?.Cleanup);
         if (result != CleanupBuildResult.Saved)
         {
             throw result switch
@@ -148,7 +148,7 @@ internal sealed class PrepareBriefingCleanupJobHandler(MailEmbeddings embeddings
             };
         }
 
-        plan = await unsubscribe.RunAsync(alias, grant.Revision, plan!, context.Job.Lease, ct);
+        plan = await unsubscribe.RunAsync(alias, grant.Revision, plan!, context.Job.Lease.ForCleanup(), ct);
         var detail = plan.Included == 0 ? "No selected messages are still eligible for cleanup."
             : "Preview ready. Review the exact changes before they expire; nothing was changed.";
         if (dropped > 0)

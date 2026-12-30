@@ -32,8 +32,8 @@ public sealed class NewsCredentialStoreTests(PostgresFixture postgres)
         NewsSubscriptionStore subscriptions(Guid owner) => new(contexts.User(owner).Data);
 
         var uri = new Uri("https://feeds.example.test/fixture.xml");
-        Assert.Equal(1, await subscriptions(alice).InsertAsync([(new(uri.AbsoluteUri, new("Fixture", null)), null)], default));
-        var subscription = Assert.Single(await subscriptions(alice).ListAsync()).Id;
+        Assert.Single(await subscriptions(alice).InsertAsync([new(new(uri.AbsoluteUri, new("Fixture", null)), null)], default));
+        var subscription = Assert.Single(await subscriptions(alice).ListAsync([], default)).Id;
         var input = new NewsCredentialInput(NewsCredentialScheme.Bearer, null, token);
         Assert.True(await credentials(alice).SaveAsync(subscription, null, NewsCredentialUse.Article, origin, input, default));
         Assert.False(await credentials(bob).SaveAsync(subscription, null, NewsCredentialUse.Article, origin, input, default));
@@ -46,7 +46,7 @@ public sealed class NewsCredentialStoreTests(PostgresFixture postgres)
         Assert.DoesNotContain(token, Encoding.UTF8.GetString(stored.ProtectedCredential!));
         var time = new FakeTimeProvider();
         var changes = new OwnerChanges(time, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
-        var revision = Assert.IsType<NewsRefreshState>(await new NewsRefreshStore(contexts.User(alice).Data, time, changes)
+        var revision = Assert.IsType<NewsRefreshState>(await new NewsRefreshStore(contexts.User(alice), contexts.User(alice).Data, time, changes)
             .ReadAsync(subscription, default)).CredentialRevision;
         Assert.Equal(input, await credentials(alice).ReadForFetchAsync(subscription, revision, NewsCredentialUse.Article, origin, default));
         Assert.Null(await credentials(bob).ReadForFetchAsync(subscription, revision, NewsCredentialUse.Article, origin, default));

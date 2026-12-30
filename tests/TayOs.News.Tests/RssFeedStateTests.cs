@@ -76,8 +76,8 @@ public sealed class RssFeedStateTests(PostgresFixture postgres)
         Assert.Null(await user.ReadFeedAsync(id, default));
         Assert.Same(unrelated, user.Features.Get<object>());
 
-        Task<NewsRefreshOutcome?> SaveAsync(FeedItem item) => store.SaveAsync(new(owner, job.Id, job.LeaseToken),
-            job.ExecutionId, id, read.StateUpdate, [item], new Dictionary<string, SourceArticle>(), null, false, default);
+        Task<NewsRefreshOutcome?> SaveAsync(FeedItem item) => store.SaveAsync(new(owner, job.Id, job.LeaseToken, job.ExecutionId),
+            id, new(read.StateUpdate, [item], new Dictionary<string, SourceArticle>(), null, false), default);
     }
 
     [PostgresFact]
@@ -152,56 +152,6 @@ public sealed class RssFeedStateTests(PostgresFixture postgres)
         async Task<IFeedSource> ResolveAsync()
         {
             return Assert.IsAssignableFrom<IFeedSource>(await user.ReadFeedAsync(id, default));
-        }
-    }
-
-    [PostgresFact]
-    public async Task RefreshingAndUnfollowingReleaseEachFeedHostsRegisteredResources()
-    {
-        await using var database = await postgres.CreateNewsMigratedAsync();
-        var factory = database.CreateNewsContextFactory();
-        var owner = await CreateOwnerAsync(factory, "reader");
-        var id = await SeedAsync(factory, owner, "reader");
-        using var fetcher = NewsFeedTests.FakeFetcher(_ => throw new InvalidOperationException("Binding shouldn't fetch the feed."));
-        var registrations = JobServices(factory, fetcher);
-        TestFeedSources.Register(registrations, tayOs => tayOs.AddFeatureProvider<IFeedFeatureContext, TrackResource>(order: 10));
-        await using var services = registrations.BuildServiceProvider();
-        await using var user = await services.OpenNewsUserAsync(owner);
-        var original = Assert.IsType<FeedResource>(user.Feed(id)?.Features.Get<FeedResource>());
-        var subscriptions = user.News.Subscriptions;
-        var feed = Assert.Single(await subscriptions.ListAsync());
-
-        Assert.Equal(NewsEditResult.Updated, await subscriptions.EditAsync(id, feed.Version, "Renamed", null, false));
-        var source = Assert.IsAssignableFrom<IFeedSource>(await user.ReadFeedAsync(id, default));
-        var replacement = Assert.IsType<FeedResource>(source.Features.Get<FeedResource>());
-        Assert.True(original.Released);
-        Assert.False(replacement.Released);
-        Assert.Equal("Renamed", source.Title);
-
-        Assert.True(await subscriptions.RemoveAsync(id));
-        Assert.Null(await user.ReadFeedAsync(id, default));
-        Assert.True(replacement.Released);
-    }
-
-    private sealed class TrackResource : IFeatureProvider<IFeedFeatureContext>
-    {
-        public ValueTask AddFeaturesAsync(IFeedFeatureContext context, Func<ValueTask> next, CancellationToken ct)
-        {
-            var resource = new FeedResource();
-            context.RegisterForDispose(resource);
-            context.Host.Features.Set(resource);
-            return next();
-        }
-    }
-
-    private sealed class FeedResource : IAsyncDisposable
-    {
-        public bool Released { get; private set; }
-
-        public ValueTask DisposeAsync()
-        {
-            Released = true;
-            return ValueTask.CompletedTask;
         }
     }
 

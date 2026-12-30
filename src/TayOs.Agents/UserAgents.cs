@@ -23,15 +23,16 @@ internal sealed class UserAgentsLink : IFeatureProvider<IUserFeatureContext>
 /// it to the tools they read.
 /// </summary>
 internal sealed class UserAgentsFactory(IServiceProvider services, IAgentScheduleStore schedules,
-    IPrivateAgentStore privateAgents, IHiddenBuiltInAgentStore hiddenBuiltIns, IAgentSourceAccess access,
+    IPrivateAgentStore privateAgents, IHiddenBuiltInAgentStore hiddenBuiltIns, IAgentRunRecordStore runRecords, IAgentSourceAccess access,
     IOwnerChangePublisher changes, TimeProvider time, ILoggerFactory loggers, BuiltInAgentCatalog builtIns,
     AgentWorkflows workflows, IOptionsMonitor<AgentRunOptions> options, IDataProtectionProvider? protection = null,
-    ITransientFailureDetector? failures = null, IJobStateStore? jobStates = null)
+    ITransientFailureDetector? failures = null)
 {
     public IServiceProvider Services => services;
     public IAgentScheduleStore ScheduleRows => schedules;
     public IPrivateAgentStore PrivateAgentRows => privateAgents;
     public IHiddenBuiltInAgentStore HiddenBuiltIns => hiddenBuiltIns;
+    public IAgentRunRecordStore RunRecords => runRecords;
     public IAgentSourceAccess Access => access;
     public IOwnerChangePublisher Changes => changes;
     public TimeProvider Time => time;
@@ -41,7 +42,6 @@ internal sealed class UserAgentsFactory(IServiceProvider services, IAgentSchedul
     public IOptionsMonitor<AgentRunOptions> Options => options;
     public IDataProtectionProvider Protection => protection ?? throw Missing<IDataProtectionProvider>();
     public ITransientFailureDetector Failures => failures ?? throw Missing<ITransientFailureDetector>();
-    public IJobStateStore JobStates => jobStates ?? throw Missing<IJobStateStore>();
 
     public UserAgents Create(ITayOsUser user) => new(user, this);
 
@@ -63,9 +63,9 @@ internal sealed class UserAgents(ITayOsUser user, UserAgentsFactory deps) : IUse
     internal AgentRunService Runs => field ??= new(user, RunStore, Tools, deps.Workflows);
     internal AgentScheduleDispatcher Dispatcher => field ??= new(ScheduleService, Runs, deps.Options, deps.Time);
     internal AgentWorkflowEntryPoints Workflows => field ??= new(Runs, deps.BuiltIns, deps.Workflows);
-    internal AgentDefinitionReviews Reviews => field ??= new(user, () => deps.JobStates, Tools, Sources);
+    internal AgentDefinitionReviews Reviews => field ??= new(user, deps.RunRecords, Tools, Sources);
 
-    public IAgentRunHistory History => field ??= new AgentRunHistory(user, () => deps.JobStates, deps.Workflows,
+    public IAgentRunHistory History => field ??= new AgentRunHistory(user, deps.RunRecords, deps.Workflows,
         deps.Loggers.CreateLogger<AgentRunHistory>());
     public IBuiltInAgents BuiltIn => field ??= new BuiltInAgents(deps.BuiltIns, Tools, Runs, Sources, deps.Workflows, user,
         deps.Changes, deps.HiddenBuiltIns);
@@ -77,7 +77,7 @@ internal sealed class UserAgents(ITayOsUser user, UserAgentsFactory deps) : IUse
     Task<AgentWorkflowStart?> IAgentWorkflowEntryPoints.StartAsync(JobKind kind, CancellationToken ct) =>
         Workflows.StartAsync(kind, ct);
 
-    internal AgentRunStore CreateRunStore() => new(user, () => deps.JobStates, deps.Workflows);
+    internal AgentRunStore CreateRunStore() => new(user, deps.RunRecords, deps.Workflows);
 
     internal AgentToolScopeProvider? Scope(Type resourceType) => user.GetAgentToolScope(resourceType);
 
@@ -94,6 +94,7 @@ internal static class UserAgentsRegistration
             builder.Builder.Services.TryAddScoped<UserAgentsFactory>();
             builder.Builder.Services.TryAddSingleton<IPrivateAgentStore, PrivateAgentDbStore>();
             builder.Builder.Services.TryAddSingleton<IHiddenBuiltInAgentStore, HiddenBuiltInAgentDbStore>();
+            builder.Builder.Services.TryAddSingleton<IAgentRunRecordStore, AgentRunRecordDbStore>();
             return builder.AddFeatureProvider<IUserFeatureContext, UserAgentsLink>();
         }
     }

@@ -4,26 +4,7 @@ using System.Text.Json;
 
 namespace TayOs.News;
 
-internal sealed record NewsRefreshOutcome(int Changed, string? Error, bool ErrorIsTransient);
-internal sealed record ArticleCandidate(string Key, string? Url, string? Excerpt);
-internal sealed record NewsRefreshState(Guid? LastRefreshExecutionId, Guid? LastRefreshJobId, int LastRefreshChangedEntries,
-    string? RefreshError, bool RefreshErrorIsTransient, Guid CredentialRevision = default,
-    bool FeedSignInRequired = false, NewsCredentialView? FeedAccess = null, NewsCredentialView? ArticleAccess = null);
-internal sealed record NewsRefreshAccess(Guid Revision, bool FeedSignInRequired, string? FeedOrigin,
-    string? ExpiredArticleOrigin, bool FromInternalFeed = false);
-
-internal interface INewsRefreshStore
-{
-    Task<NewsRefreshState?> ReadAsync(Guid id, CancellationToken ct);
-    Task<NewsRefreshOutcome?> RefreshLocalAsync(JobContext context, Guid id, CancellationToken ct);
-    Task<NewsRefreshOutcome?> SaveAsync(JobLease lease, Guid executionId, Guid id, IFeedStateUpdate? stateUpdate,
-        IReadOnlyCollection<FeedItem>? items, IReadOnlyDictionary<string, SourceArticle>? articles,
-        string? error, bool errorIsTransient, CancellationToken ct, NewsRefreshAccess? access = null);
-    Task<IReadOnlyCollection<ArticleCandidate>> ReadCandidatesAsync(Guid subscription,
-        IReadOnlyCollection<FeedItem>? items, Func<string?, bool> usesPublisherExcerpt, CancellationToken ct);
-}
-
-internal sealed class NewsRefreshStore(IUserData contexts, TimeProvider time, IOwnerChangePublisher changes,
+internal sealed class NewsRefreshStore(ITayOsUser user, IUserData contexts, TimeProvider time, IOwnerChangePublisher changes,
     IJobStateStore? jobs = null) : INewsRefreshStore
 {
     internal const int RetainedArticlesPerOwner = 100;
@@ -44,20 +25,20 @@ internal sealed class NewsRefreshStore(IUserData contexts, TimeProvider time, IO
         db.NewsCredentials.Where(row => row.SubscriptionId == id && row.Use == use)
             .Select(row => new NewsCredentialView(row.SubscriptionId, row.Use, row.Origin, row.Status, row.AllowRemoteArticleText));
 
-    public async Task<NewsRefreshOutcome?> RefreshLocalAsync(JobContext context, Guid id, CancellationToken ct)
+    public async Task<NewsRefreshOutcome?> RefreshLocalAsync(NewsRefreshFence fence, Guid id, CancellationToken ct)
     {
         await using var locked = await contexts.CreateOwnerLockedAsync(ct);
         var db = locked.Db;
-        var lease = context.Job.Lease;
+        var lease = Lease(fence);
         RequireLeaseOwner(db, lease);
-        var source = await context.User.ReadFeedAsync(id, ct);
+        var source = await user.ReadFeedAsync(id, ct);
         if (source is null || !NewsLocalFeeds.IsLocal(source) || source.Features.Get<IFeedEntriesFeature>() is not { } read)
             return null;
 
         var feed = await db.NewsSubscriptions.SingleOrDefaultAsync(feed => feed.Id == id, ct);
         if (feed is not null && feed.FeedUrl != source.Url.AbsoluteUri)
             throw new InvalidOperationException("A local News source conflicts with an existing subscription.");
-        if (feed?.LastRefreshExecutionId == context.Job.ExecutionId)
+        if (feed?.LastRefreshExecutionId == fence.ExecutionId)
             return new NewsRefreshOutcome(feed.LastRefreshChangedEntries, null, false);
 
         if (jobs is null || await jobs.LockLeaseAsync(db, lease, ct) != JobLeaseState.Held)
@@ -77,7 +58,7 @@ internal sealed class NewsRefreshStore(IUserData contexts, TimeProvider time, IO
             : new SourceArticle(ArticleAvailability.FeedExcerptOnly, "This local source provides an excerpt only.", null));
         var changed = await SaveEntriesAsync(db, feed, items, articles, now, privateFeed: false, ct);
         feed.LastSuccessfulRefreshAtUtc = now;
-        feed.LastRefreshExecutionId = context.Job.ExecutionId;
+        feed.LastRefreshExecutionId = fence.ExecutionId;
         feed.LastRefreshJobId = lease.JobId;
         feed.LastRefreshChangedEntries = changed;
         await db.SaveChangesAsync(ct);
@@ -86,10 +67,11 @@ internal sealed class NewsRefreshStore(IUserData contexts, TimeProvider time, IO
         return new NewsRefreshOutcome(changed, null, false);
     }
 
-    public async Task<NewsRefreshOutcome?> SaveAsync(JobLease lease, Guid executionId, Guid id, IFeedStateUpdate? stateUpdate,
-        IReadOnlyCollection<FeedItem>? items, IReadOnlyDictionary<string, SourceArticle>? articles,
-        string? error, bool errorIsTransient, CancellationToken ct, NewsRefreshAccess? access = null)
+    public async Task<NewsRefreshOutcome?> SaveAsync(NewsRefreshFence fence, Guid id, NewsRefreshSave save, CancellationToken ct)
     {
+        var lease = Lease(fence);
+        var executionId = fence.ExecutionId;
+        var (stateUpdate, items, articles, error, errorIsTransient, access) = save;
         await using var db = await contexts.CreateDbContextAsync(ct);
         RequireLeaseOwner(db, lease);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
@@ -151,13 +133,15 @@ internal sealed class NewsRefreshStore(IUserData contexts, TimeProvider time, IO
         return new NewsRefreshOutcome(changed, feed.RefreshError, feed.RefreshErrorIsTransient);
     }
 
+    private static JobLease Lease(NewsRefreshFence fence) => new(fence.OwnerId, fence.JobId, fence.LeaseToken);
+
     private static void RequireLeaseOwner(TayOsDbContextBase db, JobLease lease)
     {
         if (db.CurrentOwnerId != lease.OwnerId)
             throw new UnauthorizedAccessException("A job lease can only be used by its own user.");
     }
 
-    public async Task<IReadOnlyCollection<ArticleCandidate>> ReadCandidatesAsync(Guid subscription,
+    public async Task<IReadOnlyCollection<NewsArticleCandidate>> ReadCandidatesAsync(Guid subscription,
         IReadOnlyCollection<FeedItem>? items, Func<string?, bool> usesPublisherExcerpt, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
@@ -165,7 +149,7 @@ internal sealed class NewsRefreshStore(IUserData contexts, TimeProvider time, IO
             return [];
         var entries = db.NewsEntries.Where(entry => entry.SubscriptionId == subscription);
         var now = time.GetUtcNow();
-        var candidates = new Dictionary<string, ArticleCandidate>();
+        var candidates = new Dictionary<string, NewsArticleCandidate>();
         // Recheck cached full text and publisher-policy excerpts even if the feed itself is unchanged.
         var cached = entries.Where(entry => entry.ArticleText != null || entry.ArticleReason == PublisherExcerptReason)
             .OrderBy(entry => entry.ArticleText == null).ThenBy(entry => entry.FirstSeenAtUtc).ThenBy(entry => entry.Key)
@@ -184,7 +168,7 @@ internal sealed class NewsRefreshStore(IUserData contexts, TimeProvider time, IO
 
         var pending = await entries.Where(entry => entry.ArticleStatus == null || entry.ArticleRetryAtUtc <= now)
             .OrderBy(entry => entry.ArticleStatus != null).ThenBy(entry => entry.FirstSeenAtUtc).ThenBy(entry => entry.Key)
-            .Select(entry => new ArticleCandidate(entry.Key, entry.Url, entry.Excerpt))
+            .Select(entry => new NewsArticleCandidate(entry.Key, entry.Url, entry.Excerpt))
             .Take(ArticlesPerFeedRefresh - candidates.Count).ToListAsync(ct);
         foreach (var candidate in pending)
         {

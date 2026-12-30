@@ -6,21 +6,17 @@ using TayOs.Services;
 
 namespace TayOs.Tasks;
 
-internal sealed class TaskWriteJob(IJobStateStore jobs) : IJobHandler<DashboardJobPayload>
+internal sealed class TaskWriteJob : IJobHandler<DashboardJobPayload>
 {
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken ct)
     {
         var tasks = UserTasks.Of(context.User);
-        SavedTaskWrite? write;
-        await using (var db = await tasks.Store.OpenAsync(ct))
-        {
-            var job = await jobs.Query(db).SingleOrDefaultAsync(job => job.Id == context.Job.Id && job.Kind == TaskJobKinds.Write, ct);
-            write = job is null ? null : SavedTaskWrite.Read(job, jobs);
-        }
+        var write = await tasks.Store.ReadQueuedWriteAsync(context.Job.Id, ct);
         if (write is null || write.Source.OwnerId != context.User.Id || write.List.AccountAlias != context.Connection?.Alias)
             throw new JobFailedException("task_input_unavailable", "The saved task change could not be read. No change was sent.");
 
-        var result = await tasks.Writes.RunAsync(write.ToRequest(), context.Job.Lease, ct);
+        var lease = context.Job.Lease;
+        var result = await tasks.Writes.RunAsync(write, new(lease.OwnerId, lease.JobId, lease.Token), ct);
         return result switch
         {
             TaskItem => new(new([], [], 1, 0), write.Action switch
