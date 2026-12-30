@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using AngleSharp.Html.Parser;
 using Bunit;
@@ -16,6 +17,7 @@ using TayOs.Components.Panes;
 using TayOs.Components.Panes.Accounts;
 using TayOs.Data;
 using TayOs.Jobs;
+using TayOs.Provider.HomeAssistant;
 using TayOs.Services;
 using TayOs.Tests.Infrastructure;
 using Xunit;
@@ -30,6 +32,125 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
     private const string Address = "https://calendar.example.test/private/embedded-secret";
     private const string OldSecret = "old-synthetic-secret";
     private const string NewSecret = "new-synthetic-secret";
+    private const string HomeAssistantProviderId = "homeassistant";
+    private const string HomeAssistantConnect = "/auth/accounts/credentials/" + HomeAssistantProviderId + "/connect";
+
+    [Theory]
+    [InlineData("dns", "credential-unavailable")]
+    [InlineData("timeout", "credential-unavailable")]
+    [InlineData("blocked", "credential-invalid")]
+    [Trait("Category", "Unit")]
+    public async Task PrivateResolutionDistinguishesAnUnavailableServerFromABlockedAddress(string failure, string outcome)
+    {
+        // Arrange
+        var clock = new FakeTimeProvider();
+        var waitingForDns = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var network = new CredentialPrivateNetwork(new() { Enabled = true }, async (_, ct) =>
+        {
+            switch (failure)
+            {
+                case "dns":
+                    throw new SocketException((int)SocketError.HostNotFound);
+                case "blocked":
+                    return [IPAddress.Loopback];
+                case "timeout":
+                    waitingForDns.SetResult();
+                    await Task.Delay(Timeout.InfiniteTimeSpan, clock, ct);
+                    throw new InvalidOperationException("DNS did not time out.");
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(failure));
+            }
+        }, (_, _) => throw new InvalidOperationException("An unresolved or blocked address can't be dialed."));
+        await using var host = await ConnectedAccountTestHost.StartAsync(new OwnerStores(), clock, configure: tayOs =>
+        {
+            tayOs.AddHomeAssistant().AddAccountBindingClients();
+            tayOs.Builder.Services.AddSingleton(network);
+        }, optIn: false);
+        using var browser = await host.SignInAsync(Guid.NewGuid());
+
+        // Act
+        var connecting = PostHomeAssistantAsync(browser, HomeAssistantConnect, "http://server.lan:8123", OldSecret);
+        if (failure == "timeout")
+        {
+            await waitingForDns.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            clock.Advance(CredentialAccountHttp.Timeout);
+        }
+        using var response = await connecting;
+
+        // Assert
+        Assert.Equal($"/connections/accounts?accounts={outcome}", response.Headers.Location?.OriginalString);
+        Assert.Contains("temporarily unavailable", AccountsOutcomes.Message("credential-unavailable"));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.ServiceUnavailable)]
+    [Trait("Category", "Unit")]
+    public async Task UnavailabilityAndFailedTokenReplacementDoNotChangeTheSavedGrant(HttpStatusCode replacementFailure)
+    {
+        // Arrange
+        var clock = new FakeTimeProvider();
+        var savedStatus = HttpStatusCode.OK;
+        using var transport = new ResponseTransport(request =>
+        {
+            var status = request.Headers.Authorization?.Parameter == OldSecret ? savedStatus : replacementFailure;
+            return new(status)
+            {
+                Content = new StringContent(request.RequestUri!.AbsolutePath == "/api/"
+                    ? """{"message":"API running."}""" : """{"version":"2026.12.0"}""")
+            };
+        });
+        await using var host = await ConnectedAccountTestHost.StartAsync(new OwnerStores(), clock, configure: tayOs =>
+        {
+            tayOs.AddHomeAssistant().AddJobStateStore().AddUserFeatures().AddAccountFeatures().AddAccountBindingClients();
+            tayOs.Builder.Services.AddSingleton<IDbContextFactory<TayOsDbContext>>(sp =>
+                new InMemoryContexts([.. sp.GetServices<IDbModelBuilderPlugin>()]));
+            tayOs.Builder.Services.AddSingleton<ProtectedJobData>();
+            tayOs.Builder.Services.AddOwnerChanges();
+            tayOs.Builder.Services.AddHttpClient(CredentialAccountHttp.ClientName).ConfigurePrimaryHttpMessageHandler(() => transport);
+        }, optIn: false);
+        var factory = host.Services.GetRequiredService<IDbContextFactory<TayOsDbContext>>();
+        var userId = await new AppUserStore(factory, clock).ResolveAsync("https://login.example.test", "alice", null, default);
+        await using var user = await host.Services.OpenUserAsync(userId);
+        using var browser = await host.SignInAsync(userId);
+        const string address = "https://assistant.example.test";
+        using var connected = await PostHomeAssistantAsync(browser, HomeAssistantConnect, address, OldSecret);
+        Assert.Equal("/connections/accounts?accounts=credential-connected", connected.Headers.Location?.OriginalString);
+        var store = user.AccountStore(HomeAssistantProviderId);
+        var original = Assert.Single(await store.LoadAllAsync(default));
+        using var replacement = await PostHomeAssistantAsync(browser,
+            $"/auth/accounts/credentials/{HomeAssistantProviderId}/reconnect/{original.ConnectionId}", address, NewSecret);
+        if (replacementFailure == HttpStatusCode.ServiceUnavailable)
+            Assert.Equal("/connections/accounts?accounts=credential-unavailable", replacement.Headers.Location?.OriginalString);
+        else
+            Assert.Contains("rejected the access token", await replacement.Content.ReadAsStringAsync());
+        Assert.False((await store.GetGrantAsync(original.ConnectionId, default))!.CredentialRejected);
+        var check = $"/auth/accounts/credentials/check/{original.ConnectionId}";
+        using var missingToken = await browser.PostAsync(check, includeAntiforgery: false);
+        Assert.Equal(HttpStatusCode.BadRequest, missingToken.StatusCode);
+        using var otherBrowser = await host.SignInAsync(Guid.NewGuid());
+        using var wrongOwner = await otherBrowser.PostAsync(check);
+        Assert.Equal(HttpStatusCode.NotFound, wrongOwner.StatusCode);
+        savedStatus = HttpStatusCode.ServiceUnavailable;
+
+        // Act
+        using var response = await browser.PostAsync(check);
+
+        // Assert
+        Assert.Equal($"/connections/accounts/{original.ConnectionId}?accounts=credential-unavailable", response.Headers.Location?.OriginalString);
+        var saved = (await store.GetGrantAsync(original.ConnectionId, default))!;
+        Assert.False(saved.CredentialRejected);
+        Assert.Equal(original.Revision, saved.Revision);
+        Assert.Equal($"Bearer {OldSecret}", saved.Credential?.Authorization);
+    }
+
+    private static Task<HttpResponseMessage> PostHomeAssistantAsync(Browser browser, string path, string address, string token) =>
+        browser.SendAsync(HttpMethod.Post, path, new FormUrlEncodedContent([
+            new("credential.server", address),
+            new("credential.token", token),
+            new("access", CalendarAccountAccess.ReadId),
+            new("__RequestVerificationToken", browser.Session.AntiforgeryToken)
+        ]));
 
     [Theory]
     [InlineData(false, false)]
@@ -257,7 +378,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         await using var host = await ConnectedAccountTestHost.StartAsync(new OwnerStores(), clock, configure: tayOs =>
         {
             tayOs.AddCredentialAccountProvider<FakeProvider, CredentialRow>(FakeProvider.ServerKind, FakeProvider.Fields)
-                .AddCredentialAccountAccess(ProviderId, CalendarAccountAccess.ReadId, typeof(CalendarProbe))
+                .AddCredentialAccountAccess(ProviderId, CalendarAccountAccess.ReadId, typeof(CalendarProbe), typeof(ICredentialConnectionCheck))
                 .AddCredentialAccountAccess(ProviderId, TasksAccountAccess.ReadId, typeof(TasksProbe))
                 .AddFeatureProvider<IAccountFeatureContext, FakeLink>()
                 .AddJobStateStore().AddUserFeatures().AddAccountFeatures().AddAccountBindingClients();
@@ -306,8 +427,8 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
             Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
 
         server.RejectOld = true;
-        var rejected = await Assert.ThrowsAsync<AccountProviderException>(probe.ReadAsync);
-        Assert.Equal(AccountProviderFailure.ReconnectRequired, rejected.Failure);
+        using var rejected = await aliceBrowser.PostAsync($"/auth/accounts/credentials/check/{alias}");
+        Assert.Equal($"/connections/accounts/{alias}?accounts=credential-check-rejected", rejected.Headers.Location?.OriginalString);
         Assert.NotNull((await user.ReadAccountAsync(alias, default))!.Features.Get<AccountCredentialUpdateRequired>());
         Assert.True((await store.GetGrantAsync(alias, default))!.CredentialRejected);
         await AssertOutcomeAsync(aliceBrowser, reconnect, Address, NewSecret, "credential-updated", displayName: "School calendar");
@@ -978,6 +1099,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
             {
                 if (context.Allows(typeof(CalendarProbe)))
                     context.Host.Features.Set(new CalendarProbe(context.Http));
+                context.Bind<ICredentialConnectionCheck>(() => new CalendarProbe(context.Http));
                 // Deliberately bypass Bind so the outer grant filter has to remove this feature.
                 context.Host.Features.Set(new TasksProbe());
             }
@@ -985,9 +1107,12 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         }
     }
 
-    private sealed class CalendarProbe(HttpClient http)
+    private sealed class CalendarProbe(HttpClient http) : ICredentialConnectionCheck
     {
         public Task<string> ReadAsync() => http.GetStringAsync(http.BaseAddress!);
+
+        public async Task<bool> CheckAsync(CancellationToken ct) =>
+            await http.GetStringAsync(http.BaseAddress!, ct) == "verified";
     }
 
     private sealed class TasksProbe;

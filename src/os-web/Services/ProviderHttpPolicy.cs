@@ -520,8 +520,10 @@ internal sealed class CredentialAccountHttp(IHttpMessageHandlerFactory handlers,
                     }
                 }
             }
-            catch (HttpRequestException)
+            catch (HttpRequestException ex)
             {
+                if (ex.GetBaseException() is DestinationBlockedException)
+                    throw new DestinationBlockedException("The credential destination is outside the allowed network policy.");
                 throw new AccountProviderException(AccountProviderFailure.Transient);
             }
             catch (OperationCanceledException) when (deadline.IsCancellationRequested && !ct.IsCancellationRequested)
