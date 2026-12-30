@@ -154,7 +154,7 @@ internal sealed record MailExtrasSyncSummary(bool SentSynced, int BodiesSaved, b
 /// After the Inbox and watched folders, syncs the Sent folder from its own cursor and reads a bounded batch of missing message
 /// bodies. Each read is checked against the job's fence before it is sent. It only issues provider reads.
 /// </summary>
-internal sealed class SentMailSync(SentMailStore sent, MessageBodyStore bodies, ILogger<SentMailSync> logger,
+internal sealed class SentMailSync(IMailFolderStore foldersStore, MessageBodyStore bodies, ILogger<SentMailSync> logger,
     ITransientFailureDetector failures)
 {
     /// <summary>The most bodies one sync reads, so a large backfill spreads over later syncs.</summary>
@@ -180,7 +180,7 @@ internal sealed class SentMailSync(SentMailStore sent, MessageBodyStore bodies, 
             return (false, false, null);
         }
 
-        var cursor = await sent.GetCursorAsync(alias, folderId, ct);
+        var cursor = await foldersStore.GetSentCursorAsync(alias, folderId, ct);
         MailFolderSyncBatch batch;
         try
         {
@@ -209,7 +209,7 @@ internal sealed class SentMailSync(SentMailStore sent, MessageBodyStore bodies, 
 
         try
         {
-            var applied = await sent.ApplyAsync(alias, folderId, batch, fence, ct);
+            var applied = await foldersStore.ApplySentAsync(alias, folderId, batch, fence, ct);
             return applied == InboxWriteResult.Saved ? (true, false, null) : (false, false, applied);
         }
         catch (DbUpdateException ex) when (!failures.IsTransient(ex))
@@ -282,7 +282,7 @@ internal sealed class SentMailSync(SentMailStore sent, MessageBodyStore bodies, 
     {
         try
         {
-            if (!await sent.RecordFailureAsync(alias, folderId, InboxSyncStatus.Failed, message, fence, CancellationToken.None))
+            if (!await foldersStore.RecordSentFailureAsync(alias, folderId, InboxSyncStatus.Failed, message, fence, CancellationToken.None))
             {
                 logger.LogInformation("Discarded a Sent sync failure from a superseded grant or attempt.");
             }

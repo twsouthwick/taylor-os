@@ -2,31 +2,25 @@ using Microsoft.AspNetCore.DataProtection;
 
 namespace TayOs.Mail;
 
-/// <summary>A watched folder's saved cursor, or null when the next sync takes a snapshot, for one watch of the folder.</summary>
-internal sealed record WatchedFolderCursor(string FolderId, Guid WatchId, string? Cursor);
-
-/// <summary>Changes read from one folder in one sync, applied atomically.</summary>
-internal sealed record MailFolderSyncBatch(
-    IReadOnlyCollection<MailFolderMessage> Upserts, IReadOnlyCollection<string> Removed, bool IsFullSnapshot, string Cursor,
-    bool CursorReset)
-{
-    public IReadOnlySet<string> RemovedFromAllFolders { get; init; } = new HashSet<string>();
-}
-
-/// <param name="Unwatched">The folder was unwatched before the changes were saved, so nothing was saved.</param>
-/// <param name="Moved">Rows removed from other watched folders because the message left them.</param>
-internal sealed record MailFolderApplyResult(InboxWriteResult Result, bool Unwatched = false, int Added = 0, int Updated = 0,
-    int Removed = 0, int Moved = 0);
-
 /// <summary>
 /// The owner's watched folders and their local message copies. Sync writes are fenced like Inbox writes, on the grant and
 /// the job's lease, and on the folder still being watched. Nothing here writes to the provider.
 /// </summary>
 internal sealed partial class MailFolderStore(ITayOsUser user, TimeProvider time, ProtectedCache cache, MailPlatform platform,
-    IOwnerChangePublisher ownerChanges, IDatabaseTextQueries textQueries)
+    IOwnerChangePublisher ownerChanges, IDatabaseTextQueries textQueries) : IMailFolderStore
 {
+    private SentMailStore Sent => field ??= new(user, time, cache, platform, ownerChanges);
     internal const string PreviewField = "folder-preview";
     private const string CursorField = "folder-cursor";
+
+    public Task<string?> GetSentCursorAsync(string alias, string folderId, CancellationToken ct) =>
+        Sent.GetCursorAsync(alias, folderId, ct);
+
+    public Task<InboxWriteResult> ApplySentAsync(string alias, string folderId, MailFolderSyncBatch batch, InboxWriteFence fence,
+        CancellationToken ct) => Sent.ApplyAsync(alias, folderId, batch, fence, ct);
+
+    public Task<bool> RecordSentFailureAsync(string alias, string folderId, InboxSyncStatus status, string error,
+        InboxWriteFence fence, CancellationToken ct) => Sent.RecordFailureAsync(alias, folderId, status, error, fence, ct);
 
     public async Task<IReadOnlyList<WatchedMailFolder>> GetWatchedAsync(string alias, CancellationToken ct)
     {
