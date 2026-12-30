@@ -5,7 +5,6 @@ using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.Net.Http.Headers;
 using TayOs.Cards;
 using TayOs.Components.Panes;
-using TayOs.Components.Pages;
 using TayOs.Plugins;
 using TayOs.ServiceDefaults;
 using TayOs.Services;
@@ -115,7 +114,7 @@ internal static class DashboardRegistration
     }
 
     private static bool IsDashboardPage(Endpoint? endpoint) =>
-        endpoint?.Metadata.GetMetadata<ComponentTypeMetadata>()?.Type == typeof(Home);
+        endpoint?.Metadata.GetMetadata<ComponentTypeMetadata>()?.Type == typeof(Pages.Home);
 
     internal static void ValidatePaneRoutes(IEndpointRouteBuilder endpoints)
     {

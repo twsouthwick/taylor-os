@@ -115,3 +115,19 @@ internal sealed class JellyfinAccountProvider : ICredentialAccountExchange
     private sealed record UserProfile(string? Id, string? ServerId, UserPolicy? Policy);
     private sealed record UserPolicy(bool? IsAdministrator);
 }
+
+internal sealed class JellyfinAccountLink : IFeatureProvider<IAccountFeatureContext>
+{
+    public ValueTask AddFeaturesAsync(IAccountFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+    {
+        if (context.ProviderRow<JellyfinAccountRow>() is not null)
+            context.Bind<ICredentialConnectionCheck>(() => new JellyfinConnectionCheck(context.Http));
+        return next();
+    }
+}
+
+internal sealed class JellyfinConnectionCheck(HttpClient client) : ICredentialConnectionCheck
+{
+    public async Task<bool> CheckAsync(CancellationToken ct) =>
+        await JellyfinAccountProvider.ReadCurrentUserAsync(client, ct) is not null;
+}

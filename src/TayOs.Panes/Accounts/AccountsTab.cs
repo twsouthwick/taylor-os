@@ -68,7 +68,8 @@ public sealed class AccountsTab : ControlPane
         if (setup?.Unavailable != true && outcome is not null && AccountsOutcomes.Message(outcome) is not null)
         {
             var openLabel = succeeded && setup?.Intent is { } intent
-                && accounts.Any(account => !account.SavedSignInUnreadable && account.Provider is not null && account.Access.Contains(intent.ReadAccess))
+                && accounts.Any(account => !account.SavedSignInUnreadable && account.Provider?.SupportsSetup(intent.ReadAccess) == true
+                    && account.Access.Contains(intent.ReadAccess))
                 ? intent.OpenLabel : null;
             yield return PaneControl.For<AccountsOutcome, AccountsOutcome.Data>("account-outcome", PaneRegion.Intro,
                 new(outcome, setup, openLabel));
@@ -136,13 +137,13 @@ public sealed class AccountsTab : ControlPane
     private PaneAccount[] ChangeAccessCandidates(PaneAccount[] accounts, AccountSetupContext? setup, bool succeeded) =>
         setup?.Intent is { } requested && !succeeded && !_unavailable
             ? accounts.Where(account => !account.SavedSignInUnreadable && account.ChangeAccessAction is not null && account.Provider is { } provider
-                && Supports(provider, requested) && !account.Access.Contains(requested.ReadAccess)).ToArray()
+                && provider.SupportsSetup(requested.ReadAccess) && !account.Access.Contains(requested.ReadAccess)).ToArray()
             : [];
 
     private static PaneControl ConnectControls(IReadOnlyList<AccountProvider> providers, AccountSetupContext setup, PaneAccount[] candidates)
     {
         var choices = setup.Unavailable ? [] : setup.Intent is { } intent
-            ? providers.Where(provider => Supports(provider, intent)).ToArray() : providers;
+            ? providers.Where(provider => provider.SupportsSetup(intent.ReadAccess)).ToArray() : providers;
         return PaneControl.For<ConnectAccountActions, ConnectAccountActions.Data>("connect-providers", PaneRegion.Main,
             new(AddAccountId, choices, setup, candidates));
     }
@@ -151,9 +152,6 @@ public sealed class AccountsTab : ControlPane
         PaneControl.For<AccountList, AccountListData>("connected-accounts", PaneRegion.Main,
             new([.. accounts.Select(account => WithAttention(account, target, setup))], _calendars, _calendarBusy, _calendarError,
                 Handle<AccountCalendarChange>(SetIncludedAsync)) { FolderContext = _hasFolderSelection ? Context : null });
-
-    private static bool Supports(AccountProvider provider, AccountSetupIntent intent) =>
-        new ConnectedAccountAccess(provider.Areas.Select(area => area.Id)).Contains(intent.ReadAccess);
 
     private PaneAccount WithAttention(PaneAccount account, PaneAccount? target, AccountSetupContext? setup)
     {
@@ -207,7 +205,7 @@ public sealed class AccountsTab : ControlPane
             var calendars = await source.ReadAsync(Lifetime);
             if (version == _calendarLoadVersion && !Lifetime.IsCancellationRequested)
             {
-                _calendars = calendars.ToDictionary(account => account.Id);
+                _calendars = calendars.Where(account => account.CanRefresh).ToDictionary(account => account.Id);
                 _calendarsUnavailable = false;
             }
         }

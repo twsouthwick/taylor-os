@@ -31,6 +31,12 @@ the supplied client before returning a stable, non-secret identity and safe defa
 upstream response text in errors. The host displays only the normalized server origin. A field's
 optional `Help` text is shown with it, so a provider can explain, for example, that its server needs an
 app-specific password without the shared form naming a vendor.
+Set `requireExplicitAccessSelection: true` at registration to start new connections with no access
+selected, including when a pane asks for access. Credential updates keep the saved selection.
+Use `AddCredentialGrantArea` when Connections can save a grant before that area has a working
+feature; these grants aren't offered by pane setup. A credential provider can bind
+`ICredentialConnectionCheck` to use the saved account client when the owner selects **Check
+connection** in Accounts. Binding the feature must not probe the server.
 
 Derive the provider's internal row from `CredentialAccountRow` and use `ProviderAccountRow.Configure`
 in that provider's schema. `ProviderAccountStore<TRow>` protects the entire address and credential
@@ -151,6 +157,22 @@ extra authorization parameters) from its environment variables. Providers never 
 exchange and user info read, and `DelegatedTokenRefresher` refreshes tokens from the same record. Only
 the host uses the ASP.NET Core OAuth types. The host enables each account provider only when its OAuth
 settings and the callback origin are valid.
+
+By default the host reads OpenID Connect user info and requires a stable `sub`. For a different
+profile format, set `AccountProviderRegistration.Profile` to an `OAuthAccountProfile`. Its parser
+receives the token JSON and, if `Endpoint` is set, the profile JSON. In that mode the legacy
+`UserInfoEndpoint` is ignored. The host makes a bounded GET to the registered absolute HTTPS
+endpoint with the bearer access token and no redirects; `Headers` are applied only to that request,
+and authentication and routing headers are reserved. With no endpoint, the parser reads only the
+token response. Return `null` if the provider identity is unavailable or invalid. IDs must be stable
+and 1–255 non-space printable ASCII characters; use a mutable login or name only for display.
+The JSON is sensitive and must not be retained, logged or included in the returned profile or errors.
+
+Set `GrantedScopeDelimiter` if the token response reports scopes with a delimiter other than space.
+This changes neither authorization request scopes nor the existing fallback for an omitted `scope`.
+The host still requires a refresh token and a positive `expires_in` before it resolves a profile or
+saves a grant.
+
 Messages take their names from the account's `AccountProviderKind`: `Label` for the account,
 `CalendarLabel` for its calendar and `Service` for the company behind its APIs. Don't branch on the
 provider ID.

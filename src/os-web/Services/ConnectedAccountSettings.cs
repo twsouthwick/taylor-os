@@ -23,6 +23,13 @@ internal sealed record ConnectedAccountRegistration(AccountProviderRegistration 
 internal sealed class ConnectedAccountSettings
 {
     private const string OriginKey = "TAYOS_CONNECTED_ACCOUNTS_ORIGIN";
+    private static readonly HashSet<string> ReservedProfileHeaders = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Authorization", "Cookie", "Cookie2", "Set-Cookie", "Api-Key", "X-Api-Key", "X-Access-Token", "X-Auth-Token",
+        "Host", "Connection", "Keep-Alive", "TE", "Trailer", "Transfer-Encoding", "Upgrade", "Expect",
+        "Forwarded", "Via", "Referer", "Origin", "Range", "Accept-Encoding", "X-Real-IP",
+        "X-Rewrite-URL", "X-HTTP-Method", "X-HTTP-Method-Override", "X-Method-Override",
+    };
 
     public IReadOnlyList<ConnectedAccountRegistration> Enabled { get; }
     public IReadOnlyList<AccountProviderDefinition> CredentialProviders { get; }
@@ -51,6 +58,9 @@ internal sealed class ConnectedAccountSettings
                 continue;
             }
 
+            if (configuration.Registration is { } configured)
+                ValidateProfile(configured);
+
             List<string> invalid = [.. configuration.InvalidSettings];
             if (origin is null)
                 invalid.Add(OriginKey);
@@ -74,6 +84,41 @@ internal sealed class ConnectedAccountSettings
 
     public string Label(string provider) =>
         Kind(provider)?.Label ?? _integrationLabels.GetValueOrDefault(provider) ?? provider;
+
+    private static void ValidateProfile(AccountProviderRegistration registration)
+    {
+        var profile = registration.Profile;
+        if (profile is null)
+        {
+            if (!Uri.TryCreate(registration.UserInfoEndpoint, UriKind.Absolute, out var endpoint) || !IsProfileEndpoint(endpoint))
+                throw new InvalidOperationException($"The OAuth user info endpoint for {registration.Kind.Id} must be absolute HTTPS.");
+            return;
+        }
+
+        if (profile.Read is null || (profile.Endpoint is { } address ? !IsProfileEndpoint(address) : profile.Headers.Count != 0))
+            throw new InvalidOperationException($"Invalid OAuth profile configuration for {registration.Kind.Id}.");
+
+        using var request = new HttpRequestMessage();
+        foreach (var (name, value) in profile.Headers)
+        {
+            if (ReservedProfileHeaders.Contains(name) || name.StartsWith("Proxy-", StringComparison.OrdinalIgnoreCase)
+                || name.StartsWith("X-Forwarded-", StringComparison.OrdinalIgnoreCase)
+                || name.StartsWith("X-Original-", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException($"Reserved OAuth profile request header for {registration.Kind.Id}.");
+            try
+            {
+                request.Headers.Add(name, value);
+            }
+            catch (Exception ex) when (ex is ArgumentException or FormatException or InvalidOperationException)
+            {
+                throw new InvalidOperationException($"Invalid OAuth profile request header for {registration.Kind.Id}.");
+            }
+        }
+    }
+
+    private static bool IsProfileEndpoint(Uri endpoint) =>
+        endpoint.IsAbsoluteUri && endpoint.Scheme == Uri.UriSchemeHttps && endpoint.Host.Length != 0
+        && endpoint.UserInfo.Length == 0 && endpoint.Fragment.Length == 0;
 
     private static string? GetOrigin(string? value) =>
         Uri.TryCreate(value, UriKind.Absolute, out var uri)

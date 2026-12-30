@@ -9,7 +9,6 @@ using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using TayOs.Components;
 using TayOs.Components.Layout;
-using TayOs.Components.Pages;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Agents;
 using TayOs.Components.Panes.Onboarding;
@@ -21,6 +20,7 @@ using TayOs.Services;
 using TayOs.Services.Agents;
 using TayOs.Tests.Infrastructure;
 using Xunit;
+using DashboardHome = TayOs.Components.Pages.Home;
 
 namespace TayOs.Tests;
 
@@ -61,7 +61,7 @@ public sealed class HomeTests
         RegisterServices(ui, orchestrator, new FakeTimeProvider(),
             [new OwnerPaneView("today"), new OwnerPaneView("reader", visibility: visibility)], user);
 
-        var home = ui.Render<Home>();
+        var home = ui.Render<DashboardHome>();
         const string reader = "#pane-list a[href='./reader']";
         Assert.Empty(home.FindAll(reader));
 
@@ -110,7 +110,7 @@ public sealed class HomeTests
         user.Features.Set<IUserChanges>(new OwnerUserChanges(owner, changes));
         var navigation = ui.Services.GetRequiredService<NavigationManager>();
 
-        var home = ui.Render<Home>();
+        var home = ui.Render<DashboardHome>();
         Assert.Empty(home.FindComponents<OwnerPane>());
 
         await home.InvokeAsync(read.SetResult);
@@ -324,7 +324,7 @@ public sealed class HomeTests
 
         public NavigationManager Navigation { get; }
 
-        public IRenderedComponent<Home> Home { get; private set; } = null!;
+        public IRenderedComponent<DashboardHome> Home { get; private set; } = null!;
 
         public string? CurrentPane => Home.FindComponent<OwnerPane>().Instance.Id;
 
@@ -332,7 +332,7 @@ public sealed class HomeTests
         public static OnboardingFixture Start(bool todayAvailable)
         {
             var fixture = new OnboardingFixture(todayAvailable);
-            fixture.Home = fixture._ui.Render<Home>();
+            fixture.Home = fixture._ui.Render<DashboardHome>();
             fixture.Home.WaitForAssertion(() => Assert.Single(fixture.Home.FindComponents<OnboardingTab>()));
             return fixture;
         }
@@ -399,7 +399,7 @@ public sealed class HomeTests
                 new OwnerPaneView("settings", "Settings", PaneGroup.Manage)],
             TestUsers.Features(owner));
 
-        var home = ui.Render<Home>();
+        var home = ui.Render<DashboardHome>();
         Assert.Equal("get-started", home.FindComponent<OwnerPane>().Instance.Id);
         Assert.Equal("Get started", home.Find("#pane-list [aria-current=true]").TextContent.Trim());
 
@@ -428,7 +428,7 @@ public sealed class HomeTests
         ], TestUsers.Features(owner));
         ui.Services.GetRequiredService<NavigationManager>().NavigateTo("reader");
 
-        var home = ui.Render<Home>();
+        var home = ui.Render<DashboardHome>();
 
         home.WaitForAssertion(() => Assert.Equal("Reader isn't available yet",
             home.Find("section.pane-unavailable h2").TextContent));
@@ -453,7 +453,7 @@ public sealed class HomeTests
         orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(new[] { initial });
         ui.AddAuthorization().SetAuthorized("owner").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
         RegisterServices(ui, orchestrator, time);
-        var home = ui.Render<Home>();
+        var home = ui.Render<DashboardHome>();
         var item = Job("updated");
         orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(new[] { item });
 
@@ -514,7 +514,7 @@ public sealed class HomeTests
     {
         await using var ui = new BunitContext();
         var navigation = RegisterManagementTestServices(ui);
-        var home = ui.Render<Home>();
+        var home = ui.Render<DashboardHome>();
 
         Assert.Single(home.FindAll("nav"));
         Assert.Equal(["Today", "Agents", "Queue", "Connections", "Pages", "Settings"],
@@ -574,7 +574,7 @@ public sealed class HomeTests
         ui.Renderer.SetRendererInfo(new RendererInfo("Server", isInteractive: true));
         var home = ui.Render<MainLayout>(p => p.Add(c => c.Body, builder =>
         {
-            builder.OpenComponent<Home>(0);
+            builder.OpenComponent<DashboardHome>(0);
             builder.CloseComponent();
         }));
 
@@ -613,7 +613,7 @@ public sealed class HomeTests
         await using var ui = new BunitContext();
         RegisterManagementTestServices(ui).NavigateTo(path);
 
-        var home = ui.Render<Home>();
+        var home = ui.Render<DashboardHome>();
 
         Assert.Equal("Dashboard", home.Find("h1").TextContent);
         Assert.Single(home.FindAll("#pane-list [aria-label=Manage] [aria-current=true]"));
@@ -632,7 +632,7 @@ public sealed class HomeTests
         orchestrator.GetByIdAsync(OriginalJobId, Arg.Any<CancellationToken>())
             .Returns(Task.FromException<WorkItemProgress?>(new Npgsql.NpgsqlException("Unavailable", new TimeoutException())));
         RegisterServices(ui, orchestrator, new FakeTimeProvider());
-        var home = ui.Render<Home>();
+        var home = ui.Render<DashboardHome>();
 
         var read = home.FindComponent<OwnerPane>().Instance.Context.ReadJob!;
 
@@ -693,7 +693,7 @@ public sealed class HomeTests
     }
 
     private static void SetUser(ComponentParameterCollectionBuilder<CascadingValue<ITayOsUser?>> parameters, ITayOsUser? user) =>
-        parameters.Add(cascade => cascade.Value, user).AddChildContent<Home>();
+        parameters.Add(cascade => cascade.Value, user).AddChildContent<DashboardHome>();
 
     private static WorkItemProgress Job(string id) =>
         new(id, "test", "Synthetic job", WorkItemStatus.Completed, 100, "Done.", DateTimeOffset.UnixEpoch, [], []);

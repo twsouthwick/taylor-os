@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Accounts;
 using TayOs.Media;
@@ -115,10 +116,69 @@ public sealed class JellyfinProviderTests
         Assert.DoesNotContain(Password.Trim(), failure.Message);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OnlyAJellyfinRowGetsAConnectionCheck(bool ownRow)
+    {
+        // Arrange
+        await using var host = CreateHost();
+        using var client = Client(SavedToken(), (_, _) => Task.FromResult(CurrentUser()));
+
+        // Act
+        var account = await BindAsync(host, client, ownRow);
+
+        // Assert
+        Assert.Equal(ownRow, account.Features.Get<ICredentialConnectionCheck>() is not null);
+    }
+
+    [Fact]
+    public async Task CheckingASavedTokenReadsTheCurrentUser()
+    {
+        // Arrange
+        await using var host = CreateHost();
+        var requests = new List<string>();
+        using var client = Client(SavedToken(), (request, _) =>
+        {
+            requests.Add($"{request.Method} {request.RequestUri!.AbsolutePath}");
+            return Task.FromResult(CurrentUser());
+        });
+        var check = (await BindAsync(host, client)).Features.GetRequiredFeature<ICredentialConnectionCheck>();
+
+        // Act
+        var ok = await check.CheckAsync(default);
+
+        // Assert
+        Assert.True(ok);
+        Assert.Equal(["GET /jellyfin/Users/Me"], requests);
+    }
+
+    [Fact]
+    public async Task CheckingARejectedSavedTokenRequiresSigningInAgain()
+    {
+        // Arrange
+        await using var host = CreateHost();
+        using var client = Client(SavedToken(), (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized)));
+        var check = (await BindAsync(host, client)).Features.GetRequiredFeature<ICredentialConnectionCheck>();
+
+        // Act
+        var failure = await Assert.ThrowsAsync<AccountProviderException>(() => check.CheckAsync(default));
+
+        // Assert
+        Assert.Equal(AccountProviderFailure.ReconnectRequired, failure.Failure);
+    }
+
     private static ProviderAccountTestHost CreateHost() => new(builder => builder.AddJellyfin());
 
     private static ICredentialAccountExchange Provider(ProviderAccountTestHost host) =>
         Assert.IsAssignableFrom<ICredentialAccountExchange>(host.Services.GetRequiredKeyedService<IAccountProvider>("jellyfin"));
+
+    private static Task<IConnectedAccount> BindAsync(ProviderAccountTestHost host, HttpClient client, bool ownRow = true) =>
+        host.BindCredentialAsync("jellyfin", new($"{ServerId}:{Guid.Parse(UserId):N}", "Jellyfin"), SavedToken(), client,
+            MediaAccountAccess.Read, ownRow);
+
+    private static HttpResponseMessage CurrentUser() =>
+        Json(new { Id = UserId, ServerId, Policy = new { IsAdministrator = false } });
 
     private static Dictionary<string, string> Fields() => new()
     {

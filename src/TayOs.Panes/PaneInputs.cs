@@ -11,6 +11,7 @@ public interface IPaneFailures
 public sealed record AccountAccessArea(AccountAccessDefinition Definition, IReadOnlyList<string> Scopes, bool IncludesWriteAccess = false)
 {
     public string Id => Definition.Id;
+    public bool GrantOnly { get; init; }
 }
 public sealed record AccountProvider(string Label, string ConnectAction, IReadOnlyList<AccountAccessArea> Areas,
     IReadOnlyList<string> SignInScopes, string? PermissionsUrl = null)
@@ -20,7 +21,11 @@ public sealed record AccountProvider(string Label, string ConnectAction, IReadOn
     public string SignInService { get; init; } = Label;
     public string? AccountTypeHint { get; init; }
     public IReadOnlyList<AccountCredentialField>? CredentialFields { get; init; }
+    public bool RequireExplicitAccessSelection { get; init; }
     public string? UnavailableReason { get; init; }
+
+    public bool SupportsSetup(ConnectedAccountAccess access) =>
+        new ConnectedAccountAccess(Areas.Where(area => !area.GrantOnly).Select(area => area.Id)).Contains(access);
 }
 public sealed record PaneAccount(string Alias, string DisplayName, string ProviderLabel, string? ChangeAccessAction, string RemoveAction,
     ConnectedAccountAccess Access, AccountProvider? Provider = null)
@@ -33,6 +38,7 @@ public sealed record PaneAccount(string Alias, string DisplayName, string Provid
     public bool NeedsReconnect { get; init; }
     public AccountKeyCredential? KeyCredential { get; init; }
     public bool UsesUnencryptedHttp { get; init; }
+    public string? CheckConnectionAction { get; init; }
     public bool SavedSignInUnreadable { get; init; }
     public string? CalendarSyncWarning { get; init; }
     public IReadOnlyList<AccountAccessArea>? PreviousAccessAreas { get; init; }

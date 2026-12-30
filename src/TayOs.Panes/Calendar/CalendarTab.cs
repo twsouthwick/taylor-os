@@ -33,7 +33,7 @@ public sealed class CalendarTab : ControlPane
     private bool _selectionBusy;
     private int _loadVersion;
 
-    private List<RefreshSource> RefreshSources => [.. (_accounts ?? []).Select(RefreshSource.Calendar)];
+    private List<RefreshSource> RefreshSources => [.. (_accounts ?? []).Where(account => account.CanRefresh).Select(RefreshSource.Calendar)];
     private DateTimeOffset Now => TimeZoneInfo.ConvertTime(Clock.GetUtcNow(), _zone);
 
     protected override async Task OnInitializedAsync()

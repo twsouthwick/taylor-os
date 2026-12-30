@@ -51,6 +51,7 @@
     <ProjectReference Include="..\TayOs.Data\TayOs.Data.csproj" />
     <ProjectReference Include="..\TayOs.Data.Postgres\TayOs.Data.Postgres.csproj" />
     <ProjectReference Include="..\Providers\TayOs.Provider.CalDav\TayOs.Provider.CalDav.csproj" />
+    <ProjectReference Include="..\Providers\TayOs.Provider.HomeAssistant\TayOs.Provider.HomeAssistant.csproj" />
     <ProjectReference Include="..\Providers\TayOs.Provider.Jellyfin\TayOs.Provider.Jellyfin.csproj" />
     <ProjectReference Include="..\Providers\TayOs.Provider.Google\TayOs.Provider.Google.csproj" />
     <ProjectReference Include="..\Providers\TayOs.Provider.Ics\TayOs.Provider.Ics.csproj" />
@@ -67,6 +68,7 @@
     <ProjectReference Include="..\TayOs.Traffic\TayOs.Traffic.csproj" />
     <ProjectReference Include="..\TayOs.Weather\TayOs.Weather.csproj" />
     <ProjectReference Include="..\TayOs.Tasks\TayOs.Tasks.csproj" />
+    <ProjectReference Include="..\TayOs.Home\TayOs.Home.csproj" />
     <ProjectReference Include="..\TayOs.Media\TayOs.Media.csproj" />
     <ProjectReference Include="..\Providers\TayOs.Provider.Noaa\TayOs.Provider.Noaa.csproj" />
     <ProjectReference Include="..\Providers\TayOs.Provider.Nrcs\TayOs.Provider.Nrcs.csproj" />

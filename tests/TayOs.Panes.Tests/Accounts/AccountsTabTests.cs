@@ -307,6 +307,29 @@ public sealed class AccountsTabTests
         Assert.Empty(Render(component, setup: setup, selection: new(ConnectionDetailKind.Add)).FindAll("[data-section=access]"));
     }
 
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("calendar", false)]
+    public async Task GrantOnlyAccessIsOfferedInConnectionsButNotFeatureSetup(string? intent, bool isOffered)
+    {
+        // Arrange
+        var grantOnly = Outlook with
+        {
+            CredentialFields = [],
+            Areas = Outlook.Areas.Where(area => area.Id == CalendarAccountAccess.ReadId)
+                .Select(area => area with { GrantOnly = true }).ToArray()
+        };
+        await using var component = CreateContext(new FakeAccounts([grantOnly], []));
+        var setup = AccountSetupContext.Read(Routes, intent, null);
+
+        // Act
+        var tab = Render(component, setup: setup, selection: new(ConnectionDetailKind.Add));
+
+        // Assert
+        Assert.Equal(isOffered, tab.FindAll("#add-account input[name=connect-provider]").Count != 0);
+        Assert.Equal(isOffered, tab.FindAll("input[value='calendar.read']").Count != 0);
+    }
+
     [Fact]
     public async Task ProviderSettingsOffersOnlyItsConnectionFormAndItsOwnSavedAccounts()
     {

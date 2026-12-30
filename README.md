@@ -87,6 +87,21 @@ are read-only and due items can appear on Today. Taylor OS reads the recurring t
 server returns; it doesn't generate future tasks from recurrence rules. Timed due dates without a time
 zone use the calendar's default zone when supplied, and otherwise UTC.
 
+To connect Home Assistant, sign in to Home Assistant as a dedicated non-admin user. Open your
+profile's **Security** tab, find **Long-lived access tokens**, select **Create token**, and copy
+the token. In Taylor OS, go to **Connections → Connect an account → Home Assistant**, enter the
+server's base URL and the token, and select the read access you want to grant. Nothing is selected
+for you. Each household member connects separately. This setup verifies and saves the connection;
+reading calendars, tasks, and home status is not available yet.
+
+Use public HTTPS, or an operator-allowed LAN address (for example `http://homeassistant.local:8123`)
+with [private credential accounts](deploy/OPERATIONS.md#private-credential-accounts) enabled. Review
+and confirm the LAN address when asked; prefer HTTPS so the token isn't sent in clear text. If the
+server is temporarily unavailable, try again after it comes back. To rotate a token, create a new
+one in Home Assistant, select **Update credentials** in Taylor OS, and revoke the old token in Home
+Assistant. In Accounts, select **Check connection** to verify a saved token without changing it.
+If Home Assistant rejects it, Taylor OS marks the connection for a credential update.
+
 Connect your own Jellyfin user in **Connections → Connect an account → Jellyfin** with your server's
 base URL, username and password, then choose **Read media**. For a LAN-only server, the Taylor OS
 operator must [allow private credential connections](deploy/OPERATIONS.md#private-credential-accounts),
