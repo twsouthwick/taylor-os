@@ -37,7 +37,7 @@ public sealed class InMemoryOwnerChanges : IOwnerChangePublisher, IDisposable
             if (published)
                 _published.Add((owner, topic));
             _watches.Remove((owner, topic), out exact);
-            if (topic.Alias is not null)
+            if (published && topic.Alias is not null)
                 _watches.Remove((owner, topic with { Alias = null }), out broad);
         }
 

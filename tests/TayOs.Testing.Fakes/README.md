@@ -23,6 +23,8 @@ and disposable fakes registered through `With`.
 outcomes. Use a separate queue per test user; it does not model worker leases,
 admission, or transaction behavior. `host.Changes` publishes and records owner
 topics and can expire watches without recording a write. The connected-account
-doubles model revision fences and synchronous state reads, not EF translation.
+doubles model revision fences and async state queries against an isolated EF
+in-memory store. The in-memory provider does not check relational translation;
+keep PostgreSQL tests for translation, transactions, and constraints.
 Use `ScriptedHttpHandler` for HTTP request snapshots and queued responses, and
 `ScriptedChatClient` to script non-streaming replies without contacting Copilot.

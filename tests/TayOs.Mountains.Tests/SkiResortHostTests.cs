@@ -130,7 +130,7 @@ public sealed class SkiResortHostTests
         var after = await user.SkiResorts.ListAsync(default);
 
         // Assert
-        Assert.Equal(3, resorts.Reads);
+        Assert.Equal(2, resorts.Reads);
         Assert.Equal(before, after);
         Assert.All(after, resort => Assert.False(resort.ChangeToken.HasChanged));
     }

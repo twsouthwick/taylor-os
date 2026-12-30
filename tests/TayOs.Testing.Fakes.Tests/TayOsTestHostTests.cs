@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using TayOs.Models;
 using TayOs.Plugins;
 using TayOs.Services;
 using Xunit;
@@ -48,6 +49,26 @@ public sealed class TayOsTestHostTests
         Assert.Equal(4, calls.Count);
     }
 
+    [Fact]
+    public async Task TheConfiguredPublisherAlsoInvalidatesTheUsersWatches()
+    {
+        // Arrange
+        var feed = new InMemoryOwnerChanges();
+        await using var host = new TayOsTestHost().With<IOwnerChangePublisher>(feed)
+            .Configure(builder => builder.AddFeatureProvider<IUserFeatureContext, WatchLink>());
+        await using var user = await host.OpenUserAsync();
+        var changes = user.Changes.Watch(WatchLink.Topic);
+        var navigation = user.ChangeToken;
+
+        // Act
+        user.Services.GetRequiredService<IOwnerChangePublisher>().Publish(user.Id, WatchLink.Topic);
+
+        // Assert
+        Assert.True(changes.HasChanged);
+        Assert.True(navigation.HasChanged);
+        Assert.Equal((user.Id, WatchLink.Topic), Assert.Single(host.Changes.Published));
+    }
+
     private static void AddGreetingModule(ITayOsBuilder builder)
     {
         builder.Builder.Services.TryAddSingleton<IGreeting>(new Greeting("From the module"));
@@ -77,6 +98,17 @@ public sealed class TayOsTestHostTests
             var resource = context.Services.GetRequiredService<ScopedResource>();
             _ = context.Services.GetRequiredService<RootResource>();
             context.RegisterForDispose(new Resource(resource.Calls, "feature"));
+            return next();
+        }
+    }
+
+    private sealed class WatchLink : IFeatureProvider<IUserFeatureContext>
+    {
+        public static ChangeTopic Topic { get; } = new("watch");
+
+        public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+        {
+            context.Watch(Topic);
             return next();
         }
     }

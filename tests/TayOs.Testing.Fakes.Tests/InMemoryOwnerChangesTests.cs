@@ -34,19 +34,23 @@ public sealed class InMemoryOwnerChangesTests
     }
 
     [Fact]
-    public void ADeadlineInvalidatesItsWatchWithoutRecordingAWrite()
+    public void AnAliasDeadlineExpiresOnlyItsOwnWatchWithoutRecordingAWrite()
     {
         // Arrange
         var owner = Guid.NewGuid();
-        var topic = new ChangeTopic("places");
+        var broad = new ChangeTopic("places");
+        var alias = broad with { Alias = "1" };
         using var feed = new InMemoryOwnerChanges();
-        var token = feed.ForOwner(owner).Watch(topic);
+        var changes = feed.ForOwner(owner);
+        var exact = changes.Watch(alias);
+        var all = changes.Watch(broad);
 
         // Act
-        feed.Expire(owner, topic);
+        feed.Expire(owner, alias);
 
         // Assert
-        Assert.True(token.HasChanged);
+        Assert.True(exact.HasChanged);
+        Assert.False(all.HasChanged);
         Assert.Empty(feed.Published);
     }
 }

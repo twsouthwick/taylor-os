@@ -16,14 +16,21 @@ public sealed class TayOsTestHost : IAsyncDisposable
     private readonly HostApplicationBuilder _builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
     private readonly List<OpenedUser> _users = [];
     private readonly HashSet<object> _ownedFakes = new(ReferenceEqualityComparer.Instance);
-    private readonly InMemoryOwnerChanges _changes = new();
     private ServiceProvider? _root;
     private bool _disposed;
+
+    public TayOsTestHost()
+    {
+        Changes = new();
+        _ownedFakes.Add(Changes);
+    }
 
     public TayOsTestHost With<TContract>(TContract fake) where TContract : class
     {
         CheckConfiguring();
         _builder.Services.AddSingleton(fake);
+        if (typeof(TContract) == typeof(IOwnerChangePublisher) && fake is InMemoryOwnerChanges feed)
+            Changes = feed;
         if (fake is IDisposable or IAsyncDisposable)
             _ownedFakes.Add(fake);
         return this;
@@ -32,14 +39,14 @@ public sealed class TayOsTestHost : IAsyncDisposable
     public TayOsTestHost Configure(Action<ITayOsBuilder> configure)
     {
         CheckConfiguring();
-        _builder.Services.TryAddSingleton<IOwnerChangePublisher>(_changes);
+        _builder.Services.TryAddSingleton<IOwnerChangePublisher>(Changes);
         _builder.Services.AddLogging().AddFeatureHostLifetime();
         configure(_builder.TayOs);
         _root = _builder.Services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         return this;
     }
 
-    public InMemoryOwnerChanges Changes => _changes;
+    public InMemoryOwnerChanges Changes { get; private set; }
 
     public async Task<OpenedUser> OpenUserAsync(Guid? ownerId = null, Action<IFeatureCollection>? seed = null, CancellationToken ct = default)
     {
@@ -54,7 +61,7 @@ public sealed class TayOsTestHost : IAsyncDisposable
             lifetime = services.GetRequiredService<FeatureHostLifetime>();
             var features = lifetime.CreateFeatures();
             var id = ownerId ?? Guid.NewGuid();
-            features.Set<IUserChanges>(_changes.ForOwner(id));
+            features.Set<IUserChanges>(Changes.ForOwner(id));
             if (services.GetService<IUserData>() is { } data)
                 features.Set(data);
             if (services.GetService<IUserProviders>() is { } providers)
@@ -101,7 +108,6 @@ public sealed class TayOsTestHost : IAsyncDisposable
             }
             finally
             {
-                _changes.Dispose();
                 await Task.WhenAll(_ownedFakes.Select(DisposeFakeAsync));
             }
         }

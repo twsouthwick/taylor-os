@@ -38,7 +38,7 @@ public sealed class InMemoryAccountTests
         // Arrange
         await using var alice = new Context(Guid.NewGuid());
         await using var bob = new Context(Guid.NewGuid());
-        var accounts = new InMemoryConnectedAccountState();
+        await using var accounts = new InMemoryConnectedAccountState();
         accounts.Set(new() { OwnerId = alice.CurrentOwnerId!.Value, Alias = "work", DisplayName = "Alice" });
         accounts.Set(new() { OwnerId = bob.CurrentOwnerId!.Value, Alias = "work", DisplayName = "Bob" });
 
@@ -50,6 +50,26 @@ public sealed class InMemoryAccountTests
         var bobState = Assert.Single(accounts.Query(bob));
         Assert.Equal(("Alice", 1L), (aliceState.DisplayName, aliceState.CacheGeneration));
         Assert.Equal(("Bob", 0L), (bobState.DisplayName, bobState.CacheGeneration));
+    }
+
+    [Fact]
+    public async Task AComposedAsyncQueryReadsOnlyTheCurrentOwnersStateInItsStore()
+    {
+        // Arrange
+        var owner = Guid.NewGuid();
+        await using var context = new Context(owner);
+        await using var accounts = new InMemoryConnectedAccountState();
+        await using var otherStore = new InMemoryConnectedAccountState();
+        accounts.Set(new() { OwnerId = owner, Alias = "work", DisplayName = "Alice" });
+        accounts.Set(new() { OwnerId = Guid.NewGuid(), Alias = "work", DisplayName = "Bob" });
+        otherStore.Set(new() { OwnerId = owner, Alias = "work", DisplayName = "Elsewhere" });
+
+        // Act
+        var displayName = await accounts.Query(context).Where(account => account.Alias == "work")
+            .Select(account => account.DisplayName).SingleOrDefaultAsync();
+
+        // Assert
+        Assert.Equal("Alice", displayName);
     }
 
     private sealed class Capability;
