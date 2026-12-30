@@ -46,6 +46,7 @@ public sealed class AccountSetupBrowserTests
     [InlineData(1280, "cupertino")]
     public async Task AddConnectionOpensOwnerChoicesAndShowsUnavailableProviders(int width, string style)
     {
+        // Arrange
         var designs = new FakeDesignStyles();
         designs.Save(Guid.Parse(FixtureAuthentication.Owner), style);
         var accounts = new FixtureAccounts
@@ -65,8 +66,11 @@ public sealed class AccountSetupBrowserTests
         var origin = new Uri(app.Urls.Single());
         await page.Context.ServeSubresourcesAsync(origin);
 
+        // Act
         await page.GotoAsync(new Uri(origin, "/settings/connections").AbsoluteUri);
-        await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
+        await page.WaitForDashboardNavigationReadyAsync();
+
+        // Assert
         await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
         await page.GetByRole(AriaRole.Link, new() { Name = "Add connection", Exact = true }).PressAsync("Enter");
         var chooser = page.GetByRole(AriaRole.Region, new() { Name = "What do you want to bring in?" });
@@ -89,6 +93,7 @@ public sealed class AccountSetupBrowserTests
     [InlineData(1280)]
     public async Task SetupFitsAndSupportsKeyboardEntryAndCancel(int width)
     {
+        // Arrange
         var accounts = new FixtureAccounts { Providers = [Source, Other] };
         await using var app = await StartAsync(accounts);
         using var playwright = await Playwright.CreateAsync();
@@ -97,7 +102,10 @@ public sealed class AccountSetupBrowserTests
         var origin = new Uri(app.Urls.Single());
         await page.Context.ServeSubresourcesAsync(origin);
 
+        // Act
         await page.GotoAsync(new Uri(origin, "/").AbsoluteUri);
+
+        // Assert
         await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Get started", Level = 2 })).ToBeVisibleAsync();
         await EnterSetupAsync(page, "Add account", width);
         await Expect(page.Locator(".account-card")).ToHaveCountAsync(0);
@@ -151,7 +159,7 @@ public sealed class AccountSetupBrowserTests
 
     private static async Task EnterSetupAsync(IPage page, string label, int width)
     {
-        await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
+        await page.WaitForDashboardNavigationReadyAsync();
         var launcher = page.GetByRole(AriaRole.Link, new() { Name = label, Exact = true });
         await launcher.PressAsync("Enter");
         // A narrow window opens the add flow as a full-height sheet over Connections, which focuses the sheet's title.
@@ -163,7 +171,7 @@ public sealed class AccountSetupBrowserTests
 
     private static async Task CancelAsync(IPage page, Uri origin, string destination)
     {
-        await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
+        await page.WaitForDashboardNavigationReadyAsync();
         await page.GetByRole(AriaRole.Link, new() { Name = "Cancel", Exact = true }).PressAsync("Enter");
         await Expect(page).ToHaveURLAsync(new Uri(origin, destination).AbsoluteUri);
         await Expect(page.Locator("#dashboard-heading")).ToBeFocusedAsync();

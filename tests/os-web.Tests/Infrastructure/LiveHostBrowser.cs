@@ -1,9 +1,14 @@
 using Microsoft.Playwright;
+using static Microsoft.Playwright.Assertions;
 
 namespace TayOs.Tests.Infrastructure;
 
 internal static class LiveHostBrowser
 {
+    // The first circuit in a cold test host can take longer to connect than Playwright's default wait.
+    public static Task WaitForDashboardNavigationReadyAsync(this IPage page) =>
+        Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync(new() { Timeout = 30_000 });
+
     /// <summary>
     /// Serves a live test host's page subresources (scripts, styles, initializers) through Playwright rather than
     /// Chromium's network stack. Chromium aborts in-flight requests with <c>net::ERR_NETWORK_CHANGED</c> whenever the
