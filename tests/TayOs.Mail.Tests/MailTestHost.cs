@@ -41,6 +41,8 @@ internal sealed class MailTestHost : IAsyncDisposable
     public InMemoryCleanupPlans Cleanup { get; }
     public InMemoryCleanupInstructions Instructions { get; }
     public InMemoryCleanupAgentMail AgentMail { get; } = new();
+    public InMemoryMessageEmbeddingStore EmbeddingStore { get; }
+    public InMemoryMessageBodyStore Bodies { get; }
 
     /// <summary>Every checkpoint and write receipt the last job saved, in order.</summary>
     public List<(string Message, JobResult Result, bool Receipt)> Checkpoints { get; } = [];
@@ -60,6 +62,8 @@ internal sealed class MailTestHost : IAsyncDisposable
         Triage = new(Revision, Consent);
         Cleanup = new(Revision, time);
         Instructions = new(time);
+        EmbeddingStore = new(_owner);
+        Bodies = new(_owner);
     }
 
     public static async Task<MailTestHost> CreateAsync(IInboxChangesFeature? inbox = null, IMailFoldersFeature? folders = null,
@@ -67,7 +71,8 @@ internal sealed class MailTestHost : IAsyncDisposable
         ConnectedAccountAccess access = ConnectedAccountAccess.MailRead, bool superseded = false, bool missingGrant = false,
         bool embeddings = false, IConversationFeature? conversations = null, IMailMoveFeature? mover = null,
         IRawMessageFeature? raw = null, IOneClickUnsubscribeVerifier? verifier = null, IOneClickUnsubscribeSender? sender = null,
-        TimeProvider? time = null)
+        TimeProvider? time = null, IMessageBodyFeature? bodyReader = null,
+        IEmbeddingGenerator<string, Embedding<float>>? generator = null, IUserProviders? providers = null)
     {
         var test = new MailTestHost(time ?? TimeProvider.System);
         try
@@ -80,6 +85,7 @@ internal sealed class MailTestHost : IAsyncDisposable
                 test._host.With(sender);
             test._host.With<ICleanupPlans>(test.Cleanup).With<ICleanupPlanRuns>(test.Cleanup)
                 .With<ICleanupInstructions>(test.Instructions).With<ICleanupAgentMail>(test.AgentMail);
+            test._host.With<IMessageEmbeddingStore>(test.EmbeddingStore).With<IMessageBodyStore>(test.Bodies);
             test._host.With<IInboxStore>(test.Inbox).With<IMailFolderStore>(test.Folders)
                 .With<IInboxTriageRunStore>(test.Triage)
                 .With<IInboxTriageScheduleStore>(test.DueTriage)
@@ -96,10 +102,14 @@ internal sealed class MailTestHost : IAsyncDisposable
                 test._host.With(chat);
             if (embeddings)
             {
-                var generator = Substitute.For<IEmbeddingGenerator<string, Embedding<float>>>();
-                generator.GetService(typeof(EmbeddingGeneratorMetadata)).Returns(new EmbeddingGeneratorMetadata("fake", null, "mail-fixture"));
-                test._host.With(generator);
+                var defaultGenerator = Substitute.For<IEmbeddingGenerator<string, Embedding<float>>>();
+                defaultGenerator.GetService(typeof(EmbeddingGeneratorMetadata)).Returns(new EmbeddingGeneratorMetadata("fake", null, "mail-fixture"));
+                generator ??= defaultGenerator;
             }
+            if (generator is not null)
+                test._host.With(generator);
+            if (providers is not null)
+                test._host.With(providers);
             test._host.Configure(builder =>
             {
                 var metadata = new FeatureCollection();
@@ -120,6 +130,7 @@ internal sealed class MailTestHost : IAsyncDisposable
             features.Set(conversations);
             features.Set(mover);
             features.Set(raw);
+            features.Set(bodyReader);
             account.Alias.Returns(Alias);
             account.Features.Returns(features);
             test._grants.Set(Alias, superseded ? Guid.NewGuid() : test.Revision, account);
@@ -135,6 +146,7 @@ internal sealed class MailTestHost : IAsyncDisposable
                 userFeatures.Set<IUserAccountGrants>(test._grants);
                 userFeatures.SetKeyed<IConnectedAccount>(Alias, account);
                 userFeatures.Set(chat);
+                userFeatures.Set(generator);
                 userFeatures.Set(jobs);
             };
             test._user = await test._host.OpenUserAsync(test._owner, test._seed);

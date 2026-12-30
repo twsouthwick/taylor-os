@@ -30,7 +30,7 @@ internal sealed class UserMail(ITayOsUser user, IServiceProvider services) : IUs
     internal MailFolderStore FolderStore => field ??= Create<MailFolderStore>(user);
     private IMailFolderStore FolderSyncStore => field ??= ResolveStore<IMailFolderStore>();
     internal MessageBodyStore Bodies => field ??= Create<MessageBodyStore>(user);
-    internal SentMailSync SentSync => field ??= Create<SentMailSync>(FolderSyncStore, Bodies);
+    internal SentMailSync SentSync => field ??= Create<SentMailSync>(FolderSyncStore, ResolveStore<IMessageBodyStore>());
     internal MailFolderSync FolderSync => field ??= Create<MailFolderSync>(FolderSyncStore);
     internal InboxBriefingStore BriefingStore => field ??= Create<InboxBriefingStore>(user);
     internal IInboxBriefingSource BriefingSource => field ??= ResolveStore<IInboxBriefingSource>();
@@ -42,8 +42,10 @@ internal sealed class UserMail(ITayOsUser user, IServiceProvider services) : IUs
     internal ICleanupPlanRuns CleanupRuns => field ??= ResolveStore<ICleanupPlanRuns>();
     internal ICleanupAgentMail CleanupAgent => field ??= ResolveStore<ICleanupAgentMail>();
     internal CleanupUnsubscribeChecks UnsubscribeChecks => field ??= Create<CleanupUnsubscribeChecks>(Accounts, CleanupRuns);
-    internal MessageDigestStore DigestStore => field ??= Create<MessageDigestStore>(user);
-    internal MessageEmbeddingStore EmbeddingStore => field ??= Create<MessageEmbeddingStore>(user);
+    internal IMessageDigestStore DigestStore => field ??= ResolveStore<IMessageDigestStore>();
+    internal MessageDigestStore DigestsStorage => field ??= Create<MessageDigestStore>(user);
+    internal IMessageEmbeddingStore EmbeddingStore => field ??= ResolveStore<IMessageEmbeddingStore>();
+    internal MessageEmbeddingStore Embeddings => field ??= Create<MessageEmbeddingStore>(user);
 
     public IMailInbox Inbox => InboxStore;
     public IMailContentSource Content => InboxStore;
@@ -58,7 +60,7 @@ internal sealed class UserMail(ITayOsUser user, IServiceProvider services) : IUs
     public ICleanupInstructions CleanupInstructions => field ??= ResolveStore<ICleanupInstructions>();
     public IMailboxOperationStore Operations => field ??= Create<MailboxOperationService>(user);
     public IMailboxSelectionStore Selection => field ??= Create<MailboxSelectionStore>(user);
-    public IMessageSimilarity Similarity => field ??= Create<MessageSimilarity>(EmbeddingStore);
+    public IMessageSimilarity Similarity => field ??= Create<MessageSimilarity>(Embeddings);
     public IMessageDigests Digests => DigestStore;
 
     internal static UserMail Of(ITayOsUser user) => user.Features.Get<UserMail>()
@@ -94,6 +96,9 @@ internal static class MailUserRegistration
             services.TryAddSingleton<Func<ITayOsUser, ICleanupPlanRuns>>(_ => user => UserMail.Of(user).CleanupPlanStore);
             services.TryAddSingleton<Func<ITayOsUser, ICleanupInstructions>>(_ => user => UserMail.Of(user).CleanupInstructionStore);
             services.TryAddSingleton<Func<ITayOsUser, ICleanupAgentMail>>(_ => user => UserMail.Of(user).CleanupAgentStore);
+            services.TryAddSingleton<Func<ITayOsUser, IMessageDigestStore>>(_ => user => UserMail.Of(user).DigestsStorage);
+            services.TryAddSingleton<Func<ITayOsUser, IMessageEmbeddingStore>>(_ => user => UserMail.Of(user).Embeddings);
+            services.TryAddSingleton<Func<ITayOsUser, IMessageBodyStore>>(_ => user => UserMail.Of(user).Bodies);
             return builder.AddFeatureProvider<IUserFeatureContext, MailUserLink>();
         }
     }
