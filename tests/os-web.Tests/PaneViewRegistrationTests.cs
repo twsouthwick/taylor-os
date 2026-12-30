@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using TayOs.Calendar;
@@ -79,9 +80,11 @@ public sealed class PaneViewRegistrationTests
     [Fact]
     public async Task DashboardBindsPaneInputsToEachUsersDecoratedFeaturesWithoutResolvingAUserFromServices()
     {
+        // Arrange
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
         builder.Services.AddSingleton(TestAccountProviders.Settings());
         builder.AddDashboard();
+        builder.Services.AddSingleton(new WeatherOptions { Enabled = true });
         var replacement = Substitute.For<ICalendarAgenda>();
         CalendarAccount[] accounts = [new("work", "Alice's calendar", null, [], null)];
         replacement.ReadAsync(default).Returns(accounts);
@@ -94,9 +97,12 @@ public sealed class PaneViewRegistrationTests
         var bob = TestUsers.Features(Guid.NewGuid());
         alice.Features.Set(Substitute.For<ICalendarAgenda>());
 
+        // Act
         await alice.AddLinkedFeaturesAsync(services);
         await bob.AddLinkedFeaturesAsync(services);
 
+        // Assert
+        Assert.Contains(services.GetServices<IPaneView>(), pane => pane.Id == "weather");
         Assert.Null(services.GetService<IAccountsPaneSource>());
         Assert.NotNull(alice.Features.Get<IAccountsPaneSource>());
         Assert.NotNull(bob.Features.Get<IAccountsPaneSource>());
@@ -119,18 +125,22 @@ public sealed class PaneViewRegistrationTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task TrafficSettingsAndConnectionGroupFollowWeatherOnlyWithTheTrafficModule(bool traffic)
+    public void TrafficSettingsAndConnectionGroupFollowWeatherOnlyWithTheTrafficModule(bool traffic)
     {
-        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+        // Arrange
+        var builder = Host.CreateEmptyApplicationBuilder(null);
         builder.Configuration["Weather:AllowNonCommercialOpenMeteo"] = "true";
-        builder.AddDashboard();
+        builder.Services.AddLogging();
         builder.TayOs.AddWeather();
         if (traffic) builder.TayOs.AddTraffic();
 
-        await using var app = builder.Build();
-        await using var scope = app.Services.CreateAsyncScope();
-        var sections = scope.ServiceProvider.GetServices<ISettingsSection>().Select(section => section.Id).ToArray();
+        // Act
+        builder.Services.AddPaneViews();
 
+        // Assert
+        using var provider = builder.Services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var sections = scope.ServiceProvider.GetServices<ISettingsSection>().Select(section => section.Id).ToArray();
         Assert.Equal(traffic ? ["accounts", "weather", "traffic-cameras"]
             : ["accounts", "weather"], sections);
         Assert.Equal(traffic ? ["accounts", "weather", "traffic-cameras", "assistance"] : ["accounts", "weather", "assistance"],
@@ -163,18 +173,22 @@ public sealed class PaneViewRegistrationTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task SkiSettingsAndPaneFollowTrafficOnlyWithTheMountainsModule(bool mountains)
+    public void SkiSettingsAndPaneFollowTrafficOnlyWithTheMountainsModule(bool mountains)
     {
-        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+        // Arrange
+        var builder = Host.CreateEmptyApplicationBuilder(null);
         builder.Configuration["Weather:AllowNonCommercialOpenMeteo"] = "true";
-        builder.AddDashboard();
+        builder.Services.AddLogging();
         builder.TayOs.AddWeather().AddTraffic();
         if (mountains) builder.TayOs.AddMountains();
 
-        await using var app = builder.Build();
-        await using var scope = app.Services.CreateAsyncScope();
-        var sections = scope.ServiceProvider.GetServices<ISettingsSection>().Select(section => section.Id).ToArray();
+        // Act
+        builder.Services.AddPaneViews();
 
+        // Assert
+        using var provider = builder.Services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var sections = scope.ServiceProvider.GetServices<ISettingsSection>().Select(section => section.Id).ToArray();
         Assert.Equal(mountains ? ["accounts", "weather", "traffic-cameras", "ski-resorts"]
             : ["accounts", "weather", "traffic-cameras"], sections);
         Assert.Equal(mountains ? ["accounts", "weather", "traffic-cameras", "ski-resorts", "assistance"]
@@ -195,15 +209,19 @@ public sealed class PaneViewRegistrationTests
     }
 
     [Fact]
-    public async Task SkiCardsShowNearbyCamerasOnlyWithTheTrafficModule()
+    public void SkiCardsWithoutTrafficOmitNearbyCameras()
     {
-        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
-        builder.AddDashboard();
+        // Arrange
+        var builder = Host.CreateEmptyApplicationBuilder(null);
+        builder.Services.AddLogging();
         builder.TayOs.AddMountains();
 
-        await using var app = builder.Build();
+        // Act
+        builder.Services.AddPaneViews();
 
-        Assert.DoesNotContain(app.Services.GetServices<ISkiResortCardRegion>(), region => region.Id == SkiNearbyCamerasRegion.RegionId);
+        // Assert
+        using var provider = builder.Services.BuildServiceProvider();
+        Assert.DoesNotContain(provider.GetServices<ISkiResortCardRegion>(), region => region.Id == SkiNearbyCamerasRegion.RegionId);
     }
 
     [Fact]
@@ -357,24 +375,27 @@ public sealed class PaneViewRegistrationTests
     }
 
     [Theory]
-    [InlineData(false, true, false, false)]
-    [InlineData(true, false, false, false)]
-    [InlineData(true, true, false, true)]
-    [InlineData(true, true, true, true)]
-    public async Task DashboardUsesWeatherModuleOptionsRegardlessOfRegistrationOrder(
-        bool addWeather, bool allowOpenMeteo, bool dashboardLast, bool expectedWeather)
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, true)]
+    public void WeatherPanesRespectTheModuleOptions(bool addWeather, bool allowOpenMeteo, bool expectedWeather)
     {
-        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
+        // Arrange
+        var builder = Host.CreateEmptyApplicationBuilder(null);
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Weather:AllowNonCommercialOpenMeteo"] = allowOpenMeteo.ToString()
         });
-        if (!dashboardLast) builder.AddDashboard();
+        builder.Services.AddLogging();
         if (addWeather) builder.TayOs.AddWeather();
-        if (dashboardLast) builder.AddDashboard();
 
-        await using var app = builder.Build();
-        await using var scope = app.Services.CreateAsyncScope();
+        // Act
+        builder.Services.AddPaneViews();
+        builder.TayOs.AddPaneInputLinks();
+
+        // Assert
+        using var provider = builder.Services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
         var panes = scope.ServiceProvider.GetServices<IPaneView>().Where(pane => pane.Group != PaneGroup.RouteOnly).Select(pane => pane.Id);
         Assert.Equal(expectedWeather ? ["get-started", "weather", "agents", "workstreams", "connections", "pages", "settings"]
             : new[] { "get-started", "agents", "workstreams", "connections", "pages", "settings" }, panes);

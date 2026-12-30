@@ -11,6 +11,7 @@ using TayOs.Data;
 using TayOs.Models;
 using TayOs.Plugins;
 using TayOs.Services;
+using TayOs.Testing.Fakes;
 using TayOs.Tests.Infrastructure;
 using Xunit;
 
@@ -19,6 +20,53 @@ namespace TayOs.Tests.Unit;
 [Trait("Category", "Unit")]
 public sealed class CurrentUserTests
 {
+    [Fact]
+    public async Task AnAuthenticatedOwnerOpensOnlyTheirOwnUser()
+    {
+        // Arrange
+        await using var host = new TayOsTestHost().Configure(_ => { });
+        var owner = Guid.NewGuid();
+        using var cancellation = new CancellationTokenSource();
+        var observed = CancellationToken.None;
+
+        // Act
+        await using var user = await RequestOwner.OpenAsync(Principal(owner), async (identity, ct) =>
+        {
+            observed = ct;
+            return await host.OpenUserAsync(identity.Id, ct: ct);
+        }, cancellation.Token);
+
+        // Assert
+        Assert.Equal(owner, user?.Id);
+        Assert.Equal(cancellation.Token, observed);
+    }
+
+    [Theory]
+    [InlineData("anonymous")]
+    [InlineData("missing")]
+    [InlineData("malformed")]
+    [InlineData("duplicate")]
+    public async Task APrincipalWithoutOneValidAuthenticatedOwnerDoesNotOpenAUser(string scenario)
+    {
+        // Arrange
+        var owner = new Claim(OwnerIdentity.ClaimType, Guid.NewGuid().ToString());
+        Claim[] claims = scenario switch
+        {
+            "missing" => [],
+            "malformed" => [new(OwnerIdentity.ClaimType, "invalid")],
+            "duplicate" => [owner, owner],
+            _ => [owner]
+        };
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, scenario == "anonymous" ? null : "test"));
+
+        // Act
+        var user = await RequestOwner.OpenAsync(principal, (_, _) => throw new InvalidOperationException("Unexpected user open."),
+            default);
+
+        // Assert
+        Assert.Null(user);
+    }
+
     [Fact]
     public async Task HttpOpensTheOwnersUserForOnlyThatRequestAndDisposesItAfterwards()
     {

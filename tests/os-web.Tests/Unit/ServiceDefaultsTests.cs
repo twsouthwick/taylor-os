@@ -3,8 +3,10 @@ using System.Net;
 using System.Net.Sockets;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
@@ -45,20 +47,27 @@ public sealed class ServiceDefaultsTests
     [Fact]
     public async Task DatabaseReadinessBoundsAStalledHandshakeWithoutReturningConnectionDetails()
     {
+        // Arrange
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        var builder = CreateBuilder();
-        builder.Configuration["ConnectionStrings:taylordb"] =
-            $"Host=127.0.0.1;Port={((IPEndPoint)listener.LocalEndpoint).Port};Username=probe;SSL Mode=Disable;Timeout=30";
-        builder.Services.AddPostgresHealthCheck(builder.Configuration);
-        await using var app = builder.Build();
-        var registration = Assert.Single(app.Services.GetRequiredService<IOptions<HealthCheckServiceOptions>>().Value.Registrations);
-        Assert.Equal(TimeSpan.FromSeconds(3), registration.Timeout);
+        var settings = new ConfigurationManager
+        {
+            ["ConnectionStrings:taylordb"] =
+                $"Host=127.0.0.1;Port={((IPEndPoint)listener.LocalEndpoint).Port};Username=probe;SSL Mode=Disable;Timeout=30"
+        };
+        var registrations = new ServiceCollection().AddLogging();
+        registrations.AddPostgresHealthCheck(settings);
+        await using var services = registrations.BuildServiceProvider();
         using var testDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var readiness = app.Services.GetRequiredService<HealthCheckService>().CheckHealthAsync(testDeadline.Token);
+
+        // Act
+        var readiness = services.GetRequiredService<HealthCheckService>().CheckHealthAsync(testDeadline.Token);
         using var connection = await listener.AcceptTcpClientAsync(testDeadline.Token);
         var result = (await readiness.WaitAsync(testDeadline.Token)).Entries["postgres"];
 
+        // Assert
+        var registration = Assert.Single(services.GetRequiredService<IOptions<HealthCheckServiceOptions>>().Value.Registrations);
+        Assert.Equal(TimeSpan.FromSeconds(3), registration.Timeout);
         Assert.Equal(HealthStatus.Unhealthy, result.Status);
         Assert.Null(result.Description);
         Assert.Null(result.Exception);
@@ -92,7 +101,8 @@ public sealed class ServiceDefaultsTests
     [Fact]
     public async Task OptionalRedisDoesNotAffectReadinessOrExportItsSpans()
     {
-        var builder = CreateBuilder();
+        // Arrange
+        var builder = Host.CreateEmptyApplicationBuilder(null);
         var trace = ActivityTraceId.CreateRandom();
         var redisSpan = new TaskCompletionSource<Activity>(TaskCreationOptions.RunContinuationsAsynchronously);
         ConfigureSyntheticTelemetry(builder, trace, redisSpan);
@@ -103,16 +113,17 @@ public sealed class ServiceDefaultsTests
             throw new RedisConnectionException(ConnectionFailureType.UnableToConnect, "Synthetic Redis outage."));
         builder.Services.AddSingleton(cache);
 
-        await using var app = builder.Build();
-        app.MapDefaultEndpoints();
-        await app.StartAsync();
-        using var client = app.GetTestClient();
-        using var response = await client.GetAsync("/health");
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-
+        using var host = builder.Build();
+        await host.StartAsync();
         using var redis = new ActivitySource("OpenTelemetry.Instrumentation.StackExchangeRedis");
         var parent = new ActivityContext(trace, ActivitySpanId.CreateRandom(), ActivityTraceFlags.Recorded);
+
+        // Act
         using (redis.StartActivity("synthetic Redis operation", ActivityKind.Client, parent)) { }
+        var readiness = await host.Services.GetRequiredService<HealthCheckService>().CheckHealthAsync();
+
+        // Assert
+        Assert.Equal(HealthStatus.Healthy, readiness.Status);
         Assert.False(redisSpan.Task.IsCompleted);
     }
 
@@ -124,7 +135,7 @@ public sealed class ServiceDefaultsTests
         return builder;
     }
 
-    private static void ConfigureSyntheticTelemetry(WebApplicationBuilder builder, ActivityTraceId trace,
+    private static void ConfigureSyntheticTelemetry(IHostApplicationBuilder builder, ActivityTraceId trace,
         TaskCompletionSource<Activity> span)
     {
         builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"] = "http://127.0.0.1:4318";

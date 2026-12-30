@@ -32,11 +32,11 @@ internal static class DashboardRegistration
             builder.Services.AddSingleton<DashboardMarker>();
             builder.Services.AddRazorComponents()
                 .AddInteractiveServerComponents();
-            builder.AddSignIn();
             builder.Services
+                .AddSignIn(builder.Configuration)
                 .AddCircuitCurrentUser()
                 .AddOwnerCircuitFilter()
-                .AddDashboardOrigins()
+                .AddDashboardOrigins(builder.Configuration)
                 .AddPaneNotifications()
                 .AddCardImages()
                 .AddDesignStyles();
