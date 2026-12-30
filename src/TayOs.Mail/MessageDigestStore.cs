@@ -3,15 +3,6 @@ using Microsoft.AspNetCore.DataProtection;
 
 namespace TayOs.Mail;
 
-internal interface IMessageDigestStore : IMessageDigests
-{
-    /// <summary>
-    /// Replaces the owner's digest while <paramref name="lease"/> still holds its job. Threads outside the new digest are
-    /// removed, so saving the same job's digest again leaves one copy.
-    /// </summary>
-    Task SaveAsync(JobLease lease, MessageDigest digest, CancellationToken ct);
-}
-
 /// <summary>Owner-scoped storage for the Messages digest. Generated text is protected at rest.</summary>
 internal sealed class MessageDigestStore(ITayOsUser user, ProtectedCache cache, MailPlatform platform) : IMessageDigestStore
 {
@@ -74,13 +65,13 @@ internal sealed class MessageDigestStore(ITayOsUser user, ProtectedCache cache, 
             record.OmittedThreads) { ActionItems = items };
     }
 
-    public async Task SaveAsync(JobLease lease, MessageDigest digest, CancellationToken ct)
+    public async Task SaveAsync(MessageProcessingLease lease, MessageDigest digest, CancellationToken ct)
     {
         await using var db = await user.Data.CreateDbContextAsync(ct);
         var ownerId = db.RequiredOwnerId;
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockUserAsync(ct);
-        if (await platform.LockAsync(lease, db, ct) != JobLeaseState.Held)
+        if (await platform.LockAsync(new JobLease(lease.OwnerId, lease.JobId, lease.Token), db, ct) != JobLeaseState.Held)
         {
             throw new OperationCanceledException("The digest job lost its lease or was cancelled.");
         }

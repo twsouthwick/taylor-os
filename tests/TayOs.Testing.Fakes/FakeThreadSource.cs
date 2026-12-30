@@ -1,9 +1,9 @@
 using TayOs.Services;
 
-namespace TayOs.Tests.Fakes;
+namespace TayOs.Testing.Fakes;
 
 /// <summary>Owner-keyed synthetic threads, seeded in the order they should be returned.</summary>
-internal sealed class FakeThreadSource : IMessageThreadSource
+public sealed class FakeThreadSource : IMessageThreadSource
 {
     private readonly Guid? _owner;
     private readonly Dictionary<Guid, MessageThread[]> _threads;

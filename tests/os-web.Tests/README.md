@@ -19,7 +19,7 @@ New to the repository? Start with the [developer quick start](../../DEVELOPER.md
 | `TayOs.Tasks.Tests` | The Tasks module through `AddTasks()` and `TayOsTestHost`, with `InMemoryTaskMutationStore` replacing `ITaskMutationStore`: refreshes and their stale, unavailable and reconnect states, snapshot reads, and fenced writes and queued write jobs with their checkpoint and receipt rules. | Nothing. |
 | `TayOs.Provider.Google.Tests` | Google configuration and Gmail, Calendar and Tasks provider adapters tested with fake HTTP responses. | Nothing. |
 | `TayOs.Provider.Microsoft.Tests` | Microsoft configuration and Outlook mail, calendar and To Do provider adapters tested with fake HTTP responses. | Nothing. |
-| `TayOs.News.Tests` | The News module: fetching and the SSRF policy, robots handling, refresh and its schedule, OPML, subscriptions, publishers, the digest agent, the news stores and the News pane over the module's real inputs. It compiles `src/TayOs.News` into the test assembly instead of referencing it, because modules can't grant friend access; it must not reference `os-web` or `TayOs.News`. `RssFeedStateTests` cover the RSS provider's migrations, credential fencing, atomic state writes and cleanup. | Unit tests: nothing. Database cases: Aspire and a container runtime. |
+| `TayOs.News.Tests` | The News module: fetching and the SSRF policy, robots handling, refresh and its schedule, OPML, subscriptions, publishers, the digest agent, the news stores and the News pane over the module's real inputs. It references `TayOs.News` and tests it only through `AddNews()`, `user.News` and the Core contracts News registers: `NewsSourceTestHost` composes it over in-memory stores and scripted HTTP, and `NewsPostgresHost` over a migrated PostgreSQL database with the job worker. `RssFeedStateTests` cover the RSS provider's migrations, credential fencing, atomic state writes and cleanup. | Unit tests: nothing. Database cases: Aspire and a container runtime. |
 | `TayOs.Provider.Rss.Tests` | RSS, Atom and OPML parsing. | Nothing. |
 | `TayOs.Testing.AppHost` | Shared support, not a test project: `TestAppHost`, the `AppHostCollection` fixture, `PostgresFixture`, `PostgresTestDatabase`, `FaultInterceptor` and the `[PostgresFact]`/`[PostgresTheory]` attributes. | Referenced by the projects that run integration tests. |
 | [`TayOs.Testing.Fakes`](../TayOs.Testing.Fakes/README.md) | Shared unit-test support: `TayOsTestHost`, in-memory job and account state, owner changes, and scripted HTTP and chat clients. | Nothing. |
@@ -49,8 +49,8 @@ New to the repository? Start with the [developer quick start](../../DEVELOPER.md
 - Test modules and providers only through their public APIs. Use `TayOsTestHost` to compose the
   system under test through its public registration, registering fake public store contracts before
   `Add<Area>()` and asserting through the user's features. Don't use reflection into internals,
-  `InternalsVisibleTo`, or compiled-in module source. The existing Agents and News setups above
-  are legacy, not examples for new tests.
+  `InternalsVisibleTo`, or compiled-in module source. The existing Agents setup above is legacy,
+  not an example for new tests.
 - Assert outcomes: results, saved fake state, rendered output or published changes. Use
   `Received()` only when the interaction itself is the contract, such as never writing to a provider.
 - Prefer database-free unit tests. Use PostgreSQL only when the assertion depends on query
@@ -169,9 +169,9 @@ News feed validation, OPML confirmation, pane behavior, refresh orchestration, s
 isolation and stale edits, and per-owner article retention live in `TayOs.News.Tests`.
 [`NewsRefreshTests`](../TayOs.News.Tests/NewsRefreshTests.cs) queues News refresh jobs and runs
 them through `JobWorker` with a migrated PostgreSQL database. Followed-list refresh, scheduling,
-and pane integration live in [`NewsOpmlRefreshTests`](../TayOs.News.Tests/NewsOpmlRefreshTests.cs),
-[`NewsRefreshSchedulingTests`](../TayOs.News.Tests/NewsRefreshSchedulingTests.cs), and
-[`NewsRefreshPaneTests`](../TayOs.News.Tests/NewsRefreshPaneTests.cs).
+and the store contracts' database behavior live in [`NewsOpmlSyncJobTests`](../TayOs.News.Tests/NewsOpmlSyncJobTests.cs),
+[`NewsRefreshSchedulingTests`](../TayOs.News.Tests/NewsRefreshSchedulingTests.cs) and the PostgreSQL tests under
+[`Data`](../TayOs.News.Tests/Data).
 
 `os-web.Tests` covers how the host composes News: the News digest as an agent workflow
 (`NewsDigestAgentTests`), Today Paper and startup without a feed provider. `ProviderStartupTests`
@@ -241,9 +241,9 @@ Tests must not contact real providers or use real accounts.
 | Keep a request at the end of a long message through reduction; reject invented model references and stop before dispatch if consent changed | `InboxTriageTests` (`TayOs.Mail.Tests`), `InboxTriageDatabaseTests` |
 | Report incomplete coverage and keep the last good result and action completion; display it on Today after a background update without a refresh click | `InboxTriageDatabaseTests`, `MailTabTests` |
 
-- **News extraction:** substitute `IArticleReader` in refresh-job tests to supply extraction
-  outcomes without article HTTP or HTML. `NewsArticleTests` exercise the real reader over a
-  fake HTTP transport. Runtime article and feed reads still share the same `PublicHttpFetcher`.
+- **News extraction:** refresh-job tests script article HTTP through `NewsSourceTestHost`.
+  `NewsArticleReadTests` exercise the real reader through News's refresh job and assert the saved
+  articles. Runtime article and feed reads still share the same public fetcher.
 - **Delegated OAuth refresh:** substitute `IDelegatedTokenRefresher` in Inbox and Calendar
   consumer tests to drive grant failures independently of HTTP. Test the real refresher over a
   fake transport. Runtime callers pass their existing no-redirect clients and clock timestamps;
@@ -292,11 +292,13 @@ Tests must not contact real providers or use real accounts.
   cleanup preview, apply, unsubscribe and agentic cleanup turn handlers (`CleanupJobTests` and `CleanupAgentTests`)
   without PostgreSQL. Mail tab interactions use fake inputs in
   `TayOs.Panes.Tests/Mail`. Tests for SQL behavior compose `AddMail()` in `Infrastructure/InboxDatabaseTest`;
-  `Fakes/UserMailOverrides` is a decorator link that replaces a user's Mail content,
+  `TayOs.Testing.Fakes/UserMailOverrides` is a decorator link that replaces a user's Mail content,
   classifications or threads, and `MailJobHost` uses it for the fakes a test registers.
   `InboxSyncScenarioTests` cover token persistence, grant and lease fences, and atomic saves;
   `InboxStoreScenarioTests` cover owner isolation, paging and rollback.
-  `MessageEmbeddingScenarioTests` cover indexing and vector invalidation, and
+  `MessageEmbeddingScenarioTests` cover HNSW, vector storage, similarity SQL, and the
+  lease and source-content fences at commit. `MessageBodySyncScenarioTests` cover body
+  persistence, mailbox and owner isolation, retention, and stale-write fences.
   `CleanupScenarioTests`, `CleanupAgentScenarioTests`, `CleanupUnsubscribeScenarioTests` and
   `InboxBriefingScenarioTests` cover what only the real store can prove: eligibility and per-mailbox keep, learned and
   forgotten sender rules, keep-sender group actions and neighbour protection in an open preview, learned-vector neighbour
@@ -304,13 +306,13 @@ Tests must not contact real providers or use real accounts.
   owner isolation, and the fences before each move and unsubscribe request. The PostgreSQL `MailModuleTests` cover approval ownership
   and scoped vector search. `EndpointEmbeddingGenerator` tests use `Fakes/FakeEmbeddingEndpoint`. Neither the OAuth unit tests nor the hosted flow access live
   mailboxes or require provider credentials. The fake is not registered by the web app or AppHost.
-- **Messages digest:** `MessagesPaneSourceTests` uses the real pane inputs and digest job with a
-  test-only `IMessageThreadSource` that returns both mail and a synthetic chat source.
-  `MessageDigestTests` run the digest through `AddMail()` against PostgreSQL: the claimed job
-  owner controls reads and writes even when the payload is tampered with; untrusted subjects,
-  previews and participant names cannot add output fields, references or tool calls; and digests
-  and action items stay with their owner, including colliding keys and foreign connection aliases. The synthetic source's saved threads use the existing owner/connection
-  registry; no provider registration or Inbox sync is needed.
+- **Message processing:** `TayOs.Mail.Tests` drives the public job registrations through
+  `TayOsTestHost` with owner-scoped `IMessageDigestStore`, `IMessageEmbeddingStore`, and
+  `IMessageBodyStore` fakes. Scripted chat and embedding clients exercise digest refresh and
+  untrusted reply validation, vector refresh and failure decisions, and body backfill without
+  a database. `MessageDigestScenarioTests` keeps the real grant-narrowing and digest-redaction
+  check on PostgreSQL. `MessagesTabTests` covers rendering a synthetic chat thread's digest;
+  `MessagesPaneSourceTests` covers owner isolation when looking up guessed thread keys.
 - Job tests use local synthetic `IJobHandler<TPayload>` implementations.
 - **Cache:** `SharedCacheTests` use `Fakes/InMemoryDistributedCache` as the Redis layer (HybridCache
   ignores `MemoryDistributedCache`), so no Redis is needed. `SharedCacheRedisTests` checks the

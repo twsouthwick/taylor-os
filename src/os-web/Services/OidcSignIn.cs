@@ -4,47 +4,57 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 using TayOs.Data;
 
 namespace TayOs.Services;
 
-internal sealed class OidcSignIn(string? authority, string? issuer, string? clientId, string? clientSecret)
+internal sealed class OidcSignInOptions
+{
+    public string? Authority { get; init; }
+    public string? Issuer { get; init; }
+    public string? ClientId { get; init; }
+    public string? ClientSecret { get; init; }
+}
+
+internal sealed class OidcSignIn(OidcSignInOptions settings)
 {
     internal const string CookieScheme = CookieAuthenticationDefaults.AuthenticationScheme;
     internal const string OidcScheme = OpenIdConnectDefaults.AuthenticationScheme;
     internal const string ReturnUrlParameter = "ReturnUrl";
     internal static readonly TimeSpan SessionLifetime = TimeSpan.FromHours(8);
 
+    internal OidcSignIn(string? authority, string? issuer, string? clientId, string? clientSecret)
+        : this(new() { Authority = authority, Issuer = issuer, ClientId = clientId, ClientSecret = clientSecret })
+    {
+    }
+
     public bool Enabled =>
-        IsHttpsUrl(authority) && IsHttpsUrl(issuer) && issuer!.Length <= 512
-        && !string.IsNullOrWhiteSpace(clientId) && !string.IsNullOrWhiteSpace(clientSecret);
+        IsHttpsUrl(settings.Authority) && IsHttpsUrl(settings.Issuer) && settings.Issuer!.Length <= 512
+        && !string.IsNullOrWhiteSpace(settings.ClientId) && !string.IsNullOrWhiteSpace(settings.ClientSecret);
 
     public string ChallengePath => Enabled ? "/auth/sign-in" : "/sign-in";
 
-    private bool HasSettings => authority is not null || issuer is not null || clientId is not null || clientSecret is not null;
-    private string? Issuer => issuer;
+    private bool HasSettings => settings.Authority is not null || settings.Issuer is not null
+        || settings.ClientId is not null || settings.ClientSecret is not null;
+    private string? Issuer => settings.Issuer;
 
-    internal static void AddServices(WebApplicationBuilder builder)
+    internal void AddServices(IServiceCollection services)
     {
-        var settings = new OidcSignIn(
-            Environment.GetEnvironmentVariable("TAYOS_OIDC_AUTHORITY"),
-            Environment.GetEnvironmentVariable("TAYOS_OIDC_ISSUER"),
-            Environment.GetEnvironmentVariable("TAYOS_OIDC_CLIENT_ID"),
-            Environment.GetEnvironmentVariable("TAYOS_OIDC_CLIENT_SECRET"));
-        builder.Services.AddSingleton(settings);
-        builder.Services.AddSingleton<AppUserStore>();
-        builder.Services.AddSingleton<OwnerSessions>();
-        builder.Services.AddOptions<CookieAuthenticationOptions>(CookieScheme)
+        services.TryAddSingleton(this);
+        services.TryAddSingleton<AppUserStore>();
+        services.TryAddSingleton<OwnerSessions>();
+        services.AddOptions<CookieAuthenticationOptions>(CookieScheme)
             .Configure<OwnerSessions>((options, sessions) => options.SessionStore = sessions);
 
-        builder.Services.AddAuthorizationBuilder().AddPolicy(OwnerIdentity.Policy, policy => policy
+        services.AddAuthorizationBuilder().AddPolicy(OwnerIdentity.Policy, policy => policy
             .RequireAuthenticatedUser()
             .RequireAssertion(context => OwnerIdentity.GetOwnerId(context.User) is not null));
-        var auth = builder.Services.AddAuthentication(CookieScheme).AddCookie(options =>
+        var auth = services.AddAuthentication(CookieScheme).AddCookie(options =>
         {
-            options.LoginPath = settings.ChallengePath;
+            options.LoginPath = ChallengePath;
             options.Cookie.Name = "__Host-TaylorOs";
             options.Cookie.Path = "/";
             options.Cookie.HttpOnly = true;
@@ -67,10 +77,10 @@ internal sealed class OidcSignIn(string? authority, string? issuer, string? clie
             };
             options.Events.OnValidatePrincipal = context =>
             {
-                if (!settings.Enabled || context.Principal is not { } principal
+                if (!Enabled || context.Principal is not { } principal
                     || OwnerIdentity.GetOwnerId(principal) is null
                     || OwnerSessions.GetSessionId(principal) is null
-                    || principal.FindFirst(OwnerIdentity.ClaimType)?.Issuer != settings.Issuer)
+                    || principal.FindFirst(OwnerIdentity.ClaimType)?.Issuer != Issuer)
                 {
                     context.RejectPrincipal();
                 }
@@ -78,9 +88,9 @@ internal sealed class OidcSignIn(string? authority, string? issuer, string? clie
                 return Task.CompletedTask;
             };
         });
-        if (settings.Enabled)
+        if (Enabled)
         {
-            auth.AddOpenIdConnect(OidcScheme, options => settings.Configure(options));
+            auth.AddOpenIdConnect(OidcScheme, Configure);
         }
     }
 
@@ -110,9 +120,9 @@ internal sealed class OidcSignIn(string? authority, string? issuer, string? clie
 
     internal void Configure(OpenIdConnectOptions options)
     {
-        options.Authority = authority;
-        options.ClientId = clientId;
-        options.ClientSecret = clientSecret;
+        options.Authority = settings.Authority;
+        options.ClientId = settings.ClientId;
+        options.ClientSecret = settings.ClientSecret;
         options.SignInScheme = CookieScheme;
         options.RequireHttpsMetadata = true;
         options.ResponseType = OpenIdConnectResponseType.Code;
@@ -127,7 +137,7 @@ internal sealed class OidcSignIn(string? authority, string? issuer, string? clie
             issuer == Issuer ? issuer : throw new SecurityTokenInvalidIssuerException(
                 "The ID token does not have the configured issuer.");
         options.TokenValidationParameters.ValidateAudience = true;
-        options.TokenValidationParameters.ValidAudience = clientId;
+        options.TokenValidationParameters.ValidAudience = settings.ClientId;
         options.TokenValidationParameters.IgnoreTrailingSlashWhenValidatingAudience = false;
         options.Events.OnTokenValidated = context =>
         {
@@ -222,16 +232,23 @@ internal sealed class OidcSignIn(string? authority, string? issuer, string? clie
 
 internal static class OidcSignInExtensions
 {
-    extension(WebApplicationBuilder builder)
+    extension(IServiceCollection services)
     {
         /// <summary>Registers owner sign-in through OIDC, the owner cookie session and the owner authorization policy.</summary>
-        public WebApplicationBuilder AddSignIn()
+        public IServiceCollection AddSignIn(IConfiguration configuration)
         {
-            if (!builder.Services.Any(d => d.ServiceType == typeof(OidcSignIn)))
+            if (!services.Any(d => d.ServiceType == typeof(OidcSignIn)))
             {
-                OidcSignIn.AddServices(builder);
+                var settings = new OidcSignInOptions
+                {
+                    Authority = configuration["TAYOS_OIDC_AUTHORITY"],
+                    Issuer = configuration["TAYOS_OIDC_ISSUER"],
+                    ClientId = configuration["TAYOS_OIDC_CLIENT_ID"],
+                    ClientSecret = configuration["TAYOS_OIDC_CLIENT_SECRET"]
+                };
+                new OidcSignIn(settings).AddServices(services);
             }
-            return builder;
+            return services;
         }
     }
 

@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using System.Text;
 using Microsoft.AspNetCore.Components.Server;
 using Microsoft.AspNetCore.Http;
@@ -14,6 +15,39 @@ namespace TayOs.Tests.Unit;
 [Trait("Category", "Unit")]
 public sealed class OwnerCircuitFilterTests
 {
+    [Theory]
+    [InlineData("matching", true)]
+    [InlineData("different owner", false)]
+    [InlineData("different session", false)]
+    [InlineData("duplicate session", false)]
+    [InlineData("missing session", false)]
+    [InlineData("expired session", false)]
+    public async Task OnlyTheOriginalLiveOwnerSessionCanInvokeACircuit(string scenario, bool allowed)
+    {
+        // Arrange
+        var time = new FakeTimeProvider();
+        var sessions = new OwnerSessions(Options.Create(new CircuitOptions()), time);
+        var owner = Guid.NewGuid();
+        var ticket = OwnerSessionsTests.Ticket(owner);
+        var sessionId = await sessions.StoreAsync(ticket);
+        var binding = new OwnerCircuitIdentity(owner, sessionId);
+        var caller = OwnerSessionsTests.Ticket(scenario == "different owner" ? Guid.NewGuid() : owner);
+        var session = new Claim(OwnerSessions.SessionClaimType, scenario == "different session" ? "other-session" : sessionId);
+        var identity = (ClaimsIdentity)caller.Principal.Identity!;
+        if (scenario != "missing session")
+            identity.AddClaim(session);
+        if (scenario == "duplicate session")
+            identity.AddClaim(session);
+        if (scenario == "expired session")
+            time.Advance(OidcSignIn.SessionLifetime);
+
+        // Act
+        var canInvoke = binding.IsActiveFor(caller.Principal, sessions);
+
+        // Assert
+        Assert.Equal(allowed, canInvoke);
+    }
+
     [Fact]
     public async Task HubCannotResumeAnotherSessionsCircuitOrContinueAfterItsSessionChanges()
     {

@@ -1,10 +1,6 @@
 using System.Text;
 using System.Text.Json;
-using Microsoft.AspNetCore.DataProtection;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Time.Testing;
-using TayOs.Data;
-using TayOs.Services;
+using TayOs.Models;
 using TayOs.Services.News;
 using TayOs.Tests.Infrastructure;
 using Xunit;
@@ -14,71 +10,111 @@ namespace TayOs.Data.IntegrationTests;
 [Collection(AppHostCollection.Name)]
 public sealed class NewsCredentialStoreTests(PostgresFixture postgres)
 {
+    private const string Token = "synthetic-fixture-grant";
+    private const string Origin = "https://publisher.example.test:8443";
+    private const string RevokedExcerptReason =
+        "The saved credentials for this source were revoked, so News shows the feed excerpt.";
+    private static readonly NewsCredentialInput Input = new(NewsCredentialScheme.Bearer, null, Token);
+
     [PostgresFact]
-    public async Task CredentialAndModelInputAreScopedAndRevocationDeletesTheSecret()
+    public async Task ASignInIsStoredProtectedAndOnlyItsOwnerCanReadItForItsUseAndOriginOrConsentForIt()
     {
-        const string token = "synthetic-fixture-grant";
-        const string origin = "https://publisher.example.test:8443";
-        const string excerpt = "Public feed excerpt.";
-        const string fullText = "Synthetic subscribers-only article.";
-        await using var database = await postgres.CreateNewsMigratedAsync();
-        var factory = database.CreateNewsContextFactory();
-        var users = new AppUserStore(factory, new FakeTimeProvider());
-        var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
-        var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
-        var contexts = new OwnerContexts(factory);
-        var protection = new EphemeralDataProtectionProvider();
-        NewsCredentialStore credentials(Guid owner) => new(contexts.User(owner), protection);
-        NewsSubscriptionStore subscriptions(Guid owner) => new(contexts.User(owner).Data);
+        // Arrange
+        await using var host = await NewsPostgresHost.CreateAsync(postgres);
+        var (alice, bob, subscription) = await SignedInAsync(host);
+        var revision = await RevisionAsync(host, alice, subscription);
 
-        var uri = new Uri("https://feeds.example.test/fixture.xml");
-        Assert.Single(await subscriptions(alice).InsertAsync([new(new(uri.AbsoluteUri, new("Fixture", null)), null)], default));
-        var subscription = Assert.Single(await subscriptions(alice).ListAsync([], default)).Id;
-        var input = new NewsCredentialInput(NewsCredentialScheme.Bearer, null, token);
-        Assert.True(await credentials(alice).SaveAsync(subscription, null, NewsCredentialUse.Article, origin, input, default));
-        Assert.False(await credentials(bob).SaveAsync(subscription, null, NewsCredentialUse.Article, origin, input, default));
-        Assert.False(await credentials(bob).SetConsentAsync(subscription, origin, true, default));
-        Assert.Empty(await credentials(bob).ListAsync(default));
-        Assert.DoesNotContain(token, JsonSerializer.Serialize(await credentials(alice).ListAsync(default)));
+        // Act
+        var reads = await Task.WhenAll(
+            Read(alice, NewsCredentialUse.Article, Origin),
+            Read(bob, NewsCredentialUse.Article, Origin),
+            Read(alice, NewsCredentialUse.Feed, Origin),
+            Read(alice, NewsCredentialUse.Article, "https://publisher.example.test"));
+        var savedByBob = await bob.News.CredentialSettings.SaveAsync(subscription, NewsCredentialUse.Article, Origin, Input, default);
+        var consentedByBob = await bob.News.CredentialSettings.SetConsentAsync(subscription, Origin, true, default);
+        var listedForBob = await bob.News.CredentialSettings.ListAsync(default);
+        var beforeConsent = Assert.Single(await alice.News.CredentialSettings.ListAsync(default));
+        var consented = await alice.News.CredentialSettings.SetConsentAsync(subscription, Origin, true, default);
+        var allowed = Assert.Single(await alice.News.CredentialSettings.ListAsync(default)).AllowRemoteArticleText;
+        var withdrawn = await alice.News.CredentialSettings.SetConsentAsync(subscription, Origin, false, default);
 
-        await using var db = contexts.CreateDbContext(alice);
-        var stored = await db.NewsCredentials.AsNoTracking().SingleAsync();
-        Assert.DoesNotContain(token, Encoding.UTF8.GetString(stored.ProtectedCredential!));
-        var time = new FakeTimeProvider();
-        var changes = new OwnerChanges(time, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
-        var revision = Assert.IsType<NewsRefreshState>(await new NewsRefreshStore(contexts.User(alice), contexts.User(alice).Data, time, changes)
-            .ReadAsync(subscription, default)).CredentialRevision;
-        Assert.Equal(input, await credentials(alice).ReadForFetchAsync(subscription, revision, NewsCredentialUse.Article, origin, default));
-        Assert.Null(await credentials(bob).ReadForFetchAsync(subscription, revision, NewsCredentialUse.Article, origin, default));
-        Assert.Null(await credentials(alice).ReadForFetchAsync(subscription, revision, NewsCredentialUse.Feed, origin, default));
-        Assert.Null(await credentials(alice).ReadForFetchAsync(subscription, revision, NewsCredentialUse.Article,
-            "https://publisher.example.test", default));
+        // Assert
+        Assert.Collection(reads, read => Assert.Equal(Input, read), Assert.Null, Assert.Null, Assert.Null);
+        Assert.Equal((null, false), (savedByBob, consentedByBob));
+        Assert.Empty(listedForBob);
+        Assert.Equal((NewsCredentialStatus.Connected, false), (beforeConsent.Status, beforeConsent.AllowRemoteArticleText));
+        Assert.DoesNotContain(Token, JsonSerializer.Serialize(beforeConsent));
+        var stored = Assert.Single(await ProtectedCredentialsAsync(host, alice));
+        Assert.DoesNotContain(Token, Encoding.UTF8.GetString(Assert.IsType<byte[]>(stored)));
+        Assert.Equal((true, true, true), (consented, allowed, withdrawn));
+        Assert.False(Assert.Single(await alice.News.CredentialSettings.ListAsync(default)).AllowRemoteArticleText);
 
-        db.NewsEntries.AddRange(Entry("article", false), Entry("private", true));
-        await db.SaveChangesAsync();
-        Assert.Equal(new("article", excerpt, "Feed excerpt only"), await subscriptions(alice).ReadModelInputAsync(subscription, "article", default));
-        Assert.Null(await subscriptions(bob).ReadModelInputAsync(subscription, "article", default));
-        Assert.True(await credentials(alice).SetConsentAsync(subscription, origin, true, default));
-        Assert.Equal(new("article", fullText, "Full article"), await subscriptions(alice).ReadModelInputAsync(subscription, "article", default));
-        Assert.Null(await subscriptions(alice).ReadModelInputAsync(subscription, "private", default));
-        Assert.True(await credentials(alice).SetConsentAsync(subscription, origin, false, default));
-        Assert.Equal(new("article", excerpt, "Feed excerpt only"), await subscriptions(alice).ReadModelInputAsync(subscription, "article", default));
+        Task<NewsCredentialInput?> Read(ITayOsUser user, NewsCredentialUse use, string origin) =>
+            host.Store<INewsFetchCredentials>(user).ReadForFetchAsync(subscription, revision, use, origin, default);
+    }
 
-        Assert.False(await credentials(bob).RevokeAsync(subscription, NewsCredentialUse.Article, default));
-        Assert.True(await credentials(alice).RevokeAsync(subscription, NewsCredentialUse.Article, default));
-        Assert.Null((await db.NewsCredentials.AsNoTracking().SingleAsync()).ProtectedCredential);
-        Assert.Null(await credentials(alice).ReadForFetchAsync(subscription, revision, NewsCredentialUse.Article, origin, default));
-        var article = await db.NewsEntries.AsNoTracking().SingleAsync(row => row.Key == "article");
-        Assert.Equal((ArticleAvailability.FeedExcerptOnly, NewsCredentialStore.RevokedExcerptReason),
-            (article.ArticleStatus, article.ArticleReason));
-        Assert.Null(article.ArticleText);
-        Assert.Equal(excerpt, article.Excerpt);
-
-        NewsEntry Entry(string key, bool privateFeed) => new()
+    [PostgresFact]
+    public async Task RevokingASignInDeletesItsSecretReturnsItsArticlesToTheExcerptAndCancelsItsReadInProgress()
+    {
+        // Arrange
+        await using var host = await NewsPostgresHost.CreateAsync(postgres);
+        await host.StartWorkerAsync();
+        var (alice, bob, subscription) = await SignedInAsync(host);
+        var revision = await RevisionAsync(host, alice, subscription);
+        await host.InsertEntryAsync(alice, subscription, new("article", Url: Origin + "/story", Excerpt: "Public feed excerpt.",
+            ArticleStatus: ArticleAvailability.FullArticle, ArticleText: "Synthetic subscribers-only article.",
+            CredentialOrigin: Origin));
+        const string privateFeed = "https://private.example.test/feed.xml";
+        var reading = await host.FollowAsync(alice, privateFeed, "Private");
+        Assert.NotNull(await alice.News.CredentialSettings.SaveAsync(reading, NewsCredentialUse.Feed, privateFeed, Input, default));
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        host.RespondAsync = async (request, ct) =>
         {
-            OwnerId = alice, SubscriptionId = subscription, Key = key, ContentHash = key, FeedTitle = "Fixture", Title = "Fixture",
-            Url = origin + "/story", Excerpt = excerpt, ArticleStatus = ArticleAvailability.FullArticle, ArticleText = fullText,
-            ArticleCredentialOrigin = origin, FromPrivateFeed = privateFeed
+            if (request.RequestUri!.AbsoluteUri != privateFeed)
+                return new HttpResponseMessage(System.Net.HttpStatusCode.NotModified);
+            await using var registration = ct.Register(() => cancelled.TrySetResult());
+            started.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            throw new InvalidOperationException("The read was not cancelled.");
         };
+        var run = host.RefreshAsync(alice, "revoked-read");
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(30));
+
+        // Act
+        var revokedByBob = await bob.News.CredentialSettings.RevokeAsync(subscription, NewsCredentialUse.Article, default);
+        var revokedArticle = await alice.News.CredentialSettings.RevokeAsync(subscription, NewsCredentialUse.Article, default);
+        var revokedFeed = await alice.News.CredentialSettings.RevokeAsync(reading, NewsCredentialUse.Feed, default);
+
+        // Assert
+        Assert.Equal((false, true, true), (revokedByBob, revokedArticle, revokedFeed));
+        await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.True((await run).IsTerminal);
+        Assert.All(await ProtectedCredentialsAsync(host, alice), Assert.Null);
+        Assert.Null(await host.Store<INewsFetchCredentials>(alice)
+            .ReadForFetchAsync(subscription, revision, NewsCredentialUse.Article, Origin, default));
+        Assert.Equal([new SavedArticle("article", "Public feed excerpt.", null, (int)ArticleAvailability.FeedExcerptOnly,
+            RevokedExcerptReason)], await host.ReadArticlesAsync(alice));
+    }
+
+    private static async Task<(ITayOsUser Alice, ITayOsUser Bob, Guid Subscription)> SignedInAsync(NewsPostgresHost host)
+    {
+        var alice = await host.OpenAsync("alice");
+        var bob = await host.OpenAsync("bob");
+        var subscription = await host.FollowAsync(alice, "https://feeds.example.test/fixture.xml", "Fixture");
+        Assert.NotNull(await alice.News.CredentialSettings.SaveAsync(subscription, NewsCredentialUse.Article, Origin, Input, default));
+        return (alice, bob, subscription);
+    }
+
+    private static async Task<Guid> RevisionAsync(NewsPostgresHost host, ITayOsUser user, Guid subscription) =>
+        Assert.IsType<NewsRefreshState>(await host.Store<INewsRefreshStore>(user).ReadAsync(subscription, default))
+            .CredentialRevision;
+
+    private static async Task<List<byte[]?>> ProtectedCredentialsAsync(NewsPostgresHost host, ITayOsUser user)
+    {
+        await using var db = new OwnerContexts(host.Factory).CreateDbContext(user.Id);
+        return await db.Database.SqlQuery<byte[]?>($"""
+            SELECT "ProtectedCredential" AS "Value" FROM news.credentials WHERE "OwnerId" = {user.Id}
+            """).ToListAsync();
     }
 }

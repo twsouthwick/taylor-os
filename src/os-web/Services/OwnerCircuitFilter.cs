@@ -1,26 +1,25 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
-using Microsoft.AspNetCore.SignalR;
 
 namespace TayOs.Services;
 
 internal sealed class OwnerCircuitFilter(OwnerSessions sessions) : IHubFilter
 {
-    private static readonly object ConnectionSession = new();
-    private static readonly object ConnectionOwner = new();
+    private static readonly object ConnectionIdentity = new();
     private static readonly object ConnectionCircuit = new();
 
     public async Task OnConnectedAsync(HubLifetimeContext context, Func<HubLifetimeContext, Task> next)
     {
         var connection = context.Context;
-        if (connection.User is not { } principal || OwnerIdentity.GetOwnerId(principal) is not Guid ownerId
-            || OwnerSessions.GetSessionId(principal) is not { } sessionId || !sessions.Connect(sessionId, connection))
+        if (OwnerCircuitIdentity.Read(connection.User) is not { } identity
+            || !sessions.Connect(identity.SessionId, connection))
         {
             throw new HubException("A signed-in Taylor OS owner is required.");
         }
 
-        connection.Items[ConnectionSession] = sessionId;
-        connection.Items[ConnectionOwner] = ownerId;
+        connection.Items[ConnectionIdentity] = identity;
         await next(context);
     }
 
@@ -34,9 +33,9 @@ internal sealed class OwnerCircuitFilter(OwnerSessions sessions) : IHubFilter
         finally
         {
             var items = context.Context.Items;
-            if (items.TryGetValue(ConnectionSession, out var session) && session is string sessionId)
+            if (items.TryGetValue(ConnectionIdentity, out var bound) && bound is OwnerCircuitIdentity identity)
             {
-                sessions.Disconnect(sessionId, context.Context.ConnectionId,
+                sessions.Disconnect(identity.SessionId, context.Context.ConnectionId,
                     items.TryGetValue(ConnectionCircuit, out var circuit) ? circuit as string : null);
             }
         }
@@ -46,11 +45,8 @@ internal sealed class OwnerCircuitFilter(OwnerSessions sessions) : IHubFilter
         HubInvocationContext context, Func<HubInvocationContext, ValueTask<object?>> next)
     {
         var connection = context.Context;
-        if (connection.User is not { } principal || OwnerIdentity.GetOwnerId(principal) is not Guid ownerId
-            || OwnerSessions.GetSessionId(principal) is not { } sessionId
-            || !connection.Items.TryGetValue(ConnectionSession, out var boundSession) || !Equals(boundSession, sessionId)
-            || !connection.Items.TryGetValue(ConnectionOwner, out var boundOwner) || !Equals(boundOwner, ownerId)
-            || !sessions.IsActive(sessionId))
+        if (!connection.Items.TryGetValue(ConnectionIdentity, out var bound) || bound is not OwnerCircuitIdentity identity
+            || !identity.IsActiveFor(connection.User, sessions))
         {
             // Signed out, expired, or a different session than the one that opened this connection.
             connection.Abort();
@@ -62,7 +58,7 @@ internal sealed class OwnerCircuitFilter(OwnerSessions sessions) : IHubFilter
         if (method is "ConnectCircuit" or "ResumeCircuit")
         {
             requestedCircuit = context.HubMethodArguments.FirstOrDefault() as string;
-            if (requestedCircuit is null || !sessions.OwnsCircuit(requestedCircuit, ownerId, sessionId))
+            if (!identity.OwnsCircuit(requestedCircuit, sessions))
             {
                 // Match Blazor's normal response for missing circuits without revealing whether the ID exists.
                 return method == "ConnectCircuit" ? false : null;
@@ -79,7 +75,7 @@ internal sealed class OwnerCircuitFilter(OwnerSessions sessions) : IHubFilter
                     sessions.RemoveCircuit(requestedCircuit);
                 }
 
-                sessions.RegisterCircuit(newCircuit, ownerId, sessionId, connection.ConnectionId);
+                sessions.RegisterCircuit(newCircuit, identity.OwnerId, identity.SessionId, connection.ConnectionId);
                 connection.Items[ConnectionCircuit] = newCircuit;
                 break;
             case "ConnectCircuit" when result is true:
@@ -115,9 +111,7 @@ internal sealed class OwnerCircuitFilter(OwnerSessions sessions) : IHubFilter
             }
 
             var sessions = context.RequestServices.GetRequiredService<OwnerSessions>();
-            if (OwnerIdentity.GetOwnerId(context.User) is not Guid ownerId
-                || OwnerSessions.GetSessionId(context.User) is not { } sessionId
-                || !sessions.OwnsCircuit(id[0]!, ownerId, sessionId))
+            if (OwnerCircuitIdentity.Read(context.User) is not { } identity || !identity.OwnsCircuit(id[0], sessions))
             {
                 context.Response.StatusCode = StatusCodes.Status404NotFound;
                 return;
@@ -126,6 +120,21 @@ internal sealed class OwnerCircuitFilter(OwnerSessions sessions) : IHubFilter
 
         await next(context);
     }
+}
+
+internal readonly record struct OwnerCircuitIdentity(Guid OwnerId, string SessionId)
+{
+    public static OwnerCircuitIdentity? Read(ClaimsPrincipal? principal) =>
+        principal is not null && OwnerIdentity.GetOwnerId(principal) is Guid owner
+        && OwnerSessions.GetSessionId(principal) is { } session
+            ? new(owner, session)
+            : null;
+
+    public bool IsActiveFor(ClaimsPrincipal? principal, OwnerSessions sessions) =>
+        Read(principal) == this && sessions.IsActive(SessionId);
+
+    public bool OwnsCircuit(string? circuitId, OwnerSessions sessions) =>
+        circuitId is not null && sessions.OwnsCircuit(circuitId, OwnerId, SessionId);
 }
 
 internal static class OwnerCircuitFilterExtensions
