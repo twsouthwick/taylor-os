@@ -8,10 +8,11 @@ using TayOs.Services;
 
 namespace TayOs.Agents;
 
-internal sealed class AgentRunHistory(ITayOsUser user, IJobStateStore jobStates,
-    IAgentOrchestratorService jobs, AgentWorkflows workflows, ILogger<AgentRunHistory> logger) : IAgentRunHistory
+internal sealed class AgentRunHistory(ITayOsUser user, Func<IJobStateStore> jobStateStore,
+    AgentWorkflows workflows, ILogger<AgentRunHistory> logger) : IAgentRunHistory
 {
     private const int PageSize = 50;
+    private IJobStateStore jobStates => jobStateStore();
     private SuccessLookup? _successLookup;
 
     public async Task<AgentRunPage> ListAsync(long? beforeSequence, CancellationToken ct)
@@ -67,7 +68,7 @@ internal sealed class AgentRunHistory(ITayOsUser user, IJobStateStore jobStates,
                     }
                 }
                 else if (input?.Definition.Subagents.Length > 0 &&
-                         await jobs.GetByIdAsync(current.Id.ToString(), ct) is { } work &&
+                         await user.Jobs.GetByIdAsync(current.Id.ToString(), ct) is { } work &&
                          work.Status == current.Status && work.UpdatedAt == current.UpdatedAt)
                 {
                     if (work.Detail is AgentRunCheckpoint checkpoint && checkpoint.JobId == current.Id && checkpoint.Attempt == current.Attempts)
@@ -132,7 +133,7 @@ internal sealed class AgentRunHistory(ITayOsUser user, IJobStateStore jobStates,
     public async Task<bool> CancelAsync(Guid id, CancellationToken ct)
     {
         await using var db = await user.Data.CreateDbContextAsync(ct);
-        return await Runs(db).AnyAsync(job => job.Id == id, ct) && await jobs.CancelAsync(id.ToString(), ct);
+        return await Runs(db).AnyAsync(job => job.Id == id, ct) && await user.Jobs.CancelAsync(id.ToString(), ct);
     }
 
     private IQueryable<JobState> Runs(TayOsDbContextBase db)

@@ -2,7 +2,7 @@ using TayOs.Services;
 
 namespace TayOs.Agents;
 
-internal sealed class PrivateAgents(PrivateAgentStore store, AgentRunToolBindings tools, AgentSourceChoices choices,
+internal sealed class PrivateAgents(PrivateAgentService store, AgentRunToolBindings tools, AgentSourceChoices choices,
     BuiltInAgentCatalog builtIns, AgentRunService runs, AgentDefinitionReviews reviews, IBuiltInAgents builtInAgents,
     AgentScheduleService schedules) : IPrivateAgents
 {
@@ -260,7 +260,7 @@ internal sealed class PrivateAgents(PrivateAgentStore store, AgentRunToolBinding
         var snapshot = await store.ReadForStartAsync(id, ct);
         if (snapshot.Revision != revision.ToString(System.Globalization.CultureInfo.InvariantCulture))
         {
-            throw PrivateAgentStore.Stale();
+            throw PrivateAgentService.Stale();
         }
         return await runs.StartAsync(Guid.NewGuid().ToString("N"), snapshot, AgentRunTrigger.Manual, approved, ct);
     });
