@@ -31,7 +31,7 @@ internal sealed class NewsOpmlSync(INewsOpmlSyncStore lists, FeedSourceBinder bi
             if (source.Features.Get<IFeedListFeature>() is not { } list)
             {
                 var message = $"{source.Kind.Label} sources can't be read.";
-                await lists.FailAsync(context.Job.Lease, id, message, ct);
+                await lists.FailAsync(context.Fence(), id, message, ct);
                 return ([], message, false);
             }
             var read = await list.ReadAsync(ct);
@@ -41,16 +41,16 @@ internal sealed class NewsOpmlSync(INewsOpmlSyncStore lists, FeedSourceBinder bi
         }
         catch (ProviderDisabledException ex)
         {
-            await lists.FailAsync(context.Job.Lease, id, ex.Message, ct);
+            await lists.FailAsync(context.Fence(), id, ex.Message, ct);
             throw;
         }
         catch (FeedInputException ex)
         {
-            await lists.FailAsync(context.Job.Lease, id, ex.Message, ct);
+            await lists.FailAsync(context.Fence(), id, ex.Message, ct);
             return ([], ex.Message, ex.IsTransient);
         }
 
-        return (await lists.SaveAsync(context.Job.Lease, id, result, ct), null, false);
+        return (await lists.SaveAsync(context.Fence(), id, result, ct), null, false);
     }
 
     private async Task<NewsOpmlSyncResult> ResolveAsync(Guid id, NewsOpmlSyncState state, string previousTitle, IFeedStateUpdate? update,

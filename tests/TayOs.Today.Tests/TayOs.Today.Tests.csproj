@@ -42,6 +42,7 @@
     <ProjectReference Include="..\..\src\TayOs.News\TayOs.News.csproj" />
     <ProjectReference Include="..\..\src\TayOs.Today\TayOs.Today.csproj" Aliases="ProductionToday" />
     <ProjectReference Include="..\TayOs.Testing.AppHost\TayOs.Testing.AppHost.csproj" />
+    <ProjectReference Include="..\TayOs.Testing.Fakes\TayOs.Testing.Fakes.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Microsoft.EntityFrameworkCore" />

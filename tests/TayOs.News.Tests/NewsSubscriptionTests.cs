@@ -42,7 +42,7 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
         <rss version="2.0"><channel><title>Synthetic feed</title><link>https://publisher.example/</link><description>Fixture</description></channel></rss>
         """;
 
-    private static PublicHttpFetcher CreateFetcher() => NewsFeedTests.FakeFetcher(_ => new HttpResponseMessage(HttpStatusCode.OK)
+    private static PublicHttpFetcher CreateFetcher() => TestFetchers.FakeFetcher(_ => new HttpResponseMessage(HttpStatusCode.OK)
     {
         Content = new StringContent(RssFixture)
     });

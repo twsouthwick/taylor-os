@@ -29,7 +29,7 @@ internal sealed class NewsRefreshStore(ITayOsUser user, IUserData contexts, Time
     {
         await using var locked = await contexts.CreateOwnerLockedAsync(ct);
         var db = locked.Db;
-        var lease = Lease(fence);
+        var lease = fence.Lease();
         RequireLeaseOwner(db, lease);
         var source = await user.ReadFeedAsync(id, ct);
         if (source is null || !NewsLocalFeeds.IsLocal(source) || source.Features.Get<IFeedEntriesFeature>() is not { } read)
@@ -69,7 +69,7 @@ internal sealed class NewsRefreshStore(ITayOsUser user, IUserData contexts, Time
 
     public async Task<NewsRefreshOutcome?> SaveAsync(NewsRefreshFence fence, Guid id, NewsRefreshSave save, CancellationToken ct)
     {
-        var lease = Lease(fence);
+        var lease = fence.Lease();
         var executionId = fence.ExecutionId;
         var (stateUpdate, items, articles, error, errorIsTransient, access) = save;
         await using var db = await contexts.CreateDbContextAsync(ct);
@@ -132,8 +132,6 @@ internal sealed class NewsRefreshStore(ITayOsUser user, IUserData contexts, Time
         }
         return new NewsRefreshOutcome(changed, feed.RefreshError, feed.RefreshErrorIsTransient);
     }
-
-    private static JobLease Lease(NewsRefreshFence fence) => new(fence.OwnerId, fence.JobId, fence.LeaseToken);
 
     private static void RequireLeaseOwner(TayOsDbContextBase db, JobLease lease)
     {
@@ -333,4 +331,13 @@ internal sealed class NewsContentHasher : IBufferWriter<byte>, IDisposable
             hash.Dispose();
         }
     }
+}
+
+/// <summary>Converts a job attempt to the fence News stores take, and back to the job lease they lock.</summary>
+internal static class NewsRefreshFences
+{
+    internal static NewsRefreshFence Fence(this JobContext context) =>
+        new(context.Job.Lease.OwnerId, context.Job.Lease.JobId, context.Job.Lease.Token, context.Job.ExecutionId);
+
+    internal static JobLease Lease(this NewsRefreshFence fence) => new(fence.OwnerId, fence.JobId, fence.LeaseToken);
 }

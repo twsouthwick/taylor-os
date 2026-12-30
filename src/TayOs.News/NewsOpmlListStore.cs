@@ -1,33 +1,6 @@
 
 namespace TayOs.News;
 
-internal sealed record NewsOpmlSyncState(IReadOnlySet<string> EntryUrls, IReadOnlySet<string> FollowedUrls,
-    IReadOnlySet<string> MemberFeedUrls);
-
-/// <summary>A feed the list names that isn't followed yet, validated and ready to add.</summary>
-internal sealed record NewsOpmlAddition(string EntryUrl, ValidatedFeed Feed, string? Group);
-
-/// <summary>
-/// The outcome of reading a followed list. <see cref="EntryUrls"/> is every usable URL the list names; feeds the
-/// list added earlier and no longer names are unfollowed. <see cref="Pending"/> counts entries that couldn't be
-/// checked this time; they're retried next refresh and never cause a removal.
-/// </summary>
-internal sealed record NewsOpmlSyncResult(IFeedStateUpdate? StateUpdate, string? Title,
-    IReadOnlyCollection<string> EntryUrls, IReadOnlyCollection<NewsOpmlAddition> Additions, int Pending,
-    bool Reconcile = true)
-{
-    internal static NewsOpmlSyncResult Unchanged(IFeedStateUpdate? update) =>
-        new(update, null, [], [], 0, Reconcile: false);
-}
-
-internal interface INewsOpmlSyncStore
-{
-    Task<bool> IsActiveAsync(Guid id, CancellationToken ct);
-    Task<NewsOpmlSyncState?> ReadForSyncAsync(Guid id, CancellationToken ct);
-    Task<Guid[]> FailAsync(JobLease lease, Guid id, string error, CancellationToken ct);
-    Task<Guid[]> SaveAsync(JobLease lease, Guid id, NewsOpmlSyncResult result, CancellationToken ct);
-}
-
 internal sealed class NewsOpmlListStore(IUserData contexts, TimeProvider time,
     IOwnerChangePublisher? changes = null, Func<IJobStateStore?>? jobs = null, IEnumerable<IDbFeedStateCleanup>? feedState = null)
     : INewsOpmlSyncStore, INewsOpmlListStore
@@ -99,12 +72,12 @@ internal sealed class NewsOpmlListStore(IUserData contexts, TimeProvider time,
     });
 
     /// <summary>Returns every subscription ID the list follows after a successful read, or none when it's gone or failed.</summary>
-    public Task<Guid[]> FailAsync(JobLease lease, Guid id, string error, CancellationToken ct) =>
-        SaveAsync(lease, id, null, error, ct);
+    public Task<Guid[]> FailAsync(NewsRefreshFence fence, Guid id, string error, CancellationToken ct) =>
+        SaveAsync(fence.Lease(), id, null, error, ct);
 
     /// <inheritdoc cref="FailAsync"/>
-    public Task<Guid[]> SaveAsync(JobLease lease, Guid id, NewsOpmlSyncResult result, CancellationToken ct) =>
-        SaveAsync(lease, id, result, null, ct);
+    public Task<Guid[]> SaveAsync(NewsRefreshFence fence, Guid id, NewsOpmlSyncResult result, CancellationToken ct) =>
+        SaveAsync(fence.Lease(), id, result, null, ct);
 
     private Task<Guid[]> SaveAsync(JobLease lease, Guid id, NewsOpmlSyncResult? result, string? error, CancellationToken ct) =>
         WithJobDatabaseAsync(ct, async db =>

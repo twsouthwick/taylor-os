@@ -40,6 +40,8 @@ Each owner added to it gets its own `InMemoryJobQueue` behind `user.Jobs`; openi
 fails as a removed owner. Pass a seed to `Add` to install an owner's features, such as its
 connected accounts, each time it's opened. `InMemoryNewsRefreshDueOwners` stands in for the News
 due-owner query, and `InMemoryAccountSyncDueConnections` for the account sync due-account query.
+`InMemoryTodayPaperSchedules` stands in for both `ITodayPaperDueOwners` and
+`ITodayPaperScheduleStore`, so a Today Paper tick reads and advances each owner's saved schedule.
 News reads each owner's followed sources through `Func<ITayOsUser, T>` factories for
 `INewsFeedStore`, `INewsOpmlListStore` and `INewsFetchCredentials`; register them before
 `AddNews()` to use `InMemoryNewsFeedStore`, `InMemoryNewsOpmlListStore` and
@@ -52,6 +54,17 @@ and expires rejected sign-ins, returning their saved articles to the feed excerp
 article is due again an hour after it's saved, so advance the clock you pass the store. Set `LeaseHeld` to lose the job lease, `NextSaveFailure` to fail one
 save, and read `Saves` for what each attempt saved. Saves ignore conditional-request state, so keep
 validator and content-hash checks in the RSS and PostgreSQL tests.
+`InMemoryNewsOpmlListStore` also backs `INewsOpmlSyncStore`: build it over the owner's feed store
+and clock, and a list refresh reconciles the list's feeds there, records each save in `Syncs` and
+sets the list's sync error. Pass the owner's `IUserData` to keep the list provider's validators
+after a complete read, as the real store does. `InMemoryNewsFeedStore.ExistingLookups` counts
+already-followed lookups, and `OpmlEntryUrl` returns the listed URL a list feed came from.
+`InMemoryNewsGroupedDigestStore` backs `INewsGroupedDigestStore`: set `Articles` and `Latest`, and
+read `Reads` for each window the digest job asked for.
+`InMemoryUserPageStore` implements `IUserPageStore` keyed by owner: `Seed`, `SeedLayout` and `MarkSeeded` save
+pages, raw layout JSON and the starter marker without running the rules, and `Pages`, `Layout` and `IsSeeded` read
+them back. A write's changes apply together when it returns. `InMemoryDashboardPreferenceStore` does the same for
+`IDashboardPreferenceStore`. Register them before TayOs.Data's `AddUserPages()`.
 `InMemoryCalendarStore` holds one owner's calendar connections, selections and
 saved previews; tests connect, reconnect or disconnect accounts, complete previews
 and lose leases on it. `InMemorySharedCache` keeps cache entries in process.

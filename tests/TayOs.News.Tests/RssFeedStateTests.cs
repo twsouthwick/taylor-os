@@ -24,7 +24,7 @@ public sealed class RssFeedStateTests(PostgresFixture postgres)
         var other = await CreateOwnerAsync(factory, "other");
         var id = await SeedAsync(factory, owner, "reader");
         var contexts = new OwnerContexts(factory);
-        using var fetcher = NewsFeedTests.FakeFetcher(_ => RssResponse("Headline", "Excerpt"));
+        using var fetcher = TestFetchers.FakeFetcher(_ => RssResponse("Headline", "Excerpt"));
         await using var services = JobServices(factory, fetcher).BuildServiceProvider();
         await using var user = await services.OpenNewsUserAsync(owner);
         var source = Assert.IsAssignableFrom<IFeedSource>(user.Feed(id));
@@ -90,7 +90,7 @@ public sealed class RssFeedStateTests(PostgresFixture postgres)
         var contexts = new OwnerContexts(factory);
         var clock = new FakeTimeProvider();
         var calls = 0;
-        using var fetcher = NewsFeedTests.FakeFetcher((request, _) =>
+        using var fetcher = TestFetchers.FakeFetcher((request, _) =>
         {
             switch (++calls)
             {
