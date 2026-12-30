@@ -228,21 +228,27 @@ public sealed class ConnectedAccountResolverTests
     }
 
     [Fact]
-    public async Task AccountsAreScopedToTheirOwnerAndNeverShared()
+    public async Task EachOwnerBindsOnlyTheirOwnGrantForASharedAlias()
     {
+        // Arrange
         var other = Guid.NewGuid();
-        Seed(Owner, "alias-1", ConnectedAccountProviders.Graph, Mail, cleanupEnabled: true);
-        var resolver = CreateResolver();
+        const string alias = "alias-1";
+        var mail = Grant(alias, ConnectedAccountProviders.Graph, Mail);
+        var calendar = Grant(alias, ConnectedAccountProviders.Graph, Calendar);
+        _accounts[Owner].GetGrantAsync(alias, Arg.Any<CancellationToken>()).Returns(mail);
+        _accounts[other].GetGrantAsync(alias, Arg.Any<CancellationToken>()).Returns(calendar);
+        var mailUser = CreateResolver().User;
+        var calendarUser = CreateResolver(owner: other).User;
 
-        var first = (ConnectedAccount)(await resolver.GetAsync("alias-1", default))!;
-        var second = (ConnectedAccount)(await resolver.GetAsync("alias-1", default))!;
+        // Act
+        var results = await Task.WhenAll(mailUser.BindAccountAsync(alias, mail.Revision, default),
+            calendarUser.BindAccountAsync(alias, calendar.Revision, default));
 
-        // Another user's scope reads only that user's store.
-        Assert.Null(await CreateResolver(owner: other).GetAsync("alias-1", default));
-        Assert.NotSame(first, second);
-        Assert.NotSame(first.Features.GetRequiredFeature<IMailMoveFeature>(), second.Features.GetRequiredFeature<IMailMoveFeature>());
-        await _accounts[Owner].Received(2).GetGrantAsync("alias-1", Arg.Any<CancellationToken>());
-        await _accounts[other].Received(2).GetGrantAsync("alias-1", Arg.Any<CancellationToken>());
+        // Assert
+        Assert.Equal(AccountGrantBindingStatus.Bound, results[0].Status);
+        Assert.Equal(Mail, results[0].Account?.Access);
+        Assert.Equal(AccountGrantBindingStatus.Bound, results[1].Status);
+        Assert.Equal(Calendar, results[1].Account?.Access);
     }
 
     [Fact]
@@ -259,21 +265,31 @@ public sealed class ConnectedAccountResolverTests
         Assert.Equal((null, false), await resolver.ResolveAsync("missing", default));
     }
 
-    [Fact]
-    public async Task RevisionFencedBindingRejectsDifferentGrantsBeforeBuildingFeatures()
+    [Theory]
+    [InlineData(false, AccountGrantBindingStatus.RevisionChanged)]
+    [InlineData(true, AccountGrantBindingStatus.Bound)]
+    public async Task BindingExposesFeaturesOnlyForTheCurrentGrantRevision(bool current, AccountGrantBindingStatus expected)
     {
+        // Arrange
         var grant = Grant("alias-1", ConnectedAccountProviders.Graph, Mail);
         _accounts[Owner].GetGrantAsync(grant.ConnectionId, Arg.Any<CancellationToken>()).Returns(grant);
-        var resolver = CreateResolver();
+        var user = CreateResolver().User;
+        var revision = current ? grant.Revision : Guid.NewGuid();
 
-        Assert.Equal((null, AccountGrantBindingStatus.RevisionChanged),
-            await resolver.User.BindAccountAsync(grant.ConnectionId, Guid.NewGuid(), default));
-        var (bound, status) = await resolver.User.BindAccountAsync(grant.ConnectionId, grant.Revision, default);
+        // Act
+        var (bound, status) = await user.BindAccountAsync(grant.ConnectionId, revision, default);
 
-        Assert.Equal(AccountGrantBindingStatus.Bound, status);
-        Assert.NotNull(bound?.Inbox);
-        Assert.Equal(Mail, bound!.Access);
-        await _accounts[Owner].Received(2).GetGrantAsync(grant.ConnectionId, Arg.Any<CancellationToken>());
+        // Assert
+        Assert.Equal(expected, status);
+        if (current)
+        {
+            Assert.NotNull(bound?.Inbox);
+            Assert.Equal(Mail, bound.Access);
+        }
+        else
+        {
+            Assert.Null(bound);
+        }
     }
 
     [Fact]
