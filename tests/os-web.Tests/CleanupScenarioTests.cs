@@ -78,70 +78,6 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
-    public async Task AThirdProviderSuppliesThreadSourceAndCleanupDestinations()
-    {
-        await using var test = await InboxDatabaseTest.CreateAsync(postgres, includeSyntheticProvider: true);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, "fake", "alice-third-provider", cleanup: true);
-        var received = test.Alice.ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow().AddMinutes(-1);
-        await test.SeedAsync(test.OwnerId, alias, InboxDatabaseTest.Message("archive", "File me") with { ReceivedAt = received },
-            InboxDatabaseTest.Message("delete", "Bin me") with { ReceivedAt = received });
-        await test.ClassifyAsync(test.OwnerId, alias, ("archive", MailCategory.None, MailSuggestion.Archive),
-            ("delete", MailCategory.None, MailSuggestion.Delete));
-
-        var threads = await test.Alice.Mail.Threads.ListRecentThreadsAsync(new(), default);
-        var connection = Assert.Single(threads.Connections);
-        Assert.Equal((alias, "Synthetic mail", "alice-third-provider@example.test"),
-            (connection.Alias, connection.Source.Label, connection.DisplayName));
-        Assert.Equal(2, threads.Threads.Count);
-        Assert.All(threads.Threads, thread => Assert.Equal(connection, thread.Connection));
-
-        var plan = await PreviewAsync(test, alias);
-        var saved = Assert.IsType<CleanupPlanView>(await Plans(test).GetAsync(plan.Id, default));
-        Assert.Equal([("file-away", "File away"), ("recoverable-bin", "Move to recoverable bin")],
-            saved.Groups.Select(g => (g.DestinationId, g.DestinationLabel)).Order());
-        Assert.Empty(test.Provider.AttemptedWrites);
-
-        var outcome = await RunApplyAsync(test, alias, saved, saved.Digest);
-        Assert.Contains("Moved 2, skipped 0, failed 0", outcome.Message);
-        Assert.Equal([("archive", "file-away"), ("delete", "recoverable-bin")],
-            test.Provider.AttemptedWrites.Select(w => (w.MessageId, w.Destination)).Order());
-        Assert.Empty((await test.Inbox.GetOverviewAsync(new(), default)).Messages);
-    }
-
-    [PostgresFact]
-    public async Task APreviewGroupsSuggestedCleanupAndNeverIncludesNeedsYouHandledOrKeptMail()
-    {
-        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
-        var (withoutCleanup, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Graph, "alice-outlook");
-        await SeedStandardAsync(test, test.OwnerId, alias);
-        await SeedStandardAsync(test, test.OwnerId, withoutCleanup);
-
-        var plan = await PreviewAsync(test, alias);
-
-        Assert.Equal((CleanupPlanStatus.Prepared, CleanupPlanSource.Suggestions), (plan.Status, plan.Source));
-        Assert.Collection(plan.Groups, news =>
-        {
-            Assert.Equal((2, GmailCleanupDestination.Archive, false), (news.Count, news.DestinationId, news.Excluded));
-            Assert.Equal("News <news@example.test>", news.Sender);
-        }, promo => Assert.Equal((1, GmailCleanupDestination.Trash), (promo.Count, promo.DestinationId)));
-        Assert.Equal(TimeSpan.FromMinutes(10), plan.ExpiresAtUtc - plan.CreatedAtUtc);
-        Assert.Empty(test.Provider.AttemptedWrites);
-
-        // Applying it moves exactly the three suggested messages.
-        await RunApplyAsync(test, alias, plan, plan.Digest);
-        Assert.Equal([("n1", GmailCleanupDestination.Archive), ("n2", GmailCleanupDestination.Archive), ("p1", GmailCleanupDestination.Trash)],
-            test.Provider.AttemptedWrites.Select(w => (w.MessageId, w.Destination)).Order());
-
-        // Cleanup needs the owner's explicit opt-in for the account.
-        var refused = await test.Orchestrator.QueueAsync(new TabWorkRequest(Guid.NewGuid().ToString("N"), "mail", "Preview",
-            Kind: MailJobKinds.BuildCleanupPreview, ConnectionAlias: withoutCleanup));
-        var failure = await Assert.ThrowsAsync<JobFailedException>(() => test.RunAsync(Guid.Parse(refused.Id)));
-        Assert.Equal("cleanup_not_enabled", failure.ErrorCode);
-        Assert.Null(await Plans(test).GetLatestAsync(withoutCleanup, default));
-    }
-
-    [PostgresFact]
     public async Task OnlyTheOwnersExactUnexpiredPreviewCanBeConfirmedAndOnlyOnce()
     {
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
@@ -223,277 +159,207 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
         Assert.Empty(test.Provider.AttemptedWrites);
     }
 
-    [PostgresFact]
-    public async Task ApplyRevalidatesEveryItemRecordsPartialResultsAndRunsOnce()
+    [PostgresTheory]
+    [InlineData("suggested", 2)]
+    [InlineData("needs you", 1)]
+    [InlineData("handled", 1)]
+    [InlineData("handled after the preview read it", 1)]
+    [InlineData("kept", 0)]
+    [InlineData("kept in another mailbox", 2)]
+    [InlineData("kept by another owner", 2)]
+    [InlineData("skipped in two previews", 0)]
+    [InlineData("two groups skipped in one preview", 2)]
+    [InlineData("kept, then forgotten", 2)]
+    [InlineData("kept, then reset", 2)]
+    public async Task APreviewLeavesOutMailThatNeedsTheOwnerIsHandledOrComesFromASenderKeptInThatMailbox(string state,
+        int newsletters)
     {
+        // Arrange
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
         var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
-        await SeedStandardAsync(test, test.OwnerId, alias);
-        var plans = Plans(test);
-        var plan = await PreviewAsync(test, alias);
-        var apply = await test.Orchestrator.QueueAsync(Apply(alias, plan, plan.Digest));
-        // After confirmation n2 starts needing the owner, so it must not move, and the provider fails to move p1.
-        await test.ClassifyAsync(test.OwnerId, alias, ("n2", MailCategory.Reply, MailSuggestion.Archive));
-        test.Provider.MoveResults["p1"] = CleanupWriteResult.Failed;
-
-        var outcome = await test.RunAsync(Guid.Parse(apply.Id));
-
-        Assert.Equal("Moved 1, skipped 1, failed 1. Nothing was sent or permanently deleted.", outcome.Message);
-        Assert.Equal(["n1", "p1"], test.Provider.AttemptedWrites.Select(w => w.MessageId).Order());
-        var finished = Assert.IsType<CleanupPlanView>(await plans.GetAsync(plan.Id, default));
-        Assert.Equal(CleanupPlanStatus.Applied, finished.Status);
-        var news = finished.Groups.Single(g => g.DestinationId == GmailCleanupDestination.Archive);
-        Assert.Equal((1, 1, 0, 0), (news.Moved, news.Skipped, news.Failed, news.Unknown));
-        var promo = finished.Groups.Single(g => g.DestinationId == GmailCleanupDestination.Trash);
-        Assert.Equal((0, 0, 1, 0), (promo.Moved, promo.Skipped, promo.Failed, promo.Unknown));
-        var remaining = await AllMessagesAsync(test, alias);
-        Assert.DoesNotContain("n1", remaining);
-        Assert.Contains("p1", remaining);
-        Assert.Equal(1, (await plans.ListPreferencesAsync(alias, default)).Single(p => p.SenderKey == "news@example.test").Approved);
-
-        // Confirming again returns the finished job; nothing is attempted twice.
-        Assert.Equal(apply.Id, (await test.Orchestrator.QueueAsync(Apply(alias, plan, plan.Digest))).Id);
-        Assert.Equal(2, test.Provider.AttemptedWrites.Count);
-
-        // A write whose outcome is unknown stops the run and reads as unknown rather than moved.
-        test.Provider.MoveResults["p1"] = CleanupWriteResult.Unknown;
-        var retry = await PreviewAsync(test, alias);
-        Assert.Equal(1, retry.Included);
-        var unknown = await RunApplyAsync(test, alias, retry, retry.Digest);
-        Assert.StartsWith("Cleanup stopped early", unknown.Message, StringComparison.Ordinal);
-        Assert.Equal((0, 0, 0, 1), Assert.Single((await plans.GetAsync(retry.Id, default))!.Groups,
-            g => !g.Excluded) is var g ? (g.Moved, g.Skipped, g.Failed, g.Unknown) : default);
-        Assert.Contains("p1", await AllMessagesAsync(test, alias));
-    }
-
-    [PostgresFact]
-    public async Task KeepingASenderDropsAllItsGroupsAndEachWriteRechecksTheMessage()
-    {
-        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
-        await SeedStandardAsync(test, test.OwnerId, alias,
-            (InboxDatabaseTest.Message("n3", "Event invite") with { Sender = "News <news@example.test>" }, MailSuggestion.Delete));
-        var plans = Plans(test);
-        var plan = await PreviewAsync(test, alias);
-        Assert.Equal(2, plan.Groups.Count(g => g.Sender.Contains("news@", StringComparison.Ordinal)));
-
-        var archive = plan.Groups.Single(g => g.DestinationId == GmailCleanupDestination.Archive);
-        var kept = Assert.IsType<CleanupPlanView>(await plans.ExcludeGroupAsync(plan.Id, archive.Key, true, default));
-        Assert.All(kept.Groups.Where(g => g.Sender.Contains("news@", StringComparison.Ordinal)), g => Assert.True(g.Excluded));
-        Assert.Equal(1, kept.Included);
-        Assert.True((await plans.ListPreferencesAsync(alias, default)).Single(p => p.SenderKey == "news@example.test").KeepAlways);
-        await RunApplyAsync(test, alias, plan, kept.Digest);
-        Assert.Equal(("p1", GmailCleanupDestination.Trash), Assert.Single(test.Provider.AttemptedWrites) is var w ? (w.MessageId, w.Destination) : default);
-
-        // Each write rechecks its message: mail the owner handles while the run is under way is skipped.
         var (other, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Graph, "alice-outlook", cleanup: true);
-        await SeedStandardAsync(test, test.OwnerId, other);
-        var second = await PreviewAsync(test, other);
-        Assert.Equal(3, second.Included);
-        var handled = new List<string>();
-        test.Provider.BeforeMove = async (messageId, ct) =>
-        {
-            if (handled.Count == 0)
-            {
-                foreach (var id in new[] { "n1", "n2", "p1" }.Where(id => id != messageId))
-                {
-                    Assert.True(await test.Inbox.SetHandledAsync(other, id, true, ct));
-                    handled.Add(id);
-                }
-            }
-        };
-        var outcome = await RunApplyAsync(test, other, second, second.Digest);
-
-        Assert.Equal("Moved 1, skipped 2, failed 0. Nothing was sent or permanently deleted.", outcome.Message);
-        Assert.Equal(2, test.Provider.AttemptedWrites.Count);
-        var finished = (await plans.GetAsync(second.Id, default))!.Groups;
-        Assert.Equal((1, 2), (finished.Sum(g => g.Moved), finished.Sum(g => g.Skipped)));
-    }
-
-    [PostgresFact]
-    public async Task KeepAndLearnedRulesArePerMailboxAndCanBeForgottenOrReset()
-    {
-        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
-        var (gmail, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
-        var (outlook, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Graph, "alice-outlook", cleanup: true);
-        await SeedStandardAsync(test, test.OwnerId, gmail);
-        await SeedStandardAsync(test, test.OwnerId, outlook);
-        var plans = Plans(test);
-
-        // Two separate skips of the newsletter teach Taylor OS to keep it.
-        for (var declines = 0; declines < 2; declines++)
-        {
-            var plan = await PreviewAsync(test, gmail);
-            var news = plan.Groups.Single(g => g.Sender.Contains("news@", StringComparison.Ordinal));
-            await plans.ExcludeGroupAsync(plan.Id, news.Key, false, default);
-        }
-
-        var learned = Assert.Single(await plans.ListPreferencesAsync(gmail, default), p => p.SenderKey == "news@example.test");
-        Assert.Equal((false, true, 2), (learned.KeepAlways, learned.Learned, learned.Declined));
-        Assert.DoesNotContain((await PreviewAsync(test, gmail)).Groups, g => g.Sender.Contains("news@", StringComparison.Ordinal));
-        Assert.Contains((await PreviewAsync(test, outlook)).Groups, g => g.Sender.Contains("news@", StringComparison.Ordinal));
-        Assert.Contains(await GroupAsync(test, gmail, InboxGroup.LeftAlone),
-            m => m.MessageId == "n1" && m.LeftAloneReason!.Contains("declined", StringComparison.Ordinal));
-        Assert.DoesNotContain(await GroupAsync(test, outlook, InboxGroup.LeftAlone), m => m.MessageId == "n1");
-
-        Assert.True(await plans.ForgetSenderAsync(gmail, "news@example.test", default));
-        Assert.Contains(await GroupAsync(test, gmail, InboxGroup.SuggestedCleanup), m => m.MessageId == "n1");
-
-        Assert.True(await plans.KeepSenderAsync(gmail, "p1", default));
-        Assert.Contains(await GroupAsync(test, gmail, InboxGroup.LeftAlone), m => m.MessageId == "p1" && m.LeftAloneReason is not null);
-        // Another owner can't keep, forget or reset this owner's senders.
-        var bobPlans = test.Bob.Mail.CleanupPlans;
-        Assert.False(await bobPlans.KeepSenderAsync(gmail, "n1", default));
-        Assert.False(await bobPlans.ForgetSenderAsync(gmail, "p1@example.test", default));
-        Assert.Equal(0, await bobPlans.ResetPreferencesAsync(gmail, default));
-        Assert.Empty(await bobPlans.ListPreferencesAsync(gmail, default));
-
-        Assert.Equal(2, await plans.ResetPreferencesAsync(gmail, default));
-        Assert.Empty(await plans.ListPreferencesAsync(gmail, default));
-        Assert.Contains(await GroupAsync(test, gmail, InboxGroup.SuggestedCleanup), m => m.MessageId == "p1");
-        Assert.NotEmpty(await plans.ListPreferencesAsync(outlook, default));
-    }
-
-    [PostgresFact]
-    public async Task SkippingTwoGroupsInOnePreviewCountsAsOneDecline()
-    {
-        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
         await SeedStandardAsync(test, test.OwnerId, alias,
             (InboxDatabaseTest.Message("n3", "Event invite") with { Sender = "News <news@example.test>" }, MailSuggestion.Delete));
+        await SeedStandardAsync(test, test.OwnerId, other);
         var plans = Plans(test);
-        var plan = await PreviewAsync(test, alias);
-
-        foreach (var group in plan.Groups.Where(g => g.Sender.Contains("news@", StringComparison.Ordinal)).ToList())
+        var handledLate = false;
+        switch (state)
         {
-            await plans.ExcludeGroupAsync(plan.Id, group.Key, false, default);
+            case "handled after the preview read it":
+                // The save rereads every planned message under the owner lock, after the candidates were read.
+                test.Faults.ArmBefore(sql => sql.Contains("inbox_messages", StringComparison.Ordinal)
+                    && sql.Contains("count(*)", StringComparison.OrdinalIgnoreCase), () =>
+                {
+                    test.Faults.ArmBefore(sql => sql.Contains("FROM owners", StringComparison.Ordinal)
+                        && sql.Contains("FOR UPDATE", StringComparison.Ordinal), async () =>
+                    {
+                        Assert.True(await test.Inbox.SetHandledAsync(alias, "n1", true, default));
+                        handledLate = true;
+                    });
+                    return Task.CompletedTask;
+                });
+                break;
+            case "needs you":
+                await test.ClassifyAsync(test.OwnerId, alias, ("n1", MailCategory.Reply, MailSuggestion.Archive));
+                break;
+            case "handled":
+                Assert.True(await test.Inbox.SetHandledAsync(alias, "n1", true, default));
+                break;
+            case "kept":
+                Assert.True(await plans.KeepSenderAsync(alias, "n1", default));
+                break;
+            case "kept in another mailbox":
+                Assert.True(await plans.KeepSenderAsync(other, "n1", default));
+                break;
+            case "kept by another owner":
+                Assert.False(await test.Bob.Mail.CleanupPlans.KeepSenderAsync(alias, "n1", default));
+                break;
+            case "skipped in two previews":
+                for (var review = 0; review < 2; review++)
+                {
+                    var skipped = await PreviewAsync(test, alias);
+                    await plans.ExcludeGroupAsync(skipped.Id, NewsGroup(skipped).Key, false, default);
+                }
+                break;
+            case "two groups skipped in one preview":
+                var plan = await PreviewAsync(test, alias);
+                foreach (var group in plan.Groups.Where(g => g.Sender.Contains("news@", StringComparison.OrdinalIgnoreCase)).ToList())
+                    await plans.ExcludeGroupAsync(plan.Id, group.Key, false, default);
+                break;
+            case "kept, then forgotten":
+                Assert.True(await plans.KeepSenderAsync(alias, "n1", default));
+                Assert.True(await plans.ForgetSenderAsync(alias, "news@example.test", default));
+                break;
+            case "kept, then reset":
+                Assert.True(await plans.KeepSenderAsync(alias, "n1", default));
+                Assert.Equal(2, await plans.ResetPreferencesAsync(alias, default));
+                break;
         }
 
-        var news = Assert.Single(await plans.ListPreferencesAsync(alias, default), p => p.SenderKey == "news@example.test");
-        Assert.Equal((1, false), (news.Declined, news.Learned));
+        // Act
+        var preview = await PreviewAsync(test, alias);
+
+        // Assert
+        Assert.Equal(newsletters, preview.Groups.Where(g => g.DestinationId == GmailCleanupDestination.Archive
+            && g.Sender.Contains("news@", StringComparison.OrdinalIgnoreCase)).Sum(g => g.Count));
+        Assert.DoesNotContain(preview.Groups, g => g.Subject is "Can you review this?" or "Old newsletter");
+        Assert.Equal(state == "handled after the preview read it", handledLate);
+        Assert.Empty(test.Provider.AttemptedWrites);
     }
 
-    [PostgresFact]
-    public async Task ASemanticPreviewJoinsGroupsBySimilarMeaningAndAlwaysKeepKeepsOnlyTheShownSender()
+    [PostgresTheory]
+    [InlineData("no sender kept", 3)]
+    [InlineData("kept", 0)]
+    [InlineData("skipped in two previews", 0)]
+    [InlineData("kept in another mailbox", 3)]
+    [InlineData("kept, then forgotten", 3)]
+    public async Task MailCloseInMeaningToAKeptSendersMailIsLeftOutOnlyInThatMailbox(string state, int archived)
     {
-        await using var test = await InboxDatabaseTest.CreateAsync(postgres, services =>
-            services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(Newsletters()));
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
-        await SeedStandardAsync(test, test.OwnerId, alias, (InboxDatabaseTest.Message("b1", "Your bulletin"), MailSuggestion.Archive));
-        await EmbedAsync(test, test.OwnerId);
-        var plans = Plans(test);
-
-        var plan = await PreviewAsync(test, alias);
-
-        Assert.Equal(2, plan.Groups.Count);
-        var news = plan.Groups.Single(g => g.DestinationId == GmailCleanupDestination.Archive);
-        Assert.Equal((3, "News <news@example.test>"), (news.Count, news.Sender));
-        Assert.Contains("1 more is similar in meaning", news.MatchReason, StringComparison.Ordinal);
-
-        await plans.ExcludeGroupAsync(plan.Id, news.Key, true, default);
-
-        var preferences = await plans.ListPreferencesAsync(alias, default);
-        Assert.True(preferences.Single(p => p.SenderKey == "news@example.test").KeepAlways);
-        var b1 = preferences.Single(p => p.SenderKey == "b1@example.test");
-        Assert.Equal((false, 1), (b1.KeepAlways, b1.Declined));
-    }
-
-    [PostgresFact]
-    public async Task LearnedKeepsProtectCloseNeighboursPerMailboxUntilTheSenderIsForgotten()
-    {
+        // Arrange
         await using var test = await InboxDatabaseTest.CreateAsync(postgres, services =>
             services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(Newsletters()));
         var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
         var (other, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Graph, "alice-outlook", cleanup: true);
         await SeedStandardAsync(test, test.OwnerId, alias);
         await EmbedAsync(test, test.OwnerId);
-        await SeedStandardAsync(test, test.OwnerId, other, (InboxDatabaseTest.Message("b1", "Your bulletin"), MailSuggestion.Archive));
+        await SeedStandardAsync(test, test.OwnerId, other);
         await EmbedAsync(test, test.OwnerId);
         var plans = Plans(test);
-
-        // Two separate skips of the newsletter teach Taylor OS to keep it, along with what its mail means.
-        for (var review = 0; review < 2; review++)
+        switch (state)
         {
-            var plan = await PreviewAsync(test, alias);
-            await plans.ExcludeGroupAsync(plan.Id, plan.Groups.Single(g => g.Sender.Contains("news@", StringComparison.Ordinal)).Key,
-                false, default);
+            case "kept":
+                Assert.True(await plans.KeepSenderAsync(alias, "n1", default));
+                break;
+            case "skipped in two previews":
+                for (var review = 0; review < 2; review++)
+                {
+                    var skipped = await PreviewAsync(test, alias);
+                    await plans.ExcludeGroupAsync(skipped.Id, NewsGroup(skipped).Key, false, default);
+                }
+                break;
+            case "kept in another mailbox":
+                Assert.True(await plans.KeepSenderAsync(other, "n1", default));
+                break;
+            case "kept, then forgotten":
+                Assert.True(await plans.KeepSenderAsync(alias, "n1", default));
+                Assert.True(await plans.ForgetSenderAsync(alias, "news@example.test", default));
+                break;
         }
-
-        // A bulletin from another sender arrives; meaning protects it as a close neighbour of the kept newsletter.
+        // A bulletin from another sender arrives that means nearly the same as the newsletter.
         test.Provider.Deliver(mailbox, InboxDatabaseTest.Message("b1", "Your bulletin"));
         await test.SyncAsync(test.OwnerId, alias);
         await test.ClassifyAsync(test.OwnerId, alias, ("b1", MailCategory.None, MailSuggestion.Archive));
         await EmbedAsync(test, test.OwnerId);
-        var protectedPlan = await PreviewAsync(test, alias);
-        Assert.Equal("Sender p1 <p1@example.test>", Assert.Single(protectedPlan.Groups).Sender);
-        Assert.Equal(1, protectedPlan.Included);
 
-        // Learning is per mailbox.
-        Assert.Equal(3, (await PreviewAsync(test, other)).Groups.Single(g => g.Sender.Contains("news@", StringComparison.Ordinal)).Count);
+        // Act
+        var preview = await PreviewAsync(test, alias);
 
-        Assert.True(await plans.ForgetSenderAsync(alias, "news@example.test", default));
-        var forgotten = await PreviewAsync(test, alias);
-        Assert.Equal(3, forgotten.Groups.Single(g => g.DestinationId == GmailCleanupDestination.Archive).Count);
+        // Assert
+        Assert.Equal(archived, preview.Groups.Where(g => g.DestinationId == GmailCleanupDestination.Archive).Sum(g => g.Count));
+        Assert.Empty(test.Provider.AttemptedWrites);
     }
 
-    [PostgresFact]
-    public async Task KeepingASenderProtectsNeighboursInAnOpenSemanticPreviewAndAtApplyWithoutCountingAsADecline()
+    [PostgresTheory]
+    [InlineData("for every mailbox", true)]
+    [InlineData("for this mailbox", true)]
+    [InlineData("for another mailbox", false)]
+    [InlineData("by another owner for their mailbox", false)]
+    [InlineData("by another owner for this mailbox", false)]
+    [InlineData("then deleted by another owner", true)]
+    [InlineData("with a blank name", false)]
+    [InlineData("past the limit", false)]
+    [InlineData("then the mailbox was disconnected", false)]
+    public async Task AMailboxListsOnlyItsOwnersValidInstructionsForItOrForEveryMailbox(string saved, bool listed)
     {
-        // n2 isn't similar to n1, so b1 joins n1's group while the exact group stays the anchor.
-        var embeddings = new KeywordEmbeddings(("digest 12", Axis(0)), ("bulletin", [0.98f, 0.1f]), ("Sale", Axis(1)));
-        await using var test = await InboxDatabaseTest.CreateAsync(postgres, services =>
-            services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(embeddings));
+        // Arrange
+        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
         var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
-        await SeedStandardAsync(test, test.OwnerId, alias, (InboxDatabaseTest.Message("b1", "Your bulletin"), MailSuggestion.Archive),
-            (InboxDatabaseTest.Message("b2", "Unrelated news") with { Sender = "Sender b1 <b1@example.test>" }, MailSuggestion.Delete));
-        await EmbedAsync(test, test.OwnerId);
-        var plans = Plans(test);
-        var plan = await PreviewAsync(test, alias);
-        Assert.Equal(3, plan.Groups.Single(g => g.DestinationId == GmailCleanupDestination.Archive).Count);
-
-        // Keeping the newsletter protects b1 as its neighbour; that isn't the owner skipping b1's sender.
-        Assert.True(await plans.KeepSenderAsync(alias, "n1", default));
-        var b2 = plan.Groups.Single(g => g.Subject == "Unrelated news");
-        var edited = Assert.IsType<CleanupPlanView>(await plans.ExcludeGroupAsync(plan.Id, b2.Key, false, default));
-        Assert.Equal(1, (await plans.ListPreferencesAsync(alias, default)).Single(p => p.SenderKey == "b1@example.test").Declined);
-
-        await RunApplyAsync(test, alias, plan, edited.Digest);
-
-        Assert.Equal("p1", Assert.Single(test.Provider.AttemptedWrites).MessageId);
-        Assert.Contains(await AllMessagesAsync(test, alias), id => id == "b1");
-    }
-
-    [PostgresFact]
-    public async Task SavedInstructionsAreScopedToTheOwnerAndMailboxAndGoWithTheAccount()
-    {
-        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
-        await using var test = await InboxDatabaseTest.CreateAsync(postgres, services => services.AddSingleton<TimeProvider>(clock));
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
+        var (other, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Graph, "alice-outlook", cleanup: true);
+        var (bobs, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountProviders.Google, "bob", cleanup: true);
         var store = test.Alice.Mail.CleanupInstructions;
-        var otherStore = test.Bob.Mail.CleanupInstructions;
-
-        Assert.Equal(CleanupInstructionSaveResult.Saved, (await store.SaveAsync(null, "Bank", "Keep my bank's mail.", default)).Result);
-        clock.Advance(TimeSpan.FromSeconds(1));
-        Assert.Equal(CleanupInstructionSaveResult.Saved,
-            (await store.SaveAsync(alias, "News", "Archive newsletters\u0007after a week.", default)).Result);
-        Assert.Equal(CleanupInstructionSaveResult.Invalid, (await store.SaveAsync(alias, "Empty", "  ", default)).Result);
-        Assert.Equal(CleanupInstructionSaveResult.MailboxNotFound, (await otherStore.SaveAsync(alias, "X", "Y", default)).Result);
-
-        var listed = await store.ListAsync(alias, default);
-        Assert.Equal([(null, "Keep my bank's mail."), (alias, "Archive newsletters after a week.")],
-            listed.Select(i => (i.MailboxAlias, i.Text)));
-        Assert.Empty(await otherStore.ListAsync(alias, default));
-        Assert.False(await otherStore.DeleteAsync(listed[0].Id, default));
-
-        for (var i = 1; i < 20; i++)
+        var bob = test.Bob.Mail.CleanupInstructions;
+        const string text = "Archive newsletters\u0007after a week.";
+        switch (saved)
         {
-            Assert.Equal(CleanupInstructionSaveResult.Saved, (await store.SaveAsync(alias, $"Rule {i}", $"Rule {i}.", default)).Result);
+            case "for every mailbox":
+                Assert.Equal(CleanupInstructionSaveResult.Saved, (await store.SaveAsync(null, "News", text, default)).Result);
+                break;
+            case "for this mailbox":
+                Assert.Equal(CleanupInstructionSaveResult.Saved, (await store.SaveAsync(alias, "News", text, default)).Result);
+                break;
+            case "for another mailbox":
+                Assert.Equal(CleanupInstructionSaveResult.Saved, (await store.SaveAsync(other, "News", text, default)).Result);
+                break;
+            case "by another owner for their mailbox":
+                Assert.Equal(CleanupInstructionSaveResult.Saved, (await bob.SaveAsync(bobs, "News", text, default)).Result);
+                break;
+            case "by another owner for this mailbox":
+                Assert.Equal(CleanupInstructionSaveResult.MailboxNotFound, (await bob.SaveAsync(alias, "News", text, default)).Result);
+                break;
+            case "then deleted by another owner":
+                var (_, instruction) = await store.SaveAsync(alias, "News", text, default);
+                Assert.False(await bob.DeleteAsync(instruction!.Id, default));
+                break;
+            case "with a blank name":
+                Assert.Equal(CleanupInstructionSaveResult.Invalid, (await store.SaveAsync(alias, "  ", text, default)).Result);
+                break;
+            case "past the limit":
+                for (var i = 0; i < 20; i++)
+                    Assert.Equal(CleanupInstructionSaveResult.Saved, (await store.SaveAsync(alias, $"Rule {i}", $"Rule {i}.", default)).Result);
+                Assert.Equal(CleanupInstructionSaveResult.LimitReached, (await store.SaveAsync(alias, "News", text, default)).Result);
+                break;
+            case "then the mailbox was disconnected":
+                Assert.Equal(CleanupInstructionSaveResult.Saved, (await store.SaveAsync(alias, "News", text, default)).Result);
+                Assert.Equal(ConnectedAccountProviders.Google, await test.Alice.AccountConnections().RemoveAsync(alias, default));
+                break;
         }
-        Assert.Equal(CleanupInstructionSaveResult.LimitReached, (await store.SaveAsync(alias, "One more", "One more.", default)).Result);
 
-        // Disconnecting the mailbox removes its own instructions; those for every mailbox stay.
-        Assert.Equal(ConnectedAccountProviders.Google, await test.Alice.AccountConnections().RemoveAsync(alias, default));
-        Assert.Equal(["Keep my bank's mail."], (await store.ListAsync(alias, default)).Select(i => i.Text));
+        // Act
+        var instructions = await store.ListAsync(alias, default);
+
+        // Assert
+        Assert.Equal(listed, instructions.Any(i => i.Text == "Archive newsletters after a week."));
+        Assert.DoesNotContain(instructions, i => i.Text.Contains('\u0007', StringComparison.Ordinal));
     }
 
     [PostgresTheory]
@@ -627,12 +493,6 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
         await test.RunAsync(Guid.Parse(queued.Id));
     }
 
-    internal static async Task<IReadOnlyList<InboxMessageView>> GroupAsync(InboxDatabaseTest test, string alias, InboxGroup group) =>
-        (await test.Inbox.GetOverviewAsync(new InboxQuery(Mailbox: alias), default)).Group(group).Messages;
-
-    private static async Task<List<string>> AllMessagesAsync(InboxDatabaseTest test, string alias) =>
-        [.. (await test.Inbox.GetOverviewAsync(new InboxQuery(Mailbox: alias), default)).Groups.SelectMany(g => g.Messages).Select(m => m.MessageId)];
-
     internal static async Task<string> ReconnectAsync(InboxDatabaseTest test, string provider, string alias, string subject)
     {
         var accounts = test.Alice.AccountConnections();
@@ -663,6 +523,10 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
 
     private static string Read(string json, string property) =>
         System.Text.Json.JsonDocument.Parse(json).RootElement.GetProperty(property).GetString()!;
+
+    private static CleanupGroupView NewsGroup(CleanupPlanView plan) =>
+        plan.Groups.Single(g => g.DestinationId == GmailCleanupDestination.Archive
+            && g.Sender.Contains("news@", StringComparison.OrdinalIgnoreCase));
 
     internal static float[] Axis(int axis)
     {

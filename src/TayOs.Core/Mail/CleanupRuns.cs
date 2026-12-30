@@ -15,6 +15,35 @@ public sealed record SemanticCleanupOptions(string Model, double Threshold)
 /// <summary>One group of an agent's cleanup proposal: what to do with which of the owner's messages, and why.</summary>
 public sealed record CleanupProposalGroup(MailSuggestion Action, string Reason, IReadOnlyList<string> MessageIds);
 
+/// <summary>
+/// One eligible message read for a cleanup plan. Sender and subject are untrusted provider text, and
+/// <paramref name="Suggestion"/> is the classifier's.
+/// </summary>
+public sealed record CleanupCandidate(string MessageId, int ContentVersion, string SenderKey, string Sender, string Subject,
+    DateTimeOffset ReceivedAtUtc, MailSuggestion? Suggestion = null, string? FolderId = null, string? FolderName = null);
+
+/// <summary>
+/// Eligible mail read for a new plan, oldest first, with the provider's cleanup destinations. <paramref name="Total"/>
+/// counts every match, including any past the read limit. <paramref name="Vectors"/> holds each message's saved vector of
+/// its current content for the semantic model, when there is one.
+/// </summary>
+public sealed record CleanupCandidates(MailCleanupFeature Cleanup, int Total, IReadOnlyList<CleanupCandidate> Messages,
+    IReadOnlyDictionary<string, float[]>? Vectors = null);
+
+/// <summary>
+/// One row of a planned preview. <paramref name="Similarity"/> is set when the row joined its group by meaning, and
+/// <paramref name="Reason"/> is an agent's reason for its group.
+/// </summary>
+public sealed record CleanupDraftItem(string MessageId, int ContentVersion, MailSuggestion Action, string DestinationId,
+    string GroupKey, string? SourceFolderId, string? Reason = null, double? Similarity = null);
+
+/// <summary>
+/// A planned preview before it is saved. <paramref name="Omitted"/> counts eligible mail left for a later preview, and
+/// <paramref name="Dropped"/> counts messages an agent named that the plan can't include.
+/// </summary>
+public sealed record CleanupDraft(CleanupPlanSource Source, IReadOnlyList<CleanupDraftItem> Items, int Omitted = 0,
+    int Dropped = 0);
+
 public enum CleanupBuildResult { Saved, ConnectionChanged, CleanupNotEnabled, CancelRequested, LeaseLost, BriefingChanged }
 
 public enum CleanupStartResult { Started, NotConfirmed, ConnectionChanged, CancelRequested, LeaseLost, Skipped }
@@ -45,19 +74,25 @@ public sealed class UnsubscribeCheckStoppedException() : Exception("The preview'
 public interface ICleanupPlanRuns
 {
     /// <summary>
-    /// Saves a preview of the mailbox's suggested cleanup. Needs you, handled and kept mail is never included, and a newer
-    /// preview expires any older one that is still unconfirmed. A retried attempt returns the plan it already saved.
+    /// Reads up to <paramref name="limit"/> of the mailbox's oldest mail the classifier suggested archiving or deleting.
+    /// Needs you, handled and kept mail, and with semantic options mail close to a kept sender's learned vectors, is never
+    /// read. Nothing is saved.
     /// </summary>
-    Task<(CleanupBuildResult Result, CleanupPlanView? Plan)> BuildAsync(string alias, Guid planId, Guid grantRevision,
-        CleanupLease lease, SemanticCleanupOptions? semantic, CancellationToken ct);
+    Task<(CleanupBuildResult Result, CleanupCandidates? Candidates)> ReadCandidatesAsync(string alias, Guid grantRevision,
+        SemanticCleanupOptions? semantic, int limit, CancellationToken ct);
+
+    /// <summary>Reads which of <paramref name="messageIds"/> any cleanup plan may still include. Nothing is saved.</summary>
+    Task<(CleanupBuildResult Result, CleanupCandidates? Candidates)> ReadEligibleAsync(string alias, Guid grantRevision,
+        IReadOnlyCollection<string> messageIds, SemanticCleanupOptions? semantic, CancellationToken ct);
 
     /// <summary>
-    /// Saves an agent's proposal as a preview. Only the owner's eligible mail in this mailbox is included, each message at
-    /// most once; anything else is dropped and counted.
+    /// Saves a planned preview while the grant, move access and lease still hold, and expires any older unconfirmed
+    /// preview. Every row is rechecked first: a row is dropped and counted unless its message is still eligible at the same
+    /// content version and folder, its destination is the provider's allowlisted one for its action, it matches its
+    /// group's destination and folder, and the plan has room. A retried attempt returns the plan it already saved.
     /// </summary>
-    Task<(CleanupBuildResult Result, CleanupPlanView? Plan, int Dropped)> SaveProposalAsync(string alias, Guid planId,
-        Guid grantRevision, CleanupLease lease, IReadOnlyList<CleanupProposalGroup> groups, SemanticCleanupOptions? semantic,
-        CancellationToken ct);
+    Task<(CleanupBuildResult Result, CleanupPlanView? Plan, int Dropped)> SavePlanAsync(string alias, Guid planId,
+        Guid grantRevision, CleanupLease lease, CleanupDraft draft, SemanticCleanupOptions? semantic, CancellationToken ct);
 
     /// <summary>
     /// Starts applying the plan <paramref name="applyJobId"/> confirmed, exactly once. Items that no longer qualify are

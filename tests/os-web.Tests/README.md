@@ -288,8 +288,9 @@ Tests must not contact real providers or use real accounts.
   `TayOs.Mail.Tests` composes `AddMail()` through `TayOsTestHost`, runs registered jobs as an
   opened owner, and replaces `IInboxStore`, `IMailFolderStore` and the cleanup contracts before
   module registration. It covers Inbox and watched-folder sync, Sent cursor recovery, briefing
-  output validation, mailbox operation validation, and the cleanup preview, apply, unsubscribe
-  and agentic cleanup turn handlers (`CleanupJobTests` and `CleanupAgentTests`) without PostgreSQL. Mail tab interactions use fake inputs in
+  output validation, mailbox operation validation, cleanup preview planning (`CleanupPlanningTests`), and the
+  cleanup preview, apply, unsubscribe and agentic cleanup turn handlers (`CleanupJobTests` and `CleanupAgentTests`)
+  without PostgreSQL. Mail tab interactions use fake inputs in
   `TayOs.Panes.Tests/Mail`. Tests for SQL behavior compose `AddMail()` in `Infrastructure/InboxDatabaseTest`;
   `Fakes/UserMailOverrides` is a decorator link that replaces a user's Mail content,
   classifications or threads, and `MailJobHost` uses it for the fakes a test registers.
@@ -297,8 +298,9 @@ Tests must not contact real providers or use real accounts.
   `InboxStoreScenarioTests` cover owner isolation, paging and rollback.
   `MessageEmbeddingScenarioTests` cover indexing and vector invalidation, and
   `CleanupScenarioTests`, `CleanupAgentScenarioTests`, `CleanupUnsubscribeScenarioTests` and
-  `InboxBriefingScenarioTests` cover the real store's preview eligibility, confirmation, owner
-  isolation and the fences before each move and unsubscribe request. The PostgreSQL `MailModuleTests` cover approval ownership
+  `InboxBriefingScenarioTests` cover what only the real store can prove: eligibility and per-mailbox keep, learned and
+  forgotten sender rules, learned-vector neighbour protection, instruction scoping, confirmation and digest fencing,
+  owner isolation, and the fences before each move and unsubscribe request. The PostgreSQL `MailModuleTests` cover approval ownership
   and scoped vector search. `EndpointEmbeddingGenerator` tests use `Fakes/FakeEmbeddingEndpoint`. Neither the OAuth unit tests nor the hosted flow access live
   mailboxes or require provider credentials. The fake is not registered by the web app or AppHost.
 - **Messages digest:** `MessagesPaneSourceTests` uses the real pane inputs and digest job with a
