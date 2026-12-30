@@ -1,17 +1,43 @@
 @namespace TayOs.Components.Panes.Appearance
 @using Microsoft.AspNetCore.Components.Web
+@using TayOs.Services
 @inherits PaneControlComponent<AppearanceModel>
 
 <div class="appearance-pickers">
-    <theme-picker></theme-picker>
+    @if (Model.Display is { } display)
+    {
+        <label class="theme-picker">
+            <span id="appearance-theme-label">Theme</span>
+            <select aria-labelledby="appearance-theme-label" disabled="@display.Saving" @bind:get="display.Saved.Theme" @bind:set="display.ChangeTheme.InvokeAsync">
+                @foreach (var theme in DashboardTheme.Choices)
+                {
+                    <option value="@theme.Id">@theme.Label</option>
+                }
+            </select>
+        </label>
+    }
     @if (Model.Design is { } design)
     {
         <label class="design-picker">
-            <span>Design</span>
-            <select disabled="@design.Saving" aria-busy="@(design.Saving ? "true" : null)" @bind:get="design.Selected" @bind:set="design.Change.InvokeAsync">
+            <span id="appearance-design-label">Design</span>
+            <select aria-labelledby="appearance-design-label" disabled="@design.Saving" aria-busy="@(design.Saving ? "true" : null)" @bind:get="design.Selected" @bind:set="design.Change.InvokeAsync">
                 @foreach (var style in design.Styles)
                 {
                     <option value="@style.Id">@style.DisplayName</option>
+                }
+            </select>
+        </label>
+    }
+    @if (Model.Display is { } time)
+    {
+        <label class="time-zone-picker">
+            <span id="appearance-time-zone-label">Display time zone</span>
+            <select aria-labelledby="appearance-time-zone-label" disabled="@time.Saving"
+                    @bind:get="time.Saved.TimeZone?.Id ?? string.Empty" @bind:set="time.ChangeTimeZone.InvokeAsync">
+                <option value="">Use device time zone</option>
+                @foreach (var zone in DisplayPreferences.TimeZones)
+                {
+                    <option value="@zone.Id">@zone.Id</option>
                 }
             </select>
         </label>

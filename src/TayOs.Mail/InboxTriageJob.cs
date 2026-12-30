@@ -15,11 +15,10 @@ internal sealed class InboxTriageJob(TimeProvider clock, ITransientFailureDetect
     {
         var alias = context.Job.ConnectionAlias ?? throw new InvalidOperationException("Inbox triage requires a connection.");
         var consent = payload.Input;
-        var owner = context.User.Id;
         var inference = new InboxTriageInference(context.User.Features.GetRequiredFeature<IChatClient>());
-        var lease = context.Job.Lease;
+        var lease = new InboxTriageLease(context.Job.Lease.OwnerId, context.Job.Lease.JobId, context.Job.Lease.Token);
         var mail = UserMail.Of(context.User);
-        var (store, accounts) = (mail.TriageStore, mail.Accounts);
+        var (store, accounts) = (mail.TriageRunStore, mail.Accounts);
         try
         {
             if (await store.BeginAsync(lease, alias, consent, ct) is not { } attempt)
@@ -50,7 +49,7 @@ internal sealed class InboxTriageJob(TimeProvider clock, ITransientFailureDetect
                     var messages = await conversations.ReadAsync(thread, AuthorizeAsync, run.Token);
                     var hash = inference.Fingerprint(messages, thread.Targets);
                     if (!thread.Targets.All(t => t.Fingerprint == hash))
-                        results = await inference.SummarizeAsync(owner, grant.Revision, hash, messages, thread.Targets, AuthorizeAsync, run.Token);
+                        results = await inference.SummarizeAsync(grant.Revision, hash, messages, thread.Targets, AuthorizeAsync, run.Token);
                 }
                 catch (OperationCanceledException) when (deadline.IsCancellationRequested && !ct.IsCancellationRequested)
                 {

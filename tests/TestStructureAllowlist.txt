@@ -76,7 +76,6 @@ TayOs.News.Tests/NewsOpmlRefreshTests.cs
 TayOs.News.Tests/NewsRefreshPaneTests.cs
 TayOs.News.Tests/NewsRefreshSchedulingTests.cs
 TayOs.News.Tests/NewsRefreshTests.cs
-TayOs.News.Tests/NewsSubscriptionTests.cs
 TayOs.News.Tests/RssFeedStateTests.cs
 TayOs.News.Tests/Unit/DigestNewsJobHandlerTests.cs
 TayOs.News.Tests/Unit/FeedSourceLinksTests.cs
@@ -256,7 +255,6 @@ os-web.Tests/Unit/DeploymentFooterTests.cs
 os-web.Tests/Unit/FeatureChainTests.cs
 os-web.Tests/Unit/HomeTests.cs
 os-web.Tests/Unit/HostRegistrationTests.cs
-os-web.Tests/Unit/InboxTriageInferenceTests.cs
 os-web.Tests/Unit/JobContextTests.cs
 os-web.Tests/Unit/JobHandlerRegistrationTests.cs
 os-web.Tests/Unit/JobLogStoreTests.cs

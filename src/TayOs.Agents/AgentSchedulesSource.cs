@@ -1,7 +1,7 @@
 namespace TayOs.Agents;
 
 internal sealed class AgentSchedules(AgentScheduleService schedules, BuiltInAgentCatalog builtIns,
-    PrivateAgentStore privateAgents, AgentRunToolBindings tools, AgentSourceChoices choices, AgentRunService runs,
+    PrivateAgentService privateAgents, AgentRunToolBindings tools, AgentSourceChoices choices, AgentRunService runs,
     TimeProvider time, AgentWorkflows workflows) : IAgentSchedules
 {
     private const int UpcomingCount = 5;
@@ -137,7 +137,7 @@ internal sealed class AgentSchedules(AgentScheduleService schedules, BuiltInAgen
             && agentRevision != snapshot.Revision)
         {
             // The owner approved what they saw; image access added since then needs a fresh review.
-            throw PrivateAgentStore.Stale();
+            throw PrivateAgentService.Stale();
         }
         await schedules.EnableAsync(id, revision, new(snapshot, await runs.AuthorizeAsync(snapshot, ct)),
             privateAgents.RequireAvailableAsync, ct);

@@ -24,6 +24,36 @@ public sealed class CalendarTabTests
     private readonly IAgentOrchestratorService _orchestrator = Substitute.For<IAgentOrchestratorService>();
     private BunitJSModuleInterop? _module;
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ResettingTheDisplayTimeZoneReturnsCalendarEventsToDeviceTime(bool floating)
+    {
+        // Arrange
+        var review = Event("Review", 0, 1) with { IsFloating = floating };
+        _source.ReadAsync(Arg.Any<CancellationToken>()).Returns(new[] { Account("work", "Work", "primary", review) });
+        var zone = TimeZoneInfo.FindSystemTimeZoneById("America/Los_Angeles");
+        var preferences = Substitute.For<IUserDisplayPreferences>();
+        preferences.GetAsync(Arg.Any<CancellationToken>()).Returns(new DisplayPreferences("sage", zone));
+        await using var ui = CreateContext(narrow: true);
+        ui.Services.AddSingleton(preferences);
+        var tab = Render(ui);
+        var localTime = (floating ? review.Start : TimeZoneInfo.ConvertTime(review.Start, zone)).ToString("t");
+        tab.WaitForAssertion(() => Assert.Contains(localTime, tab.Find(".timed .slot button").GetAttribute("aria-label")));
+        await tab.Find(".timed .slot button").ClickAsync(new());
+        Assert.Contains(localTime, tab.Find("#calendar-event-detail").TextContent);
+        var changes = (FakeOwnerChanges)ui.Services.GetRequiredService<IOwnerChanges>();
+        preferences.GetAsync(Arg.Any<CancellationToken>()).Returns(new DisplayPreferences("sage", null));
+
+        // Act
+        changes.Publish(_owner, IUserDisplayPreferences.Changed);
+
+        // Assert
+        tab.WaitForAssertion(() => Assert.Contains($"{review.Start:t}", tab.Find(".timed .slot button").GetAttribute("aria-label")));
+        Assert.Equal($"{review.Start:t} – {review.End:t} (UTC)", tab.Find("#calendar-event-detail dd").TextContent);
+        Assert.Empty(_orchestrator.ReceivedCalls());
+    }
+
     [Fact]
     public async Task ShowsAllDayAndMultiDayEntriesInEachDayAndKeepsOverlapsReadable()
     {
