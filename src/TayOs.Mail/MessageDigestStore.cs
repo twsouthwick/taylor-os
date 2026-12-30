@@ -3,15 +3,6 @@ using Microsoft.AspNetCore.DataProtection;
 
 namespace TayOs.Mail;
 
-internal interface IMessageDigestStore : IMessageDigests
-{
-    /// <summary>
-    /// Replaces the owner's digest while <paramref name="lease"/> still holds its job. Threads outside the new digest are
-    /// removed, so saving the same job's digest again leaves one copy.
-    /// </summary>
-    Task SaveAsync(JobLease lease, MessageDigest digest, CancellationToken ct);
-}
-
 /// <summary>Owner-scoped storage for the Messages digest. Generated text is protected at rest.</summary>
 internal sealed class MessageDigestStore(ITayOsUser user, ProtectedCache cache, MailPlatform platform) : IMessageDigestStore
 {
@@ -74,7 +65,7 @@ internal sealed class MessageDigestStore(ITayOsUser user, ProtectedCache cache, 
             record.OmittedThreads) { ActionItems = items };
     }
 
-    public async Task SaveAsync(JobLease lease, MessageDigest digest, CancellationToken ct)
+    public async Task SaveAsync(MailJobLease lease, MessageDigest digest, CancellationToken ct)
     {
         await using var db = await user.Data.CreateDbContextAsync(ct);
         var ownerId = db.RequiredOwnerId;

@@ -75,3 +75,14 @@ the owner handled mid-run. It models the store's refusals and its save-time rech
 planned row, not its eligibility queries, digest or sender rules, which stay on PostgreSQL. `InMemoryCleanupInstructions` and
 `InMemoryCleanupAgentMail` hold saved instructions and the eligible mail agentic cleanup tools
 read.
+
+`InMemoryMessageDigests` implements `IMessageDigestStore` for one owner's Messages digest and records
+each save with its lease; set `LeaseLost` to refuse saves. `InMemoryMessageEmbeddings` implements
+`IMessageEmbeddingStore`: `Add` syncs a message (adding it again bumps its content version), `SetVector`
+stands in for an earlier index run, `Vectors` reads what was saved and `LeaseLost` refuses saves. A save
+skips messages whose content changed since the page was read. `ScriptedEmbeddingGenerator` records each
+batch and returns distinct finite vectors unless `Respond` scripts the reply or a failure.
+`InMemoryMessageBodies` implements `IMessageBodyStore`: `Sync` adds synced messages, pending reads are
+the newest ones without a saved read, `MakeDue` stands in for the retry delay of a failed read, and
+`CheckFence` refuses reads and saves. Hiding threads of narrowed accounts, vector storage and search,
+body purging and owner scoping stay on PostgreSQL.

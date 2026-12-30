@@ -41,6 +41,9 @@ internal sealed class MailTestHost : IAsyncDisposable
     public InMemoryCleanupPlans Cleanup { get; }
     public InMemoryCleanupInstructions Instructions { get; }
     public InMemoryCleanupAgentMail AgentMail { get; } = new();
+    public InMemoryMessageDigests Digests { get; } = new();
+    public InMemoryMessageEmbeddings Embeddings { get; } = new();
+    public InMemoryMessageBodies Bodies { get; } = new();
 
     /// <summary>Every checkpoint and write receipt the last job saved, in order.</summary>
     public List<(string Message, JobResult Result, bool Receipt)> Checkpoints { get; } = [];
@@ -67,7 +70,8 @@ internal sealed class MailTestHost : IAsyncDisposable
         ConnectedAccountAccess access = ConnectedAccountAccess.MailRead, bool superseded = false, bool missingGrant = false,
         bool embeddings = false, IConversationFeature? conversations = null, IMailMoveFeature? mover = null,
         IRawMessageFeature? raw = null, IOneClickUnsubscribeVerifier? verifier = null, IOneClickUnsubscribeSender? sender = null,
-        TimeProvider? time = null)
+        TimeProvider? time = null, IEmbeddingGenerator<string, Embedding<float>>? generator = null, IMessageThreadSource? threads = null,
+        IMessageBodyFeature? bodies = null)
     {
         var test = new MailTestHost(time ?? TimeProvider.System);
         try
@@ -80,6 +84,8 @@ internal sealed class MailTestHost : IAsyncDisposable
                 test._host.With(sender);
             test._host.With<ICleanupPlans>(test.Cleanup).With<ICleanupPlanRuns>(test.Cleanup)
                 .With<ICleanupInstructions>(test.Instructions).With<ICleanupAgentMail>(test.AgentMail);
+            test._host.With<IMessageDigestStore>(test.Digests).With<IMessageEmbeddingStore>(test.Embeddings)
+                .With<IMessageBodyStore>(test.Bodies);
             test._host.With<IInboxStore>(test.Inbox).With<IMailFolderStore>(test.Folders)
                 .With<IInboxTriageRunStore>(test.Triage)
                 .With<IInboxTriageScheduleStore>(test.DueTriage)
@@ -94,18 +100,22 @@ internal sealed class MailTestHost : IAsyncDisposable
                 test._host.With(briefings);
             if (chat is not null)
                 test._host.With(chat);
-            if (embeddings)
+            if (embeddings && generator is null)
             {
-                var generator = Substitute.For<IEmbeddingGenerator<string, Embedding<float>>>();
+                generator = Substitute.For<IEmbeddingGenerator<string, Embedding<float>>>();
                 generator.GetService(typeof(EmbeddingGeneratorMetadata)).Returns(new EmbeddingGeneratorMetadata("fake", null, "mail-fixture"));
-                test._host.With(generator);
             }
+            if (generator is not null)
+                test._host.With(generator);
+            if (threads is not null)
+                test._host.With(new ThreadsOverride(threads));
             test._host.Configure(builder =>
             {
                 var metadata = new FeatureCollection();
                 metadata.Set(new MailThreadSource(new("Fake mail")));
                 builder.Builder.Services.AddKeyedSingleton("fake", new AccountProviderMetadata(metadata));
                 builder.AddMail();
+                builder.AddFeatureProvider<IUserFeatureContext, ThreadsLink>(order: 10);
             });
             if (!missingGrant)
                 test._state.Set(new()
@@ -120,6 +130,7 @@ internal sealed class MailTestHost : IAsyncDisposable
             features.Set(conversations);
             features.Set(mover);
             features.Set(raw);
+            features.Set(bodies);
             account.Alias.Returns(Alias);
             account.Features.Returns(features);
             test._grants.Set(Alias, superseded ? Guid.NewGuid() : test.Revision, account);
@@ -136,6 +147,7 @@ internal sealed class MailTestHost : IAsyncDisposable
                 userFeatures.SetKeyed<IConnectedAccount>(Alias, account);
                 userFeatures.Set(chat);
                 userFeatures.Set(jobs);
+                userFeatures.Set(generator);
             };
             test._user = await test._host.OpenUserAsync(test._owner, test._seed);
             return test;
@@ -177,6 +189,38 @@ internal sealed class MailTestHost : IAsyncDisposable
     public ValueTask DisposeAsync() => _host.DisposeAsync();
 
     public static InboxMessage Message(string id) => new(id, "sender@example.test", $"Message {id}", Now, false, "Preview");
+
+    private sealed record ThreadsOverride(IMessageThreadSource Threads);
+
+    // Replaces the user's thread source after the Mail owner link, as a decorator link would.
+    private sealed class ThreadsLink : IFeatureProvider<IUserFeatureContext>
+    {
+        public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+        {
+            if (context.Services.GetService<ThreadsOverride>() is { } threads && context.Host.Features.Get<IUserMail>() is { } mail)
+                context.Host.Features.Set<IUserMail>(new ThreadsMail(mail, threads.Threads));
+            return next();
+        }
+    }
+
+    private sealed class ThreadsMail(IUserMail inner, IMessageThreadSource threads) : IUserMail
+    {
+        public IMailInbox Inbox => inner.Inbox;
+        public IMailContentSource Content => inner.Content;
+        public IMailClassificationStore Classifications => inner.Classifications;
+        public IMessageThreadSource Threads => threads;
+        public IInboxBriefings Briefings => inner.Briefings;
+        public ISavedTodayInbox SavedToday => inner.SavedToday;
+        public IInboxTriage Triage => inner.Triage;
+        public IMailFolderSelection FolderSelection => inner.FolderSelection;
+        public IMailFolderBrowsing Folders => inner.Folders;
+        public ICleanupPlans CleanupPlans => inner.CleanupPlans;
+        public ICleanupInstructions CleanupInstructions => inner.CleanupInstructions;
+        public IMailboxOperationStore Operations => inner.Operations;
+        public IMailboxSelectionStore Selection => inner.Selection;
+        public IMessageSimilarity Similarity => inner.Similarity;
+        public IMessageDigests Digests => inner.Digests;
+    }
 
     // Opens the test's owner again with the same features, as the worker and schedulers do for each owner.
     private sealed class Scopes(MailTestHost test) : IOwnerScopeFactory

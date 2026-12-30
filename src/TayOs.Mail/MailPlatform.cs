@@ -40,6 +40,9 @@ internal sealed class MailPlatform(IJobStateStore jobs, IConnectedAccountState a
     public Task<JobLeaseState> LockAsync(CleanupLease lease, TayOsDbContextBase db, CancellationToken ct) =>
         LockAsync(new JobLease(lease.OwnerId, lease.JobId, lease.Token), db, ct);
 
+    public Task<JobLeaseState> LockAsync(MailJobLease lease, TayOsDbContextBase db, CancellationToken ct) =>
+        LockAsync(new JobLease(lease.OwnerId, lease.JobId, lease.Token), db, ct);
+
     public InboxBriefing? ReadBriefing(JobState job, out JobResult? result)
     {
         if (jobs.TryReadResult(job, out result))

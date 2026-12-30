@@ -286,31 +286,35 @@ Tests must not contact real providers or use real accounts.
   accounts get Inbox reads and cleanup moves through the real `InboxChangesFeature` base and
   `MailMoveFeature`, so the account's token source runs as it does in production.
   `TayOs.Mail.Tests` composes `AddMail()` through `TayOsTestHost`, runs registered jobs as an
-  opened owner, and replaces `IInboxStore`, `IMailFolderStore` and the cleanup contracts before
-  module registration. It covers Inbox and watched-folder sync, Sent cursor recovery, briefing
-  output validation, mailbox operation validation, cleanup preview planning (`CleanupPlanningTests`), and the
-  cleanup preview, apply, unsubscribe and agentic cleanup turn handlers (`CleanupJobTests` and `CleanupAgentTests`)
-  without PostgreSQL. Mail tab interactions use fake inputs in
+  opened owner, and replaces `IInboxStore`, `IMailFolderStore`, the cleanup contracts and the
+  message digest, embedding and body stores before module registration. It covers Inbox and watched-folder
+  sync, Sent cursor recovery, briefing output validation, mailbox operation validation, cleanup preview
+  planning (`CleanupPlanningTests`), the cleanup preview, apply, unsubscribe and agentic cleanup turn
+  handlers (`CleanupJobTests` and `CleanupAgentTests`), the Messages digest's prompt, reply validation and
+  reuse (`MessageDigestTests`), what the semantic index embeds and how its job fails (`MessageEmbeddingTests`),
+  and the body backfill's read outcomes (`MessageBodySyncTests`) without PostgreSQL. Mail tab interactions use fake inputs in
   `TayOs.Panes.Tests/Mail`. Tests for SQL behavior compose `AddMail()` in `Infrastructure/InboxDatabaseTest`;
   `Fakes/UserMailOverrides` is a decorator link that replaces a user's Mail content,
   classifications or threads, and `MailJobHost` uses it for the fakes a test registers.
   `InboxSyncScenarioTests` cover token persistence, grant and lease fences, and atomic saves;
   `InboxStoreScenarioTests` cover owner isolation, paging and rollback.
-  `MessageEmbeddingScenarioTests` cover indexing and vector invalidation, and
+  `MessageEmbeddingScenarioTests` cover the HNSW index, vector storage, similarity search, the commit-time
+  lease and content rechecks and per-owner provider choices; `MessageBodySyncScenarioTests` cover
+  conversations with Sent replies and saved bodies, owner and mailbox isolation, purging and stale reads; and
   `CleanupScenarioTests`, `CleanupAgentScenarioTests`, `CleanupUnsubscribeScenarioTests` and
   `InboxBriefingScenarioTests` cover what only the real store can prove: eligibility and per-mailbox keep, learned and
   forgotten sender rules, keep-sender group actions and neighbour protection in an open preview, learned-vector neighbour
   protection, the apply-time recheck of each message, instruction scoping, confirmation and digest fencing,
   owner isolation, and the fences before each move and unsubscribe request. The PostgreSQL `MailModuleTests` cover approval ownership
-  and scoped vector search. `EndpointEmbeddingGenerator` tests use `Fakes/FakeEmbeddingEndpoint`. Neither the OAuth unit tests nor the hosted flow access live
+  and scoped vector search. Neither the OAuth unit tests nor the hosted flow access live
   mailboxes or require provider credentials. The fake is not registered by the web app or AppHost.
 - **Messages digest:** `MessagesPaneSourceTests` uses the real pane inputs and digest job with a
   test-only `IMessageThreadSource` that returns both mail and a synthetic chat source.
-  `MessageDigestTests` run the digest through `AddMail()` against PostgreSQL: the claimed job
-  owner controls reads and writes even when the payload is tampered with; untrusted subjects,
-  previews and participant names cannot add output fields, references or tool calls; and digests
-  and action items stay with their owner, including colliding keys and foreign connection aliases. The synthetic source's saved threads use the existing owner/connection
-  registry; no provider registration or Inbox sync is needed.
+  `MessageDigestTests` run the digest through `AddMail()` against PostgreSQL for what only the real
+  store proves: narrowing an account's access hides its threads, neutralizes their shared topic title and
+  their action items, and a second source kind flows from the thread list through the saved digest to
+  the pane. The synthetic source's saved threads use the existing owner/connection registry; no provider
+  registration or Inbox sync is needed.
 - Job tests use local synthetic `IJobHandler<TPayload>` implementations.
 - **Cache:** `SharedCacheTests` use `Fakes/InMemoryDistributedCache` as the Redis layer (HybridCache
   ignores `MemoryDistributedCache`), so no Redis is needed. `SharedCacheRedisTests` checks the

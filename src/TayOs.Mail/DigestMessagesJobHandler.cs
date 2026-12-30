@@ -14,6 +14,7 @@ internal sealed class DigestMessagesJobHandler(TimeProvider time) : IJobHandler<
     {
         var agents = context.User.Features.GetRequiredFeature<IChatClient>();
         var store = UserMail.Of(context.User).DigestStore;
+        var lease = context.Job.Lease;
         var workflow = new MessageDigestWorkflow(context.User.Mail.Threads, time);
         var model = agents.GetService<ChatClientMetadata>()?.DefaultModelId is { Length: > 0 } configured ? configured : DefaultModel;
         var previous = await store.ReadAsync(cancellationToken);
@@ -28,7 +29,7 @@ internal sealed class DigestMessagesJobHandler(TimeProvider time) : IJobHandler<
         }
 
         var (digest, message) = result;
-        await store.SaveAsync(context.Job.Lease, digest, cancellationToken);
+        await store.SaveAsync(new MailJobLease(lease.OwnerId, lease.JobId, lease.Token), digest, cancellationToken);
 
         var summary = new TabSummary($"{context.Job.Id}-digest", payload.Title, message, Source: payload.Source);
         return new JobOutcome(new JobResult([summary], [], 1, 0), message);

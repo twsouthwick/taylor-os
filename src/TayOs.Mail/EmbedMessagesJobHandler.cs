@@ -1,4 +1,5 @@
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 
 namespace TayOs.Mail;
@@ -16,32 +17,33 @@ internal sealed class EmbedMessagesJobHandler(MailEmbeddings embeddings) : IJobH
             await context.User.Providers.RequireEnabledAsync(provider, ct);
 
         var alias = context.Job.ConnectionAlias ?? throw new InvalidOperationException("Embedding requires a connection.");
-        var store = UserMail.Of(context.User).EmbeddingStore;
+        var store = UserMail.Of(context.User).EmbeddingRuns;
+        var lease = context.Job.Lease;
         var count = 0;
         // Each page is bounded; a lease is checked at the commit boundary, not while calling the provider.
         string? after = null;
         while (true)
         {
-            var page = await store.ReadPageAsync(alias, after, settings.Model, settings.Dimensions, ct);
+            var page = await store.ReadPageAsync(alias, after, ct);
             if (page is null)
             {
                 break;
             }
 
             after = page.LastMessageId;
-            if (page.Pending.Count == 0)
+            var pending = page.Messages
+                .Where(m => MessageEmbeddingPolicy.NeedsEmbedding(m.Stored, m.ContentVersion, settings.Model, settings.Dimensions))
+                .ToArray();
+            if (pending.Length == 0)
             {
                 continue;
             }
-            var generated = await GenerateAsync(generator, page.Pending.Select(m =>
-                $"Sender: {InboxText.Clean(m.Sender, 256)}\nSubject: {NormalizeSubject(m.Subject)}\nSnippet: {InboxText.Clean(m.Preview, 240)}"), ct);
-            if (generated.Count != page.Pending.Count)
-            {
-                throw new InvalidOperationException("Embedding generator returned an unexpected number of vectors.");
-            }
+            var generated = await GenerateAsync(generator, pending.Select(MessageEmbeddingPolicy.Input), ct);
+            var vectors = MessageEmbeddingPolicy.ValidateVectors(pending.Length, [.. generated.Select(embedding => embedding.Vector)],
+                settings.Dimensions);
 
-            count += await store.SavePageAsync(context.Job.Lease, alias, settings.Model, settings.Dimensions,
-                page.Pending, generated.Select(embedding => embedding.Vector).ToArray(), ct);
+            count += await store.SavePageAsync(new MailJobLease(lease.OwnerId, lease.JobId, lease.Token), alias, settings.Model,
+                pending, vectors, ct);
         }
         return new JobOutcome(new JobResult([new TabSummary($"{context.Job.Id}-embeddings", payload.Title,
             $"{count} messages indexed", null, payload.Source)], [], 1, 0), "Inbox semantic index updated.");
@@ -70,6 +72,57 @@ internal sealed class EmbedMessagesJobHandler(MailEmbeddings embeddings) : IJobH
 
             throw new JobFailedException("embedding_request_rejected", "The embedding service rejected the request. Check the embedding configuration.");
         }
+    }
+}
+
+/// <summary>Which messages the semantic index embeds, what it sends for each one and which generator results it keeps.</summary>
+internal static class MessageEmbeddingPolicy
+{
+    /// <summary>
+    /// A message is embedded again when its content, the model or the configured dimensions changed. Without configured
+    /// dimensions the provider may change its default size, so every message is refreshed.
+    /// </summary>
+    internal static bool NeedsEmbedding(StoredEmbedding? stored, int contentVersion, string model, int? dimensions) =>
+        stored is null || stored.ContentVersion != contentVersion || stored.Model != model
+        || dimensions is null || stored.Dimensions != dimensions;
+
+    /// <summary>Only the cleaned sender, the subject without reply prefixes and a short preview are sent.</summary>
+    internal static string Input(EmbeddingMessage message) =>
+        $"Sender: {InboxText.Clean(message.Sender, 256)}\nSubject: {NormalizeSubject(message.Subject)}\nSnippet: {InboxText.Clean(message.Preview, 240)}";
+
+    /// <summary>
+    /// Rejects a generator result before any row is written, so an invalid page never commits partially. A whole array is
+    /// kept without copying; a slice is copied.
+    /// </summary>
+    internal static float[][] ValidateVectors(int pendingCount, IReadOnlyList<ReadOnlyMemory<float>> vectors, int? dimensions)
+    {
+        if (vectors.Count != pendingCount)
+        {
+            throw new InvalidOperationException("Embedding generator returned an unexpected number of vectors.");
+        }
+
+        var validated = new float[pendingCount][];
+        for (var i = 0; i < validated.Length; i++)
+        {
+            var vector = vectors[i];
+            if (vector.Length is < 1 or > 2000 || (dimensions is int expected && vector.Length != expected))
+            {
+                throw new InvalidOperationException("Embedding generator returned invalid vector dimensions or values.");
+            }
+            foreach (var value in vector.Span)
+            {
+                if (!float.IsFinite(value))
+                {
+                    throw new InvalidOperationException("Embedding generator returned invalid vector dimensions or values.");
+                }
+            }
+
+            validated[i] = MemoryMarshal.TryGetArray(vector, out var segment)
+                && segment.Offset == 0 && segment.Array is { } array && segment.Count == array.Length
+                ? array
+                : vector.ToArray();
+        }
+        return validated;
     }
 
     private static string NormalizeSubject(string subject) =>

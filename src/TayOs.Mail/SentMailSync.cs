@@ -154,7 +154,7 @@ internal sealed record MailExtrasSyncSummary(bool SentSynced, int BodiesSaved, b
 /// After the Inbox and watched folders, syncs the Sent folder from its own cursor and reads a bounded batch of missing message
 /// bodies. Each read is checked against the job's fence before it is sent. It only issues provider reads.
 /// </summary>
-internal sealed class SentMailSync(IMailFolderStore foldersStore, MessageBodyStore bodies, ILogger<SentMailSync> logger,
+internal sealed class SentMailSync(IMailFolderStore foldersStore, IMessageBodyStore bodies, ILogger<SentMailSync> logger,
     ITransientFailureDetector failures)
 {
     /// <summary>The most bodies one sync reads, so a large backfill spreads over later syncs.</summary>

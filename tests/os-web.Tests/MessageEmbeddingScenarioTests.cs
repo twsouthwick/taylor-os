@@ -1,4 +1,3 @@
-using System.Net;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.AI;
@@ -36,7 +35,7 @@ public sealed class MessageEmbeddingScenarioTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
-    public async Task ExactSearchOrdersMatchingDimensionsAndSkipsOtherSizes()
+    public async Task ExactSearchOrdersMatchingDimensionsSkipsOtherSizesAndVectorsGoWithTheirAccount()
     {
         var generator = new ScriptedEmbeddings(dimensions: null)
         {
@@ -50,69 +49,20 @@ public sealed class MessageEmbeddingScenarioTests(PostgresFixture postgres)
         };
         await using var test = await CreateAsync(postgres, generator);
         var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
+        var (bobAlias, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountProviders.Google, "bob");
         await test.SeedAsync(test.OwnerId, alias,
             Message("a", "Source"), Message("b", "Far"), Message("c", "Near"), Message("d", "Wrong size"));
         Assert.Equal("4 messages indexed", await EmbedAsync(test, test.OwnerId));
+        await test.SeedAsync(test.OtherOwnerId, bobAlias, Message("a", "Near"));
+        Assert.Equal("1 messages indexed", await EmbedAsync(test, test.OtherOwnerId));
 
         var matches = await test.Alice.Mail.Similarity.FindSimilarMessagesAsync(alias, "a", 10, default);
 
         Assert.Equal(["c", "b"], matches.Select(match => match.MessageId));
-    }
-
-    [PostgresFact]
-    public async Task OnlyPendingMessagesAreEmbeddedFromMinimizedTextAndAgainOnlyWhenContentModelOrSizeChanges()
-    {
-        var generator = new ScriptedEmbeddings();
-        await using var test = await CreateAsync(postgres, generator);
-        var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
-        var (bobAlias, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountProviders.Google, "bob");
-        // More messages than one page, so every page is read.
-        await test.SeedAsync(test.OwnerId, alias, [
-            Message("a", "Re:   Invoice"), Message("b", "FWD: re: Invoice  copy"),
-            Message("e", "Notice") with { Sender = "e@example.test\u0007\nInjected", Preview = new string('p', 500) },
-            .. Enumerable.Range(0, 30).Select(i => Message($"f{i:00}", $"Filler {i}"))]);
-        Assert.Equal("33 messages indexed", await EmbedAsync(test, test.OwnerId));
-        Assert.Equal(2, generator.Calls.Count);
-        Assert.Contains("Sender: Sender a <a@example.test>\nSubject: Invoice\nSnippet: Preview of Re:   Invoice", generator.Inputs);
-        Assert.Contains("Sender: Sender b <b@example.test>\nSubject: Invoice copy\nSnippet: Preview of FWD: re: Invoice  copy", generator.Inputs);
-        Assert.Contains($"Sender: e@example.test  Injected\nSubject: Notice\nSnippet: {new string('p', 240)}", generator.Inputs);
-        await test.SeedAsync(test.OtherOwnerId, bobAlias, Message("a", "Private"));
-        Assert.Equal("1 messages indexed", await EmbedAsync(test, test.OtherOwnerId));
-
-        // Nothing changed, so nothing is embedded again.
-        generator.Calls.Clear();
-        await test.SyncAsync(test.OwnerId, alias);
-        Assert.Equal("0 messages indexed", await EmbedAsync(test, test.OwnerId));
-        Assert.Empty(generator.Calls);
-
-        // Changed content, and vectors saved by another model or size, are embedded again.
-        test.Provider.Deliver(mailbox, Message("a", "Revised invoice"));
-        await using (var db = test.Factory.CreateDbContext())
-        {
-            await db.Database.ExecuteSqlAsync($"""UPDATE mail.message_embeddings SET "Model" = 'retired-model' WHERE "ProviderMessageId" = 'b'""");
-            await db.Database.ExecuteSqlAsync($"""UPDATE mail.message_embeddings SET "Dimensions" = 8 WHERE "ProviderMessageId" = 'e'""");
-        }
-        await test.SyncAsync(test.OwnerId, alias);
-        Assert.Equal("3 messages indexed", await EmbedAsync(test, test.OwnerId));
-        Assert.Equal(["Revised invoice", "Invoice copy", "Notice"], generator.Inputs.Select(Subject));
 
         // Disconnecting deletes the account's vectors and leaves the other owner's.
         await test.Alice.AccountConnections().RemoveAsync(alias, default);
         Assert.Equal([(test.OtherOwnerId, bobAlias)], await VectorOwnersAsync(test));
-    }
-
-    [PostgresFact]
-    public async Task WithoutAFixedSizeEveryMessageIsEmbeddedAgain()
-    {
-        var generator = new ScriptedEmbeddings(dimensions: null);
-        await using var test = await CreateAsync(postgres, generator);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
-        await test.SeedAsync(test.OwnerId, alias, Message("a", "First"), Message("b", "Second"));
-        Assert.Equal("2 messages indexed", await EmbedAsync(test, test.OwnerId));
-
-        await test.SyncAsync(test.OwnerId, alias);
-
-        Assert.Equal("2 messages indexed", await EmbedAsync(test, test.OwnerId));
     }
 
     [PostgresFact]
@@ -143,105 +93,6 @@ public sealed class MessageEmbeddingScenarioTests(PostgresFixture postgres)
             SELECT "Vector"::real[] AS "Value" FROM mail.message_embeddings ORDER BY "ProviderMessageId"
             """).ToListAsync();
         Assert.Equal([[1f, 2f], [3f, 4f], [4f, 5f]], saved);
-    }
-
-    public static TheoryData<string> InvalidResults => ["count", "nan", "infinity", "size", "empty", "too-large"];
-
-    [PostgresTheory]
-    [MemberData(nameof(InvalidResults))]
-    public async Task AnInvalidGeneratorResultSavesNothing(string result)
-    {
-        var generator = new ScriptedEmbeddings(dimensions: result == "too-large" ? null : 4)
-        {
-            Respond = (values, _) => Task.FromResult(new GeneratedEmbeddings<Embedding<float>>(values.Skip(result == "count" ? 1 : 0)
-                .Select(_ => new Embedding<float>(result switch
-                {
-                    "nan" => [1, float.NaN, 0, 0],
-                    "infinity" => [1, float.PositiveInfinity, 0, 0],
-                    "size" => [1, 0, 0],
-                    "empty" => [],
-                    "too-large" => new float[2001],
-                    _ => [1, 0, 0, 0]
-                }))))
-        };
-        await using var test = await CreateAsync(postgres, generator);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
-        await test.SeedAsync(test.OwnerId, alias, Message("a", "First"), Message("b", "Second"));
-
-        await RunUnfinishedAsync<InvalidOperationException>(test, await QueuedEmbedAsync(test, test.OwnerId));
-
-        Assert.Empty(await VectorOwnersAsync(test));
-    }
-
-    public static TheoryData<int?, bool, string> Failures => new()
-    {
-        { (int)HttpStatusCode.TooManyRequests, false, "embedding_unavailable" },
-        { (int)HttpStatusCode.ServiceUnavailable, false, "embedding_unavailable" },
-        { (int)HttpStatusCode.RequestTimeout, false, "embedding_unavailable" },
-        { null, false, "embedding_unavailable" },
-        { null, true, "embedding_timeout" },
-        { (int)HttpStatusCode.Unauthorized, false, "embedding_request_rejected" },
-        { (int)HttpStatusCode.BadRequest, false, "embedding_request_rejected" }
-    };
-
-    /// <summary>Drives the real endpoint client so the provider's status reaches the retry decision unchanged.</summary>
-    [PostgresTheory]
-    [MemberData(nameof(Failures))]
-    public async Task OnlyTransientProviderFailuresAreRetriedAndDetailsAreNotExposed(int? status, bool timeout, string errorCode)
-    {
-        using var endpoint = new FakeEmbeddingEndpoint(async ct =>
-        {
-            if (timeout)
-            {
-                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
-            }
-            return status is { } code
-                ? new HttpResponseMessage((HttpStatusCode)code) { ReasonPhrase = "Synthetic private provider detail" }
-                : throw new HttpRequestException("Synthetic private transport detail");
-        });
-        using var client = new HttpClient(endpoint) { Timeout = TimeSpan.FromMilliseconds(200) };
-        using var generator = new EndpointEmbeddingGenerator(client,
-            new EmbeddingSettings("https://embeddings.example.test/v1/embeddings", "synthetic-v1", "synthetic-key", null));
-        await using var test = await CreateAsync(postgres, generator);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
-        await test.SeedAsync(test.OwnerId, alias, Message("a", "Synthetic Inbox item"));
-
-        var failure = await Assert.ThrowsAnyAsync<JobFailureException>(async () => await test.RunAsync(await QueuedEmbedAsync(test, test.OwnerId)));
-
-        Assert.Equal(errorCode, failure.ErrorCode);
-        Assert.IsType(errorCode == "embedding_request_rejected" ? typeof(JobFailedException) : typeof(TransientJobException), failure);
-        Assert.DoesNotContain("Synthetic private", failure.UserMessage, StringComparison.Ordinal);
-        Assert.Equal(1, endpoint.Attempts);
-        Assert.Empty(await VectorOwnersAsync(test));
-    }
-
-    [PostgresFact]
-    public async Task StoppingTheJobCancelsTheProviderCallWithoutARetryOrSavedVectors()
-    {
-        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var generator = new ScriptedEmbeddings
-        {
-            Respond = async (_, ct) =>
-            {
-                started.SetResult();
-                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
-                throw new InvalidOperationException("The provider call should have been cancelled.");
-            }
-        };
-        await using var test = await CreateAsync(postgres, generator);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
-        await test.SeedAsync(test.OwnerId, alias, Message("a", "First"));
-        var job = await test.ClaimAsync(await QueuedEmbedAsync(test, test.OwnerId));
-        using var stop = new CancellationTokenSource();
-
-        var run = test.ExecuteAsync(job, stop.Token);
-        await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        await stop.CancelAsync();
-
-        var error = await Record.ExceptionAsync(() => run);
-        Assert.IsAssignableFrom<OperationCanceledException>(error);
-        Assert.Single(generator.Calls);
-        Assert.Empty(await VectorOwnersAsync(test));
     }
 
     [PostgresTheory]
@@ -310,19 +161,6 @@ public sealed class MessageEmbeddingScenarioTests(PostgresFixture postgres)
             ConnectionAlias: alias));
         Assert.Equal("1 messages indexed", await EmbedAsync(test, test.OwnerId));
         Assert.Equal("Invoice", Subject(generator.Inputs[^1]));
-    }
-
-    [PostgresFact]
-    public async Task IndexingWithoutAnEmbeddingServiceFailsWithoutRetrying()
-    {
-        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
-        var queued = await test.Orchestrator.QueueAsync(new TabWorkRequest("embed", "mail", "Index Inbox", Kind: MailJobKinds.EmbedMessages,
-            ConnectionAlias: alias));
-
-        var failure = await Assert.ThrowsAsync<JobFailedException>(() => test.RunAsync(Guid.Parse(queued.Id)));
-
-        Assert.Equal("embeddings_not_configured", failure.ErrorCode);
     }
 
     [PostgresFact]
@@ -396,15 +234,6 @@ public sealed class MessageEmbeddingScenarioTests(PostgresFixture postgres)
 
     private static async Task<string> EmbedAsync(InboxDatabaseTest test, Guid owner) =>
         Assert.Single((await test.RunAsync(await QueuedEmbedAsync(test, owner))).Result.Summaries).Value;
-
-    // Runs a job that stops without an outcome, then ends it as the worker would.
-    private static async Task RunUnfinishedAsync<TException>(InboxDatabaseTest test, Guid id) where TException : Exception
-    {
-        var job = await test.ClaimAsync(id);
-        await Assert.ThrowsAnyAsync<TException>(() => test.ExecuteAsync(job));
-        Assert.True(await test.System.GetRequiredService<IJobLeaseStore>().FinishAsync(job, WorkItemStatus.Failed, "Stopped.", null, null,
-            TimeSpan.Zero, default));
-    }
 
     private static async Task<List<(Guid, string)>> VectorOwnersAsync(InboxDatabaseTest test)
     {
