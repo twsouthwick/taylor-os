@@ -41,3 +41,8 @@ queued writes; tests connect or reconnect accounts, queue writes, lose leases an
 fail the next write receipt on it.
 Use `ScriptedHttpHandler` for HTTP request snapshots and queued responses, and
 `ScriptedChatClient` to script non-streaming replies without contacting Copilot.
+
+`InMemoryInboxTriageRunStore` holds one mailbox's triage sweep: add conversations,
+set `Revoked` or change `Grant` to simulate a consent or grant change, and read the
+saved results and errors. `InMemoryInboxTriageScheduleStore` lists the mailboxes a
+test marks due; keep the real due query on PostgreSQL.
