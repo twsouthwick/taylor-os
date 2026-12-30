@@ -125,7 +125,8 @@ public sealed class BuiltInAgentTests
     }
 
     [Theory]
-    [InlineData("mutated", "agent_definition_changed")]
+    [InlineData("instructions", "agent_definition_changed")]
+    [InlineData("fingerprint", "agent_definition_changed")]
     [InlineData("removed", "agent_definition_unavailable")]
     public async Task AQueuedBuiltInRunNeverFallsForwardOrAcceptsASameVersionMutation(string change, string error)
     {
@@ -139,13 +140,18 @@ public sealed class BuiltInAgentTests
         var run = await StartAsync(user, "1", feed);
         jobs.EditInput(run, input =>
         {
-            if (change == "mutated")
+            switch (change)
             {
-                input["Definition"]!["Instructions"] = "Changed.";
-            }
-            else
-            {
-                input["Definition"]!["Revision"] = "3";
+                case "instructions":
+                    input["Definition"]!["Instructions"] = "Changed.";
+                    break;
+                case "fingerprint":
+                    // Only the fingerprint differs, as when a definition's description or tools change without a new version.
+                    input["Definition"]!["BuiltInFingerprint"] = new string('B', 64);
+                    break;
+                default:
+                    input["Definition"]!["Revision"] = "3";
+                    break;
             }
         });
 

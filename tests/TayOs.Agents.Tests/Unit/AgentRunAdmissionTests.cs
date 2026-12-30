@@ -6,8 +6,9 @@ using Xunit;
 namespace TayOs.Tests.Unit;
 
 /// <summary>
-/// Admission reads each queued run request before it checks anything saved. A request it accepts goes on to the owner's
-/// saved-definition check, which PostgreSQL tests cover; one it can't read is rejected with an <see cref="ArgumentException"/>.
+/// Admission reads each queued run request before it checks anything saved. A request it can't read is rejected with an
+/// <see cref="ArgumentException"/>. One it reads goes on to the owner's saved private agents, which these tests leave empty, so
+/// it's refused as unavailable; PostgreSQL tests admit saved trees and their approvals.
 /// </summary>
 [Trait("Category", "Unit")]
 public sealed class AgentRunAdmissionTests
@@ -86,7 +87,8 @@ public sealed class AgentRunAdmissionTests
 
         // Assert
         Assert.InRange(detail.Length, 256_001, 256_000 + 16 * 242_000);
-        Assert.IsNotType<ArgumentException>(error);
+        Assert.Equal("agent_definition_unavailable", Assert.IsType<JobFailedException>(error).ErrorCode);
+        Assert.Empty(jobs.Queued);
     }
 
     [Fact]
@@ -148,7 +150,15 @@ public sealed class AgentRunAdmissionTests
         var error = await Record.ExceptionAsync(() => jobs.QueueAsync(Request(detail)));
 
         // Assert
-        Assert.Equal(readable, error is not ArgumentException);
+        if (readable)
+        {
+            Assert.Equal("agent_definition_unavailable", Assert.IsType<JobFailedException>(error).ErrorCode);
+        }
+        else
+        {
+            Assert.IsType<ArgumentException>(error);
+        }
+        Assert.Empty(jobs.Queued);
     }
 
     [Fact]
