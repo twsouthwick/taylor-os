@@ -29,18 +29,14 @@ public sealed class NewsOpmlListStoreTests(PostgresFixture postgres)
         // Arrange
         await using var scenario = await Scenario.StartAsync(postgres);
         await scenario.RefreshAsync("first");
-        await using (var db = scenario.Database())
-        {
-            Assert.Equal("\"v1\"", Assert.Single(await ReadRssStatesAsync(db), row => row.OpmlListId == scenario.ListId).ETag);
-        }
+        Assert.Equal("\"v1\"", Assert.Single(await scenario.ReadRssStatesAsync(), row => row.OpmlListId == scenario.ListId).ETag);
         scenario.Listed = [Member, Direct, Unreachable];
 
         // Act
         await scenario.RefreshAsync("pending");
 
         // Assert
-        await using var after = scenario.Database();
-        var states = await ReadRssStatesAsync(after);
+        var states = await scenario.ReadRssStatesAsync();
         Assert.DoesNotContain(states, row => row.OpmlListId == scenario.ListId);
         Assert.Contains(states, row => row.ValidatorUrl == Member);
         Assert.Contains(states, row => row.ValidatorUrl == Direct);
@@ -60,8 +56,7 @@ public sealed class NewsOpmlListStoreTests(PostgresFixture postgres)
 
         // Assert
         Assert.Equal([Direct], (await scenario.User.News.Subscriptions.ListAsync()).Select(feed => feed.FeedUrl));
-        await using var db = scenario.Database();
-        var states = await ReadRssStatesAsync(db);
+        var states = await scenario.ReadRssStatesAsync();
         Assert.DoesNotContain(states, row => row.ValidatorUrl == Member);
         Assert.Equal("\"v2\"", Assert.Single(states, row => row.OpmlListId == scenario.ListId).ETag);
         Assert.Null(Assert.Single(states, row => row.ValidatorUrl == Direct).OpmlListId);
@@ -80,16 +75,13 @@ public sealed class NewsOpmlListStoreTests(PostgresFixture postgres)
         // Assert
         Assert.True(removed);
         Assert.Equal([Direct], (await scenario.User.News.Subscriptions.ListAsync()).Select(feed => feed.FeedUrl));
-        await using var db = scenario.Database();
-        var state = Assert.Single(await ReadRssStatesAsync(db));
+        var state = Assert.Single(await scenario.ReadRssStatesAsync());
         Assert.Equal((null, Direct), (state.OpmlListId, state.ValidatorUrl));
     }
 
     private sealed class Scenario : IAsyncDisposable
     {
-        private readonly List<IAsyncDisposable> owned = [];
-        private OwnerContexts contexts = null!;
-        private Guid owner;
+        private NewsPostgresHost _host = null!;
 
         public string[] Listed { get; set; } = [Member, Direct];
         public string ListEtag { get; set; } = "\"v1\"";
@@ -98,10 +90,15 @@ public sealed class NewsOpmlListStoreTests(PostgresFixture postgres)
 
         public static async Task<Scenario> StartAsync(PostgresFixture postgres)
         {
-            var scenario = new Scenario();
+            var scenario = new Scenario { _host = await NewsPostgresHost.CreateAsync(postgres) };
             try
             {
-                await scenario.InitializeAsync(postgres);
+                scenario._host.Respond = request => scenario.Respond(request.RequestUri!);
+                scenario.User = await scenario._host.OpenAsync("reader");
+                Assert.NotNull(await scenario.User.News.Subscriptions.AddAsync(Direct));
+                Assert.True(await scenario.User.News.Subscriptions.FollowOpmlAsync(ListUrl));
+                scenario.ListId = Assert.Single(await scenario.User.News.Subscriptions.ListOpmlAsync()).Id;
+                await scenario._host.StartWorkerAsync();
                 return scenario;
             }
             catch
@@ -111,32 +108,10 @@ public sealed class NewsOpmlListStoreTests(PostgresFixture postgres)
             }
         }
 
-        private async Task InitializeAsync(PostgresFixture postgres)
-        {
-            var database = await postgres.CreateNewsMigratedAsync();
-            owned.Add(database);
-            var factory = database.CreateNewsContextFactory();
-            contexts = new OwnerContexts(factory);
-            owner = await CreateOwnerAsync(factory, "reader");
-            var fetcher = TestFetchers.FakeFetcher((request, _) => Task.FromResult(Respond(request.RequestUri!)));
-            var services = JobServices(factory, fetcher).BuildServiceProvider();
-            owned.Add(services);
-            var user = await services.OpenNewsUserAsync(owner);
-            owned.Add(user);
-            User = user;
-            Assert.NotNull(await User.News.Subscriptions.AddAsync(Direct));
-            Assert.True(await User.News.Subscriptions.FollowOpmlAsync(ListUrl));
-            ListId = Assert.Single(await User.News.Subscriptions.ListOpmlAsync()).Id;
-            owned.Add(await StartWorkerAsync(services));
-        }
+        public async Task RefreshAsync(string run) =>
+            Assert.Equal(WorkItemStatus.Completed, (await _host.RefreshAsync(User, run)).Status);
 
-        public async Task RefreshAsync(string run)
-        {
-            var job = await User.Jobs.QueueAsync(Request(run));
-            Assert.Equal(WorkItemStatus.Completed, (await WaitAsync(User, job.Id, item => item.IsTerminal)).Status);
-        }
-
-        public TayOsDbContext Database() => contexts.CreateDbContext(owner);
+        public Task<List<RssStateRow>> ReadRssStatesAsync() => _host.ReadRssStatesAsync(User);
 
         private HttpResponseMessage Respond(Uri uri)
         {
@@ -158,12 +133,6 @@ public sealed class NewsOpmlListStoreTests(PostgresFixture postgres)
                 : RssResponse(uri.Host, "Excerpt");
         }
 
-        public async ValueTask DisposeAsync()
-        {
-            for (var i = owned.Count - 1; i >= 0; i--)
-            {
-                await owned[i].DisposeAsync();
-            }
-        }
+        public ValueTask DisposeAsync() => _host?.DisposeAsync() ?? ValueTask.CompletedTask;
     }
 }

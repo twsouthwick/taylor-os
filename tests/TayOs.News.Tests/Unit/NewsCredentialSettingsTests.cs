@@ -1,6 +1,5 @@
-using TayOs.Components.Panes.News;
+using TayOs.News.Tests;
 using TayOs.Services.News;
-using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -13,14 +12,20 @@ public sealed class NewsCredentialSettingsTests
     [InlineData("abc123", "https://feeds.example/feed-abc123.xml")]
     [InlineData("abc123", "https://feeds.example/feed-%61bc123.xml")]
     [InlineData("fixture&grant", "https://feeds.example/feed-fixture%26grant.xml")]
-    public async Task RejectsFeedUrlContainingDecodedPasswordBeforeSaving(string password, string url)
+    public async Task AFeedUrlContainingTheDecodedPasswordIsRejectedBeforeSaving(string password, string url)
     {
-        var settings = new NewsCredentialSettings(null!, () => null!, new NewsFetchCancellation(), TestUsers.Features(Guid.NewGuid()));
+        // Arrange
+        await using var test = new NewsSourceTestHost();
+        var (user, stores) = await test.OpenAsync();
 
-        var error = await Assert.ThrowsAsync<FeedInputException>(() => settings.SaveAsync(null,
+        // Act
+        var error = await Assert.ThrowsAsync<FeedInputException>(() => user.News.CredentialSettings.SaveAsync(null,
             NewsCredentialUse.Feed, url, new(NewsCredentialScheme.Basic, "fixture", password), default));
 
+        // Assert
         Assert.Equal("Enter the credential separately, not in the URL.", error.Message);
         Assert.DoesNotContain(url, error.ToString());
+        Assert.Empty(await user.News.Credentials.ListAsync(default));
+        Assert.Empty(await stores.Feeds.ListFollowedAsync(default));
     }
 }

@@ -1,6 +1,3 @@
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Time.Testing;
-using TayOs.Services;
 using TayOs.Services.News;
 using TayOs.Tests.Infrastructure;
 using Xunit;
@@ -11,64 +8,52 @@ namespace TayOs.Data.IntegrationTests;
 public sealed class NewsPublisherStoreTests(PostgresFixture postgres)
 {
     private const string Origin = "https://custom.example.test";
+    private const string Second = "https://second.example.test";
+    private const string Moved = "https://moved.example.test";
+    private const int MaxPublishers = 25;
 
     [PostgresFact]
-    public async Task PublishersAreOwnerScoped()
+    public async Task EachOwnersPublishersHaveUniqueOriginsAreCappedAndOnlyTheyCanChangeOrRemoveThem()
     {
-        await using var database = await postgres.CreateNewsMigratedAsync();
-        var factory = database.CreateNewsContextFactory();
-        var users = new AppUserStore(factory, new FakeTimeProvider());
-        var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
-        var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
-        var contexts = new OwnerContexts(factory);
-        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 18, 12, 0, 0, TimeSpan.Zero));
-        NewsPublisherStore store(Guid owner) => new(contexts.User(owner).Data, time);
+        // Arrange
+        await using var host = await NewsPostgresHost.CreateAsync(postgres);
+        var alice = host.Store<INewsPublisherEntries>(await host.OpenAsync("alice"));
+        var bob = host.Store<INewsPublisherEntries>(await host.OpenAsync("bob"));
         var entry = new NewsPublisherEntry("custom-one", "Custom News", Origin, Origin + "/login", ["https://id.example.test"]);
 
-        Assert.Equal(NewsPublisherChange.Saved, await store(alice).AddAsync(entry, default));
-        Assert.Equal(NewsPublisherChange.DuplicateOrigin, await store(alice).AddAsync(entry with { Id = "custom-two" }, default));
-        Assert.Equal(NewsPublisherChange.Saved, await store(bob).AddAsync(entry, default));
-        Assert.Equal(entry.NavigationOrigins, Assert.Single(await store(alice).ListAsync(default)).NavigationOrigins);
-
-        // Another owner can't edit or remove it.
-        Assert.Equal(NewsPublisherChange.Saved, await store(alice).UpdateAsync(entry with { Name = "Renamed" }, default));
-        Assert.Equal(NewsPublisherChange.Missing, await store(bob).UpdateAsync(entry with { Id = "custom-two" }, default));
-        Assert.False(await store(bob).RemoveAsync("custom-two", default));
-
-        Assert.True(await store(alice).RemoveAsync(entry.Id, default));
-
-        Assert.Empty(await store(alice).ListAsync(default));
-        Assert.False(await store(alice).RemoveAsync(entry.Id, default));
-        Assert.Equal("Custom News", Assert.Single(await store(bob).ListAsync(default)).Name);
-    }
-
-    [PostgresFact]
-    public async Task APublisherCanMoveToAnUnusedOriginAndTheListIsCapped()
-    {
-        await using var database = await postgres.CreateNewsMigratedAsync();
-        var factory = database.CreateNewsContextFactory();
-        var alice = await new AppUserStore(factory, new FakeTimeProvider()).ResolveAsync("https://login.example.test", "alice", null, default);
-        var contexts = new OwnerContexts(factory);
-        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 18, 12, 0, 0, TimeSpan.Zero));
-        NewsPublisherStore store(Guid owner) => new(contexts.User(owner).Data, time);
-        var entry = new NewsPublisherEntry("custom-one", "Custom News", Origin, Origin + "/login", []);
-        Assert.Equal(NewsPublisherChange.Saved, await store(alice).AddAsync(entry, default));
-        Assert.Equal(NewsPublisherChange.Saved, await store(alice).AddAsync(
-            new("custom-two", "Second", "https://second.example.test", "https://second.example.test/login", []), default));
-
-        Assert.Equal(NewsPublisherChange.DuplicateOrigin,
-            await store(alice).UpdateAsync(entry with { Origin = "https://second.example.test" }, default));
-        const string moved = "https://moved.example.test";
-        Assert.Equal(NewsPublisherChange.Saved,
-            await store(alice).UpdateAsync(entry with { Origin = moved, SignInUrl = moved + "/login" }, default));
-        Assert.Contains(await store(alice).ListAsync(default), publisher => publisher.Origin == moved);
-
-        for (var i = 3; i <= NewsPublisherStore.MaxPublishers; i++)
+        // Act
+        var added = await alice.AddAsync(entry, default);
+        var duplicate = await alice.AddAsync(entry with { Id = "custom-two" }, default);
+        var bobsOwn = await bob.AddAsync(entry with { Id = "bob-one" }, default);
+        var updatedByBob = await bob.UpdateAsync(entry with { Name = "Renamed" }, default);
+        var removedByBob = await bob.RemoveAsync(entry.Id, default);
+        var second = await alice.AddAsync(new("custom-two", "Second", Second, Second + "/login", []), default);
+        var taken = await alice.UpdateAsync(entry with { Origin = Second }, default);
+        var moved = await alice.UpdateAsync(entry with { Origin = Moved, SignInUrl = Moved + "/login" }, default);
+        var filled = new List<NewsPublisherChange>();
+        for (var i = 3; i <= MaxPublishers; i++)
         {
-            Assert.Equal(NewsPublisherChange.Saved, await store(alice).AddAsync(
+            filled.Add(await alice.AddAsync(
                 new($"custom-{i}", $"Publisher {i}", $"https://p{i}.example.test", $"https://p{i}.example.test/login", []), default));
         }
-        Assert.Equal(NewsPublisherChange.Limit, await store(alice).AddAsync(
-            new("custom-extra", "Extra", "https://extra.example.test", "https://extra.example.test/login", []), default));
+        var extra = await alice.AddAsync(
+            new("custom-extra", "Extra", "https://extra.example.test", "https://extra.example.test/login", []), default);
+        var (removed, removedAgain) = (await alice.RemoveAsync("custom-two", default), await alice.RemoveAsync("custom-two", default));
+
+        // Assert
+        Assert.Equal((NewsPublisherChange.Saved, NewsPublisherChange.DuplicateOrigin, NewsPublisherChange.Saved),
+            (added, duplicate, bobsOwn));
+        Assert.Equal((NewsPublisherChange.Missing, false), (updatedByBob, removedByBob));
+        Assert.Equal((NewsPublisherChange.Saved, NewsPublisherChange.DuplicateOrigin, NewsPublisherChange.Saved),
+            (second, taken, moved));
+        Assert.All(filled, change => Assert.Equal(NewsPublisherChange.Saved, change));
+        Assert.Equal(NewsPublisherChange.Limit, extra);
+        Assert.Equal((true, false), (removed, removedAgain));
+        var saved = await alice.ListAsync(default);
+        Assert.Equal(MaxPublishers - 1, saved.Count);
+        var custom = Assert.Single(saved, publisher => publisher.Id == entry.Id);
+        Assert.Equal(("Custom News", Moved), (custom.Name, custom.Origin));
+        Assert.Equal(entry.NavigationOrigins, custom.NavigationOrigins);
+        Assert.Equal("bob-one", Assert.Single(await bob.ListAsync(default)).Id);
     }
 }
