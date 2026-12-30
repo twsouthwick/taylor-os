@@ -147,22 +147,30 @@ public sealed class AgentReadToolTests
         var feed = new AgentFeedResource(Guid.NewGuid());
         var sources = new TestSources(owner, feed);
         var test = new AgentUnitHost { Sources = sources };
-        AIFunction? childTool = null;
-        Exception? rootRead = null;
-        var chat = new FakeChatClient(async (_, options, ct) =>
+        string[]? childTools = null;
+        FunctionResultContent? rootFeedCall = null;
+        var model = new FakeChatClient((messages, options) =>
         {
             if (IsNode(options, "Child"))
             {
-                childTool = Function(options, "test_feed");
-                await childTool.InvokeAsync(new(), ct);
-                return FakeChatClient.Reply(DelegatedOutput);
+                childTools = [.. options!.Tools!.Select(tool => tool.Name)];
+                return Task.FromResult(FakeChatClient.Reply(DelegatedOutput));
             }
-            await DelegateAsync(Function(options, "child"), ct);
-            rootRead = await Record.ExceptionAsync(async () => await childTool!.InvokeAsync(new(), ct));
-            // A reply that names the child's tool isn't a call the root can make either.
-            return new ChatResponse(new ChatMessage(ChatRole.Assistant,
-                [new FunctionCallContent("call-1", "test_feed"), new TextContent("Root result.")]));
+            var results = messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>().ToArray();
+            if (results.Length == 0)
+            {
+                return Task.FromResult(Call("call-child", "child", new() { ["task"] = DelegatedTask }));
+            }
+            if (results.Length == 1)
+            {
+                // A model can name any function, including one bound only to its child.
+                return Task.FromResult(Call("call-feed", "test_feed", new() { ["limit"] = 1 }));
+            }
+            rootFeedCall = results.Single(result => result.CallId == "call-feed");
+            return Task.FromResult(FakeChatClient.Reply("Root result."));
         });
+        // Function calls are dispatched by name against the turn's own tools, as the user's Copilot chat client does.
+        using var chat = new FunctionInvokingChatClient(model);
         await using var host = test.Build();
         var (user, jobs) = await test.OpenAsync(host, chat, owner);
         var child = await SaveAsync(user, "Child", [Tool(TestAgentTools.Feed, feed)]);
@@ -172,15 +180,19 @@ public sealed class AgentReadToolTests
         var outcome = await jobs.RunAsync(run);
 
         // Assert
-        // The child's tool belongs to the child's closed tool session, so the root's call is refused there; the
-        // run doesn't invoke tool calls named in a reply, so the root's reply only contributes its text.
-        Assert.Equal("agent_tool_limit", Assert.IsType<JobFailedException>(rootRead).ErrorCode);
-        Assert.Equal([(owner, (AgentToolResource)feed)], sources.Reads);
+        // The root's turn carries only its own tools, so function invocation rejects the child's tool name before any
+        // binding is reached, and the run continues safely without a read.
+        Assert.Contains("test_feed", childTools!);
+        Assert.Contains("not found", Assert.IsType<string>(rootFeedCall!.Result), StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(sources.Reads);
         Assert.Equal(WorkItemStatus.Completed, outcome.Status);
         var detail = (await user.Agents.History.ReadAsync(run, default))!;
         Assert.Equal("Root result.", detail.Result!.Text);
         Assert.Empty(Single(detail.Tree!).Sources);
-        Assert.Equal([$"Feed: {feed.FeedId}"], Single(detail.Tree!.Children[0]).Sources.Select(source => source.Label));
+        Assert.Empty(Single(detail.Tree!.Children[0]).Sources);
+
+        static ChatResponse Call(string id, string name, Dictionary<string, object?> arguments) =>
+            new(new ChatMessage(ChatRole.Assistant, [new FunctionCallContent(id, name, arguments)]));
     }
 
     [Fact]
