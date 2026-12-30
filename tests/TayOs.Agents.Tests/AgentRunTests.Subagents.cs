@@ -84,7 +84,7 @@ public sealed partial class AgentRunTests
         Assert.Equal(Assert.Single(loaded.ApprovalNodes[2].Sources), Assert.Single(schedule.ApprovalNodes[2].Sources));
         await schedules.EnableAsync(schedule.Draft.Id!.Value, schedule.Draft.Revision!.Value, true, default);
         Assert.True(Assert.Single((await schedules.LoadAsync(default)).Schedules).Enabled);
-        var approvedSchedule = (await stores.ScheduleStore.FindAsync(schedule.Draft.Id.Value, default))!.Run;
+        var approvedSchedule = (await stores.ScheduleService.FindAsync(schedule.Draft.Id.Value, default))!.Run;
         Assert.Equal(admitted.Authorization.Nodes.Select(node => node.Path), approvedSchedule!.Authorization.Nodes.Select(node => node.Path));
 
         fake.Respond = async request =>
@@ -150,7 +150,7 @@ public sealed partial class AgentRunTests
         var scheduleId = draft.Id!.Value;
         await schedules.EnableAsync(scheduleId, draft.Revision!.Value, true, default);
         var stores = UserAgents.Of(scope);
-        var saved = Assert.IsType<AgentScheduleRun>((await stores.ScheduleStore.FindAsync(scheduleId, default))!.Run);
+        var saved = Assert.IsType<AgentScheduleRun>((await stores.ScheduleService.FindAsync(scheduleId, default))!.Run);
         Assert.Equal("root", Assert.Single(saved.Authorization.Nodes).Path);
 
         await agents.SaveAsync(root with { Subagents = [Pin("child", child)] }, default);

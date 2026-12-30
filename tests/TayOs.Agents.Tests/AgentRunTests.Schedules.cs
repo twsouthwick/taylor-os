@@ -166,12 +166,12 @@ public sealed partial class AgentRunTests
         var enabled = Assert.Single((await schedules.LoadAsync(default)).Schedules);
         Assert.Equal(("Tue 2026-12-22 09:00 (UTC-08:00)", run.Id), (enabled.LastDispatch, enabled.LastRunId));
         Assert.Equal("Wed 2026-12-23 09:00 (UTC-08:00)", enabled.Upcoming[0]);
-        var store = aliceAgents.ScheduleStore;
+        var store = aliceAgents.ScheduleService;
         var current = (await store.FindAsync(id, default))!;
         var replay = await Assert.ThrowsAsync<JobFailedException>(() => aliceAgents.Runs.QueueAsync(
             "replayed-slot", current.Run!.Definition, AgentRunTrigger.Cron, true, default, current.Run.Authorization,
             new(id, current.Revision, new DateTimeOffset(2026, 12, 22, 17, 0, 0, TimeSpan.Zero))));
-        Assert.Equal(AgentScheduleStore.HandledCode, replay.ErrorCode);
+        Assert.Equal(AgentScheduleService.HandledCode, replay.ErrorCode);
 
         // The previous run is still queued, so Wednesday's tick is skipped rather than overlapping it.
         clock.Advance(TimeSpan.FromDays(1));
@@ -202,7 +202,7 @@ public sealed partial class AgentRunTests
         var stale = await Assert.ThrowsAsync<JobFailedException>(() => aliceAgents.Runs.QueueAsync(
             "stale-slot", beforeEdit.Run!.Definition, AgentRunTrigger.Cron, true, default, beforeEdit.Run.Authorization,
             new(id, beforeEdit.Revision, new DateTimeOffset(2026, 12, 27, 17, 0, 0, TimeSpan.Zero))));
-        Assert.Equal(AgentScheduleStore.ChangedCode, stale.ErrorCode);
+        Assert.Equal(AgentScheduleService.ChangedCode, stale.ErrorCode);
         Assert.Equal(0, await first.DispatchDueAsync(default));
 
         // Pausing stops later ticks but leaves the run it already started cancellable.
@@ -320,7 +320,7 @@ public sealed partial class AgentRunTests
         await schedules.EnableAsync(schedule.Draft.Id!.Value, 1, true, default);
         await schedules.SaveAsync(new(null, null, key, "0 9 * * *", "UTC", new Dictionary<string, string>()), default);
         var paused = (await schedules.LoadAsync(default)).Schedules.Single(card => !card.Enabled).Draft;
-        var store = stores.ScheduleStore;
+        var store = stores.ScheduleService;
         var snapshot = await stores.PrivateStore.ReadForStartAsync(agent.Id!.Value, default);
         var prepared = new AgentScheduleRun(snapshot, await stores.Runs.AuthorizeAsync(snapshot, default));
 
@@ -328,7 +328,8 @@ public sealed partial class AgentRunTests
         clock.Advance(TimeSpan.FromMinutes(10));
         Assert.Equal(0, await ActivatorUtilities.CreateInstance<AgentScheduleScheduler>(services).DispatchDueAsync(default));
         // An enable prepared before the archive can't commit after it.
-        var late = await Assert.ThrowsAsync<JobFailedException>(() => store.EnableAsync(paused.Id!.Value, paused.Revision!.Value, prepared, default));
+        var late = await Assert.ThrowsAsync<JobFailedException>(() => store.EnableAsync(paused.Id!.Value, paused.Revision!.Value, prepared,
+            stores.PrivateStore.RequireAvailableAsync, default));
         Assert.Equal("agent_definition_unavailable", late.ErrorCode);
         var archived = (await schedules.LoadAsync(default)).Schedules.Single(card => card.Draft.Id == schedule.Draft.Id);
         Assert.False(archived.Enabled);

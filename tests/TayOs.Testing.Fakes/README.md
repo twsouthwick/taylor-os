@@ -26,5 +26,8 @@ topics and can expire watches without recording a write. The connected-account
 doubles model revision fences and async state queries against an isolated EF
 in-memory store. The in-memory provider does not check relational translation;
 keep PostgreSQL tests for translation, transactions, and constraints.
+`InMemoryAgentScheduleStore` implements `IAgentScheduleStore` and `IDueAgentSchedules`, keyed by owner, so
+Agents tests can assert saved schedules without PostgreSQL. A single lock stands in for the owner lock; the
+queue-admission checks that share the owner transaction stay in PostgreSQL tests.
 Use `ScriptedHttpHandler` for HTTP request snapshots and queued responses, and
 `ScriptedChatClient` to script non-streaming replies without contacting Copilot.
