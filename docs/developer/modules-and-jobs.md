@@ -274,6 +274,16 @@ that accepts a key instead of listing options. Both picker values and entered ke
 existing `named` target format. Resolve only the exact host-selected value for that owner,
 return null when denied and change the grant revision whenever authorization or the resolved resource identity changes.
 
+For a tool that reads a connected account feature, use `AgentAccountResource<TFeature>` as its resource
+type and call `context.Host.SetAccountAgentToolScope<TFeature>(toolLabel, scopeLabel, missing)` in the
+feature owner's user link. Tools for the same feature share that scope and its labels. The picker lists
+only accounts with a current grant for that feature; their aliases are saved as `named` targets. Inside
+the handler (including a briefing read), use `context.ReadAccountFeatureAsync((feature, ct) => ..., ct)`
+instead of looking up the alias again. This binds the feature only at the approved revision and releases
+it after the callback. The runner still checks the grant and feature before and after the tool read.
+The module's guidance is shown if the source becomes unavailable. Mail's saved `account` targets keep
+their separate scope and synced Inbox requirements.
+
 A tool may supply a typed `readBriefing` callback to `AddAgentTool`. Share retrieval with the handler;
 return bounded `AgentReadItem` excerpts and separate citation links. The runner checks the same binding before and
 after retrieval and sends only excerpts to the model. Taylor OS renders the citation links.
