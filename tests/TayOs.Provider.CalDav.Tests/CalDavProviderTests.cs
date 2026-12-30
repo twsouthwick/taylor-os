@@ -1,20 +1,13 @@
 using System.Net;
 using System.Text;
 using System.Xml.Linq;
-using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Options;
-using Microsoft.Extensions.Primitives;
 using TayOs.Accounts;
 using TayOs.Calendar;
-using TayOs.Data;
-using TayOs.Plugins;
 using TayOs.Services;
 using TayOs.Tasks;
-using Xunit;
-
 using TayOs.Testing.Fakes;
+using Xunit;
 
 namespace TayOs.Provider.CalDav.Tests;
 
@@ -27,20 +20,19 @@ public sealed class CalDavProviderTests
     private static DateTimeOffset Day(int day) => new(2027, 3, day, 0, 0, 0, TimeSpan.Zero);
 
     [Fact]
-    public async Task DiscoversHomeListsEventCalendarsAndExpandsRecurringSeriesWithOverride()
+    public async Task ACalendarReadDiscoversTheHomeAndExpandsTheRecurringSeriesWithItsOverride()
     {
-        using var host = CreateHost();
+        // Arrange
+        await using var host = CreateHost();
         var server = new FakeCalDavServer();
         using var client = server.Client();
-        var provider = Assert.IsAssignableFrom<ICredentialAccountProvider>(host.Services.GetRequiredKeyedService<IAccountProvider>("caldav"));
-        var profile = await provider.VerifyAsync(client, ConnectedAccountAccess.CalendarRead, default);
-        Assert.NotNull(profile);
-        Assert.Equal("Taylor", profile.DisplayName);
-        Assert.Matches("^[A-F0-9]{64}$", profile.Id);
-        Assert.Null(await provider.VerifyAsync(client, ConnectedAccountAccess.TasksWrite, default));
-
         var feature = (await BindAsync(host, client)).Features.Get<ICalendarReadFeature>()!;
-        var calendar = Assert.Single(await feature.ReadCalendarsAsync(Day(1), Day(20), default));
+
+        // Act
+        var calendars = await feature.ReadCalendarsAsync(Day(1), Day(20), default);
+
+        // Assert
+        var calendar = Assert.Single(calendars);
         Assert.Equal("Family", calendar.Name);
         Assert.Equal(["Standup", "Standup", "Dentist", "Moved standup"], calendar.Events.Select(item => item.Title));
         // Weekly at 09:00 New York: before daylight saving, after it, and the override moved to 11:00.
@@ -59,26 +51,23 @@ public sealed class CalDavProviderTests
     }
 
     [Fact]
-    public async Task DiscoversAndReadsServerProvidedTodosAndRecurringExceptions()
+    public async Task ATaskReadIncludesServerTodosAndRecurringExceptions()
     {
-        using var host = CreateHost();
+        // Arrange
+        await using var host = CreateHost();
         var server = new FakeCalDavServer();
         using var client = server.Client();
-        var provider = Assert.IsAssignableFrom<ICredentialAccountProvider>(host.Services.GetRequiredKeyedService<IAccountProvider>("caldav"));
-        var profile = await provider.VerifyAsync(client, ConnectedAccountAccess.TasksRead, default);
-        Assert.NotNull(profile);
-        Assert.Equal(profile, await provider.VerifyAsync(client,
-            ConnectedAccountAccess.CalendarRead | ConnectedAccountAccess.TasksRead, default));
-        server.Requests.Clear();
-
         var account = await BindAsync(host, client, access: ConnectedAccountAccess.TasksRead);
         var feature = Assert.IsAssignableFrom<ITaskReadFeature>(account.Features.Get<ITaskReadFeature>());
         var list = Assert.Single(await feature.ListListsAsync(default));
-        Assert.Equal("Chores", list.Name);
-        Assert.Equal("synthetic", list.Key.AccountAlias);
-        Assert.Matches("^[A-F0-9]{64}$", list.Key.ListId);
 
+        // Act
         var items = await feature.ListTasksAsync(list.Key, default);
+
+        // Assert
+        Assert.Equal("Chores", list.Name);
+        Assert.Equal(account.Alias, list.Key.AccountAlias);
+        Assert.Matches("^[A-F0-9]{64}$", list.Key.ListId);
         Assert.Equal(4, items.Count);
         var recurring = Assert.Single(items, item => item.Fields.Title == "Take the bins out");
         Assert.True(recurring.Fields.Due is DateDue { Date: var date } && date == new DateOnly(2027, 3, 8));
@@ -108,26 +97,107 @@ public sealed class CalDavProviderTests
         Assert.DoesNotContain(server.Requests, request => request.Path == Family);
     }
 
-    [Fact]
-    public async Task VerifiesTaskAccessEvenWhenTheServerHasNoTodoCollections()
+    [Theory]
+    [InlineData(ConnectedAccountAccess.CalendarRead)]
+    [InlineData(ConnectedAccountAccess.TasksRead)]
+    [InlineData(ConnectedAccountAccess.CalendarRead | ConnectedAccountAccess.TasksRead)]
+    public async Task VerificationReturnsTheSameOpaqueProfileForEveryReadGrant(ConnectedAccountAccess access)
     {
-        using var host = CreateHost();
+        // Arrange
+        await using var host = CreateHost();
+        using var client = new FakeCalDavServer().Client();
+        var provider = CredentialProvider(host);
+        var taskProfile = await provider.VerifyAsync(client, ConnectedAccountAccess.TasksRead, default);
+
+        // Act
+        var profile = await provider.VerifyAsync(client, access, default);
+
+        // Assert
+        Assert.NotNull(profile);
+        Assert.Equal(taskProfile, profile);
+        Assert.Equal("Taylor", profile.DisplayName);
+        Assert.Matches("^[A-F0-9]{64}$", profile.Id);
+    }
+
+    [Fact]
+    public async Task VerificationRejectsWriteAccessWithoutContactingTheServer()
+    {
+        // Arrange
+        await using var host = CreateHost();
+        var server = new FakeCalDavServer();
+        using var client = server.Client();
+        var provider = CredentialProvider(host);
+
+        // Act
+        var profile = await provider.VerifyAsync(client, ConnectedAccountAccess.TasksWrite, default);
+
+        // Assert
+        Assert.Null(profile);
+        Assert.Empty(server.Requests);
+    }
+
+    [Fact]
+    public async Task TaskAccessCanBeVerifiedWithoutAnyTodoCollections()
+    {
+        // Arrange
+        await using var host = CreateHost();
+        using var client = new FakeCalDavServer { ExposesTaskLists = false }.Client();
+        var provider = CredentialProvider(host);
+
+        // Act
+        var profile = await provider.VerifyAsync(client, ConnectedAccountAccess.TasksRead, default);
+
+        // Assert
+        Assert.NotNull(profile);
+    }
+
+    [Fact]
+    public async Task AServerWithoutTodoCollectionsListsNoTasks()
+    {
+        // Arrange
+        await using var host = CreateHost();
         var server = new FakeCalDavServer { ExposesTaskLists = false };
         using var client = server.Client();
-        var provider = Assert.IsAssignableFrom<ICredentialAccountProvider>(host.Services.GetRequiredKeyedService<IAccountProvider>("caldav"));
-        Assert.NotNull(await provider.VerifyAsync(client, ConnectedAccountAccess.TasksRead, default));
         var account = await BindAsync(host, client, access: ConnectedAccountAccess.TasksRead);
         var feature = Assert.IsAssignableFrom<ITaskReadFeature>(account.Features.Get<ITaskReadFeature>());
-        Assert.Empty(await feature.ListListsAsync(default));
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => feature.ListTasksAsync(new("other", Chores), default));
-        await Assert.ThrowsAsync<AccountProviderException>(() => feature.ListTasksAsync(new(account.Alias, Chores), default));
+
+        // Act
+        var lists = await feature.ListListsAsync(default);
+
+        // Assert
+        Assert.Empty(lists);
+        Assert.DoesNotContain(server.Requests, request => request.Method == "REPORT");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AListReadWillNotSendAReportForAnotherAccountOrAMissingCollection(bool ownAccount)
+    {
+        // Arrange
+        await using var host = CreateHost();
+        var server = new FakeCalDavServer { ExposesTaskLists = false };
+        using var client = server.Client();
+        var account = await BindAsync(host, client, access: ConnectedAccountAccess.TasksRead);
+        var feature = Assert.IsAssignableFrom<ITaskReadFeature>(account.Features.Get<ITaskReadFeature>());
+        var key = new TaskListKey(ownAccount ? account.Alias : "other", Chores);
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => feature.ListTasksAsync(key, default));
+
+        // Assert
+        if (ownAccount)
+            Assert.IsType<AccountProviderException>(failure);
+        else
+            Assert.IsType<UnauthorizedAccessException>(failure);
         Assert.DoesNotContain(server.Requests, request => request.Method == "REPORT");
     }
 
     [Fact]
-    public async Task MapsExplicitAndDurationDueDatesUsingTheEmbeddedTimeZone()
+    public async Task ExplicitAndDurationDueDatesUseTheEmbeddedTimeZone()
     {
-        using var host = CreateHost();
+        // Arrange
+        await using var host = CreateHost();
         var server = new FakeCalDavServer();
         server.TaskObjects.Clear();
         server.TaskObjects["timed.ics"] = (null, Todo("timed", "File report", """
@@ -140,58 +210,108 @@ public sealed class CalDavProviderTests
         var account = await BindAsync(host, client, access: ConnectedAccountAccess.TasksRead);
         var feature = Assert.IsAssignableFrom<ITaskReadFeature>(account.Features.Get<ITaskReadFeature>());
         var list = Assert.Single(await feature.ListListsAsync(default));
-        var items = (await feature.ListTasksAsync(list.Key, default)).ToDictionary(item => item.Fields.Title);
 
+        // Act
+        var tasks = await feature.ListTasksAsync(list.Key, default);
+
+        // Assert
+        var items = tasks.ToDictionary(item => item.Fields.Title);
         Assert.True(items["File report"].Fields.Due is TimedDue { At: var derived } && derived == Day(14).AddHours(18));
         Assert.True(items["Pay invoice"].Fields.Due is TimedDue { At: var explicitDue } && explicitDue == Day(13).AddHours(17));
         Assert.True(items["Renew pass"].Fields.Due is DateDue { Date: var date } && date == new DateOnly(2027, 3, 15));
     }
 
     [Fact]
-    public async Task ReusesSyncTokensAndFallsBackToAFullReadWhenTheTokenIsInvalidated()
+    public async Task ACachedWindowWithAnUnchangedSyncTokenNeedsNoReport()
     {
-        using var host = CreateHost();
+        // Arrange
+        await using var host = CreateHost();
         var server = new FakeCalDavServer();
         using var client = server.Client();
         var feature = (await BindAsync(host, client)).Features.Get<ICalendarReadFeature>()!;
         await feature.ReadCalendarsAsync(Day(1), Day(20), default);
-
         server.Requests.Clear();
-        var unchanged = Assert.Single(await feature.ReadCalendarsAsync(Day(2), Day(19), default));
-        Assert.Equal(3, unchanged.Events.Length);
+
+        // Act
+        var calendars = await feature.ReadCalendarsAsync(Day(2), Day(19), default);
+
+        // Assert
+        Assert.Equal(3, Assert.Single(calendars).Events.Length);
         Assert.DoesNotContain(server.Requests, request => request.Method == "REPORT");
+    }
 
-        server.SyncToken = "token-2";
-        server.Objects.Remove("/calendars/taylor/family/dentist.ics");
-        server.Objects["/calendars/taylor/family/lunch.ics"] = ("\"lunch-1\"", Single("lunch", "Lunch", "20270311T170000Z"));
-        server.Changes["token-1"] = (["/calendars/taylor/family/lunch.ics"], ["/calendars/taylor/family/dentist.ics"]);
+    [Fact]
+    public async Task ANewSyncTokenReadsOnlyAddedAndChangedEvents()
+    {
+        // Arrange
+        await using var host = CreateHost();
+        var server = new FakeCalDavServer();
+        using var client = server.Client();
+        var feature = (await BindAsync(host, client)).Features.Get<ICalendarReadFeature>()!;
+        await feature.ReadCalendarsAsync(Day(1), Day(20), default);
+        server.AddLunchAndRemoveDentist();
         server.Requests.Clear();
-        var synced = Assert.Single(await feature.ReadCalendarsAsync(Day(1), Day(20), default));
+
+        // Act
+        var calendars = await feature.ReadCalendarsAsync(Day(1), Day(20), default);
+
+        // Assert
+        var synced = Assert.Single(calendars);
         Assert.Equal(["Standup", "Standup", "Lunch", "Moved standup"], synced.Events.Select(item => item.Title));
         Assert.Equal(["sync-collection", "calendar-multiget"], server.Requests.Where(request => request.Method == "REPORT")
             .Select(request => request.Root));
         Assert.Contains("<D:sync-token>token-1</D:sync-token>", server.Requests.First(request => request.Root == "sync-collection").Body,
             StringComparison.Ordinal);
         Assert.Contains("lunch.ics", server.Requests.Single(request => request.Root == "calendar-multiget").Body, StringComparison.Ordinal);
+    }
 
+    [Fact]
+    public async Task AnInvalidatedSyncTokenFallsBackToAFullRead()
+    {
+        // Arrange
+        await using var host = CreateHost();
+        var server = new FakeCalDavServer();
+        using var client = server.Client();
+        var feature = (await BindAsync(host, client)).Features.Get<ICalendarReadFeature>()!;
+        await feature.ReadCalendarsAsync(Day(1), Day(20), default);
+        server.AddLunchAndRemoveDentist();
+        await feature.ReadCalendarsAsync(Day(1), Day(20), default);
         server.SyncToken = "token-3";
         server.Objects.Remove("/calendars/taylor/family/lunch.ics");
         server.Requests.Clear();
-        var full = Assert.Single(await feature.ReadCalendarsAsync(Day(1), Day(20), default));
-        Assert.Equal(["Standup", "Standup", "Moved standup"], full.Events.Select(item => item.Title));
+
+        // Act
+        var calendars = await feature.ReadCalendarsAsync(Day(1), Day(20), default);
+
+        // Assert
+        Assert.Equal(["Standup", "Standup", "Moved standup"], Assert.Single(calendars).Events.Select(item => item.Title));
         Assert.Equal(["sync-collection", "calendar-query"], server.Requests.Where(request => request.Method == "REPORT")
             .Select(request => request.Root));
+    }
 
-        // A wider window than the cached one needs a full read even when nothing changed.
+    [Fact]
+    public async Task AWiderWindowNeedsAFullReadEvenWhenTheSyncTokenIsUnchanged()
+    {
+        // Arrange
+        await using var host = CreateHost();
+        var server = new FakeCalDavServer();
+        using var client = server.Client();
+        var feature = (await BindAsync(host, client)).Features.Get<ICalendarReadFeature>()!;
+        await feature.ReadCalendarsAsync(Day(1), Day(20), default);
         server.Requests.Clear();
+
+        // Act
         await feature.ReadCalendarsAsync(Day(1), Day(25), default);
+
+        // Assert
         Assert.Equal(["calendar-query"], server.Requests.Where(request => request.Method == "REPORT").Select(request => request.Root));
     }
 
     [Fact]
     public async Task IncompleteMultigetFallsBackToAFullReadInsteadOfCachingTheNewToken()
     {
-        using var host = CreateHost();
+        // Arrange
+        await using var host = CreateHost();
         var server = new FakeCalDavServer();
         using var client = server.Client();
         var feature = (await BindAsync(host, client)).Features.Get<ICalendarReadFeature>()!;
@@ -203,16 +323,22 @@ public sealed class CalDavProviderTests
         server.Changes["token-1"] = ([lunch], []);
         server.OmitFromMultiget = lunch;
         server.Requests.Clear();
-        var calendar = Assert.Single(await feature.ReadCalendarsAsync(Day(1), Day(20), default));
+
+        // Act
+        var calendars = await feature.ReadCalendarsAsync(Day(1), Day(20), default);
+
+        // Assert
+        var calendar = Assert.Single(calendars);
         Assert.Contains(calendar.Events, item => item.Title == "Lunch");
         Assert.Equal(["sync-collection", "calendar-multiget", "calendar-query"], server.Requests
             .Where(request => request.Method == "REPORT").Select(request => request.Root));
     }
 
     [Fact]
-    public async Task ExpandsEachRepeatedTimeZoneDefinitionOnce()
+    public async Task EventsWithTheSameEmbeddedTimeZoneExpandAtTheSameInstant()
     {
-        using var host = CreateHost();
+        // Arrange
+        await using var host = CreateHost();
         var server = new FakeCalDavServer();
         server.Objects.Clear();
         for (var i = 0; i < 600; i++)
@@ -220,42 +346,68 @@ public sealed class CalDavProviderTests
                 StringComparison.Ordinal).Replace("RRULE:FREQ=WEEKLY;COUNT=5\n", "", StringComparison.Ordinal));
         using var client = server.Client();
         var feature = (await BindAsync(host, client)).Features.Get<ICalendarReadFeature>()!;
-        var calendar = Assert.Single(await feature.ReadCalendarsAsync(Day(1), Day(2), default));
+
+        // Act
+        var calendars = await feature.ReadCalendarsAsync(Day(1), Day(2), default);
+
+        // Assert
+        var calendar = Assert.Single(calendars);
         Assert.Equal(600, calendar.Events.Length);
         Assert.All(calendar.Events, item => Assert.Equal(Day(1).AddHours(14), item.Start));
     }
 
-    [Fact]
-    public async Task UsesCTagWhenTheServerHasNoSyncToken()
+    [Theory]
+    [InlineData("ctag-1", false)]
+    [InlineData("ctag-2", true)]
+    public async Task WithoutASyncTokenTheCTagDeterminesIfAReportIsNeeded(string ctag, bool needsReport)
     {
-        using var host = CreateHost();
+        // Arrange
+        await using var host = CreateHost();
         var server = new FakeCalDavServer { SyncToken = null };
         using var client = server.Client();
         var feature = (await BindAsync(host, client)).Features.Get<ICalendarReadFeature>()!;
         await feature.ReadCalendarsAsync(Day(1), Day(20), default);
+        server.CTag = ctag;
         server.Requests.Clear();
-        await feature.ReadCalendarsAsync(Day(1), Day(20), default);
-        Assert.DoesNotContain(server.Requests, request => request.Method == "REPORT");
 
-        server.CTag = "ctag-2";
+        // Act
         await feature.ReadCalendarsAsync(Day(1), Day(20), default);
-        Assert.Equal(["calendar-query"], server.Requests.Where(request => request.Method == "REPORT").Select(request => request.Root));
+
+        // Assert
+        Assert.Equal(needsReport ? ["calendar-query"] : Array.Empty<string>(),
+            server.Requests.Where(request => request.Method == "REPORT").Select(request => request.Root));
     }
 
     [Fact]
-    public async Task RejectedCredentialNeedsReconnectAndNeverReachesTheParser()
+    public async Task ACalendarReadWithRejectedCredentialsNeedsReconnect()
     {
-        using var host = CreateHost();
+        // Arrange
+        await using var host = CreateHost();
         var server = new FakeCalDavServer { Reject = true };
         using var client = server.Client();
         var feature = (await BindAsync(host, client)).Features.Get<ICalendarReadFeature>()!;
-        var error = await Assert.ThrowsAsync<AccountProviderException>(() => feature.ReadCalendarsAsync(Day(1), Day(20), default));
-        Assert.Equal(AccountProviderFailure.ReconnectRequired, error.Failure);
 
-        var provider = Assert.IsAssignableFrom<ICredentialAccountProvider>(host.Services.GetRequiredKeyedService<IAccountProvider>("caldav"));
-        var rejected = await Assert.ThrowsAsync<AccountProviderException>(
+        // Act
+        var error = await Record.ExceptionAsync(() => feature.ReadCalendarsAsync(Day(1), Day(20), default));
+
+        // Assert
+        Assert.Equal(AccountProviderFailure.ReconnectRequired, Assert.IsType<AccountProviderException>(error).Failure);
+    }
+
+    [Fact]
+    public async Task VerificationWithRejectedCredentialsNeedsReconnect()
+    {
+        // Arrange
+        await using var host = CreateHost();
+        using var client = new FakeCalDavServer { Reject = true }.Client();
+        var provider = CredentialProvider(host);
+
+        // Act
+        var rejected = await Record.ExceptionAsync(
             () => provider.VerifyAsync(client, ConnectedAccountAccess.CalendarRead, default));
-        Assert.Equal(AccountProviderFailure.ReconnectRequired, rejected.Failure);
+
+        // Assert
+        Assert.Equal(AccountProviderFailure.ReconnectRequired, Assert.IsType<AccountProviderException>(rejected).Failure);
     }
 
     [Theory]
@@ -264,65 +416,89 @@ public sealed class CalDavProviderTests
     [InlineData(true, ConnectedAccountAccess.CalendarRead, true, false)]
     [InlineData(true, ConnectedAccountAccess.TasksRead, false, true)]
     [InlineData(true, ConnectedAccountAccess.CalendarRead | ConnectedAccountAccess.TasksRead, true, true)]
-    public async Task BindsOnlySelectedReadFeaturesOnMatchingRow(bool ownRow, ConnectedAccountAccess access, bool calendars, bool tasks)
+    public async Task AGrantForThisProviderBindsOnlyTheSelectedReadFeatures(bool ownRow, ConnectedAccountAccess access, bool calendars, bool tasks)
     {
-        using var host = CreateHost();
-        using var client = new FakeCalDavServer { Reject = true }.Client();
+        // Arrange
+        await using var host = CreateHost();
+        var server = new FakeCalDavServer { Reject = true };
+        using var client = server.Client();
+
+        // Act
         var account = await BindAsync(host, client, ownRow, access);
+
+        // Assert
         Assert.Equal(calendars, account.Features.Get<ICalendarReadFeature>() is not null);
         Assert.Null(account.Features.Get<ICalendarWriteFeature>());
         Assert.Equal(tasks, account.Features.Get<ITaskReadFeature>() is not null);
         Assert.Null(account.Features.Get<ITaskWriteFeature>());
+        Assert.Empty(server.Requests);
     }
 
     [Fact]
-    public void ValidatesServerAndBuildsBasicAuthorizationWithoutPrintingIt()
+    public async Task AValidServerGetsBasicAuthorizationWithoutPrintingTheCredential()
     {
-        using var host = CreateHost();
-        var provider = Assert.IsAssignableFrom<ICredentialAccountProvider>(host.Services.GetRequiredKeyedService<IAccountProvider>("caldav"));
+        // Arrange
+        await using var host = CreateHost();
+        var provider = CredentialProvider(host);
+
+        // Act
         var credential = provider.Validate(Fields("caldav.example.test/dav/", "taylor@example.test", "app-secret"));
+
+        // Assert
         Assert.Equal("https://caldav.example.test/dav/", credential?.Address.AbsoluteUri);
         Assert.Equal("Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes("taylor@example.test:app-secret")),
             credential!.Authorization);
         Assert.DoesNotContain("secret", credential.ToString(), StringComparison.Ordinal);
-        Assert.Null(provider.Validate(Fields("http://caldav.example.test/", "taylor", "secret")));
-        Assert.Null(provider.Validate(Fields("https://user@caldav.example.test/", "taylor", "secret")));
-        Assert.Null(provider.Validate(Fields("https://caldav.example.test/", "tay:lor", "secret")));
-        Assert.Null(provider.Validate(Fields("https://caldav.example.test/", "taylor", "")));
+    }
+
+    [Theory]
+    [InlineData("http://caldav.example.test/", "taylor", "secret")]
+    [InlineData("https://user@caldav.example.test/", "taylor", "secret")]
+    [InlineData("https://caldav.example.test/", "tay:lor", "secret")]
+    [InlineData("https://caldav.example.test/", "taylor", "")]
+    public async Task AnInvalidServerOrLoginDoesNotProduceACredential(string server, string username, string password)
+    {
+        // Arrange
+        await using var host = CreateHost();
+        var provider = CredentialProvider(host);
+
+        // Act
+        var credential = provider.Validate(Fields(server, username, password));
+
+        // Assert
+        Assert.Null(credential);
     }
 
     [Fact]
-    public async Task MalformedMultistatusFailsWithoutLeakingTheResponse()
+    public async Task AMalformedMultistatusFailsWithoutLeakingTheResponse()
     {
-        using var host = CreateHost();
+        // Arrange
+        await using var host = CreateHost();
         var server = new FakeCalDavServer { QueryBody = "<!DOCTYPE x [<!ENTITY a \"secret\">]><D:multistatus xmlns:D=\"DAV:\">&a;</D:multistatus>" };
         using var client = server.Client();
         var feature = (await BindAsync(host, client)).Features.Get<ICalendarReadFeature>()!;
-        var error = await Assert.ThrowsAsync<CalendarPayloadException>(() => feature.ReadCalendarsAsync(Day(1), Day(20), default));
-        Assert.Null(error.InnerException);
-        Assert.DoesNotContain("secret", error.ToString(), StringComparison.Ordinal);
+        // Act
+        var error = await Record.ExceptionAsync(() => feature.ReadCalendarsAsync(Day(1), Day(20), default));
+
+        // Assert
+        var failure = Assert.IsType<CalendarPayloadException>(error);
+        Assert.Null(failure.InnerException);
+        Assert.DoesNotContain("secret", failure.ToString(), StringComparison.Ordinal);
     }
 
     private static Dictionary<string, string> Fields(string server, string username, string password) =>
         new() { ["server"] = server, ["username"] = username, ["password"] = password };
 
-    private static IHost CreateHost()
-    {
-        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
-        builder.TayOs.AddCalDav();
-        return builder.Build();
-    }
+    private static ProviderAccountTestHost CreateHost() => new(tayOs => tayOs.AddCalDav());
 
-    private static async Task<IConnectedAccount> BindAsync(IHost host, HttpClient client, bool ownRow = true,
-        ConnectedAccountAccess access = ConnectedAccountAccess.CalendarRead)
-    {
-        // Match the same provider-private row boundary as the production chain.
-        var type = typeof(CalDavExtensions).Assembly.GetType("TayOs.Provider.CalDav.CalDavAccountRow", throwOnError: true)!;
-        var row = ownRow ? Assert.IsAssignableFrom<CredentialAccountRow>(Activator.CreateInstance(type)) : new OtherRow();
-        var context = new Context(host.Services, client, row, access);
-        await host.Services.GetRequiredService<IFeatureChain<IAccountFeatureContext>>().AddFeaturesAsync(context, default);
-        return context.Host;
-    }
+    private static ICredentialAccountProvider CredentialProvider(ProviderAccountTestHost host) =>
+        Assert.IsAssignableFrom<ICredentialAccountProvider>(host.Services.GetRequiredKeyedService<IAccountProvider>("caldav"));
+
+    private static Task<IConnectedAccount> BindAsync(ProviderAccountTestHost host, HttpClient client, bool ownRow = true,
+        ConnectedAccountAccess access = ConnectedAccountAccess.CalendarRead) =>
+        host.BindCredentialAsync("caldav", new("family", "Family"),
+            Assert.IsType<ServerAccountCredential>(CredentialProvider(host).Validate(Fields(Server, "synthetic", "test-password"))),
+            client, access, ownRow);
 
     private static string Single(string uid, string title, string start) => $"""
         BEGIN:VCALENDAR
@@ -467,6 +643,16 @@ public sealed class CalDavProviderTests
 
         public HttpClient Client() => new(new ScriptedHttpHandler(RespondAsync)) { BaseAddress = new(Server) };
 
+        public void AddLunchAndRemoveDentist()
+        {
+            const string lunch = "/calendars/taylor/family/lunch.ics";
+            const string dentist = "/calendars/taylor/family/dentist.ics";
+            SyncToken = "token-2";
+            Objects.Remove(dentist);
+            Objects[lunch] = ("\"lunch-1\"", Single("lunch", "Lunch", "20270311T170000Z"));
+            Changes["token-1"] = ([lunch], [dentist]);
+        }
+
         private async Task<HttpResponseMessage> RespondAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(ct);
@@ -545,30 +731,4 @@ public sealed class CalDavProviderTests
                 new XAttribute(XNamespace.Xmlns + "C", C), responses)).ToString(), Encoding.UTF8, "application/xml")
         };
     }
-
-    private sealed class Context(IServiceProvider services, HttpClient client, ProviderAccountRow row, ConnectedAccountAccess access)
-        : IAccountFeatureContext
-    {
-        public IConnectedAccount Host { get; } = new Account();
-        public IServiceProvider Services => services;
-        public ConnectedAccountAccess Access => access;
-        public Guid Revision => Guid.Empty;
-        public IAccessTokenSource Tokens => throw new InvalidOperationException("Credential accounts do not use OAuth.");
-        public HttpClient Http => client;
-        public bool IsCurrentClient => true;
-        public bool Allows(Type feature) => services.GetRequiredService<IOptions<ConnectedAccountScopeOptions>>().Value.Requests
-            .Any(request => request.Provider == Host.Provider.Id && access.HasFlag(request.Access) && request.Features.Contains(feature));
-        public TRow? ProviderRow<TRow>() where TRow : class => row as TRow;
-    }
-
-    private sealed class Account : IConnectedAccount
-    {
-        public string Alias => "synthetic";
-        public AccountProviderKind Provider => new("caldav", "CalDAV calendar");
-        public string DisplayName => "Family";
-        public IFeatureCollection Features { get; } = new FeatureCollection();
-        public IChangeToken ChangeToken => new CancellationChangeToken(CancellationToken.None);
-    }
-
-    private sealed class OtherRow : CredentialAccountRow;
 }
