@@ -23,16 +23,6 @@ internal interface IJobLeaseStore
     JobResult? ReadResult(JobSnapshot job);
 }
 
-internal interface IAccountSyncScheduleStore
-{
-    /// <summary>
-    /// Every owner's connections that are due a <paramref name="kind"/> job: none is queued or running, none was queued
-    /// after <paramref name="dueBefore"/>, and the latest didn't end asking for a reconnect. The caller still checks that
-    /// each account has the schedule's feature, in its owner's scope.
-    /// </summary>
-    Task<IReadOnlyList<(Guid OwnerId, string Alias)>> ListDueAsync(JobKind kind, DateTimeOffset dueBefore, CancellationToken ct);
-}
-
 /// <summary>
 /// Cross-owner job claims and scheduling reads. The worker must pick a job before it can bind an execution user.
 /// Schedulers only list candidates; admission rechecks eligibility under the owner lock.
@@ -40,7 +30,7 @@ internal interface IAccountSyncScheduleStore
 internal sealed partial class JobSystemStore(ISystemDbContextFactory contexts, IOptions<JobRunnerOptions> options,
     IOwnerChangePublisher changes, JobSignals signals, ProtectedJobData cache, IEnumerable<IJobWriteReceiptPolicy>? receiptPolicies = null,
     IEnumerable<IJobCompletionObserver>? completionObservers = null, IEnumerable<IJobAttemptObserver>? attemptObservers = null)
-    : IJobClaimStore, IJobLeaseStore, IAccountSyncScheduleStore
+    : IJobClaimStore, IJobLeaseStore
 {
     private readonly JobRunnerOptions _options = options.Value;
     private readonly HashSet<JobKind> _receiptKinds = (receiptPolicies ?? []).Select(policy => policy.Kind).ToHashSet();
@@ -69,8 +59,7 @@ internal sealed partial class JobSystemStore(ISystemDbContextFactory contexts, I
         return snapshot;
     }
 
-    public async Task<IReadOnlyList<(Guid OwnerId, string Alias)>> ListDueAsync(JobKind kind, DateTimeOffset dueBefore,
-        CancellationToken ct)
+    public async Task<IReadOnlyList<AccountSyncDue>> ListDueAsync(JobKind kind, DateTimeOffset dueBefore, CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
         // This cross-owner read only identifies scheduling candidates; each job is queued and runs owner-scoped, and the
@@ -82,7 +71,17 @@ internal sealed partial class JobSystemStore(ISystemDbContextFactory contexts, I
             .Where(a => jobs.Where(j => j.OwnerId == a.OwnerId && j.ConnectionAlias == a.Alias && j.Kind == kind)
                 .OrderByDescending(j => j.Sequence).Select(j => (WorkItemStatus?)j.Status).FirstOrDefault() != WorkItemStatus.Reconnect)
             .Select(a => new { a.OwnerId, a.Alias }).ToListAsync(ct);
-        return due.Select(a => (a.OwnerId, a.Alias)).ToList();
+        return due.Select(a => new AccountSyncDue(a.OwnerId, a.Alias)).ToList();
+    }
+}
+
+/// <summary>Lists due accounts in a system scope, so only owner IDs and aliases cross scopes.</summary>
+internal sealed class AccountSyncDueConnections(IOwnerScopeFactory scopes) : IAccountSyncDueConnections
+{
+    public async Task<IReadOnlyList<AccountSyncDue>> ListAsync(JobKind kind, DateTimeOffset dueBefore, CancellationToken ct)
+    {
+        await using var scope = await scopes.CreateSystemScopeAsync();
+        return await scope.ServiceProvider.GetRequiredService<JobSystemStore>().ListDueAsync(kind, dueBefore, ct);
     }
 }
 
@@ -95,7 +94,7 @@ internal static class JobSystemStoreExtensions
             services.TryAddScoped<JobSystemStore>();
             services.TryAddScoped<IJobClaimStore>(sp => sp.GetRequiredService<JobSystemStore>());
             services.TryAddScoped<IJobLeaseStore>(sp => sp.GetRequiredService<JobSystemStore>());
-            services.TryAddScoped<IAccountSyncScheduleStore>(sp => sp.GetRequiredService<JobSystemStore>());
+            services.TryAddSingleton<IAccountSyncDueConnections, AccountSyncDueConnections>();
             return services;
         }
     }

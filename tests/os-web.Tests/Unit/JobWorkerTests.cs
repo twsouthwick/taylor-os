@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
@@ -7,7 +8,6 @@ using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Npgsql;
 using NSubstitute;
-using NSubstitute.ExceptionExtensions;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
@@ -23,109 +23,94 @@ public sealed class JobWorkerTests
     private static readonly JobResult Partial = new([new("sample", "Read", "Read sample")], [], 1, 0);
 
     [Fact]
-    public async Task ClaimUsesSystemScopeAndOverlappingJobsHaveIndependentUsers()
+    public async Task OverlappingJobsAreClaimedAsTheSystemAndEachRunsAsItsOwnOpenedUser()
     {
-        var kind = JobKind.AnalyzeDashboard;
-        var alice = TestClaim(new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Guid.NewGuid(), Kind = kind, Status = WorkItemStatus.Running,
-            Payload = JsonSerializer.Serialize(new DashboardJobPayload("dashboard", "Analyze", null)) });
-        var bob = TestClaim(alice with { Id = Guid.NewGuid(), OwnerId = Guid.NewGuid() });
-        var queue = Substitute.For<IJobLeaseStore>();
-        var claims = Substitute.For<IJobClaimStore>();
-        claims.ClaimAsync(default).Returns(alice, bob);
-        var registrations = new ServiceCollection().AddScoped<IJobClaimStore>(sp =>
-        {
-            Assert.Null(sp.GetService<ITayOsUser>());
-            return claims;
-        });
-        registrations.AddScoped<IJobLeaseStore>(sp =>
-        {
-            Assert.Null(sp.GetService<ITayOsUser>());
-            return queue;
-        });
-        Func<IServiceProvider, JobContext, Task<JobOutcome>>? run = null;
-        registrations.AddScoped<IJobHandler<DashboardJobPayload>>(sp => new DelegateHandler(sp, run!));
-        registrations.AddTayOsUserHost().AddLogging().TryAddSingleton(TimeProvider.System);
-        registrations.AddTaylorOsExecutionScopes();
-        await using var services = registrations.BuildServiceProvider(validateScopes: true);
+        // Arrange
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        run = async (sp, execution) =>
+        var users = new ConcurrentDictionary<Guid, (Guid UserId, bool ScopeHasNoUser)>();
+        Guid? first = null;
+        await using var test = new Harness(run: async (_, execution, services, _) =>
         {
-            if (execution.Job.Id == alice.Id)
+            if (execution.Job.Id == first)
             {
                 entered.SetResult();
                 await release.Task;
             }
-
-            Assert.Equal(execution.Job.Id == alice.Id ? alice.OwnerId : bob.OwnerId, execution.User.Id);
-            Assert.Null(sp.GetService<ITayOsUser>());
+            users[execution.Job.Id] = (execution.User.Id, services.GetService<ITayOsUser>() is null);
             return new(Partial, "Done.");
-        };
-        var handler = JobRegistration.For<DashboardJobPayload>(kind, replaySafe: true);
-        using var worker = new JobWorker(new JobSignals(), services.GetRequiredService<IOwnerScopeFactory>(),
-            [handler], Options.Create(new JobRunnerOptions()), new FakeTimeProvider(), NullLogger<JobWorker>.Instance,
-            Substitute.For<ITransientFailureDetector>());
-        var first = worker.ClaimAndRunAsync(default);
-        try
-        {
-            await entered.Task.WaitAsync(Watchdog);
-            Assert.True(await worker.ClaimAndRunAsync(default).WaitAsync(Watchdog));
-        }
-        finally
-        {
-            release.SetResult();
-            Assert.True(await first.WaitAsync(Watchdog));
-        }
+        });
+        var alice = test.Job;
+        var bob = test.Store.Add(alice with { Id = Guid.NewGuid(), OwnerId = Guid.NewGuid() });
+        first = alice.Id;
+        var running = test.RunAsync();
+        await entered.Task.WaitAsync(Watchdog);
 
-        await queue.Received(1).FinishAsync(alice, WorkItemStatus.Completed, "Done.", null, Partial, default, default, false);
-        await queue.Received(1).FinishAsync(bob, WorkItemStatus.Completed, "Done.", null, Partial, default, default, false);
+        // Act
+        var claimedWhileRunning = await test.RunAsync().WaitAsync(Watchdog);
+        release.SetResult();
+        await running.WaitAsync(Watchdog);
+
+        // Assert
+        Assert.True(claimedWhileRunning);
+        Assert.Equal((alice.OwnerId, true), users[alice.Id]);
+        Assert.Equal((bob.OwnerId, true), users[bob.Id]);
+        Assert.Equal(new Finished(WorkItemStatus.Completed, "Done.", null, Partial), test.Store.Final(alice.Id));
+        Assert.Equal(new Finished(WorkItemStatus.Completed, "Done.", null, Partial), test.Store.Final(bob.Id));
+        Assert.True(test.Store.ResolvedAsSystem);
     }
 
     [Fact]
     public async Task ClaimBackoffDoublesCapsAndResetsAfterAHealthyClaim()
     {
-        await using var test = new Harness(options: new() { PollInterval = TimeSpan.FromSeconds(10) });
+        // Arrange
+        await using var test = new Harness(options: new() { PollInterval = TimeSpan.FromSeconds(10) }, enqueue: false);
         var outage = new NpgsqlException("Synthetic connection loss.", new IOException("Connection reset."));
-        test.Claims.ClaimAsync(default).Returns(
-            _ => Task.FromException<JobSnapshot?>(new InvalidOperationException("Wrapped claim failure.", outage)),
-            _ => Task.FromException<JobSnapshot?>(outage),
-            _ => Task.FromException<JobSnapshot?>(outage),
-            _ => Task.FromResult<JobSnapshot?>(null),
-            _ => Task.FromException<JobSnapshot?>(outage),
-            _ => Task.FromResult<JobSnapshot?>(test.Job));
+        test.Store.FailClaims(new InvalidOperationException("Wrapped claim failure.", outage), outage, outage);
+        var waits = new List<bool>();
 
-        await AssertBackoffAsync(10);
-        await AssertBackoffAsync(20);
-        await AssertBackoffAsync(30);
-        Assert.False(await test.RunAsync());
-        await AssertBackoffAsync(10);
-        Assert.True(await test.RunAsync());
-        await test.AssertFinishedAsync(WorkItemStatus.Completed, "Done.", null, Partial);
+        // Act
+        waits.Add(await WaitsForBackoffAsync(10));
+        waits.Add(await WaitsForBackoffAsync(20));
+        waits.Add(await WaitsForBackoffAsync(30));
+        var emptyClaim = await test.RunAsync();
+        test.Store.FailClaims(outage);
+        waits.Add(await WaitsForBackoffAsync(10));
+        test.Store.Add(test.Job);
+        var claimed = await test.RunAsync();
 
-        async Task AssertBackoffAsync(int seconds)
+        // Assert
+        Assert.Equal([true, true, true, true], waits);
+        Assert.False(emptyClaim);
+        Assert.True(claimed);
+        Assert.Equal(new Finished(WorkItemStatus.Completed, "Done.", null, Partial), test.Store.Final(test.Job.Id));
+
+        async Task<bool> WaitsForBackoffAsync(int seconds)
         {
             var claim = test.RunAsync();
             test.Signals.Worker.Pulse();
             test.Time.Advance(TimeSpan.FromSeconds(seconds) - TimeSpan.FromMilliseconds(1));
-            Assert.False(claim.IsCompleted);
+            var early = claim.IsCompleted;
             test.Time.Advance(TimeSpan.FromMilliseconds(1));
-            Assert.True(await claim.WaitAsync(Watchdog));
+            return !early && await claim.WaitAsync(Watchdog);
         }
     }
 
     [Fact]
     public async Task ShutdownCancelsClaimBackoffWithoutAdvancingTime()
     {
+        // Arrange
         await using var test = new Harness();
+        test.Store.FailClaims(new NpgsqlException("Synthetic outage.", new IOException()));
         using var stopping = new CancellationTokenSource();
-        test.Claims.ClaimAsync(stopping.Token).ThrowsAsync(new NpgsqlException("Synthetic outage.", new IOException()));
-
         var claim = test.Worker.ClaimAndRunAsync(stopping.Token);
-        Assert.False(claim.IsCompleted);
+
+        // Act
         await stopping.CancelAsync();
 
+        // Assert
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => claim.WaitAsync(Watchdog));
-        await test.Claims.Received(1).ClaimAsync(stopping.Token);
+        Assert.Null(test.Store.Final(test.Job.Id));
     }
 
     [Theory]
@@ -136,18 +121,22 @@ public sealed class JobWorkerTests
     public async Task TransientFailureRetriesOnlyWhileSafeAndWithinTheAttemptLimit(bool replaySafe, int attempts,
         WorkItemStatus status, int delay, string message)
     {
+        // Arrange
         await using var test = new Harness(job => job with { ReplaySafe = replaySafe, Attempts = attempts },
             new() { RetryDelay = TimeSpan.FromSeconds(200) },
-            async (_, execution, ct) =>
+            async (_, execution, _, ct) =>
             {
                 await execution.ReportAsync(1, 50, "Saved partial progress.", Partial, ct);
                 throw new TransientJobException("Temporary problem.", "provider_unavailable");
             });
 
+        // Act
         await test.RunAsync();
 
-        await test.Queue.Received(1).CheckpointAsync(test.Job, 1, 50, "Saved partial progress.", Partial, Arg.Any<CancellationToken>());
-        await test.AssertFinishedAsync(status, message, "provider_unavailable", null, TimeSpan.FromSeconds(delay));
+        // Assert
+        Assert.Equal(new Checkpoint(1, 50, "Saved partial progress.", Partial), test.Store.LastCheckpoint(test.Job.Id));
+        Assert.Equal(new Finished(status, message, "provider_unavailable", null, TimeSpan.FromSeconds(delay)),
+            test.Store.Final(test.Job.Id));
     }
 
     [Theory]
@@ -156,70 +145,90 @@ public sealed class JobWorkerTests
     public async Task AuthenticationAndPermanentFailuresAreActionableAndDoNotRetry(bool authentication, WorkItemStatus status,
         string code, string message)
     {
-        await using var test = new Harness(run: (_, _, _) => Task.FromException<JobOutcome>(authentication
+        // Arrange
+        await using var test = new Harness(run: (_, _, _, _) => Task.FromException<JobOutcome>(authentication
             ? new JobReconnectException(message, code)
             : new JobFailedException(code, message)));
 
+        // Act
         await test.RunAsync();
 
-        await test.AssertFinishedAsync(status, message, code, null);
+        // Assert
+        Assert.Equal(new Finished(status, message, code, null), test.Store.Final(test.Job.Id));
     }
 
     [Fact]
-    public async Task ResumedJobReceivesTheSavedResultAndSurfacesAPartialFailure()
+    public async Task AResumedJobReceivesTheSavedResultAndSurfacesAPartialFailure()
     {
+        // Arrange
         var failed = Partial with { FailedSteps = 1 };
         (int Checkpoint, int Progress, JobResult? Result) resumed = default;
         await using var test = new Harness(job => job with { Checkpoint = 1, Progress = 50, Result = "saved" },
-            run: (_, execution, _) =>
+            run: (_, execution, _, _) =>
             {
                 resumed = (execution.Checkpoint, execution.Progress, execution.PartialResult);
                 return Task.FromResult(new JobOutcome(failed, "One of two sample reads failed."));
             });
-        test.Queue.ReadResult(test.Job).Returns(Partial);
+        test.Store.SavedResult = _ => Partial;
 
+        // Act
         await test.RunAsync();
 
+        // Assert
         Assert.Equal((1, 50, Partial), resumed);
-        await test.AssertFinishedAsync(WorkItemStatus.Failed, "One of two sample reads failed.", "partial_failure", failed);
+        Assert.Equal(new Finished(WorkItemStatus.Failed, "One of two sample reads failed.", "partial_failure", failed),
+            test.Store.Final(test.Job.Id));
     }
 
     [Fact]
     public async Task AnUnreadableCheckpointDoesNotRunTheHandlerOrOverwriteItsResult()
     {
+        // Arrange
         await using var test = new Harness(job => job with { Checkpoint = 1, Progress = 50, Result = "unreadable" });
-        test.Queue.ReadResult(test.Job).Throws(new CryptographicException());
+        test.Store.SavedResult = _ => throw new CryptographicException();
 
+        // Act
         await test.RunAsync();
 
-        await test.Handler.DidNotReceiveWithAnyArgs().RunAsync(default!, default!, default);
-        await test.AssertFinishedAsync(WorkItemStatus.Failed, "Job failed.", "handler_failed", null);
+        // Assert
+        Assert.Equal(0, test.Handler.Runs);
+        Assert.Equal(new Finished(WorkItemStatus.Failed, "Job failed.", "handler_failed", null), test.Store.Final(test.Job.Id));
     }
 
     [Fact]
-    public async Task ClaimingAJobRecoveredByTheQueueDoesNotInvokeAFinalizerOrHandler()
+    public async Task ClaimingAJobRecoveredByTheQueueRunsNoHandlerAndLeavesItsOutcome()
     {
+        // Arrange
         await using var test = new Harness(job => job with { Status = WorkItemStatus.Cancelled });
 
-        Assert.True(await test.RunAsync());
+        // Act
+        var claimed = await test.RunAsync();
 
-        await test.Handler.DidNotReceiveWithAnyArgs().RunAsync(default!, default!, default);
-        await test.Queue.DidNotReceiveWithAnyArgs().FinishAsync(default!, default, default!, null, null, default, default);
+        // Assert
+        Assert.True(claimed);
+        Assert.Equal(0, test.Handler.Runs);
+        Assert.Null(test.Store.Final(test.Job.Id));
     }
 
     [Fact]
     public async Task AKindRegisteredWithoutSessionRecordingDoesNotJournalConversationPrompts()
     {
+        // Arrange
         var journal = new CopilotSessionJournal(Substitute.For<IOwnerScopeFactory>(), Options.Create(new CopilotOptions()),
             Substitute.For<ITransientFailureDetector>(), NullLogger<CopilotSessionJournal>.Instance);
-        await using var test = new Harness(job => job with { Kind = MailJobKinds.TriageInbox }, run: (_, _, _) =>
+        var journaled = true;
+        await using var test = new Harness(job => job with { Kind = MailJobKinds.TriageInbox }, run: (_, _, _, _) =>
         {
-            Assert.Null(CopilotSessionJournal.Active);
+            journaled = CopilotSessionJournal.Active is not null;
             return Task.FromResult(new JobOutcome(Partial, "Done."));
         }, journal: journal, recordCopilotSessions: false);
 
-        Assert.True(await test.RunAsync());
-        await test.AssertFinishedAsync(WorkItemStatus.Completed, "Done.", null, Partial);
+        // Act
+        await test.RunAsync();
+
+        // Assert
+        Assert.False(journaled);
+        Assert.Equal(new Finished(WorkItemStatus.Completed, "Done.", null, Partial), test.Store.Final(test.Job.Id));
     }
 
     [Theory]
@@ -228,89 +237,199 @@ public sealed class JobWorkerTests
     public async Task LeaseChecksUseTheShorterIntervalAndStopTheHandlerWithoutOverwritingPartialResults(
         int leaseSeconds, int pollSeconds, int intervalSeconds, bool renewalThrows)
     {
-        var renewal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Arrange
         var stopped = new TaskCompletionSource<JobOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var test = new Harness(options: new()
         {
             LeaseDuration = TimeSpan.FromSeconds(leaseSeconds), PollInterval = TimeSpan.FromSeconds(pollSeconds)
-        }, run: async (_, execution, ct) =>
+        }, run: async (_, execution, _, ct) =>
         {
             await execution.ReportAsync(1, 50, "Saved partial progress.", Partial, ct);
             using var registration = ct.Register(() => stopped.TrySetCanceled(ct));
             return await stopped.Task;
         });
-        test.Queue.RenewAsync(test.Job, Arg.Any<CancellationToken>()).Returns(
-            _ =>
-            {
-                renewal.SetResult();
-                return Task.FromResult(true);
-            },
-            _ => renewalThrows ? Task.FromException<bool>(new IOException("Synthetic renewal failure.")) : Task.FromResult(false));
-
-        var run = test.RunAsync();
+        test.Store.Renew = renewal => renewal == 1 ? Task.FromResult(true)
+            : renewalThrows ? Task.FromException<bool>(new IOException("Synthetic renewal failure.")) : Task.FromResult(false);
         var interval = TimeSpan.FromSeconds(intervalSeconds);
-        test.Time.Advance(interval - TimeSpan.FromMilliseconds(1));
-        await test.Queue.DidNotReceiveWithAnyArgs().RenewAsync(default!, default);
-        test.Time.Advance(TimeSpan.FromMilliseconds(1));
-        await renewal.Task.WaitAsync(Watchdog);
-        Assert.False(stopped.Task.IsCompleted);
+        var run = test.RunAsync();
 
+        // Act
+        test.Time.Advance(interval - TimeSpan.FromMilliseconds(1));
+        var renewalsBeforeInterval = test.Store.Renewals;
+        test.Time.Advance(TimeSpan.FromMilliseconds(1));
+        await test.Store.WaitForRenewalsAsync(1).WaitAsync(Watchdog);
+        var stoppedAfterFirstRenewal = stopped.Task.IsCompleted;
         test.Time.Advance(interval);
         await run.WaitAsync(Watchdog);
-
-        Assert.True(stopped.Task.IsCanceled);
-        await test.Queue.Received(1).CheckpointAsync(test.Job, 1, 50, "Saved partial progress.", Partial, Arg.Any<CancellationToken>());
-        await test.AssertFinishedAsync(WorkItemStatus.Failed, "Job failed.", "handler_failed", null, requireCancellation: true);
         test.Time.Advance(interval);
-        await test.Queue.Received(2).RenewAsync(test.Job, Arg.Any<CancellationToken>());
+
+        // Assert
+        Assert.Equal(0, renewalsBeforeInterval);
+        Assert.False(stoppedAfterFirstRenewal);
+        Assert.True(stopped.Task.IsCanceled);
+        Assert.Equal(new Checkpoint(1, 50, "Saved partial progress.", Partial), test.Store.LastCheckpoint(test.Job.Id));
+        Assert.Equal(new Finished(WorkItemStatus.Failed, "Job failed.", "handler_failed", null, RequireCancellation: true),
+            test.Store.Final(test.Job.Id));
+        Assert.Equal(2, test.Store.Renewals);
     }
 
-    private static JobSnapshot TestClaim(JobSnapshot job) => job;
+    private sealed record Checkpoint(int Step, int Progress, string Message, JobResult Result);
+
+    private sealed record Finished(WorkItemStatus Status, string Message, string? Error, JobResult? Result,
+        TimeSpan Delay = default, bool RequireCancellation = false);
+
+    /// <summary>
+    /// Claims queued jobs in order and keeps each one's checkpoint and outcome, so tests assert the job's state rather than
+    /// the worker's calls. It models no lanes, capacity or lease expiry; those stay on PostgreSQL.
+    /// </summary>
+    private sealed class InMemoryJobStore : IJobClaimStore, IJobLeaseStore
+    {
+        private readonly Lock _gate = new();
+        private readonly Queue<JobSnapshot> _queued = new();
+        private readonly Queue<Exception> _claimFailures = new();
+        private readonly Dictionary<Guid, Checkpoint> _checkpoints = [];
+        private readonly Dictionary<Guid, Finished> _finished = [];
+        private readonly SemaphoreSlim _renewed = new(0);
+        private int _renewals;
+
+        public Func<JobSnapshot, JobResult?> SavedResult { get; set; } = _ => null;
+        public Func<int, Task<bool>> Renew { get; set; } = _ => Task.FromResult(true);
+        public bool ResolvedAsSystem { get; private set; } = true;
+        public int Renewals => Volatile.Read(ref _renewals);
+
+        public JobSnapshot Add(JobSnapshot job)
+        {
+            lock (_gate)
+                _queued.Enqueue(job);
+            return job;
+        }
+
+        public void FailClaims(params Exception[] failures)
+        {
+            lock (_gate)
+                foreach (var failure in failures)
+                    _claimFailures.Enqueue(failure);
+        }
+
+        public InMemoryJobStore ResolvedIn(IServiceProvider services)
+        {
+            if (services.GetService<ITayOsUser>() is not null)
+                ResolvedAsSystem = false;
+            return this;
+        }
+
+        public Checkpoint? LastCheckpoint(Guid id)
+        {
+            lock (_gate)
+                return _checkpoints.GetValueOrDefault(id);
+        }
+
+        public Finished? Final(Guid id)
+        {
+            lock (_gate)
+                return _finished.GetValueOrDefault(id);
+        }
+
+        public async Task WaitForRenewalsAsync(int count)
+        {
+            while (Renewals < count)
+                await _renewed.WaitAsync();
+        }
+
+        public Task<JobSnapshot?> ClaimAsync(CancellationToken ct)
+        {
+            lock (_gate)
+            {
+                if (_claimFailures.TryDequeue(out var failure))
+                    return Task.FromException<JobSnapshot?>(failure);
+                return Task.FromResult(_queued.TryDequeue(out var job) ? job : null);
+            }
+        }
+
+        public async Task<bool> RenewAsync(JobSnapshot job, CancellationToken ct)
+        {
+            try
+            {
+                return await Renew(Interlocked.Increment(ref _renewals));
+            }
+            finally
+            {
+                _renewed.Release();
+            }
+        }
+
+        public Task<bool> IsCancellationRequestedAsync(JobSnapshot job, CancellationToken ct) => Task.FromResult(false);
+
+        public Task<bool> CheckpointAsync(JobSnapshot job, int checkpoint, int progress, string message, JobResult result,
+            CancellationToken ct)
+        {
+            lock (_gate)
+                _checkpoints[job.Id] = new(checkpoint, progress, message, result);
+            return Task.FromResult(true);
+        }
+
+        public bool PreservesWriteReceipts(JobKind kind) => false;
+
+        public Task<bool> CheckpointWriteReceiptAsync(JobSnapshot job, int checkpoint, int progress, string message,
+            JobResult result, CancellationToken ct) => CheckpointAsync(job, checkpoint, progress, message, result, ct);
+
+        public Task<bool> FinishAsync(JobSnapshot job, WorkItemStatus status, string message, string? error, JobResult? result,
+            TimeSpan delay, CancellationToken ct, bool requireCancellation = false)
+        {
+            lock (_gate)
+                return Task.FromResult(_finished.TryAdd(job.Id, new(status, message, error, result, delay, requireCancellation)));
+        }
+
+        public JobResult? ReadResult(JobSnapshot job) => SavedResult(job);
+    }
+
+    private sealed class HandlerRuns
+    {
+        private int _runs;
+        public int Runs => Volatile.Read(ref _runs);
+        public void Record() => Interlocked.Increment(ref _runs);
+    }
 
     private sealed class Harness : IAsyncDisposable
     {
         private readonly ServiceProvider _services;
         public FakeTimeProvider Time { get; } = new();
         public JobSignals Signals { get; } = new();
-        public IJobLeaseStore Queue { get; } = Substitute.For<IJobLeaseStore>();
-        public IJobClaimStore Claims { get; } = Substitute.For<IJobClaimStore>();
-        public IJobHandler<DashboardJobPayload> Handler { get; } = Substitute.For<IJobHandler<DashboardJobPayload>>();
+        public InMemoryJobStore Store { get; } = new();
+        public HandlerRuns Handler { get; } = new();
         public JobWorker Worker { get; }
         public JobSnapshot Job { get; }
 
         public Harness(Func<JobSnapshot, JobSnapshot>? configureJob = null, JobRunnerOptions? options = null,
-            Func<DashboardJobPayload, JobContext, CancellationToken, Task<JobOutcome>>? run = null,
-            CopilotSessionJournal? journal = null, bool recordCopilotSessions = true)
+            Func<DashboardJobPayload, JobContext, IServiceProvider, CancellationToken, Task<JobOutcome>>? run = null,
+            CopilotSessionJournal? journal = null, bool recordCopilotSessions = true, bool enqueue = true)
         {
             var job = new JobSnapshot
             {
                 Id = Guid.NewGuid(), OwnerId = Guid.NewGuid(), Kind = MailJobKinds.ClassifyMessages, Attempts = 1, ReplaySafe = true,
                 Status = WorkItemStatus.Running, Payload = JsonSerializer.Serialize(new DashboardJobPayload("mail", "Review", null))
             };
-            Job = TestClaim(configureJob?.Invoke(job) ?? job);
-            Claims.ClaimAsync(default).Returns(Job);
-            Queue.CheckpointAsync(Job, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<JobResult>(), Arg.Any<CancellationToken>())
-                .Returns(true);
-            Handler.RunAsync(Arg.Any<DashboardJobPayload>(), Arg.Any<JobContext>(), Arg.Any<CancellationToken>())
-                .Returns(call => run?.Invoke(call.ArgAt<DashboardJobPayload>(0), call.ArgAt<JobContext>(1), call.ArgAt<CancellationToken>(2))
-                    ?? Task.FromResult(new JobOutcome(Partial, "Done.")));
-            var services = new ServiceCollection().AddScoped(_ => Handler).AddSingleton(Queue).AddSingleton(Claims);
+            Job = configureJob?.Invoke(job) ?? job;
+            if (enqueue)
+                Store.Add(Job);
+            var services = new ServiceCollection()
+                .AddScoped<IJobHandler<DashboardJobPayload>>(sp => new CountingHandler(Handler, run, sp))
+                .AddScoped<IJobClaimStore>(sp => Store.ResolvedIn(sp))
+                .AddScoped<IJobLeaseStore>(sp => Store.ResolvedIn(sp));
             // The worker opens each job's user through the user features.
             services.AddTayOsUserHost().AddLogging().TryAddSingleton(TimeProvider.System);
             services.AddTaylorOsExecutionScopes();
             _services = services.BuildServiceProvider(validateScopes: true);
             var failures = Substitute.For<ITransientFailureDetector>();
             failures.IsTransient(Arg.Any<Exception>()).Returns(true);
-            Worker = new JobWorker(Signals, _services.GetRequiredService<IOwnerScopeFactory>(),
+            var runnerOptions = Options.Create(options ?? new());
+            var cycle = new JobDispatchCycle(Signals, _services.GetRequiredService<IOwnerScopeFactory>(),
                 [JobRegistration.For<DashboardJobPayload>(Job.Kind) with { RecordCopilotSessions = recordCopilotSessions }],
-                Options.Create(options ?? new()), Time, NullLogger<JobWorker>.Instance, failures, copilotSessions: journal);
+                runnerOptions, NullLogger<JobDispatchCycle>.Instance, Time, copilotSessions: journal);
+            Worker = new JobWorker(cycle, Signals, runnerOptions, Time, NullLogger<JobWorker>.Instance, failures);
         }
 
         public Task<bool> RunAsync() => Worker.ClaimAndRunAsync(default);
-
-        public Task AssertFinishedAsync(WorkItemStatus status, string message, string? error, JobResult? result, TimeSpan delay = default,
-            bool requireCancellation = false) =>
-            Queue.Received(1).FinishAsync(Job, status, message, error, result, delay, default, requireCancellation);
 
         public async ValueTask DisposeAsync()
         {
@@ -319,10 +438,14 @@ public sealed class JobWorkerTests
         }
     }
 
-    private sealed class DelegateHandler(IServiceProvider services, Func<IServiceProvider, JobContext, Task<JobOutcome>> run)
+    private sealed class CountingHandler(HandlerRuns runs,
+        Func<DashboardJobPayload, JobContext, IServiceProvider, CancellationToken, Task<JobOutcome>>? run, IServiceProvider services)
         : IJobHandler<DashboardJobPayload>
     {
-        public Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext execution, CancellationToken ct) =>
-            run(services, execution);
+        public Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext execution, CancellationToken ct)
+        {
+            runs.Record();
+            return run?.Invoke(payload, execution, services, ct) ?? Task.FromResult(new JobOutcome(Partial, "Done."));
+        }
     }
 }

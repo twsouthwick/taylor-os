@@ -17,6 +17,9 @@ namespace TayOs.Tests;
 [Collection(AppHostCollection.Name)]
 public sealed class PostgresJobQueueTests(PostgresFixture postgres)
 {
+    // Rows are stamped with a fixed instant, so no assertion depends on the wall clock.
+    private static readonly DateTimeOffset CreatedAt = new(2026, 12, 1, 9, 0, 0, TimeSpan.Zero);
+
     [PostgresFact]
     public async Task EnqueuePublishesOnlyAfterTheJobIsVisibleToAnotherConnection()
     {
@@ -480,10 +483,10 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
                 {
                     await using var db = test.Factory.CreateDbContext();
                     db.SetOwner(owner);
-                    db.Owners.Add(new OwnerRecord { Id = owner, CreatedAtUtc = DateTimeOffset.UtcNow });
+                    db.Owners.Add(new OwnerRecord { Id = owner, CreatedAtUtc = CreatedAt });
                     db.AccountConnections.AddRange(new[] { "personal", "workiq" }.Select(alias => new AccountConnection
                     {
-                        OwnerId = owner, Alias = alias, Provider = "synthetic", CreatedAtUtc = DateTimeOffset.UtcNow
+                        OwnerId = owner, Alias = alias, Provider = "synthetic", CreatedAtUtc = CreatedAt
                     }));
                     await db.SaveChangesAsync();
                 }

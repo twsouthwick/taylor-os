@@ -212,12 +212,11 @@ public sealed class CopilotSessionRecordingTests
         registrations.AddTayOsUserHost().AddLogging().TryAddSingleton(TimeProvider.System);
         registrations.AddTaylorOsExecutionScopes();
         await using var services = registrations.BuildServiceProvider(validateScopes: true);
-        using var worker = new JobWorker(new JobSignals(), services.GetRequiredService<IOwnerScopeFactory>(),
+        var cycle = new JobDispatchCycle(new JobSignals(), services.GetRequiredService<IOwnerScopeFactory>(),
             [JobRegistration.For<DashboardJobPayload>(job.Kind)], Options.Create(new JobRunnerOptions()),
-            new FakeTimeProvider(), NullLogger<JobWorker>.Instance, Substitute.For<ITransientFailureDetector>(),
-            copilotSessions: test.Journal);
+            NullLogger<JobDispatchCycle>.Instance, new FakeTimeProvider(), copilotSessions: test.Journal);
 
-        Assert.True(await worker.ClaimAndRunAsync(default));
+        Assert.True(await cycle.RunOnceAsync(default));
 
         var session = Assert.Single(test.Store.Sessions);
         Assert.Equal((job.OwnerId, job.Id, job.Attempts), (session.OwnerId, session.JobId, session.Attempt));

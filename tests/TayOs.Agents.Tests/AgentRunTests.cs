@@ -470,8 +470,8 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         var retained = (await history.ReadAsync(completed, default))!;
         var clock = new FakeTimeProvider(retained.Run.CompletedAt!.Value.AddDays(30).AddSeconds(-1));
         var jobLifecycle = aliceScope.ServiceProvider.GetRequiredService<IJobLifecycleStore>();
-        var retention = new DatabaseRetentionStore(factory, clock, jobLifecycle);
-        await retention.PruneAsync(default);
+        var retention = new JobHistoryRetention(factory, jobLifecycle);
+        await retention.PruneAsync(clock.GetUtcNow(), default);
         Assert.Equal("Synthetic result.", (await history.ReadAsync(completed, default))!.Result!.Text);
         Assert.Equal("Synthetic result.", (await history.ReadAsync(queued, default))!.LastSuccessful!.Text);
 
@@ -479,7 +479,7 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         var approval = await otherRuns.AuthorizeAsync(definition, default);
         var other = await otherRuns.StartAsync("queued", definition, AgentRunTrigger.Manual, true, default, approval);
         clock.Advance(TimeSpan.FromSeconds(1));
-        await retention.PruneAsync(default);
+        await retention.PruneAsync(clock.GetUtcNow(), default);
         Assert.Null(await history.ReadAsync(completed, default));
         Assert.Null((await history.ReadAsync(queued, default))!.LastSuccessful);
         Assert.Equal(queued, Assert.Single((await history.ListAsync(null, default)).Runs).Id);
