@@ -2,7 +2,7 @@
     <AntiforgeryToken />
     @foreach (var area in Access)
     {
-        <input type="hidden" name="access" value="@((int)area)" />
+        <input type="hidden" name="access" value="@area" />
     }
     <button type="submit" class="@ButtonClass">@Label</button>
 </form>
@@ -14,7 +14,7 @@
     [Parameter, EditorRequired] public string Label { get; set; } = "";
 
     [Parameter] public AccountActionKind Kind { get; set; }
-    [Parameter] public IReadOnlyList<ConnectedAccountAccess> Access { get; set; } = [];
+    [Parameter] public IReadOnlyList<string> Access { get; set; } = [];
 
     private string? ButtonClass => Kind switch
     {

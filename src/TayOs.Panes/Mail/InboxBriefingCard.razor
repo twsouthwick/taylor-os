@@ -159,7 +159,7 @@
             @if (_state.Mailbox is { CanMoveMail: false } mailbox)
             {
                 <span>This account doesn't allow Taylor OS to move mail.</span>
-                <MissingAccountAccess Alias="@mailbox.Alias" Access="TayOs.Accounts.ConnectedAccountAccess.MailWrite" />
+                <MissingAccountAccess Alias="@mailbox.Alias" Access="TayOs.Accounts.MailAccountAccess.Write" Label="Move mail" />
             }
             else
             {

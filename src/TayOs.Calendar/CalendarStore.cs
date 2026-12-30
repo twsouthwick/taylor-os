@@ -208,7 +208,7 @@ internal sealed class CalendarStore(ITayOsUser user, IConnectedAccountState acco
     private static JobLease Lease(CalendarJobFence fence) => new(fence.OwnerId, fence.JobId, fence.LeaseToken);
 
     private static IQueryable<ConnectedAccountState> WithCalendar(IConnectedAccountState accounts, TayOsDbContextBase db) =>
-        accounts.Query(db).Where(account => (account.Access & ConnectedAccountAccess.CalendarRead) != 0);
+        accounts.Query(db).Where(account => ConnectedAccountState.HasAccess(account.AccessIds, CalendarAccountAccess.ReadId));
 
     private static Task<CalendarSettingsRow?> FindSettingsAsync(TayOsDbContextBase db, string alias, CancellationToken ct) =>
         db.CalendarSettings.SingleOrDefaultAsync(row => row.ConnectionAlias == alias, ct);

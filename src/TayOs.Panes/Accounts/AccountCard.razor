@@ -1,3 +1,5 @@
+@implements IDisposable
+
 <li class="account-card" id="@AccountSetupLinks.AccountAnchor(Account.Alias)" tabindex="-1">
     <div class="account-card__header">
         <div class="account-card__identity">
@@ -7,7 +9,7 @@
             </div>
             @if (!Account.SavedSignInUnreadable)
             {
-                <p class="account-card__summary">@AccountAccessText.Summary(Account.Access, Account.Provider?.Areas)</p>
+                <p class="account-card__summary">@AccountAccessText.Summary(Account.Access, Account.Provider?.Areas ?? Account.PreviousAccessAreas)</p>
             }
             @if (Account.SavedSignInUnreadable)
             {
@@ -15,7 +17,7 @@
                     <strong>@AccountConnectionGroup.UnreadableAttention.Label</strong>. @AccountConnectionGroup.UnreadableAttention.Reason
                 </p>
             }
-            else if (Account.NeedsReconnect)
+            else if (NeedsUpdate)
             {
                 <p class="account-card__warning" role="status">
                     @ReconnectMessage
@@ -24,6 +26,10 @@
             else if (Account.CalendarSyncWarning is { } warning)
             {
                 <p class="account-card__warning" role="status">@warning</p>
+            }
+            @if (!Account.SavedSignInUnreadable && !NeedsUpdate && Account.KeyCredential?.DaysRemaining is > 0 and var days)
+            {
+                <p class="account-card__warning" role="status">Key expires in @days @(days == 1 ? "day" : "days").</p>
             }
             @if (Account.UsesUnencryptedHttp)
             {
@@ -35,7 +41,7 @@
     {
         @if (Account.ChangeAccessAction is { } reconnect && Account.Provider is { } provider)
         {
-            var access = provider.Areas.Where(area => Account.Access.HasFlag(area.Access)).Select(area => area.Access).ToArray();
+            var access = provider.Areas.Where(area => Account.Access.Contains(area.Id)).Select(area => area.Id).ToArray();
             @if (provider.CredentialFields is null && access.Length > 0)
             {
                 <AccountActionForm Action="@reconnect" Label="Reconnect" Kind="AccountActionKind.Primary" Access="access" />
@@ -54,9 +60,9 @@
         <div class="account-card__sections">
             @if (Account.ChangeAccessAction is { } changeAction && Account.Provider is { } accountProvider)
             {
-                <AccountCardSection Alias="@Account.Alias" Section="access" Title="@(UsesCredentials ? "Update credentials" : "Change access")"
+                <AccountCardSection Alias="@Account.Alias" Section="access" Title="@(UsesKey ? "Update key" : UsesCredentials ? "Update credentials" : "Change access")"
                                     Summary="@AccessSummary"
-                                    Attention="@(Account.AddAccess.HasValue || Account.NeedsReconnect)" FocusOnOpen="@(Account.Setup is not null)">
+                                    Attention="@(Account.AddAccess.HasValue || NeedsUpdate)" FocusOnOpen="@(Account.Setup is not null)">
                     <AccountAccessChooser @key="(Account.Access, Account.AddAccess, Account.Setup)" Provider="accountProvider" Action="@changeAction"
                                           Initial="@(Account.Access | SuggestedRead)" Setup="Account.Setup" DisplayName="@Account.DisplayName" />
                     @if (accountProvider.PermissionsUrl is { } permissions)
@@ -98,18 +104,70 @@
     [Parameter] public EventCallback<AccountCalendarChange> OnCalendarChange { get; set; }
     [Parameter] public PaneViewContext? FolderContext { get; set; }
 
-    private bool ShowFolders => FolderContext is not null && Account.Access.HasFlag(ConnectedAccountAccess.MailRead);
+    private bool ShowFolders => FolderContext is not null && Account.Access.Contains(MailAccountAccess.Read);
     private bool UsesCredentials => Account.Provider?.CredentialFields is not null;
-    private string ReconnectMessage => Account.ChangeAccessAction is null ? "Reconnect required."
+    private bool UsesKey => Account.KeyCredential is not null;
+    private bool NeedsUpdate => Account.NeedsReconnect || Account.KeyCredential?.IsExpired == true;
+    private string ReconnectMessage => UsesKey ? "Update your key to use this account again."
+        : Account.ChangeAccessAction is null ? "Reconnect required."
         : UsesCredentials ? "Reconnect required. Update your credentials." : "Reconnect required. Use Change access to sign in again.";
 
-    private ConnectedAccountAccess SuggestedRead => Account.AddAccess is
-        ConnectedAccountAccess.MailRead or ConnectedAccountAccess.CalendarRead or ConnectedAccountAccess.TasksRead
-        ? Account.AddAccess.Value : ConnectedAccountAccess.None;
+    private ConnectedAccountAccess SuggestedRead => Account.AddAccess is { } requested && Account.Provider is { } provider
+        ? AccountAccessText.SuggestedRead(provider.Areas, requested)
+        : ConnectedAccountAccess.None;
 
     // The card header already states the current access, so this section only flags what needs action.
-    private string? AccessSummary => Account.NeedsReconnect ? "Reconnect required"
+    private string? AccessSummary => NeedsUpdate ? UsesKey ? "Key update required" : "Reconnect required"
         : Account.AddAccess.HasValue ? "More access requested" : null;
+
+    private AccountKeyCredential? _observedKey;
+    private CancellationTokenSource? _expiryWatcher;
+
+    protected override void OnParametersSet()
+    {
+        if (ReferenceEquals(_observedKey, Account.KeyCredential))
+            return;
+        StopWatchingExpiry();
+        _observedKey = Account.KeyCredential;
+        if (_observedKey is { ExpiresAtUtc: not null, IsExpired: false } key)
+        {
+            _expiryWatcher = new CancellationTokenSource();
+            _ = WatchExpiryAsync(key, _expiryWatcher.Token);
+        }
+    }
+
+    private async Task WatchExpiryAsync(AccountKeyCredential key, CancellationToken ct)
+    {
+        try
+        {
+            while (!key.IsExpired)
+            {
+                await key.WaitForNextChangeAsync(ct);
+                await InvokeAsync(() =>
+                {
+                    if (!ct.IsCancellationRequested)
+                        StateHasChanged();
+                });
+                ct.ThrowIfCancellationRequested();
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            await DispatchExceptionAsync(ex);
+        }
+    }
+
+    private void StopWatchingExpiry()
+    {
+        _expiryWatcher?.Cancel();
+        _expiryWatcher?.Dispose();
+        _expiryWatcher = null;
+    }
+
+    public void Dispose() => StopWatchingExpiry();
 
     private string CalendarSummary(CalendarAccount calendars) => CalendarError is not null
         ? "Couldn't save the last change"

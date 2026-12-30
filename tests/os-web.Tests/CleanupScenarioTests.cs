@@ -153,7 +153,7 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
 
         Assert.Equal(CleanupPlanStatus.Expired, (await Plans(test).GetLatestAsync(alias, default))!.Status);
         Assert.Null(await test.Orchestrator.GetByIdAsync(apply.Id));
-        Assert.Equal(ConnectedAccountAccess.MailRead, (await test.Alice.AccountConnections()
+        Assert.Equal(MailAccountAccess.Read, (await test.Alice.AccountConnections()
             .GetGrantAsync(alias, default))!.Access);
         await Assert.ThrowsAsync<InvalidOperationException>(() => test.Orchestrator.QueueAsync(Apply(alias, plan, plan.Digest)));
         Assert.Empty(test.Provider.AttemptedWrites);
@@ -451,14 +451,14 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
         var bobsPreview = await PrepareAsync(test, test.OtherOwnerId, bobs);
         var target = Assert.IsType<ReconnectTarget>(await accounts.GetReconnectTargetAsync(provider, first, default));
         Assert.Equal("account-mismatch", await accounts.SaveAsync(provider, target, new ProviderAccount("second", "first@example.test"),
-            Tokens("updated"), default, access: ConnectedAccountAccess.MailRead));
+            Tokens("updated"), default, access: MailAccountAccess.Read));
         Assert.Equal("synthetic-refresh", (await accounts.GetGrantAsync(first, default))!.Tokens.RefreshToken);
         await AssertPreviewAsync(test, test.OwnerId, preview, exists: true);
 
         Assert.Equal("reconnected", await accounts.SaveAsync(provider, target, new ProviderAccount("first", "first@example.test"),
-            Tokens("updated"), default, access: ConnectedAccountAccess.MailRead));
+            Tokens("updated"), default, access: MailAccountAccess.Read));
         Assert.Equal("connection-changed", await accounts.SaveAsync(provider, target, new ProviderAccount("first", "first@example.test"),
-            Tokens("stale"), default, access: ConnectedAccountAccess.MailRead));
+            Tokens("stale"), default, access: MailAccountAccess.Read));
         Assert.Equal("updated", (await accounts.GetGrantAsync(first, default))!.Tokens.RefreshToken);
         await AssertPreviewAsync(test, test.OwnerId, preview, exists: false);
         await AssertPreviewAsync(test, test.OwnerId, secondPreview, exists: true);
@@ -469,7 +469,7 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
 
         var current = await accounts.GetReconnectTargetAsync(provider, first, default);
         Assert.Equal("reconnected", await accounts.SaveAsync(provider, current, new ProviderAccount("first", "first@example.test"),
-            Tokens("restored"), default, ConnectedAccountAccess.MailRead | ConnectedAccountAccess.MailWrite));
+            Tokens("restored"), default, MailAccountAccess.Read | MailAccountAccess.Write));
         var toRemove = await PrepareAsync(test, test.OwnerId, first);
         Assert.Equal(provider, await accounts.RemoveAsync(first, default));
         Assert.Null(await test.Alice.ReadAccountAsync(first, default));
@@ -568,7 +568,7 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
         var target = await accounts.GetReconnectTargetAsync(provider, alias, default);
         return await accounts.SaveAsync(provider, target, new ProviderAccount(subject, $"{subject}@example.test"),
             new DelegatedTokens($"synthetic-access-{subject}", "synthetic-refresh", DateTimeOffset.UtcNow.AddHours(1),
-                InboxDatabaseTest.GoogleClientId), default, access: ConnectedAccountAccess.MailRead);
+                InboxDatabaseTest.GoogleClientId), default, access: MailAccountAccess.Read);
     }
 
     /// <summary>A completed cleanup preview and a prepared mailbox operation on one connection.</summary>

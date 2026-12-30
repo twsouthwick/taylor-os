@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using TayOs.Accounts;
 using TayOs.Data;
 using TayOs.Services;
@@ -33,6 +34,11 @@ public sealed record ProviderHttpClient(string Name);
 
 public static class TayOsBuilderExtensions
 {
+    private sealed record AccessAreaRegistration(AccountAccessDefinition Definition) : IConfigureOptions<ConnectedAccountScopeOptions>
+    {
+        public void Configure(ConnectedAccountScopeOptions options) => options.RegisterAccessArea(Definition);
+    }
+
     private static readonly object Key = new();
     private static readonly object AccountProviderHandlersKey = new();
     private static readonly object ProviderHttpClientHandlersKey = new();
@@ -115,14 +121,17 @@ public static class TayOsBuilderExtensions
                 metadata);
         }
 
-        public ITayOsBuilder AddCredentialAccountAccess(string provider, ConnectedAccountAccess access, params Type[] features)
+        public ITayOsBuilder AddCredentialAccountAccess(string provider, string access, params Type[] features) =>
+            tayOs.AddCredentialAccountAccess(provider, access, includesWriteAccess: false, features);
+
+        public ITayOsBuilder AddCredentialAccountAccess(string provider, string access, bool includesWriteAccess, params Type[] features)
         {
-            tayOs.Builder.Services.PostConfigure<ConnectedAccountScopeOptions>(options => options.AddCredentialAccess(provider, access, features));
+            tayOs.Builder.Services.PostConfigure<ConnectedAccountScopeOptions>(options => options.AddCredentialAccess(provider, access, features, includesWriteAccess));
             return tayOs;
         }
 
         /// <summary>Registers a capability of a provider-managed account that has no external credentials.</summary>
-        public ITayOsBuilder AddLocalAccountAccess(string provider, ConnectedAccountAccess access, params Type[] features) =>
+        public ITayOsBuilder AddLocalAccountAccess(string provider, string access, params Type[] features) =>
             tayOs.AddCredentialAccountAccess(provider, access, features);
 
         /// <summary>
@@ -144,16 +153,25 @@ public static class TayOsBuilderExtensions
             .Select(service => service.ImplementationInstance)
             .OfType<AccountProviderDefinition>();
 
-        public ITayOsBuilder AddAccountScopes(string provider, ConnectedAccountAccess access,
-            IReadOnlyList<string> scopes, params Type[] features)
+        public ITayOsBuilder AddAccountScopes(string provider, string access, IReadOnlyList<string> scopes, params Type[] features) =>
+            tayOs.AddAccountScopes(provider, access, scopes, includesWriteAccess: false, features);
+
+        public ITayOsBuilder AddAccountScopes(string provider, string access, IReadOnlyList<string> scopes,
+            bool includesWriteAccess, params Type[] features)
         {
-            tayOs.Builder.Services.PostConfigure<ConnectedAccountScopeOptions>(options => options.Add(provider, access, scopes, features));
+            tayOs.Builder.Services.PostConfigure<ConnectedAccountScopeOptions>(options => options.Add(provider, access, scopes, features, includesWriteAccess));
             return tayOs;
         }
 
-        public ITayOsBuilder AddAccountAccessArea(ConnectedAccountAccess access, string label)
+        public ITayOsBuilder AddAccountAccessArea(AccountAccessDefinition definition)
         {
-            tayOs.Builder.Services.Configure<ConnectedAccountScopeOptions>(options => options.RegisterAccessArea(access, label));
+            var services = tayOs.Builder.Services;
+            services.AddOptions();
+            if (!services.Any(service => !service.IsKeyedService
+                && service.ImplementationInstance is AccessAreaRegistration registration && registration.Definition == definition))
+            {
+                services.AddSingleton<IConfigureOptions<ConnectedAccountScopeOptions>>(new AccessAreaRegistration(definition));
+            }
             return tayOs;
         }
 

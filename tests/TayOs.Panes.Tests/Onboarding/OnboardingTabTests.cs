@@ -61,7 +61,7 @@ public sealed class OnboardingTabTests
     {
         await using var fixture = new Fixture(new IntegrationProviderChoice(AccountIntegration, false));
         fixture.User.Features.SetKeyed("offline", new AccountProviderUnavailable("offline", AccountIntegration.Id,
-            "Saved account", ConnectedAccountAccess.MailRead));
+            "Saved account", MailAccountAccess.Read));
         fixture.User.Features.SetKeyed("repair", BoundAccount("repair", "Account needing repair"));
         var reconnect = new WorkItemProgress("sample-job", "fixture", "Sync", WorkItemStatus.Reconnect, 0, "",
             DateTimeOffset.UnixEpoch, [], []) { ConnectionAlias = "repair" };

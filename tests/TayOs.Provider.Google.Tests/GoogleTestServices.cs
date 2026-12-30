@@ -38,7 +38,7 @@ internal static class GoogleTestServices
     {
         public IConnectedAccount Host { get; } = new Account();
         public IServiceProvider Services => services;
-        public ConnectedAccountAccess Access => ConnectedAccountAccess.MailRead | ConnectedAccountAccess.CalendarRead;
+        public ConnectedAccountAccess Access => MailAccountAccess.Read | CalendarAccountAccess.Read;
         public Guid Revision => Guid.Empty;
         public IAccessTokenSource Tokens => tokens;
         public HttpClient Http => http;

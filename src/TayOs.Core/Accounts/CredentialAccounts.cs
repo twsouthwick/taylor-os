@@ -14,6 +14,7 @@ public sealed record AccountCredentialField(string Name, string Label, AccountCr
 /// <summary>A server address (which may itself be secret) and an optional HTTP Authorization header.</summary>
 public sealed record ServerAccountCredential(Uri Address, string? Authorization = null)
 {
+    public DateTimeOffset? ExpiresAtUtc { get; init; }
     /// <summary>The host-confirmed private IP, stored with the protected credential. Providers do not set it.</summary>
     public string? ConfirmedAddress { get; init; }
 
@@ -23,11 +24,41 @@ public sealed record ServerAccountCredential(Uri Address, string? Authorization 
 /// <summary>Safe marker for Settings; carries no credential or endpoint details.</summary>
 public sealed record AccountCredentialUpdateRequired;
 
+/// <summary>Expiry metadata only; contains no credential or endpoint details.</summary>
+public sealed class AccountKeyCredential(DateTimeOffset? expiresAtUtc, TimeProvider time)
+{
+    public DateTimeOffset? ExpiresAtUtc => expiresAtUtc;
+    public bool IsExpired => expiresAtUtc <= time.GetUtcNow();
+    public int? DaysRemaining => expiresAtUtc is { } expiry
+        ? Math.Max(0, (int)Math.Ceiling((expiry - time.GetUtcNow()).TotalDays)) : null;
+
+    public Task WaitForNextChangeAsync(CancellationToken ct)
+    {
+        if (expiresAtUtc is not { } expiry || expiry - time.GetUtcNow() is not { Ticks: > 0 } remaining)
+            return Task.CompletedTask;
+
+        var untilNextDay = remaining - TimeSpan.FromDays(Math.Ceiling(remaining.TotalDays) - 1);
+        return Task.Delay(TimeSpan.FromMilliseconds(Math.Ceiling(untilNextDay.TotalMilliseconds)), time, ct);
+    }
+}
+
+/// <summary>Provider-authored feedback must be safe to show to the owner and must never include submitted values.</summary>
+public abstract record CredentialVerification
+{
+    private CredentialVerification() { }
+
+    public sealed record Accepted(ProviderAccount Profile, DateTimeOffset? ExpiresAtUtc = null) : CredentialVerification;
+    public sealed record Refused(string Reason) : CredentialVerification;
+    public sealed record Confirm(ProviderAccount Profile, string Warning, DateTimeOffset? ExpiresAtUtc = null) : CredentialVerification;
+}
 /// <summary>Safe Settings marker for a private credential connection that uses unencrypted HTTP.</summary>
 public sealed record AccountCredentialUsesHttp;
 
 public interface ICredentialAccountProvider : IAccountProvider
 {
+    /// <summary>Use key-specific Settings labels, including for keys with no expiry.</summary>
+    bool UsesKey => this is ICredentialAccountExchange or ICredentialAccountTokenSource;
+
     /// <summary>Validates and normalizes submitted values. Return null for invalid input; never include it in errors.</summary>
     ServerAccountCredential? Validate(IReadOnlyDictionary<string, string> fields);
 
@@ -36,4 +67,26 @@ public interface ICredentialAccountProvider : IAccountProvider
     /// Return a stable, non-secret identity and safe default display name, or null if verification failed.
     /// </summary>
     Task<ProviderAccount?> VerifyAsync(HttpClient client, ConnectedAccountAccess access, CancellationToken ct);
+
+    /// <summary>Verify access and optionally refuse a key or require owner confirmation.</summary>
+    async Task<CredentialVerification?> CheckAsync(HttpClient client, ConnectedAccountAccess access, CancellationToken ct) =>
+        await VerifyAsync(client, access, ct) is { } profile ? new CredentialVerification.Accepted(profile) : null;
+}
+
+/// <summary>Exchange submitted values for a storable credential. Never return the submitted password.</summary>
+public interface ICredentialAccountExchange : ICredentialAccountProvider
+{
+    Task<ServerAccountCredential?> ExchangeAsync(HttpClient client, IReadOnlyDictionary<string, string> fields,
+        CancellationToken ct);
+}
+
+/// <summary>Exchange a saved key for authorization for the same origin. The supplied client authenticates with the key.</summary>
+public interface ICredentialAccountTokenSource : ICredentialAccountProvider
+{
+    Task<CredentialAccessToken> GetAccessTokenAsync(HttpClient client, CancellationToken ct);
+}
+
+public sealed record CredentialAccessToken(string Authorization, DateTimeOffset ExpiresAtUtc)
+{
+    public override string ToString() => nameof(CredentialAccessToken);
 }

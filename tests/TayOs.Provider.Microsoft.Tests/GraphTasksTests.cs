@@ -284,14 +284,15 @@ public sealed class GraphTasksTests
     }
 
     [Theory]
-    [InlineData(true, ConnectedAccountAccess.None, false, false)]
-    [InlineData(true, ConnectedAccountAccess.TasksRead, true, false)]
-    [InlineData(true, ConnectedAccountAccess.TasksWrite, true, true)]
-    [InlineData(false, ConnectedAccountAccess.TasksWrite, false, false)]
-    public void BindsOnlyTheFeaturesCoveredByTheMicrosoftRowAndGrant(bool microsoft, ConnectedAccountAccess access, bool read, bool write)
+    [InlineData(true, null, false, false)]
+    [InlineData(true, TasksAccountAccess.ReadId, true, false)]
+    [InlineData(true, TasksAccountAccess.WriteId, true, true)]
+    [InlineData(false, TasksAccountAccess.WriteId, false, false)]
+    public void BindsOnlyTheFeaturesCoveredByTheMicrosoftRowAndGrant(bool microsoft, string? id, bool read, bool write)
     {
         // Arrange
         using var graph = new FakeGraph();
+        ConnectedAccountAccess access = id is null ? default : new(id);
 
         // Act
         var features = graph.Bind(microsoft, access);
@@ -343,7 +344,7 @@ public sealed class GraphTasksTests
             var builder = MicrosoftTestServices.CreateBuilder();
             builder.Services.AddHttpClient("GraphTasks").ConfigurePrimaryHttpMessageHandler(() => this);
             services = builder.Services.BuildServiceProvider();
-            var features = Bind(true, ConnectedAccountAccess.TasksWrite);
+            var features = Bind(true, TasksAccountAccess.Write);
             Reader = Assert.IsAssignableFrom<ITaskReadFeature>(features.Get<ITaskReadFeature>());
             Writer = Assert.IsAssignableFrom<ITaskWriteFeature>(features.Get<ITaskWriteFeature>());
         }
@@ -355,8 +356,10 @@ public sealed class GraphTasksTests
 
         public IFeatureCollection Bind(bool microsoft, ConnectedAccountAccess access)
         {
+            if (access.Contains(TasksAccountAccess.WriteId))
+                access |= TasksAccountAccess.Read;
             var scopes = services.GetRequiredService<IOptions<ConnectedAccountScopeOptions>>().Value.Requests
-                .Where(request => request.Provider == ConnectedAccountProviders.Graph && access.IncludingReads().HasFlag(request.Access))
+                .Where(request => request.Provider == ConnectedAccountProviders.Graph && access.Contains(request.Access))
                 .SelectMany(request => request.Features).ToHashSet();
             return MicrosoftTestServices.Features(services, unused, new MicrosoftTestServices.TestTokens(() =>
             {

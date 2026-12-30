@@ -22,8 +22,8 @@ namespace TayOs.Tests;
 [Collection(AppHostCollection.Name)]
 public sealed class CalendarSyncTests(PostgresFixture postgres)
 {
-    private const ConnectedAccountAccess MailAndCalendar = ConnectedAccountAccess.MailRead | ConnectedAccountAccess.CalendarRead;
-    private const ConnectedAccountAccess GraphMailAndCalendar = MailAndCalendar | ConnectedAccountAccess.CalendarWrite;
+    private static readonly ConnectedAccountAccess MailAndCalendar = MailAccountAccess.Read | CalendarAccountAccess.Read;
+    private static readonly ConnectedAccountAccess GraphMailAndCalendar = MailAndCalendar | CalendarAccountAccess.Write;
 
     [PostgresFact]
     public async Task CalendarJobsKeepLastGoodSnapshotAndSettingsOwnedAcrossAccounts()
@@ -245,7 +245,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         Assert.Equal("reconnected", await (await connections(owner)).SaveAsync(ConnectedAccountProviders.Graph, mailOnlyTarget,
             new("second-outlook", "second-outlook"),
             new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default));
-        Assert.Equal(ConnectedAccountAccess.MailRead,
+        Assert.Equal(MailAccountAccess.Read,
             Assert.Single(await (await connections(owner)).LoadAllAsync(default), a => a.ConnectionId == secondAlias).Access);
         Assert.DoesNotContain(await calendars(owner).ReadAsync(default), account => account.Id == secondAlias);
         await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(owner, secondAlias));
@@ -266,7 +266,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         {
             Assert.Equal("connected", await (await connections(id)).SaveAsync(providerName, null, new(subject, subject),
                 new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default,
-                access: capabilities ?? (providerName == ConnectedAccountProviders.Graph ? GraphMailAndCalendar : ConnectedAccountAccess.MailRead)));
+                access: capabilities ?? (providerName == ConnectedAccountProviders.Graph ? GraphMailAndCalendar : MailAccountAccess.Read)));
             return Assert.Single(await (await connections(id)).GetStore(providerName).LoadAllAsync(default),
                 a => a.DisplayName == subject).ConnectionId;
         }

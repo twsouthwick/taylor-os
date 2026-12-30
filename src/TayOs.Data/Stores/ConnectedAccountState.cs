@@ -1,6 +1,5 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using TayOs.Accounts;
 using TayOs.Data;
 using TayOs.Plugins;
 
@@ -20,7 +19,7 @@ internal sealed class EfConnectedAccountState(IEnumerable<ProviderAccountStateQu
             Provider = account.Provider,
             Revision = Guid.Empty,
             CacheGeneration = 0,
-            Access = ConnectedAccountAccess.None
+            AccessIds = new string[0]
         });
         // IgnoreQueryFilters affects the entire composed query, so apply it only for system contexts.
         return db.CurrentOwnerId is null ? accounts.IgnoreQueryFilters() : accounts;

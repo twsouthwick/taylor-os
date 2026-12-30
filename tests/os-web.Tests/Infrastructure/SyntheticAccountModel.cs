@@ -41,7 +41,7 @@ public sealed class InitialSyntheticAccounts : Migration
                 "ProviderAccountId" varchar(255) COLLATE "C" NOT NULL,
                 "Revision" uuid NOT NULL,
                 "ProtectedTokens" bytea NOT NULL,
-                "Access" integer NOT NULL,
+                "Access" text[] NOT NULL,
                 PRIMARY KEY ("OwnerId", "Alias"),
                 UNIQUE ("OwnerId", "ProviderAccountId"),
                 FOREIGN KEY ("OwnerId", "Alias") REFERENCES public.account_connections ("OwnerId", "Alias") ON DELETE CASCADE

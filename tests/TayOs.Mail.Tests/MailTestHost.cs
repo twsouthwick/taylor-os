@@ -68,7 +68,7 @@ internal sealed class MailTestHost : IAsyncDisposable
 
     public static async Task<MailTestHost> CreateAsync(IInboxChangesFeature? inbox = null, IMailFoldersFeature? folders = null,
         IInboxBriefingSource? briefings = null, IChatClient? chat = null,
-        ConnectedAccountAccess access = ConnectedAccountAccess.MailRead, bool superseded = false, bool missingGrant = false,
+        ConnectedAccountAccess? access = null, bool superseded = false, bool missingGrant = false,
         bool embeddings = false, IConversationFeature? conversations = null, IMailMoveFeature? mover = null,
         IRawMessageFeature? raw = null, IOneClickUnsubscribeVerifier? verifier = null, IOneClickUnsubscribeSender? sender = null,
         TimeProvider? time = null, IMessageBodyFeature? bodyReader = null,
@@ -121,7 +121,7 @@ internal sealed class MailTestHost : IAsyncDisposable
                 test._state.Set(new()
                 {
                     OwnerId = test._owner, Alias = Alias, DisplayName = "Work mailbox", Provider = "fake",
-                    Revision = test.Revision, Access = access
+                    Revision = test.Revision, AccessIds = [.. (access ?? MailAccountAccess.Read).Ids]
                 });
             var account = Substitute.For<IConnectedAccount>();
             var features = new FeatureCollection();

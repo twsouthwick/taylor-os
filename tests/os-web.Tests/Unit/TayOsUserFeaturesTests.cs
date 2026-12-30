@@ -269,14 +269,14 @@ public sealed class TayOsUserFeaturesTests
         var custom = user.Account("c");
         var synthetic = user.Account("synthetic");
 
-        var renewed = edited with { Revision = Guid.NewGuid(), DisplayName = "Updated", Access = ConnectedAccountAccess.CalendarRead };
+        var renewed = edited with { Revision = Guid.NewGuid(), DisplayName = "Updated", Access = CalendarAccountAccess.Read };
         store.LoadAllAsync(Arg.Any<CancellationToken>()).Returns(new[] { renewed, unchanged, overridden });
         publisher.Publish(owner, ChangeTopic.Account("a"));
         Assert.True(before.ChangeToken.HasChanged);
         Assert.False(kept!.ChangeToken.HasChanged);
         var rebound = await user.ReadAccountAsync("a", default);
         Assert.NotSame(before, rebound);
-        Assert.Equal(("Updated", ConnectedAccountAccess.CalendarRead), (rebound!.DisplayName, rebound.Access));
+        Assert.Equal(("Updated", CalendarAccountAccess.Read), (rebound!.DisplayName, rebound.Access));
         Assert.False(rebound.ChangeToken.HasChanged);
         Assert.Equal(["a", "b", "c", "synthetic"], user.Accounts.Select(account => account.Alias));
 
@@ -395,7 +395,7 @@ public sealed class TayOsUserFeaturesTests
     {
         // Arrange
         var builder = NewAccountBuilder();
-        var grant = AccountGrant.Unreadable("saved", "home", Guid.NewGuid(), ConnectedAccountAccess.MailRead, "Saved account");
+        var grant = AccountGrant.Unreadable("saved", "home", Guid.NewGuid(), MailAccountAccess.Read, "Saved account");
         var store = AddAccountStore(builder, "home", grant);
         store.GetGrantAsync(grant.ConnectionId, Arg.Any<CancellationToken>()).Returns(grant);
         var clients = Substitute.For<IAccountBindingClients>();
@@ -410,7 +410,7 @@ public sealed class TayOsUserFeaturesTests
         var account = Assert.Single(user.Accounts);
         Assert.Same(account, user.Account(grant.ConnectionId));
         Assert.Equal("Saved account", account.DisplayName);
-        Assert.Equal(ConnectedAccountAccess.MailRead, account.Features.Get<AccountGrantUnreadable>()?.PreviousAccess);
+        Assert.Equal(MailAccountAccess.Read, account.Features.Get<AccountGrantUnreadable>()?.PreviousAccess);
         Assert.Equal(ConnectedAccountAccess.None, account.Access);
         Assert.Null(account.Conversations);
         Assert.False(user.IsAccountProviderUnavailable(grant.ConnectionId));
@@ -460,7 +460,7 @@ public sealed class TayOsUserFeaturesTests
 
     private static AccountGrant Grant(string alias, string provider) =>
         new(alias, provider, "synthetic-subject", Guid.NewGuid(), new("synthetic", "synthetic-refresh", DateTimeOffset.MaxValue, "test"), [],
-            ConnectedAccountAccess.MailRead, alias);
+            MailAccountAccess.Read, alias);
 
     private static HostApplicationBuilder NewAccountBuilder()
     {

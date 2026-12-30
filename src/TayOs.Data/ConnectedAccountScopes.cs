@@ -7,39 +7,48 @@ namespace TayOs.Services;
 
 internal sealed class ConnectedAccountScopes(IOptions<ConnectedAccountScopeOptions> options)
 {
-    private readonly ConnectedAccountScopeRequest[] _requests = [.. options.Value.Requests];
+    private readonly ConnectedAccountScopeOptions _options = options.Value;
 
-    public IEnumerable<(ConnectedAccountAccess Access, string[] Scopes)> Areas(string provider) =>
-        _requests.Where(request => request.Provider == provider)
+    public IEnumerable<(AccountAccessDefinition Definition, string[] Scopes, bool IncludesWriteAccess)> Areas(string provider) =>
+        _options.Requests.Where(request => request.Provider == provider && SupportsArea(provider, request.Access))
             .GroupBy(request => request.Access)
-            .Select(group => (group.Key, group.SelectMany(request => request.Scopes).Distinct(StringComparer.Ordinal).ToArray()));
+            .Select(group => (_options.Area(group.Key)!, group.SelectMany(request => request.Scopes).Distinct(StringComparer.Ordinal).ToArray(),
+                group.Any(request => request.IncludesWriteAccess)));
 
     public ConnectedAccountAccess Supported(string provider) =>
-        Areas(provider).Aggregate(ConnectedAccountAccess.None, (all, area) => all | area.Access);
+        new(Areas(provider).Select(area => area.Definition.Id));
 
-    public bool SupportsArea(string provider, ConnectedAccountAccess access) =>
-        _requests.Any(request => request.Provider == provider && request.Access == access);
+    public bool SupportsArea(string provider, string access) =>
+        _options.Area(access) is not null
+            && _options.IncludingReads(new(access)).Ids.All(id => HasMapping(provider, id));
 
-    public string? AreaLabel(ConnectedAccountAccess access) => options.Value.AccessAreaLabel(access);
+    private bool HasMapping(string provider, string access) =>
+        _options.Requests.Any(request => request.Provider == provider && request.Access == access);
+
+    public AccountAccessDefinition? Area(string id) => _options.Area(id);
+
+    public ConnectedAccountAccess IncludingReads(ConnectedAccountAccess access) => _options.IncludingReads(access);
 
     public bool Allows(string provider, ConnectedAccountAccess access, Type feature) =>
-        _requests.Any(request => request.Provider == provider && access.HasFlag(request.Access)
+        _options.Requests.Any(request => request.Provider == provider && access.Contains(request.Access)
+            && SupportsArea(provider, request.Access)
             && request.Features.Contains(feature));
 
     /// <summary>Whether any registered scope request, for any provider, names <paramref name="feature"/>.</summary>
-    public bool Covers(Type feature) => _requests.Any(request => request.Features.Contains(feature));
+    public bool Covers(Type feature) => _options.Requests.Any(request => request.Features.Contains(feature));
 
     public HashSet<Type> MissingGrants(string provider, ConnectedAccountAccess access) =>
-        _requests.Where(request => request.Provider == provider).SelectMany(request => request.Features)
+        _options.Requests.Where(request => request.Provider == provider).SelectMany(request => request.Features)
             .Where(feature => !Allows(provider, access, feature)).ToHashSet();
 
     public string[] Requested(AccountProviderRegistration registration, ConnectedAccountAccess selected) =>
         [.. registration.SignInScopes
-            .Concat(Areas(registration.Kind.Id).Where(area => selected.HasFlag(area.Access)).SelectMany(area => area.Scopes))
+            .Concat(Areas(registration.Kind.Id).Where(area => selected.Contains(area.Definition.Id)).SelectMany(area => area.Scopes))
             .Distinct(StringComparer.Ordinal)];
 
     public ConnectedAccountAccess Granted(JsonElement response, string provider, ConnectedAccountAccess selected)
     {
+        selected &= Supported(provider);
         if (!response.TryGetProperty("scope", out var scope))
         {
             return selected;
@@ -50,11 +59,11 @@ internal sealed class ConnectedAccountScopes(IOptions<ConnectedAccountScopeOptio
         }
 
         var returned = scope.GetString()!.Split(' ', StringSplitOptions.RemoveEmptyEntries)
-            .Select(value => options.Value.Normalize(provider, value)).ToHashSet(StringComparer.Ordinal);
-        var granted = Areas(provider)
+            .Select(value => _options.Normalize(provider, value)).ToHashSet(StringComparer.Ordinal);
+        var granted = new ConnectedAccountAccess(Areas(provider)
             .Where(area => area.Scopes.All(returned.Contains))
-            .Aggregate(ConnectedAccountAccess.None, (access, area) => access | area.Access);
+            .Select(area => area.Definition.Id));
         // Providers may return earlier consent alongside the current request. Honor it only within the current selection.
-        return granted.IncludingReads() & selected;
+        return IncludingReads(granted) & selected;
     }
 }

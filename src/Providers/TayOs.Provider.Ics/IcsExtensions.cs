@@ -22,7 +22,7 @@ public static class IcsExtensions
                 .AddCredentialAccountProvider<IcsAccountProvider, IcsAccountRow>(IcsAccountProvider.ProviderKind,
                     [new("link", "Calendar link (HTTPS or webcal)", AccountCredentialFieldKind.Secret)],
                     description: "Read-only calendars from shared calendar links.", capabilities: [typeof(ICalendarReadFeature)])
-                .AddCredentialAccountAccess(IcsAccountProvider.ProviderKind.Id, ConnectedAccountAccess.CalendarRead,
+                .AddCredentialAccountAccess(IcsAccountProvider.ProviderKind.Id, CalendarAccountAccess.ReadId,
                     typeof(ICalendarReadFeature))
                 .AddFeatureProvider<IAccountFeatureContext, IcsAccountFeatures>();
         }

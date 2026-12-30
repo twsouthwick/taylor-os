@@ -10,7 +10,7 @@
     @foreach (var missing in Model.MissingAccess)
     {
         <p @key="missing.Alias">Taylor OS can't read calendars for @missing.DisplayName.
-            <MissingAccountAccess Alias="@missing.Alias" Access="missing.Access" />
+            <MissingAccountAccess Alias="@missing.Alias" Access="missing.Access" Label="@missing.AccessLabel" />
         </p>
     }
     @if (Model.SelectionError is { } selectionError)

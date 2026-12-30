@@ -69,7 +69,9 @@
         @if (_provider is { UnavailableReason: null } chosen)
         {
             <AccountAccessChooser @key="(chosen.ConnectAction, Model.Setup.IntentKey)" Provider="chosen" Action="@chosen.ConnectAction"
-                                  Initial="@(Model.Setup.Intent?.ReadAccess ?? chosen.Areas.Aggregate(ConnectedAccountAccess.None, (all, area) => all | area.Access))"
+                                  Initial="@(Model.Setup.Intent is { } requested
+                                      ? AccountAccessText.SuggestedRead(chosen.Areas, requested.ReadAccess)
+                                      : new ConnectedAccountAccess(chosen.Areas.Select(area => area.Id)))"
                                   Setup="Model.Setup" AddingAccount />
         }
         else if (Model.Providers.Any(provider => provider.UnavailableReason is null))

@@ -1,17 +1,17 @@
-@using System.Globalization
 @using Microsoft.AspNetCore.WebUtilities
 @using TayOs.Accounts
 
-<a href="@Href" target="_top">Add @AccountAccessText.Label(Access).ToLowerInvariant() access</a>
+<a href="@Href" target="_top">Add @(Label is null ? "" : $"{Label.ToLowerInvariant()} ")access</a>
 
 @code {
     [Parameter, EditorRequired] public string Alias { get; set; } = "";
     [Parameter, EditorRequired] public ConnectedAccountAccess Access { get; set; }
+    [Parameter] public string? Label { get; set; }
 
     private string Href => QueryHelpers.AddQueryString(AccountSetupLinks.AccountHref(Alias), new Dictionary<string, string?>
     {
         ["accounts"] = "change",
         ["account"] = Alias,
-        ["addAccess"] = ((int)Access).ToString(CultureInfo.InvariantCulture),
+        ["addAccess"] = Access.Ids.Length == 1 ? Access.Ids[0] : null,
     });
 }

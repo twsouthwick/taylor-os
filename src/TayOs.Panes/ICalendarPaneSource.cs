@@ -13,4 +13,4 @@ public interface ICalendarPaneSource
         Task.FromResult<IReadOnlyList<PaneAccessGap>>([]);
 }
 
-public sealed record PaneAccessGap(string Alias, string DisplayName, ConnectedAccountAccess Access);
+public sealed record PaneAccessGap(string Alias, string DisplayName, ConnectedAccountAccess Access, string? AccessLabel = null);
