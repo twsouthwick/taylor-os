@@ -153,11 +153,10 @@ public sealed class PaneRoutesTests
 
     [Theory]
     [InlineData("agents", null, null, "./agents")]
-    [InlineData("agent-runs", "runs", null, "./agents/runs")]
-    [InlineData($"agent-runs/runs/{Id}", "runs", Id, $"./agents/runs/{Id}")]
-    [InlineData($"AGENT-RUNS/RUNS/{Id}?view=history", "runs", Id, $"./agents/runs/{Id}")]
-    [InlineData("copilot-sessions", "sessions", null, "./agents/sessions")]
-    [InlineData($"copilot-sessions/{Id}", "sessions", Id, $"./agents/sessions/{Id}")]
+    [InlineData("agents/runs", "runs", null, "./agents/runs")]
+    [InlineData($"AGENTS/RUNS/{Id}?view=history", "runs", Id, $"./agents/runs/{Id}")]
+    [InlineData("agents/sessions", "sessions", null, "./agents/sessions")]
+    [InlineData($"agents/sessions/{Id}", "sessions", Id, $"./agents/sessions/{Id}")]
     [InlineData("agents/my-agents", "my-agents", null, "./agents/my-agents")]
     [InlineData("agents/my-agents/built-in", "my-agents", "built-in", "./agents/my-agents/built-in")]
     [InlineData("agents/schedules", "schedules", null, "./agents/schedules")]
@@ -171,10 +170,8 @@ public sealed class PaneRoutesTests
     }
 
     [Theory]
-    [InlineData("agent-runs/runs")]
-    [InlineData("agent-runs/runs/not-a-guid")]
-    [InlineData($"agent-runs/runs/{Id}/output")]
-    [InlineData($"copilot-sessions/{Id}/export")]
+    [InlineData("agents/runs/not-a-guid")]
+    [InlineData($"agents/runs/{Id}/output")]
     public void RejectsUnsupportedAgentRunShapes(string path) =>
         Assert.Null(new PaneRoutes([new AgentsPaneView()]).Match(path));
 
@@ -186,16 +183,7 @@ public sealed class PaneRoutesTests
         var path = $"agents/runs/{Id}/nodes/2";
         Assert.Equal($"./{path}", routes.Href(destination));
         Assert.Equal(destination, routes.Match(path));
-        Assert.Equal(destination, routes.Match($"agent-runs/runs/{Id}/nodes/2"));
-        Assert.Null(routes.Match($"agent-runs/runs/{Id}/nodes/02"));
-    }
-
-    [Fact]
-    public void LegacyPanePathsRespectReservedEndpoints()
-    {
-        var routes = new PaneRoutes([new AgentsPaneView()]);
-        routes.ValidateReservedRoute(["copilot-sessions", null, "export"]);
-        Assert.Throws<InvalidOperationException>(() => routes.ValidateReservedRoute(["copilot-sessions", null]));
+        Assert.Null(routes.Match($"agents/runs/{Id}/nodes/02"));
     }
 
     [Theory]

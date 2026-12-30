@@ -16,15 +16,11 @@ public sealed class AgentsPaneView : ControlPaneView<AgentsTab>, IPaneView
 
     private static readonly PaneRouteParameter RunId = IdParameter("runId");
     private static readonly PaneRouteParameter SessionId = IdParameter("sessionId");
-    private static readonly PaneDetailRoute[] RunRoutes =
-    [
-        new PaneDetailRoute("{runId}", RunId).WithinSection(RunsSection),
-        new PaneDetailRoute("{runId}/nodes/{nodeId}", RunId, PaneRouteParameter.Create<int>("nodeId",
-            (string segment, out int id) => int.TryParse(segment, NumberStyles.None, CultureInfo.InvariantCulture, out id)
-                && id > 0 && segment == id.ToString(CultureInfo.InvariantCulture),
-            (destination, id) => destination with { SubItemId = id.ToString(CultureInfo.InvariantCulture) },
-            destination => destination.SubItemId)).WithinSection(RunsSection)
-    ];
+    private static readonly PaneRouteParameter NodeId = PaneRouteParameter.Create<int>("nodeId",
+        (string segment, out int id) => int.TryParse(segment, NumberStyles.None, CultureInfo.InvariantCulture, out id)
+            && id > 0 && segment == id.ToString(CultureInfo.InvariantCulture),
+        (destination, id) => destination with { SubItemId = id.ToString(CultureInfo.InvariantCulture) },
+        destination => destination.SubItemId);
 
     public AgentsPaneView() : this([])
     {
@@ -42,18 +38,14 @@ public sealed class AgentsPaneView : ControlPaneView<AgentsTab>, IPaneView
     public IReadOnlyList<PaneDetailRoute> DetailRoutes { get; } =
     [
         PaneDetailRoute.ForSection(ActivitySection),
-        .. RunRoutes,
+        new PaneDetailRoute("{runId}", RunId).WithinSection(RunsSection),
+        new PaneDetailRoute("{runId}/nodes/{nodeId}", RunId, NodeId).WithinSection(RunsSection),
         PaneDetailRoute.ForSection(RunsSection),
         PaneDetailRoute.ForSection(SessionsSection),
         new PaneDetailRoute("{sessionId}", SessionId).WithinSection(SessionsSection),
         PaneDetailRoute.ForSection(MyAgentsSection),
         PaneDetailRoute.ForSection(BuiltInSection).WithinSection(MyAgentsSection),
         PaneDetailRoute.ForSection(SchedulesSection),
-    ];
-    public IReadOnlyList<PaneRouteAlias> RouteAliases { get; } =
-    [
-        new("agent-runs", RunsSection, RunRoutes),
-        new("copilot-sessions", SessionsSection, [new("{sessionId}", SessionId)]),
     ];
     public PaneVisibility Visibility { get; }
 

@@ -17,7 +17,6 @@ public interface IPaneView
     bool HasRootRoute => Group != PaneGroup.RouteOnly;
     PaneDestination LandingDestination => new(Id);
     IReadOnlyList<PaneDetailRoute> DetailRoutes => [];
-    IReadOnlyList<PaneRouteAlias> RouteAliases => [];
     bool ShowsWorkQueue => false;
 
     /// <summary>Whether each item the pane opens gets its own controller, such as one per saved page.</summary>

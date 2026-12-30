@@ -143,9 +143,6 @@ internal static class ConnectedAccountOAuth
             routes.MapPost("/{provider}/reconnect/{id:guid}", (string provider, Guid id, HttpContext context, IAntiforgery antiforgery,
                 ConnectedAccountScopes scopes, TimeProvider time) => BeginAsync(provider, id, context, antiforgery, settings, scopes, time));
             CredentialAccountEndpoints.Map(routes);
-            routes.MapPost("/{provider}/enable-cleanup/{id:guid}", RetiredAsync);
-            routes.MapPost("/{provider}/connect-mail", RetiredAsync);
-            routes.MapPost("/{provider}/reconnect-mail/{id:guid}", RetiredAsync);
             routes.MapPost("/remove/{id:guid}", async (Guid id, HttpContext context, IAntiforgery antiforgery,
                 IEnumerable<AccountProviderDefinition> providers) =>
             {
@@ -162,9 +159,6 @@ internal static class ConnectedAccountOAuth
             });
         }
     }
-
-    private static async Task<IResult> RetiredAsync(HttpContext context, IAntiforgery antiforgery) =>
-        await antiforgery.IsRequestValidAsync(context) ? Results.LocalRedirect(AccountsUrl(context, "option-moved")) : Results.BadRequest();
 
     private static async Task<IResult> BeginAsync(string provider, Guid? id, HttpContext context, IAntiforgery antiforgery,
         ConnectedAccountSettings settings, ConnectedAccountScopes scopes, TimeProvider time)

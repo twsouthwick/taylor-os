@@ -132,8 +132,7 @@ segment, and bind each placeholder with a typed `PaneRouteParameter`. For exampl
 `PaneDestination.ItemId`, [`WeatherPaneView`](../../src/TayOs.Panes/Weather/WeatherPaneView.cs) binds
 `places/{placeId}` to a saved place's canonical numeric ID, and
 [`AgentsPaneView`](../../src/TayOs.Panes/Agents/AgentsPaneView.cs) binds `runs/{runId}` to a
-run's GUID. Declare old prefixes in `IPaneView.RouteAliases` to match incoming bookmarks without emitting old URLs.
-Agents matches `/agent-runs`, its run and node detail links, and `/copilot-sessions` as legacy paths.
+run's GUID.
 Bind provider IDs that can contain `/`, `+` or `=` as an opaque key:
 [`MailPaneView`](../../src/TayOs.Panes/Mail/MailPaneView.cs) binds
 `accounts/{accountAlias}/messages/{messageKey}`, where the key is the message ID as unpadded base64url
