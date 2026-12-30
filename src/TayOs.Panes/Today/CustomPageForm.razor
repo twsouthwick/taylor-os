@@ -19,15 +19,16 @@
                maxlength="@IUserPages.MaxTitleLength" autocomplete="off" required disabled="@Model.Busy" />
         <fieldset class="custom-page-form__icons" disabled="@Model.Busy">
             <legend>Icon</legend>
-            @foreach (var icon in PageIcons.All)
-            {
-                <label class="custom-page-form__icon">
-                    <input type="radio" name="@($"{Model.Id}-icon")" value="@icon.Id" checked="@(icon.Id == Model.IconId)"
-                           @onchange="() => Model.IconChanged.InvokeAsync(icon.Id)" />
-                    <span aria-hidden="true">@icon.Glyph</span>
-                    <span>@icon.DisplayName</span>
-                </label>
-            }
+            <div class="custom-page-form__icon-grid">
+                @foreach (var icon in PageIcons.All)
+                {
+                    <label class="custom-page-form__icon" title="@icon.DisplayName">
+                        <input type="radio" name="@($"{Model.Id}-icon")" value="@icon.Id" checked="@(icon.Id == Model.IconId)"
+                               aria-label="@icon.DisplayName" @onchange="() => Model.IconChanged.InvokeAsync(icon.Id)" />
+                        <span aria-hidden="true">@icon.Glyph</span>
+                    </label>
+                }
+            </div>
         </fieldset>
         <label for="@($"{Model.Id}-style")">Layout style</label>
         <select id="@($"{Model.Id}-style")" disabled="@Model.Busy" @bind:get="Model.StyleId" @bind:set="Model.StyleChanged.InvokeAsync">
@@ -42,7 +43,10 @@
         }
         <div class="custom-page-form__row">
             <button type="submit" class="button-primary" disabled="@Model.Busy">@Model.SaveLabel</button>
-            <button type="button" class="button-secondary" disabled="@Model.Busy" @onclick="() => Model.Cancel.InvokeAsync()">Cancel</button>
+            @if (Model.Cancel.HasDelegate)
+            {
+                <button type="button" class="button-secondary" disabled="@Model.Busy" @onclick="() => Model.Cancel.InvokeAsync()">Cancel</button>
+            }
         </div>
     </form>
 </PaneCard>

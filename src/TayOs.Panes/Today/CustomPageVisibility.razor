@@ -1,0 +1,22 @@
+@inherits PaneControlComponent<CustomPageVisibilityData>
+
+<div class="custom-page-visibility">
+    <label class="custom-page-visibility__switch">
+        <span>Show in menu</span>
+        <input type="checkbox" role="switch" aria-label="@($"Show {Model.Title} in the menu")"
+               aria-describedby="@HintId" checked="@Model.Visible" disabled="@(Model.Busy || Model.LastVisible)"
+               @onchange="ChangeAsync" />
+    </label>
+    <p id="@HintId" class="custom-page-visibility__hint">
+        @(Model.LastVisible ? "Keep at least one page visible. This is the only page in the menu."
+            : Model.Visible ? "Hidden pages leave the menu, but their links still work."
+            : "This page is hidden from the menu. Its link still works.")
+    </p>
+</div>
+
+@code {
+    private string HintId => $"custom-page-visibility-{Model.Id}";
+
+    private Task ChangeAsync(ChangeEventArgs _) =>
+        Model.Busy || Model.LastVisible && Model.Visible ? Task.CompletedTask : Model.Toggle.InvokeAsync();
+}

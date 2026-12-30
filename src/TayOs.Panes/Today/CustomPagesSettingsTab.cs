@@ -20,10 +20,11 @@ public sealed record CustomPageFormControl(string Id, string Title, string Name,
 }
 
 /// <summary>
-/// Lists the owner's pages in nav order, including hidden ones, and creates, edits, reorders, hides and deletes them.
-/// A new page starts blank or from a registered template, and a template's page can be reset to its default.
-/// Blocks are edited on each page. The store keeps at least one page visible, so the last visible page can't be hidden or
-/// deleted; deleting the landing page makes the next visible page the landing page.
+/// Lists the owner's pages in nav order, including hidden ones, and shows the selected page's settings, or the new page
+/// form, beside the list, or in place of it on narrow panes. The route holds the selection. A new page starts blank or
+/// from a registered template, and a template's page can be reset to its default. Blocks are edited on each page. The
+/// store keeps at least one page visible, so the last visible page can't be hidden or deleted; deleting the landing page
+/// makes the next visible page the landing page.
 /// </summary>
 public sealed class CustomPagesSettingsTab : ControlPane
 {
@@ -31,16 +32,30 @@ public sealed class CustomPagesSettingsTab : ControlPane
     [Inject] private ILogger<CustomPagesSettingsTab> Logger { get; set; } = default!;
     [Inject] private PaneRoutes Routes { get; set; } = default!;
 
+    // The draft key of the new page form; no page ID is empty.
+    private const string NewDraft = "";
+
     private IReadOnlyList<CustomPage>? _pages;
     private int _loadVersion;
-    private bool _loadFailed, _writing, _creating;
-    private CustomPage? _editing, _deleting, _resetting;
+    private bool _loadFailed, _writing, _keepMessages;
+    private PaneDestination? _destination;
+    private PaneDestination _local = PagesPaneView.Destination;
+    private CustomPageConfirmation _confirm;
+    private string? _draftFor;
     private string _name = "", _iconId = "", _styleId = "", _templateId = "";
     private string? _formError, _writeError, _notice;
     private PaneButton? _noticeAction;
 
     private IUserPages? Pages => User?.Features.Get<IUserPages>();
     private bool AtLimit => _pages?.Count >= IUserPages.MaxPages;
+    private bool Creating => _destination?.Section == PagesPaneView.NewSegment;
+    private string? SelectedId => _destination is { Section: null, ItemId: { } id } ? id : null;
+    private CustomPage? Selected => SelectedId is { } id ? _pages?.FirstOrDefault(page => page.Id == id) : null;
+    private bool DetailOpen => Creating || SelectedId is not null;
+
+    protected override string DetailBackLabel => "Back to pages";
+    protected override EventCallback DetailBack => Bind(PagesPaneView.Destination, GoAsync);
+    protected override string DetailLabel => Creating ? "New page" : Selected?.Title ?? "Page";
 
     protected override Task OnInitializedAsync()
     {
@@ -48,115 +63,143 @@ public sealed class CustomPagesSettingsTab : ControlPane
         return LoadAsync();
     }
 
+    protected override void OnParametersSet() => Apply(Navigation?.Current ?? _local);
+
+    private void Apply(PaneDestination destination)
+    {
+        if (destination == _destination)
+            return;
+        _destination = destination;
+        _confirm = CustomPageConfirmation.None;
+        _formError = null;
+        if (!_keepMessages)
+            ClearMessages();
+        _keepMessages = false;
+        SyncDraft();
+        if (DetailOpen)
+            ShowDetail();
+        else
+            CloseDetail();
+    }
+
+    // Opening a page or the new page form starts its draft; reloads keep a draft as typed.
+    private void SyncDraft()
+    {
+        if (Creating && _draftFor != NewDraft)
+        {
+            _draftFor = NewDraft;
+            _templateId = "";
+            _name = "";
+            _iconId = PageIcons.All[0].Id;
+            _styleId = PageLayoutStyles.Default.Id;
+        }
+        else if (Selected is { } page && _draftFor != page.Id)
+        {
+            _draftFor = page.Id;
+            _templateId = "";
+            _name = page.Title;
+            _iconId = page.IconId;
+            _styleId = page.LayoutStyleId;
+        }
+        else if (!DetailOpen)
+        {
+            _draftFor = null;
+        }
+    }
+
+    private Task GoAsync(PaneDestination destination)
+    {
+        if (Navigation is { Navigate.HasDelegate: true } navigation)
+            return navigation.Navigate.InvokeAsync(destination);
+        _local = destination;
+        Apply(destination);
+        return Task.CompletedTask;
+    }
+
     protected override IEnumerable<PaneControl> DescribeControls()
     {
         yield return new PaneTextControl("pages-help", PaneRegion.Intro,
             $"Your pages come first in the dashboard menu, in this order. Save up to {IUserPages.MaxPages} pages; edit each page's blocks on the page itself.");
+        var messages = DetailOpen ? PaneRegion.Detail : PaneRegion.Top;
         if (_writeError is { } error)
-            yield return new PaneStateControl("pages-write-error", PaneRegion.Top, PaneStateKind.Error, error);
+            yield return new PaneStateControl("pages-write-error", messages, PaneStateKind.Error, error);
         if (_notice is { } notice)
-            yield return new PaneStateControl("pages-notice", PaneRegion.Top, PaneStateKind.Notice, notice, _noticeAction);
+            yield return new PaneStateControl("pages-notice", messages, PaneStateKind.Notice, notice, _noticeAction);
 
+        // With a page or the new page form open, the state goes in the detail, which is all a narrow pane shows.
+        var state = DetailOpen ? PaneRegion.Detail : PaneRegion.Main;
         if (_loadFailed)
         {
-            yield return new PaneStateControl("pages-unavailable", PaneRegion.Main, PaneStateKind.Error,
+            yield return new PaneStateControl("pages-unavailable", state, PaneStateKind.Error,
                 "Your pages are temporarily unavailable.", new("Try again", Handle(LoadAsync)));
             yield break;
         }
         if (_pages is not { } pages)
         {
-            yield return new PaneStateControl("pages-loading", PaneRegion.Main, PaneStateKind.Loading, "Loading your pages…");
+            yield return new PaneStateControl("pages-loading", state, PaneStateKind.Loading, "Loading your pages…");
             yield break;
         }
 
-        if (_deleting is { } deleting)
-        {
-            yield return new PaneStateControl("pages-delete-confirm", PaneRegion.Main, PaneStateKind.Notice,
-                $"Delete {deleting.Title}? Its layout is deleted too, and this can't be undone.",
-                new("Delete page", Bind(deleting, DeleteAsync)) { Kind = PaneActionKind.Destructive, Disabled = _writing });
-            yield return new PaneButtonControl("pages-delete-cancel", PaneRegion.Main,
-                new("Keep page", Handle(CancelAsync)) { Disabled = _writing });
-        }
+        var landing = pages.FirstOrDefault(page => !page.IsHidden);
+        yield return PaneControl.For<CustomPagesList, CustomPagesListData>("pages-list", PaneRegion.Main,
+            new([.. pages.Select((page, index) => new CustomPagesListRow(page.Id, CustomPagePaneView.Glyph(page.IconId), page.Title,
+                    Routes.Href(PagesPaneView.Page(page.Id)) ?? "", PageStatus(page, landing),
+                    Bind(page, p => MoveAsync(p, index - 1)), Bind(page, p => MoveAsync(p, index + 1))))],
+                SelectedId, Creating, AtLimit, _writing, Routes.Href(PagesPaneView.NewPage) ?? ""));
 
-        if (_resetting is { } resetting && Template(resetting) is { } template)
-        {
-            yield return new PaneStateControl("pages-reset-confirm", PaneRegion.Main, PaneStateKind.Notice,
-                $"Reset {resetting.Title} to the {template.Title} default? Its title, icon, style and blocks go back to the template's.",
-                new("Reset page", Bind(resetting, ResetAsync)) { Kind = PaneActionKind.Destructive, Disabled = _writing });
-            yield return new PaneButtonControl("pages-reset-cancel", PaneRegion.Main,
-                new("Keep changes", Handle(CancelAsync)) { Disabled = _writing });
-        }
+        foreach (var control in DetailControls(pages, landing))
+            yield return control;
+    }
 
-        if (_creating || _editing is not null)
+    private IEnumerable<PaneControl> DetailControls(IReadOnlyList<CustomPage> pages, CustomPage? landing)
+    {
+        if (Creating)
         {
-            var editing = _editing;
-            yield return PaneControl.For<CustomPageForm, CustomPageFormControl>("pages-form", PaneRegion.Main,
-                new("pages-form", editing is null ? "New page" : $"Edit {editing.Title}", _name, _iconId, _styleId, _formError, _writing,
-                    editing is null ? "Create page" : "Save page", Handle<string>(SetName), Handle<string>(SetIcon), Handle<string>(SetStyle),
-                    Handle(SaveAsync), Handle(CancelAsync))
+            if (AtLimit)
+            {
+                yield return new PaneStateControl("pages-limit", PaneRegion.Detail, PaneStateKind.Notice,
+                    $"You have {IUserPages.MaxPages} pages, the most you can keep. Delete one to add another.", new("Back to pages", DetailBack));
+                yield break;
+            }
+            yield return PaneControl.For<CustomPageForm, CustomPageFormControl>("pages-form", PaneRegion.Detail,
+                new("pages-form", "New page", _name, _iconId, _styleId, _formError, _writing, "Create page",
+                    Handle<string>(SetName), Handle<string>(SetIcon), Handle<string>(SetStyle), Handle(SaveAsync), DetailBack)
                 {
-                    Templates = editing is null ? Pages?.Templates ?? [] : [],
+                    Templates = Pages?.Templates ?? [],
                     TemplateId = _templateId,
                     TemplateChanged = Handle<string>(SetTemplate),
                 });
+            yield break;
+        }
+        if (SelectedId is null)
+            yield break;
+        if (Selected is not { } page)
+        {
+            yield return new PaneStateControl("pages-missing", PaneRegion.Detail, PaneStateKind.Notice,
+                "This page doesn't exist. It may have been deleted.", new("Back to pages", DetailBack));
+            yield break;
         }
 
-        var list = pages.Count == 0
-            ? (PaneControl)new PaneStateControl("pages-empty", PaneRegion.Main, PaneStateKind.Empty,
-                "You don't have any pages yet. Create one to add it to the dashboard menu.")
-            : new PaneListControl("pages-list", PaneRegion.Main, $"Your pages ({pages.Count} of {IUserPages.MaxPages})", "pages-list-title",
-                [.. pages.Select((page, index) => PageRow(page, index, pages))]);
-        yield return list;
-
-        if (AtLimit)
-            yield return new PaneStateControl("pages-limit", PaneRegion.Main, PaneStateKind.Notice,
-                $"You have {IUserPages.MaxPages} pages, the most you can keep. Delete one to add another.");
-        else if (!_creating)
-            yield return new PaneButtonControl("pages-new", PaneRegion.Main,
-                new("New page", Handle(StartCreateAsync)) { Kind = PaneActionKind.Primary, Disabled = _writing });
-    }
-
-    private PaneListRow PageRow(CustomPage page, int index, IReadOnlyList<CustomPage> pages)
-    {
-        var icon = PageIcons.Find(page.IconId) ?? PageIcons.All[0];
-        var style = PageLayoutStyles.Find(page.LayoutStyleId) ?? PageLayoutStyles.Default;
         // The store keeps one page visible, so the last visible page can't be hidden or deleted.
         var lastVisible = !page.IsHidden && pages.Count(other => !other.IsHidden) == 1;
-        var busy = _writing || _deleting is not null || _resetting is not null;
         var template = Template(page);
-        return new(page.Id, $"{icon.Glyph} {page.Title}",
-            $"{style.DisplayName} style · {icon.DisplayName} icon" + (template is null ? "" : $" · From the {template.Title} template"),
-            Status: page.IsHidden ? new("Hidden", StatusTone.Neutral)
-                : pages.First(other => !other.IsHidden) == page ? new("Landing page", StatusTone.Success) : null,
-            Actions:
-            [
-                new("Open", default) { Href = Routes.Href(CustomPagePaneView.Destination(page.Id)), SameTab = true, AccessibleLabel = $"Open {page.Title}" },
-                new("Edit", Bind(page, StartEditAsync)) { AccessibleLabel = $"Edit {page.Title}'s title, icon and style", Disabled = busy },
-                new("Move up", Bind(page, p => MoveAsync(p, index - 1)))
-                    { AccessibleLabel = $"Move {page.Title} up", Disabled = busy || index == 0 },
-                new("Move down", Bind(page, p => MoveAsync(p, index + 1)))
-                    { AccessibleLabel = $"Move {page.Title} down", Disabled = busy || index == pages.Count - 1 },
-                new(page.IsHidden ? "Show" : "Hide", Bind(page, SetHiddenAsync))
-                {
-                    AccessibleLabel = lastVisible ? $"Hide {page.Title} (keep at least one page visible)"
-                        : page.IsHidden ? $"Show {page.Title} in the menu" : $"Hide {page.Title} from the menu",
-                    Disabled = busy || lastVisible,
-                },
-                .. (template is null ? Array.Empty<PaneButton>() :
-                [
-                    new("Reset to default", Bind(page, StartResetAsync))
-                    {
-                        AccessibleLabel = $"Reset {page.Title} to the {template.Title} default", Disabled = busy,
-                    },
-                ]),
-                new("Delete", Bind(page, StartDeleteAsync))
-                {
-                    Kind = PaneActionKind.Destructive,
-                    AccessibleLabel = lastVisible ? $"Delete {page.Title} (keep at least one page visible)" : $"Delete {page.Title}",
-                    Disabled = busy || lastVisible,
-                },
-            ]);
+        var open = Routes.Href(CustomPagePaneView.Destination(page.Id)) ?? "";
+        yield return PaneControl.For<CustomPageHeader, CustomPageHeaderData>("pages-detail-header", PaneRegion.Detail,
+            new(CustomPagePaneView.Glyph(page.IconId), page.Title, PageStatus(page, landing), template?.Title, open));
+        yield return PaneControl.For<CustomPageForm, CustomPageFormControl>("pages-form", PaneRegion.Detail,
+            new("pages-form", "Title, icon and style", _name, _iconId, _styleId, _formError, _writing, "Save",
+                Handle<string>(SetName), Handle<string>(SetIcon), Handle<string>(SetStyle), Handle(SaveAsync), default));
+        yield return PaneControl.For<CustomPageVisibility, CustomPageVisibilityData>("pages-visibility", PaneRegion.Detail,
+            new(page.Id, page.Title, !page.IsHidden, lastVisible, _writing, Bind(page, SetHiddenAsync)));
+        yield return PaneControl.For<CustomPageDangerZone, CustomPageDangerData>("pages-danger", PaneRegion.Detail,
+            new(page.Title, template?.Title, lastVisible, _writing, _confirm,
+                Handle(() => ConfirmAsync(CustomPageConfirmation.Reset)), Handle(() => ConfirmAsync(CustomPageConfirmation.Delete)),
+                _confirm == CustomPageConfirmation.Reset ? Bind(page, ResetAsync) : Bind(page, DeleteAsync),
+                Handle(() => ConfirmAsync(CustomPageConfirmation.None))));
     }
+
+    private static PaneStatus? PageStatus(CustomPage page, CustomPage? landing) =>
+        page.IsHidden ? new("Hidden", StatusTone.Neutral) : page == landing ? new("Landing page", StatusTone.Success) : null;
 
     private Task SetName(string name)
     {
@@ -192,53 +235,11 @@ public sealed class CustomPagesSettingsTab : ControlPane
         return Task.CompletedTask;
     }
 
-    private Task StartCreateAsync()
+    private Task ConfirmAsync(CustomPageConfirmation confirmation)
     {
-        _creating = true;
-        _editing = _deleting = _resetting = null;
-        _templateId = "";
-        _name = "";
-        _iconId = PageIcons.All[0].Id;
-        _styleId = PageLayoutStyles.Default.Id;
-        ClearMessages();
-        return Task.CompletedTask;
-    }
-
-    private Task StartEditAsync(CustomPage page)
-    {
-        _editing = page;
-        _creating = false;
-        _deleting = _resetting = null;
-        _name = page.Title;
-        _iconId = page.IconId;
-        _styleId = page.LayoutStyleId;
-        ClearMessages();
-        return Task.CompletedTask;
-    }
-
-    private Task StartDeleteAsync(CustomPage page)
-    {
-        _deleting = page;
-        _creating = false;
-        _editing = _resetting = null;
-        ClearMessages();
-        return Task.CompletedTask;
-    }
-
-    private Task StartResetAsync(CustomPage page)
-    {
-        _resetting = page;
-        _creating = false;
-        _editing = _deleting = null;
-        ClearMessages();
-        return Task.CompletedTask;
-    }
-
-    private Task CancelAsync()
-    {
-        _creating = false;
-        _editing = _deleting = _resetting = null;
-        _formError = null;
+        _confirm = confirmation;
+        if (confirmation != CustomPageConfirmation.None)
+            ClearMessages();
         return Task.CompletedTask;
     }
 
@@ -257,13 +258,14 @@ public sealed class CustomPagesSettingsTab : ControlPane
             return Task.CompletedTask;
         }
 
-        if (_editing is { } editing)
-            return WriteAsync(async pages =>
+        if (!Creating)
+            return Selected is { } editing ? WriteAsync(async pages =>
             {
+                // The page's current order and visibility, in case it moved or was hidden while the form was open.
                 await pages.UpdateAsync(editing.Id, name, _iconId, _styleId, editing.Order, editing.IsHidden, Lifetime);
                 _notice = $"Saved {name}.";
-                _editing = null;
-            });
+                _draftFor = null;
+            }) : Task.CompletedTask;
 
         return WriteAsync(async pages =>
         {
@@ -271,8 +273,12 @@ public sealed class CustomPagesSettingsTab : ControlPane
                 ? await pages.CreateFromTemplateAsync(_templateId, name, _iconId, _styleId, Lifetime)
                 : await pages.CreateAsync(name, _iconId, _styleId, PageLayout.Empty, Lifetime);
             _notice = page.TemplateId is null ? $"Created {page.Title}. Open it to add blocks." : $"Created {page.Title}.";
-            _noticeAction = new("Open page", default) { Href = Routes.Href(CustomPagePaneView.Destination(page.Id)), SameTab = true };
-            _creating = false;
+            _noticeAction = new("Open page", default)
+            {
+                Href = Routes.Href(CustomPagePaneView.Destination(page.Id)), SameTab = true, AccessibleLabel = $"Open {page.Title}",
+            };
+            _keepMessages = true;
+            await GoAsync(PagesPaneView.Page(page.Id));
         });
     }
 
@@ -292,14 +298,17 @@ public sealed class CustomPagesSettingsTab : ControlPane
     {
         await pages.DeleteAsync(page.Id, Lifetime);
         _notice = $"Deleted {page.Title}.";
-        _deleting = null;
+        _confirm = CustomPageConfirmation.None;
+        _keepMessages = true;
+        await GoAsync(PagesPaneView.Destination);
     });
 
     private Task ResetAsync(CustomPage page) => WriteAsync(async pages =>
     {
         await pages.ResetAsync(page.Id, Lifetime);
         _notice = $"Reset {page.Title} to its default.";
-        _resetting = null;
+        _confirm = CustomPageConfirmation.None;
+        _draftFor = null;
     });
 
     private async Task LoadAsync()
@@ -311,12 +320,13 @@ public sealed class CustomPagesSettingsTab : ControlPane
         {
             var list = await pages.ListAsync(Lifetime);
             if (Lifetime.IsCancellationRequested || version != _loadVersion) return;
+            var recovered = _loadFailed || _pages is null;
             _pages = list;
-            // Keep the open form on the page's current order and visibility; the draft title, icon and style stay as typed.
-            _editing = _editing is { } editing ? list.FirstOrDefault(page => page.Id == editing.Id) : null;
-            _deleting = _deleting is { } deleting ? list.FirstOrDefault(page => page.Id == deleting.Id) : null;
-            _resetting = _resetting is { } resetting ? list.FirstOrDefault(page => page.Id == resetting.Id) : null;
             _loadFailed = false;
+            SyncDraft();
+            // A narrow pane that opened the selection while the list was unavailable shows it once the list loads.
+            if (recovered && DetailOpen)
+                ShowDetail();
         }
         catch (OperationCanceledException) when (Lifetime.IsCancellationRequested) { }
         catch (Exception ex) when (IsStoreFailure(ex))
@@ -330,27 +340,26 @@ public sealed class CustomPagesSettingsTab : ControlPane
     {
         if (_writing || _loadFailed || Pages is not { } pages) return;
         _writing = true;
-        _formError = _writeError = _notice = null;
-        _noticeAction = null;
+        ClearMessages();
         try
         {
             await write(pages);
         }
         catch (OperationCanceledException) when (Lifetime.IsCancellationRequested) { }
-        catch (ArgumentException ex) when (_creating || _editing is not null)
+        catch (ArgumentException ex) when (DetailOpen && ex is not ArgumentOutOfRangeException)
         {
             _formError = ex.Message.Split(" (Parameter", 2)[0];
         }
         catch (KeyNotFoundException)
         {
             _writeError = "That page no longer exists.";
-            _editing = _deleting = _resetting = null;
+            _confirm = CustomPageConfirmation.None;
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentOutOfRangeException)
         {
             // The store's rules: the page cap and keeping one page visible. Another session may have changed the pages.
             _writeError = ex is InvalidOperationException ? ex.Message : "The pages changed. Try again.";
-            _deleting = _resetting = null;
+            _confirm = CustomPageConfirmation.None;
         }
         catch (Exception ex) when (IsStoreFailure(ex))
         {

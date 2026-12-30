@@ -29,13 +29,25 @@ keep PostgreSQL tests for translation, transactions, and constraints.
 `InMemoryAgentScheduleStore` implements `IAgentScheduleStore` and `IDueAgentSchedules`, keyed by owner, so
 Agents tests can assert saved schedules without PostgreSQL. A single lock stands in for the owner lock; the
 queue-admission checks that share the owner transaction stay in PostgreSQL tests.
+`InMemoryPrivateAgentStore` implements `IPrivateAgentStore` the same way, with a semaphore standing in for the
+owner lock so a write's change runs alone, and `InMemoryHiddenBuiltInAgentStore` keeps each owner's hidden
+built-in agent IDs.
 For system work such as a schedule, register `InMemoryOwnerScopes` as `IOwnerScopeFactory`
 and resolve its `IScheduledWork` from `host.Services`, then call `RunOnceAsync` for one tick.
 Each owner added to it gets its own `InMemoryJobQueue` behind `user.Jobs`; opening any other owner
 fails as a removed owner. `InMemoryNewsRefreshDueOwners` stands in for the News due-owner query.
+News reads each owner's followed sources through `Func<ITayOsUser, T>` factories for
+`INewsFeedStore`, `INewsOpmlListStore` and `INewsFetchCredentials`; register them before
+`AddNews()` to use `InMemoryNewsFeedStore`, `InMemoryNewsOpmlListStore` and
+`InMemoryNewsFetchCredentials`, with one set per owner. They publish `ChangeTopic.FeedSources`
+on writes so the owner's feed sources rebind; `Seed` adds rows without publishing, so seed before
+opening the owner. `InMemoryNewsPublisherEntries` stands in for the shared publisher catalog.
 `InMemoryCalendarStore` holds one owner's calendar connections, selections and
 saved previews; tests connect, reconnect or disconnect accounts, complete previews
 and lose leases on it. `InMemorySharedCache` keeps cache entries in process.
+`InMemoryTaskMutationStore` holds one owner's Tasks connections, saved sources and
+queued writes; tests connect or reconnect accounts, queue writes, lose leases and
+fail the next write receipt on it.
 Use `ScriptedHttpHandler` for HTTP request snapshots and queued responses, and
 `ScriptedChatClient` to script non-streaming replies without contacting Copilot.
 

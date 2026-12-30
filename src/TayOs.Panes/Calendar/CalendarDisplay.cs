@@ -189,17 +189,17 @@ internal static class CalendarDisplay
         return TimeZoneInfo.ConvertTimeToUtc(midnight, zone);
     }
 
-    private static CalendarEntry Project(CalendarEvent entry, CalendarSource source, string accountName, TimeZoneInfo zone)
+    internal static CalendarEntry Project(CalendarEvent entry, CalendarSource source, string accountName, TimeZoneInfo zone)
     {
-        entry = entry.ResolveFloating(zone);
-        var start = TimeZoneInfo.ConvertTime(entry.Start, zone);
-        var end = TimeZoneInfo.ConvertTime(entry.End, zone);
+        var resolved = entry.ResolveFloating(zone);
+        var start = TimeZoneInfo.ConvertTime(resolved.Start, zone);
+        var end = TimeZoneInfo.ConvertTime(resolved.End, zone);
         var first = entry.AllDayStart ?? DateOnly.FromDateTime(start.DateTime);
         var last = entry.AllDayEnd is { } exclusive && exclusive > first
             ? exclusive.AddDays(-1)
-            : entry.AllDayStart is not null || entry.End <= entry.Start
+            : entry.AllDayStart is not null || resolved.End <= resolved.Start
                 ? first
-                : DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(entry.End.AddTicks(-1), zone).DateTime);
+                : DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(resolved.End.AddTicks(-1), zone).DateTime);
         return new(entry, source, accountName, start, end, first, last,
             entry.AllDayStart is not null || entry.HasUnknownAllDayDates || first != last);
     }

@@ -109,7 +109,7 @@ public sealed partial class AgentRunTests
             stores.Runs.StartAsync("archived", snapshot, AgentRunTrigger.Manual, true, default));
         Assert.Equal("agent_subagent_unavailable", unavailable.ErrorCode);
         await using var db = new OwnerContexts(factory).CreateDbContext(alice);
-        var retryUnavailable = await Assert.ThrowsAsync<JobFailedException>(() => PrivateAgentStore.RequireAvailableAsync(
+        var retryUnavailable = await Assert.ThrowsAsync<JobFailedException>(() => PrivateAgentService.RequireAvailableAsync(
             snapshot, db, services.GetRequiredService<BuiltInAgentCatalog>(), default));
         Assert.Equal("agent_subagent_unavailable", retryUnavailable.ErrorCode);
         var jobs = scope.ServiceProvider.GetRequiredService<IJobStateStore>();

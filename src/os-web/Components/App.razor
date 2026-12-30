@@ -1,12 +1,12 @@
 ﻿<!DOCTYPE html>
-<html lang="en" data-design="@_design">
+<html lang="en" data-design="@_design" data-theme="@_theme">
 
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <BasePath />
     <ResourcePreloader />
-    <script src="@Assets["theme.js"]"></script>
+    <script src="@Assets["appearance.js"]"></script>
     <link rel="stylesheet" href="@Assets["themes.css"]" />
     <link rel="stylesheet" href="@Assets["designs.css"]" />
     <link rel="stylesheet" href="@Assets["app.css"]" />
@@ -34,23 +34,25 @@
     [Inject]
     private ILogger<App> Logger { get; set; } = default!;
 
-    // The signed-in owner's saved design style, rendered before first paint. Signed-out pages use the CSS default.
+    // Render the owner's appearance before first paint. Signed-out pages use CSS defaults.
     private string? _design;
+    private string? _theme;
 
     protected override async Task OnInitializedAsync()
     {
-        if (HttpContext.Features.Get<TayOs.Services.ITayOsUser>()?.Features.Get<TayOs.Services.IUserDesign>() is not { } design)
-        {
-            return;
-        }
+        var user = HttpContext.Features.Get<TayOs.Services.ITayOsUser>();
+        if (user is null) return;
 
         try
         {
-            _design = (await design.GetAsync(HttpContext.RequestAborted)).Id;
+            if (user.Features.Get<TayOs.Services.IUserDesign>() is { } design)
+                _design = (await design.GetAsync(HttpContext.RequestAborted)).Id;
+            if (user.Features.Get<TayOs.Services.IUserDisplayPreferences>() is { } preferences)
+                _theme = (await preferences.GetAsync(HttpContext.RequestAborted)).Theme;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            Logger.LogWarning("Could not read the owner's design style ({FailureType}); using the default.", ex.GetType().Name);
+            Logger.LogWarning("Could not read the owner's appearance ({FailureType}); using defaults for unavailable preferences.", ex.GetType().Name);
         }
     }
 

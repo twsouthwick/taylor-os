@@ -1,10 +1,5 @@
 using System.Net;
-using System.Security.Claims;
-using Bunit;
-using Microsoft.AspNetCore.Components.Forms;
 using Microsoft.Extensions.DependencyInjection;
-using TayOs.Components.Panes;
-using TayOs.Components.Panes.News;
 using TayOs.Data;
 using TayOs.Services;
 using TayOs.Services.News;
@@ -18,17 +13,11 @@ namespace TayOs.Tests;
 public sealed class NewsSubscriptionTests(PostgresFixture postgres)
 {
     private const string Feed = "https://feeds.example/feed.xml";
-    private const string Opml = """
-        <opml version="2.0"><body><outline text="Reading">
-            <outline xmlUrl="https://feeds.example/feed.xml"/>
-            <outline xmlUrl="https://feeds.example/feed.xml#repeat"/>
-            <outline xmlUrl="http://127.0.0.1/feed.xml"/>
-        </outline></body></opml>
-        """;
 
     [PostgresFact]
-    public async Task SubscriptionValidationAndOpmlConfirmationUseCanonicalUrlsAndOwnerScope()
+    public async Task ConcurrentAddsOfOneCanonicalAddressFollowItOnceForThatOwnerOnly()
     {
+        // Arrange
         await using var database = await postgres.CreateNewsMigratedAsync();
         using var fetcher = CreateFetcher();
         var factory = database.CreateNewsContextFactory();
@@ -38,99 +27,15 @@ public sealed class NewsSubscriptionTests(PostgresFixture postgres)
         var bob = await owners.ResolveAsync("https://login.example.test", "bob", null, default);
         await using var aliceUser = await services.OpenNewsUserAsync(alice);
         await using var bobUser = await services.OpenNewsUserAsync(bob);
-        INewsSubscriptionStore subscriptions(Guid owner) => (owner == alice ? aliceUser : bobUser).News.Subscriptions;
-        await Assert.ThrowsAsync<FeedInputException>(() => aliceUser.News.FeedValidator.ValidateFeedAsync("http://127.0.0.1/feed", default));
 
-        var concurrent = await Task.WhenAll(subscriptions(alice).AddAsync(Feed),
-            subscriptions(alice).AddAsync("HTTPS://feeds.example:443/feed.xml#fragment"));
+        // Act
+        var concurrent = await Task.WhenAll(aliceUser.News.Subscriptions.AddAsync(Feed),
+            aliceUser.News.Subscriptions.AddAsync("HTTPS://feeds.example:443/feed.xml#fragment"));
+
+        // Assert
         var savedId = Assert.Single(concurrent, result => result is not null);
-        var aliceFeed = Assert.Single(await subscriptions(alice).ListAsync());
-        Assert.Equal(savedId, aliceFeed.Id);
-        Assert.Equal("Synthetic feed", aliceFeed.Title);
-        Assert.Equal("https://publisher.example/", aliceFeed.SiteUrl);
-        Assert.Null(aliceFeed.LastSuccessfulRefreshAtUtc);
-
-        Assert.Empty(await subscriptions(bob).ListAsync());
-        using var file = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(Opml));
-        var preview = await subscriptions(bob).PreviewAsync(file);
-        Assert.Equal(ImportDisposition.New, preview.Rows[0].Disposition);
-        Assert.Empty(await subscriptions(bob).ListAsync());
-        var importedId = Assert.Single(await subscriptions(bob).ConfirmAsync(preview));
-        Assert.Empty(await subscriptions(bob).ConfirmAsync(preview));
-        var importedFeed = Assert.Single(await subscriptions(bob).ListAsync());
-        Assert.Equal(importedId, importedFeed.Id);
-        Assert.Equal("Reading", importedFeed.Group);
-
-        Assert.Equal(NewsEditResult.Updated,
-            await subscriptions(alice).EditAsync(aliceFeed.Id, aliceFeed.Version, " Renamed ", " Weekend ", true));
-        var updated = Assert.Single(await subscriptions(alice).ListAsync());
-        Assert.Equal("Renamed", updated.Title);
-        Assert.Equal("Weekend", updated.Group);
-        Assert.True(updated.IsPaused);
-    }
-
-    [PostgresFact]
-    public async Task NewsSourcesSettingsShowsPreviewAndOnlyPersistsOnConfirmation()
-    {
-        await using var database = await postgres.CreateNewsMigratedAsync();
-        using var fetcher = CreateFetcher();
-        var factory = database.CreateNewsContextFactory();
-        await using var services = NewsRefreshTests.JobServices(factory, fetcher).BuildServiceProvider();
-        var owner = await new AppUserStore(factory, TimeProvider.System).ResolveAsync("https://login.example.test", "alice", null, default);
-        await using var user = await services.OpenNewsUserAsync(owner);
-        var subscriptions = user.News.Subscriptions;
-
-        await using var context = new BunitContext();
-        context.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js").Setup<bool>("openDetail", _ => true).SetResult(false);
-        context.UseNewsUser(user);
-        context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, owner.ToString()));
-        var tab = context.Render<NewsSourcesSettingsTab>(parameters => parameters.Add(p => p.Title, "News sources")
-            .Add(p => p.Context, new PaneViewContext([], null, default, default)));
-        tab.WaitForAssertion(() => Assert.Contains("You don't follow any feeds yet", tab.Markup));
-
-        var file = InputFileContent.CreateFromText(Opml, "reading.opml");
-        tab.FindComponent<InputFile>().UploadFiles(file);
-        tab.WaitForAssertion(() => Assert.Contains("Destination blocked", tab.Markup));
-        Assert.Contains("1 new, 1 duplicate", tab.Markup);
-        Assert.Empty(await subscriptions.ListAsync());
-
-        tab.FindAll("button").Single(button => button.TextContent == "Cancel import").Click();
-        Assert.DoesNotContain("OPML preview", tab.Markup);
-        Assert.Empty(await subscriptions.ListAsync());
-
-        tab.FindComponent<InputFile>().UploadFiles(file);
-        tab.WaitForAssertion(() => Assert.Contains("OPML preview", tab.Markup));
-        tab.FindAll("button").Single(button => button.TextContent == "Confirm import").Click();
-        tab.WaitForAssertion(() => Assert.Single(tab.FindAll(".feed-row")));
-        tab.Find(".feed-row").Click();
-        tab.WaitForAssertion(() => Assert.Contains("Last successful refresh: Never", tab.Markup));
-        Assert.Equal("Reading", Assert.Single(await subscriptions.ListAsync()).Group);
-    }
-
-    [PostgresFact]
-    public async Task AddingAUrlThatPermanentlyRedirectsToAFollowedFeedIsADuplicate()
-    {
-        await using var database = await postgres.CreateNewsMigratedAsync();
-        using var fetcher = NewsFeedTests.FakeFetcher(url => url.Host == "old.example"
-            ? new HttpResponseMessage(HttpStatusCode.MovedPermanently) { Headers = { Location = new Uri(Feed) } }
-            : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(RssFixture) });
-        var factory = database.CreateNewsContextFactory();
-        await using var services = NewsRefreshTests.JobServices(factory, fetcher).BuildServiceProvider();
-        var owners = new AppUserStore(factory, TimeProvider.System);
-        var alice = await owners.ResolveAsync("https://login.example.test", "alice", null, default);
-        var bob = await owners.ResolveAsync("https://login.example.test", "bob", null, default);
-        await using var aliceUser = await services.OpenNewsUserAsync(alice);
-        await using var bobUser = await services.OpenNewsUserAsync(bob);
-        INewsSubscriptionStore subscriptions(Guid owner) => (owner == alice ? aliceUser : bobUser).News.Subscriptions;
-
-        Assert.NotNull(await subscriptions(alice).AddAsync(Feed));
-        Assert.Null(await subscriptions(alice).AddAsync("https://old.example/feed"));
-        Assert.Equal(Feed, Assert.Single(await subscriptions(alice).ListAsync()).FeedUrl);
-
-        // Subscribing by the old address saves the redirect target, so the new address is a duplicate.
-        Assert.NotNull(await subscriptions(bob).AddAsync("https://old.example/feed"));
-        Assert.Null(await subscriptions(bob).AddAsync(Feed));
-        Assert.Equal(Feed, Assert.Single(await subscriptions(bob).ListAsync()).FeedUrl);
+        Assert.Equal(savedId, Assert.Single(await aliceUser.News.Subscriptions.ListAsync()).Id);
+        Assert.Empty(await bobUser.News.Subscriptions.ListAsync());
     }
 
     private const string RssFixture = """

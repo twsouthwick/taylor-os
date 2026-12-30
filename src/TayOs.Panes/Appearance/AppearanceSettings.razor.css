@@ -1,7 +1,19 @@
 .appearance-pickers {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-3) var(--space-5);
-    margin-block-end: var(--space-4);
+    gap: var(--space-3) var(--space-4);
+}
+
+.appearance-pickers label {
+    display: grid;
+    gap: var(--space-1);
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    color: var(--text-muted);
+    font-size: 0.875rem;
+}
+
+.appearance-pickers select {
+    min-inline-size: 0;
+    max-inline-size: 100%;
 }

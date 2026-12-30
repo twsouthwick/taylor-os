@@ -18,6 +18,8 @@ public sealed class CalendarTab : ControlPane
 
     private const string BrowserModule = "./_content/TayOs.Panes/calendar.js";
     private TimeZoneInfo _zone = TimeZoneInfo.Utc;
+    private TimeZoneInfo _deviceZone = TimeZoneInfo.Utc;
+    private int _zoneVersion;
     private DateOnly? _date;
     private CalendarEntry? _selected;
     private CalendarAccount[]? _accounts;
@@ -37,6 +39,8 @@ public sealed class CalendarTab : ControlPane
     protected override async Task OnInitializedAsync()
     {
         Watch([CalendarChangeTopics.Calendar(), ChangeTopic.Account()], LoadAsync);
+        if (User?.Features.Get<IUserDisplayPreferences>() is not null)
+            Watch(IUserDisplayPreferences.Changed, ApplyDisplayZoneAsync);
         await LoadAsync();
     }
 
@@ -47,7 +51,7 @@ public sealed class CalendarTab : ControlPane
         {
             await using var module = await JS.InvokeAsync<IJSObjectReference>("import", Lifetime, BrowserModule);
             var device = await module.InvokeAsync<CalendarDevice>("getDevice", Lifetime);
-            _zone = CalendarAgenda.FindZone(device.TimeZone) ?? TimeZoneInfo.Utc;
+            _deviceZone = CalendarAgenda.FindZone(device.TimeZone) ?? TimeZoneInfo.Utc;
             _view = device.Narrow ? CalendarView.Day : CalendarView.Week;
         }
         catch (JSDisconnectedException)
@@ -64,9 +68,39 @@ public sealed class CalendarTab : ControlPane
         }
         if (!Lifetime.IsCancellationRequested)
         {
+            _zone = _deviceZone;
             _browserReady = true;
+            await ApplyDisplayZoneAsync();
+            if (Lifetime.IsCancellationRequested) return;
             StateHasChanged();
             _ = UpdateClockAsync();
+        }
+    }
+
+    private async Task ApplyDisplayZoneAsync()
+    {
+        if (!_browserReady || User?.Features.Get<IUserDisplayPreferences>() is not { } store) return;
+        var version = ++_zoneVersion;
+        try
+        {
+            var display = await store.GetAsync(Lifetime);
+            if (version == _zoneVersion && !Lifetime.IsCancellationRequested)
+            {
+                var zone = display.TimeZone ?? _deviceZone;
+                if (zone.Id != _zone.Id)
+                {
+                    _zone = zone;
+                    if (_selected is { } selected)
+                        _selected = CalendarDisplay.Project(selected.Event, selected.Source, selected.AccountName, zone);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (Lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex) when (Failures.IsTransient(ex) || Failures.IsSavedDataUnavailable(ex))
+        {
+            Logger.LogWarning("Could not read the display time zone ({FailureType}).", ex.GetType().Name);
         }
     }
 

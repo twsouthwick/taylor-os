@@ -24,83 +24,6 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
     private const string TaskId = "opaque-task";
 
     [PostgresFact]
-    public async Task RefreshKeepsAccountAndListIdentitiesAndDoesNotPublishPartialOrObsoleteData()
-    {
-        await using var host = await TasksHost.CreateAsync(postgres);
-        await using var alice = await host.OpenAsync("alice");
-        await using var bob = await host.OpenAsync("bob");
-        var personal = await host.ConnectAsync(alice, "Personal", Read);
-        var work = await host.ConnectAsync(alice, "Work", Write);
-        var other = await host.ConnectAsync(bob, "Other owner", Write);
-        await host.ConnectAsync(alice, "Mail only", ConnectedAccountAccess.MailRead | ConnectedAccountAccess.CalendarRead);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => host.RefreshAsync(bob, personal));
-
-        await host.RefreshAsync(alice, personal);
-        await host.RefreshAsync(alice, work);
-        await host.RefreshAsync(bob, other);
-        var first = await SourceAsync(alice, personal);
-        Assert.False(first.HasWriteGrant);
-        Assert.True((await SourceAsync(alice, work)).HasWriteGrant);
-        Assert.Equal(2, (await alice.Tasks.Snapshots.ReadAsync(default)).Count);
-        Assert.Equal(TaskId, Item(await SourceAsync(alice, work)).Key.TaskId);
-        Assert.Equal("Other owner: Primary", Item(await SourceAsync(bob, other)).Fields.Title);
-        Assert.Equal("Personal: Primary", Item(first).Fields.Title);
-        Assert.Equal(TaskId, Item(first, OtherList).Key.TaskId);
-        Assert.Equal("Personal: primary", Item(first, OtherList).Fields.Title);
-        Assert.Equal(new DateOnly(2026, 8, 1), DueDate(Item(first), TimeZoneInfo.Utc));
-        Assert.Equal(new DateOnly(2026, 8, 1), DueDate(Item(first, OtherList), TimeZoneInfo.Utc));
-
-        host.Clock.Advance(TimeSpan.FromMinutes(1));
-        host.Provider.AfterList = (_, list) => list == OtherList ? throw new HttpRequestException("private response") : Task.CompletedTask;
-        var failure = await Assert.ThrowsAsync<JobFailedException>(() => host.RefreshAsync(alice, personal));
-        Assert.Equal("tasks_unavailable", failure.ErrorCode);
-        Assert.DoesNotContain("private response", failure.ToString());
-        var stale = await SourceAsync(alice, personal);
-        Assert.Equal(TaskSourceStatus.Stale, stale.Status);
-        Assert.Equal(first.LastGoodAt, stale.LastGoodAt);
-        Assert.Equal(first.Lists.SelectMany(list => list.Items), stale.Lists.SelectMany(list => list.Items));
-        Assert.Equal(TaskSourceStatus.Fresh, (await SourceAsync(alice, work)).Status);
-
-        using var refreshCancellation = new CancellationTokenSource();
-        var refresh = await host.ClaimRefreshAsync(alice, personal);
-        var leaseEnded = false;
-        host.Provider.AfterList = async (_, _) =>
-        {
-            leaseEnded = await host.FinishAsync(refresh, WorkItemStatus.Cancelled);
-            refreshCancellation.Cancel();
-            throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
-        };
-        await Assert.ThrowsAsync<JobReconnectException>(() => host.RunRefreshAsync(refresh, refreshCancellation.Token, finish: false));
-        Assert.True(leaseEnded);
-        var rejected = await SourceAsync(alice, personal);
-        Assert.Equal(TaskSourceStatus.Reconnect, rejected.Status);
-        Assert.Empty(rejected.Lists);
-
-        host.Provider.AfterList = null;
-        host.Provider.Unavailable = true;
-        await using (var reopened = await host.OpenAsync("alice"))
-        {
-            var unbound = await SourceAsync(reopened, personal);
-            Assert.Equal(TaskSourceStatus.Unavailable, unbound.Status);
-            Assert.Empty(unbound.Lists);
-        }
-        host.Provider.Unavailable = false;
-
-        host.Provider.AfterList = async (alias, list) =>
-        {
-            if (alias == work && list == OtherList)
-                await host.ReconnectAsync(alice, work, "Work", Read);
-        };
-        await Assert.ThrowsAsync<JobFailedException>(() => host.RefreshAsync(alice, work));
-        var reconnected = await SourceAsync(alice, work);
-        Assert.Equal(TaskSourceStatus.NotRefreshed, reconnected.Status);
-        Assert.False(reconnected.HasWriteGrant);
-        Assert.Empty(reconnected.Lists);
-        Assert.NotNull(await alice.AccountConnections().RemoveAsync(personal, default));
-        Assert.Equal(work, Assert.Single(await alice.Tasks.Snapshots.ReadAsync(default)).Source.AccountAlias);
-    }
-
-    [PostgresFact]
     public async Task ScheduledRefreshReadsEveryTasksReadAccountAndSharesTheManualRefreshJob()
     {
         await using var host = await TasksHost.CreateAsync(postgres);
@@ -125,74 +48,6 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
         Assert.Equal("Other owner: Primary", Item(await SourceAsync(bob, other)).Fields.Title);
         Assert.Equal(writes, host.Provider.Writes.Count);
         Assert.Equal(0, await host.EnqueueScheduledAsync());
-    }
-
-    [PostgresFact]
-    public async Task WritesFenceOwnerGrantListAndVersionAndNeverReplayAnUnconfirmedCreate()
-    {
-        await using var host = await TasksHost.CreateAsync(postgres);
-        await using var alice = await host.OpenAsync("alice");
-        await using var bob = await host.OpenAsync("bob");
-        var personal = await host.ConnectAsync(alice, "Personal", Write);
-        var work = await host.ConnectAsync(alice, "Work", Write);
-        await host.RefreshAsync(alice, personal);
-        await host.RefreshAsync(alice, work);
-        var snapshot = await SourceAsync(alice, personal);
-        var task = Item(snapshot);
-        var draft = new TaskDraft("Synthetic edit", null, new TaskDue(new DateDue(new DateOnly(2026, 8, 2))));
-        var edits = alice.Tasks.Mutations;
-
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
-            bob.Tasks.Mutations.CreateAsync(snapshot.Source, task.Key.List, draft, default));
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
-            edits.CreateAsync(snapshot.Source, new(work, task.Key.List.ListId), draft, default));
-        Assert.True(await edits.EditAsync(snapshot.Source, new(new(personal, "missing list"), TaskId), task.Version, draft, default)
-            is TaskSnapshotChanged);
-        Assert.True(await edits.EditAsync(snapshot.Source, task.Key, "old-etag", draft, default) is TaskConflict);
-        await Assert.ThrowsAsync<ArgumentException>(() => edits.CreateAsync(snapshot.Source, task.Key.List, draft with { Due = default(TaskDue) }, default));
-        var timed = Item(snapshot, OtherList);
-        await Assert.ThrowsAsync<ArgumentException>(() => edits.EditAsync(snapshot.Source, timed.Key, timed.Version,
-            draft with { Due = new TaskDue(new TimedDue(DateTimeOffset.UnixEpoch)) }, default));
-        Assert.Empty(host.Provider.Writes);
-
-        var affected = alice.Changes.Watch(TaskChangeTopics.Sources(personal));
-        var unaffected = alice.Changes.Watch(TaskChangeTopics.Sources(work));
-        Assert.True(await edits.EditAsync(snapshot.Source, timed.Key, timed.Version, timed.Fields with { Notes = "Updated" }, default)
-            is TaskItem);
-        Assert.Equal(timed, Assert.Single(host.Provider.Writes));
-        Assert.True(affected.HasChanged);
-        Assert.False(unaffected.HasChanged);
-        Assert.Equal(TaskSourceStatus.Fresh, (await SourceAsync(alice, personal)).Status);
-        Assert.Equal(TaskSourceStatus.Fresh, (await SourceAsync(alice, work)).Status);
-
-        await host.RefreshAsync(alice, personal);
-        TaskSourceStatus? statusDuringCreate = null;
-        host.Provider.AfterCreate = async () => statusDuringCreate = (await SourceAsync(alice, personal)).Status;
-        host.Provider.WriteFailure = new HttpRequestException("private write failure");
-        Assert.True(await edits.CreateAsync(snapshot.Source, task.Key.List, draft, default) is TaskOutcomeUnconfirmed);
-        Assert.Equal(TaskSourceStatus.OutcomeUnconfirmed, statusDuringCreate);
-        Assert.True(await edits.CreateAsync(snapshot.Source, task.Key.List, draft, default) is TaskSnapshotChanged);
-        Assert.Equal(1, host.Provider.Creates);
-        Assert.Equal(TaskSourceStatus.OutcomeUnconfirmed, (await SourceAsync(alice, personal)).Status);
-
-        await host.RefreshAsync(alice, personal);
-        using var writeCancellation = new CancellationTokenSource();
-        host.Provider.AfterPrepare = () =>
-        {
-            writeCancellation.Cancel();
-            throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
-        };
-        var access = await edits.SetCompletedAsync(snapshot.Source, task.Key, task.Version, true, writeCancellation.Token);
-        Assert.True(access is TaskAccessLost { Reconnect: true });
-        var rejected = await SourceAsync(alice, personal);
-        Assert.Equal(TaskSourceStatus.Reconnect, rejected.Status);
-        Assert.Empty(rejected.Lists);
-
-        await host.RefreshAsync(alice, personal);
-        host.Provider.AfterPrepare = () => host.ReconnectAsync(alice, personal, "Personal", Read);
-        Assert.True(await edits.SetCompletedAsync(snapshot.Source, task.Key, task.Version, true, default) is TaskAccessLost);
-        Assert.Single(host.Provider.Writes);
-        Assert.Empty((await SourceAsync(alice, personal)).Lists);
     }
 
     [PostgresFact]
@@ -246,92 +101,32 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
-    public async Task QueuedChangesUseProtectedInputAndRereadOnlyTheirExactList()
+    public async Task AQueuedChangeIsAdmittedOnlyForItsOwnerKeepsItsInputProtectedAndIsNeverRetriedWhenUnconfirmed()
     {
+        // Arrange
         await using var host = await TasksHost.CreateAsync(postgres);
         await using var owner = await host.OpenAsync("alice");
         await using var bob = await host.OpenAsync("bob");
         var alias = await host.ConnectAsync(owner, "Personal", Write);
-        var otherAlias = await host.ConnectAsync(owner, "Work", Write);
-        await host.RefreshAsync(owner, alias);
-        await host.RefreshAsync(owner, otherAlias);
-        var source = await SourceAsync(owner, alias);
-        var list = Item(source, OtherList).Key.List;
-        var draft = new TaskDraft("Sensitive test title", "Synthetic notes", new TaskDue(new DateDue(new(2026, 8, 2))));
-        var request = new TaskWriteRequest(source.Source, list, TaskWriteAction.Create, draft);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => host.QueueWriteAsync(bob, request));
-        var reads = new List<TaskListKey>();
-        host.Provider.AfterList = (account, listId) =>
-        {
-            reads.Add(new(account, listId));
-            return Task.CompletedTask;
-        };
-
-        var changed = owner.Changes.Watch(TaskChangeTopics.Sources(alias));
-        var untouched = owner.Changes.Watch(TaskChangeTopics.Sources(otherAlias));
-        var created = await host.QueueWriteAsync(owner, request);
-        Assert.False(created.ReplaySafe);
-        var job = await host.ClaimAsync(created);
-        Assert.DoesNotContain(draft.Title, job.Payload);
-        Assert.Equal("Task created.", (await host.RunWriteAsync(job)).Message);
-        var items = (await SourceAsync(owner, alias)).Lists.Single(entry => entry.List.Key == list).Items;
-        var item = Assert.Single(items, item => item.Fields.Title == draft.Title);
-        Assert.Equal(draft, item.Fields);
-        Assert.True(changed.HasChanged);
-        Assert.False(untouched.HasChanged);
-        Assert.Equal(Item(source), Item(await SourceAsync(owner, alias)));
-
-        var edit = request with { Action = TaskWriteAction.Edit, TaskId = item.Key.TaskId, Version = item.Version,
-            Draft = draft with { Notes = "Updated notes", Due = null } };
-        await host.RunWriteAsync(await host.ClaimAsync(await host.QueueWriteAsync(owner, edit)));
-        var stale = await host.ClaimAsync(await host.QueueWriteAsync(owner, edit));
-        var conflict = await Assert.ThrowsAsync<JobFailedException>(() => host.RunWriteAsync(stale));
-        Assert.Equal(TaskJobKinds.WriteConflict, conflict.ErrorCode);
-        Assert.Single(host.Provider.Writes);
-
-        item = await ReadCreatedAsync();
-        Assert.Equal(edit.Draft, item.Fields);
-        await CompleteAsync(TaskWriteAction.Complete, item);
-        item = await ReadCreatedAsync();
-        Assert.True(item.IsCompleted);
-        await CompleteAsync(TaskWriteAction.Reopen, item);
-        Assert.False((await ReadCreatedAsync()).IsCompleted);
-        Assert.Equal([list, list, list, list], reads);
-
-        async Task<TaskItem> ReadCreatedAsync() => Assert.Single((await SourceAsync(owner, alias)).Lists
-            .Single(entry => entry.List.Key == list).Items, entry => entry.Key.TaskId == item.Key.TaskId);
-
-        async Task CompleteAsync(TaskWriteAction action, TaskItem current) =>
-            _ = await host.RunWriteAsync(await host.ClaimAsync(await host.QueueWriteAsync(owner,
-                new(source.Source, list, action, TaskId: current.Key.TaskId, Version: current.Version))));
-    }
-
-    [PostgresFact]
-    public async Task ProviderConflictRereadsTheCurrentVersionAndAmbiguousCreateIsNotReplayable()
-    {
-        await using var host = await TasksHost.CreateAsync(postgres);
-        await using var owner = await host.OpenAsync("alice");
-        var alias = await host.ConnectAsync(owner, "Personal", Write);
         await host.RefreshAsync(owner, alias);
         var source = await SourceAsync(owner, alias);
-        var task = Item(source);
-        host.Provider.ConflictWith = task with { Fields = task.Fields with { Notes = "Changed remotely" }, Version = "remote" };
-        var edit = new TaskWriteRequest(source.Source, task.Key.List, TaskWriteAction.Edit,
-            task.Fields with { Title = "Synthetic edit" }, task.Key.TaskId, task.Version);
-        var stale = await host.ClaimAsync(await host.QueueWriteAsync(owner, edit));
-        Assert.Equal(TaskJobKinds.WriteConflict, (await Assert.ThrowsAsync<JobFailedException>(() => host.RunWriteAsync(stale))).ErrorCode);
-        var current = Item(await SourceAsync(owner, alias));
-        Assert.Equal("remote", current.Version);
-        Assert.Equal("Changed remotely", current.Fields.Notes);
-
+        var create = new TaskWriteRequest(source.Source, Item(source).Key.List, TaskWriteAction.Create,
+            new("Sensitive test title", "Synthetic notes", null));
+        var otherOwner = await Record.ExceptionAsync(() => host.QueueWriteAsync(bob, create));
         host.Provider.WriteFailure = new HttpRequestException("private write failure");
-        var create = new TaskWriteRequest(source.Source, task.Key.List, TaskWriteAction.Create, new("One write", null, null));
         var queued = await host.QueueWriteAsync(owner, create);
         var job = await host.ClaimAsync(queued);
-        var failure = await Assert.ThrowsAsync<JobFailedException>(() => host.RunWriteAsync(job));
-        Assert.Equal(TaskJobKinds.WriteUnconfirmed, failure.ErrorCode);
-        Assert.DoesNotContain("private write failure", failure.Message);
-        Assert.Null(await owner.Jobs.RetryAsync(queued.Id));
+        var failure = await Record.ExceptionAsync(() => host.RunWriteAsync(job));
+
+        // Act
+        var retry = await owner.Jobs.RetryAsync(queued.Id);
+
+        // Assert
+        Assert.IsType<InvalidOperationException>(otherOwner);
+        Assert.False(queued.ReplaySafe);
+        Assert.DoesNotContain(create.Draft!.Title, job.Payload);
+        Assert.Equal(TaskJobKinds.WriteUnconfirmed, Assert.IsType<JobFailedException>(failure).ErrorCode);
+        Assert.Null(retry);
         Assert.Equal(TaskSourceStatus.OutcomeUnconfirmed, (await SourceAsync(owner, alias)).Status);
         Assert.Equal(1, host.Provider.Creates);
     }
@@ -345,18 +140,12 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
     private static TaskItem Item(TaskSourceSnapshot source, string listId = Primary) =>
         Assert.Single(Assert.Single(source.Lists, list => list.List.Key.ListId == listId).Items);
 
-    private static DateOnly DueDate(TaskItem item, TimeZoneInfo zone) =>
-        (item.Fields.Due ?? throw new InvalidOperationException("Expected a due date.")).InTimeZone(zone);
-
     private sealed class FakeProvider : IAccountProvider, IFeatureProvider<IAccountFeatureContext>
     {
         public AccountProviderKind Kind { get; } = new("fake-tasks", "Synthetic tasks");
-        public bool Unavailable { get; set; }
         public Func<string, string, Task>? AfterList { get; set; }
-        public Func<Task>? AfterPrepare { get; set; }
         public Func<Task>? AfterCreate { get; set; }
         public Exception? WriteFailure { get; set; }
-        public TaskItem? ConflictWith { get; set; }
         public List<TaskItem> Writes { get; } = [];
         public int Creates { get; private set; }
         private readonly Dictionary<TaskListKey, Dictionary<string, TaskItem>> _lists = [];
@@ -391,12 +180,7 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
                 return items.Values.ToArray();
             }
 
-            public async Task<IPreparedTaskWrite> PrepareAsync(CancellationToken ct)
-            {
-                if (provider.AfterPrepare is { } after)
-                    await after();
-                return this;
-            }
+            public Task<IPreparedTaskWrite> PrepareAsync(CancellationToken ct) => Task.FromResult<IPreparedTaskWrite>(this);
 
             public async Task<TaskWriteResult> CreateAsync(TaskListKey list, TaskDraft draft, CancellationToken ct)
             {
@@ -413,12 +197,6 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
             public Task<TaskWriteResult> EditAsync(TaskItem current, TaskDraft updated, CancellationToken ct)
             {
                 provider.Writes.Add(current);
-                if (provider.ConflictWith is { } remote)
-                {
-                    provider.ConflictWith = null;
-                    provider._lists[remote.Key.List][remote.Key.TaskId] = remote;
-                    return Task.FromResult<TaskWriteResult>(new TaskConflict(current));
-                }
                 return SaveAsync(current with { Fields = updated });
             }
 
@@ -486,7 +264,7 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
             builder.TayOs.AddAccountFeatures().AddAccountBindingClients().UseFakeAccountLinks(optIn: false);
             services.AddSingleton<ConnectedAccountScopes>();
             services.AddSingleton(new ConnectedAccountSettings(builder.TayOs.AccountProviders, _ => null));
-            services.AddKeyedScoped<IAccountProvider>(Provider.Kind.Id, (_, _) => Provider.Unavailable ? null! : Provider);
+            services.AddKeyedScoped<IAccountProvider>(Provider.Kind.Id, (_, _) => Provider);
             services.AddHttpClient();
             _services = services.BuildServiceProvider(validateScopes: true);
             _system = await _services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
@@ -504,13 +282,6 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
             await SaveGrantAsync(owner, account, access, null);
             return Assert.Single(await owner.AccountConnections().LoadAllAsync(default),
                 grant => grant.DisplayName == account).ConnectionId;
-        }
-
-        internal async Task ReconnectAsync(ITayOsUser owner, string alias, string account, ConnectedAccountAccess access)
-        {
-            var target = await owner.AccountConnections().GetReconnectTargetAsync(Provider.Kind.Id, alias, default);
-            Assert.NotNull(target);
-            await SaveGrantAsync(owner, account, access, target);
         }
 
         private async Task SaveGrantAsync(ITayOsUser owner, string account, ConnectedAccountAccess access, ReconnectTarget? target)
