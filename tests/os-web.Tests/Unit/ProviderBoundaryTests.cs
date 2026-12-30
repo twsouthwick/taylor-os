@@ -293,30 +293,26 @@ public sealed partial class ProviderBoundaryTests
     }
 
     [Fact]
-    public async Task RegisteredMigrationsMatchTheirModelsAndPluginEntitiesStayOutOfPlatformSets()
+    public async Task RegisteredMigrationsMatchTheirModels()
     {
-        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = Environments.Development });
-        builder.TayOs.AddJobs().AddAI().AddAgents().AddNews()
-            .AddMail().AddCalendar().AddWeather().AddTasks().AddToday().AddTraffic().AddMountains().AddMicrosoft().AddGoogle().AddRss().AddOpenMeteo()
-            .AddNoaa().AddWsdot().AddDriveBC().AddAvalancheOrg().AddTripCheck();
-        builder.Configuration["ConnectionStrings:taylordb"] = "Host=127.0.0.1;Database=unused";
-        builder.Services.AddLogging();
-        builder.TayOs.AddPostgres();
-        await using var services = builder.Services.BuildServiceProvider();
+        // Arrange
+        await using var services = AllModuleServices();
         await using var scope = services.CreateAsyncScope();
-        await using var platform = await services.GetRequiredService<IDbContextFactory<TayOsDbContext>>().CreateDbContextAsync();
-
         // The runtime model includes plugin-level annotations such as mail's pgvector extension.
         // The platform snapshot is generated from the standalone platform model.
         await using var platformMigrations = new TayOsDbContextDesignFactory().CreateDbContext([]);
         var postgresAssembly = typeof(PostgresPersistence).Assembly;
+        var modelPlugins = services.GetServices<IDbModelBuilderPlugin>().ToDictionary(plugin => plugin.Name, StringComparer.Ordinal);
+
+        // Act
         var platformAssembly = platformMigrations.GetService<IMigrationsAssembly>();
+        var migrations = scope.ServiceProvider.GetServices<IDatabaseMigration>().ToArray();
+
+        // Assert
         Assert.Equal(postgresAssembly, platformAssembly.Assembly);
         Assert.NotEmpty(platformAssembly.Migrations);
         Assert.False(platformMigrations.Database.HasPendingModelChanges(), "Add a platform migration in TayOs.Data.Postgres.");
         AssertRowVersionsMatchSnapshot(platformMigrations, platformAssembly);
-        var modelPlugins = services.GetServices<IDbModelBuilderPlugin>().ToDictionary(plugin => plugin.Name, StringComparer.Ordinal);
-        var migrations = scope.ServiceProvider.GetServices<IDatabaseMigration>().ToArray();
         Assert.Equal(modelPlugins.Keys.Order(StringComparer.Ordinal), migrations.Select(migration => migration.Name).Order(StringComparer.Ordinal));
         Assert.Contains("rss", modelPlugins.Keys);
         Assert.Equal(typeof(MailModule).Assembly, modelPlugins["mail"].GetType().Assembly);
@@ -343,12 +339,23 @@ public sealed partial class ProviderBoundaryTests
             Assert.NotEmpty(tables);
             Assert.All(tables, table => Assert.Equal(modelPlugins[migration.Name].Schema, table.Schema));
         }
+    }
 
+    [Fact]
+    public async Task PluginEntitiesStayOutOfPlatformSetsAndTables()
+    {
+        // Arrange
+        await using var services = AllModuleServices();
+        await using var platform = await services.GetRequiredService<IDbContextFactory<TayOsDbContext>>().CreateDbContextAsync();
         var platformSets = typeof(TayOsDbContext).GetProperties(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
             .Select(property => property.PropertyType)
             .Where(type => type.IsGenericType && type.GetGenericTypeDefinition() == typeof(DbSet<>))
             .Select(type => type.GenericTypeArguments[0]).ToHashSet();
+
+        // Act
         var entities = platform.GetService<IDesignTimeModel>().Model.GetEntityTypes().ToArray();
+
+        // Assert
         foreach (var entity in entities.Where(type => type.PluginName() is not null))
         {
             Assert.DoesNotContain(entity.ClrType, platformSets);
@@ -365,6 +372,18 @@ public sealed partial class ProviderBoundaryTests
             Assert.DoesNotContain(entity.GetProperties(),
                 property => property.Name is "CleanupEnabled" or "IsSelected" or "ExcludedCalendarIds" or "CalendarSyncedAt");
         }
+    }
+
+    private static ServiceProvider AllModuleServices()
+    {
+        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = Environments.Development });
+        builder.TayOs.AddJobs().AddAI().AddAgents().AddNews()
+            .AddMail().AddCalendar().AddWeather().AddTasks().AddToday().AddTraffic().AddMountains().AddMicrosoft().AddGoogle().AddRss().AddOpenMeteo()
+            .AddNoaa().AddWsdot().AddDriveBC().AddAvalancheOrg().AddTripCheck();
+        builder.Configuration["ConnectionStrings:taylordb"] = "Host=127.0.0.1;Database=unused";
+        builder.Services.AddLogging();
+        builder.TayOs.AddPostgres();
+        return builder.Services.BuildServiceProvider();
     }
 
     // PostgreSQL's system columns are excluded from migration DDL, so a pending-model check alone

@@ -212,14 +212,116 @@ public sealed class GraphCalendarChangesTests
     }
 
     [Fact]
-    public async Task UnderstandsCanvasV1CopiesAndUpdatesWithoutInvitations()
+    public async Task PreviewingAnImportPlansACopyWithoutWriting()
     {
-        var source = Event("source-event", Time);
-        source["subject"] = "Café ☕";
-        source["attendees"] = new JsonArray(new JsonObject { ["emailAddress"] = new JsonObject { ["address"] = "not-sent@example.test" } });
-        var destinationEvents = new List<JsonObject>();
-        var writes = 0;
-        using var calendar = Calendars(request =>
+        // Arrange
+        using var canvas = new CopiedCalendar();
+
+        // Act
+        var plan = await canvas.Accounts.Destination.PreviewAsync(Import, canvas.Accounts.Source, default);
+
+        // Assert
+        Assert.Single(plan.Actions);
+        Assert.Equal(0, canvas.Writes);
+    }
+
+    [Fact]
+    public async Task ACopyIsWrittenWithACanvasV1TagAndWithoutInvitations()
+    {
+        // Arrange
+        using var canvas = new CopiedCalendar();
+        var action = Assert.Single((await canvas.Accounts.Destination.PreviewAsync(Import, canvas.Accounts.Source, default)).Actions);
+
+        // Act
+        var id = await canvas.Accounts.Destination.ApplyAsync(Destination, action, new Dictionary<string, string>(), Guard, default);
+
+        // Assert
+        Assert.Equal("copy", id);
+        Assert.Equal(1, canvas.Writes);
+        Assert.Equal("v1:vaovk12-AApEYWZfCG_DvKKrcfG4nrdq:oKNcEtDYpBDPRtUYZPXLc98OrlGfx6lQ:Sc7fSTHvwEmuK08f6ZfGffq1Rqr2qL2Z",
+            canvas.Copy["singleValueExtendedProperties"]!.AsArray()[0]!["value"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task ACanvasV1CopyOfAnUnchangedSourceNeedsNoChanges()
+    {
+        // Arrange
+        using var canvas = new CopiedCalendar();
+        await canvas.CopyAsCanvasV1Async();
+
+        // Act
+        var plan = await canvas.Accounts.Destination.PreviewAsync(Import, canvas.Accounts.Source, default);
+
+        // Assert
+        Assert.Empty(plan.Actions);
+    }
+
+    [Fact]
+    public async Task ARenamedSourcePlansAnUpdateOfItsCanvasV1Copy()
+    {
+        // Arrange
+        using var canvas = new CopiedCalendar();
+        await canvas.CopyAsCanvasV1Async();
+        canvas.Source["subject"] = "Renamed";
+
+        // Act
+        var plan = await canvas.Accounts.Destination.PreviewAsync(Import, canvas.Accounts.Source, default);
+
+        // Assert
+        var update = Assert.Single(plan.Actions);
+        Assert.Equal("Update", update.Label);
+        Assert.Equal("copy", update.EventId);
+    }
+
+    [Fact]
+    public async Task AnUpdateChangesTheCopyInPlaceWithoutInvitations()
+    {
+        // Arrange
+        using var canvas = new CopiedCalendar();
+        await canvas.CopyAsCanvasV1Async();
+        canvas.Source["subject"] = "Renamed";
+        var update = Assert.Single((await canvas.Accounts.Destination.PreviewAsync(Import, canvas.Accounts.Source, default)).Actions);
+
+        // Act
+        var id = await canvas.Accounts.Destination.ApplyAsync(Destination, update, new Dictionary<string, string>(), Guard, default);
+
+        // Assert
+        Assert.Null(id);
+        Assert.Equal(2, canvas.Writes);
+    }
+
+    /// <summary>
+    /// A source event with an attendee and a destination calendar whose fake Graph checks that copies and updates never
+    /// carry attendees, so no invitations are sent.
+    /// </summary>
+    private sealed class CopiedCalendar : IDisposable
+    {
+        private readonly List<JsonObject> _destinationEvents = [];
+
+        public CopiedCalendar()
+        {
+            Source["subject"] = "Café ☕";
+            Source["attendees"] = new JsonArray(new JsonObject { ["emailAddress"] = new JsonObject { ["address"] = "not-sent@example.test" } });
+            Accounts = Calendars(Respond);
+        }
+
+        public JsonObject Source { get; } = Event("source-event", Time);
+
+        public CalendarAccounts Accounts { get; }
+
+        public int Writes { get; private set; }
+
+        public JsonObject Copy => _destinationEvents[0];
+
+        /// <summary>Copies the source, then keeps only the tag property the JavaScript implementation wrote.</summary>
+        public async Task CopyAsCanvasV1Async()
+        {
+            var action = Assert.Single((await Accounts.Destination.PreviewAsync(Import, Accounts.Source, default)).Actions);
+            await Accounts.Destination.ApplyAsync(Destination, action, new Dictionary<string, string>(), Guard, default);
+            Copy["singleValueExtendedProperties"]!.AsArray().RemoveAt(1);
+        }
+
+        private object Respond(HttpRequestMessage request)
         {
             var path = request.RequestUri!.AbsolutePath;
             if (request.Method == HttpMethod.Post)
@@ -236,8 +338,8 @@ public sealed class GraphCalendarChangesTests
                 copy["attendees"] = new JsonArray();
                 copy["isOrganizer"] = true;
                 copy["changeKey"] = "version";
-                destinationEvents.Add(copy);
-                writes++;
+                _destinationEvents.Add(copy);
+                Writes++;
                 return copy;
             }
             if (request.Method == HttpMethod.Patch)
@@ -247,36 +349,22 @@ public sealed class GraphCalendarChangesTests
                 using var parsed = JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
                 Assert.False(parsed.RootElement.TryGetProperty("attendees", out _));
                 Assert.False(parsed.RootElement.TryGetProperty("transactionId", out _));
-                writes++;
+                Writes++;
                 return new HttpResponseMessage(HttpStatusCode.NoContent);
             }
             return path switch
             {
                 "/v1.0/me/calendars/src" => Calendar("src", false),
                 "/v1.0/me/calendars/dest" => Calendar("dest", true),
-                "/v1.0/me/calendars/src/calendarView" => Page(source),
+                "/v1.0/me/calendars/src/calendarView" => Page(Source),
                 "/v1.0/me/calendars/dest/calendarView" => Page(), // Destination copy moved out of the view.
-                "/v1.0/me/calendars/dest/events" => Page([.. destinationEvents]),
-                "/v1.0/me/calendars/dest/events/copy" => destinationEvents[0],
+                "/v1.0/me/calendars/dest/events" => Page([.. _destinationEvents]),
+                "/v1.0/me/calendars/dest/events/copy" => _destinationEvents[0],
                 _ => throw new InvalidOperationException("Unexpected fake request."),
             };
-        });
-        var plan = await calendar.Destination.PreviewAsync(Import, calendar.Source, default);
-        var action = Assert.Single(plan.Actions);
-        Assert.Equal(0, writes);
-        Assert.Equal("copy", await calendar.Destination.ApplyAsync(Destination, action, new Dictionary<string, string>(), Guard, default));
-        // The JavaScript implementation wrote only this property (no supplemental source ID).
-        var properties = destinationEvents[0]["singleValueExtendedProperties"]!.AsArray();
-        properties.RemoveAt(1);
-        Assert.Equal("v1:vaovk12-AApEYWZfCG_DvKKrcfG4nrdq:oKNcEtDYpBDPRtUYZPXLc98OrlGfx6lQ:Sc7fSTHvwEmuK08f6ZfGffq1Rqr2qL2Z",
-            properties[0]!["value"]!.GetValue<string>());
-        Assert.Empty((await calendar.Destination.PreviewAsync(Import, calendar.Source, default)).Actions);
-        source["subject"] = "Renamed";
-        var update = Assert.Single((await calendar.Destination.PreviewAsync(Import, calendar.Source, default)).Actions);
-        Assert.Equal("Update", update.Label);
-        Assert.Equal("copy", update.EventId);
-        Assert.Null(await calendar.Destination.ApplyAsync(Destination, update, new Dictionary<string, string>(), Guard, default));
-        Assert.Equal(2, writes);
+        }
+
+        public void Dispose() => Accounts.Dispose();
     }
 
     [Fact]
@@ -330,26 +418,154 @@ public sealed class GraphCalendarChangesTests
     }
 
     [Fact]
-    public async Task PlansOutOfWindowExceptionsAndResumesInterruptedSeriesWithoutCreatingItAgain()
+    public async Task AnOpenEndedSeriesPlansItsOutOfWindowEditsAndCancellationsWithoutWriting()
     {
-        const string moved = "2026-03-22T09:00:00";
-        var sourceMaster = Event("source-master", "2026-03-01T09:00:00", "seriesMaster");
-        var sourceOccurrence = Occurrence("source-instance", Time, "source-master");
-        var sourceEdit = Occurrence("source-edit", moved, "source-master");
-        sourceEdit["type"] = "exception";
-        sourceEdit["start"] = At("2026-03-23T10:00:00");
-        sourceEdit["end"] = At("2026-03-23T10:30:00");
-        sourceMaster["exceptionOccurrences"] = new JsonArray(sourceEdit);
-        sourceMaster["cancelledOccurrences"] = new JsonArray("OID.source-master.2026-03-15");
-        sourceMaster["recurrence"] = JsonNode.Parse("""
-            {"pattern":{"type":"weekly","interval":1,"daysOfWeek":["sunday"],"firstDayOfWeek":"sunday"},
-             "range":{"type":"noEnd","startDate":"2026-03-01","recurrenceTimeZone":"UTC"}}
-            """);
-        JsonObject? destinationMaster = null;
-        var order = new List<HttpMethod>();
-        var edited = Occurrence("dest-edit", moved, "dest-master");
-        var cancelled = Occurrence("dest-cancel", "2026-03-15T09:00:00", "dest-master");
-        using var calendar = Calendars(request =>
+        // Arrange
+        using var series = new OpenEndedSeries();
+
+        // Act
+        var plan = await series.Accounts.Destination.PreviewAsync(Import, series.Accounts.Source, default);
+
+        // Assert
+        Assert.Equal(new[] { "Add series", "Edit occurrence", "Cancel occurrence" }, plan.Actions.Select(a => a.Label));
+        Assert.Contains("no end date", plan.Actions[0].Details);
+        Assert.Contains("2026-03-22T09:00:00Z", plan.Actions[1].Details);
+        Assert.Contains("2026-03-15", plan.Actions[2].Details);
+        Assert.Equal(plan.Actions[0].Key, plan.Actions[1].MasterKey);
+        Assert.Empty(series.Order);
+    }
+
+    [Fact]
+    public async Task AddingAnOpenEndedSeriesCreatesItsMaster()
+    {
+        // Arrange
+        using var series = new OpenEndedSeries();
+        var plan = await series.Accounts.Destination.PreviewAsync(Import, series.Accounts.Source, default);
+
+        // Act
+        var id = await series.Accounts.Destination.ApplyAsync(Destination, plan.Actions[0], new Dictionary<string, string>(), Guard, default);
+
+        // Assert
+        Assert.Equal("dest-master", id);
+        Assert.Equal([HttpMethod.Post], series.Order);
+    }
+
+    [Fact]
+    public async Task AnInterruptedSeriesResumesWithoutCreatingItAgain()
+    {
+        // Arrange
+        using var series = new OpenEndedSeries();
+        await series.AddSeriesAsync();
+
+        // Act
+        var resume = await series.Accounts.Destination.PreviewAsync(Import, series.Accounts.Source, default);
+
+        // Assert
+        Assert.Equal(new[] { "Edit occurrence", "Cancel occurrence" }, resume.Actions.Select(a => a.Label));
+    }
+
+    [Theory]
+    [InlineData(0, "PATCH")]
+    [InlineData(1, "DELETE")]
+    public async Task EachResumedOccurrenceChangeIsAConditionalWriteToTheCopiedSeries(int index, string method)
+    {
+        // Arrange
+        using var series = new OpenEndedSeries();
+        await series.AddSeriesAsync();
+        var resume = await series.Accounts.Destination.PreviewAsync(Import, series.Accounts.Source, default);
+        foreach (var earlier in resume.Actions.Take(index))
+        {
+            await series.Accounts.Destination.ApplyAsync(Destination, earlier, new Dictionary<string, string>(), Guard, default);
+        }
+
+        // Act
+        var id = await series.Accounts.Destination.ApplyAsync(Destination, resume.Actions[index],
+            new Dictionary<string, string>(), Guard, default);
+
+        // Assert
+        Assert.Null(id);
+        Assert.Equal(new HttpMethod(method), series.Order[^1]);
+        Assert.Equal(index + 2, series.Order.Count);
+    }
+
+    [Fact]
+    public async Task ACompletedSeriesCopyNeedsNoChanges()
+    {
+        // Arrange
+        using var series = new OpenEndedSeries();
+        await series.CopyAllAsync();
+
+        // Act
+        var plan = await series.Accounts.Destination.PreviewAsync(Import, series.Accounts.Source, default);
+
+        // Assert
+        Assert.Empty(plan.Actions);
+    }
+
+    [Fact]
+    public async Task ASeriesWhoseCancelledOccurrencesCantBeReadFailsThePreview()
+    {
+        // Arrange
+        using var series = new OpenEndedSeries();
+        await series.CopyAllAsync();
+        series.SourceMaster.Remove("cancelledOccurrences");
+
+        // Act & Assert
+        await Assert.ThrowsAsync<CalendarChangeFailureException>(
+            () => series.Accounts.Destination.PreviewAsync(Import, series.Accounts.Source, default));
+    }
+
+    /// <summary>
+    /// A weekly source series with no end date, an occurrence edited out of the preview window and a cancelled
+    /// occurrence, and a destination whose fake Graph records each write's method.
+    /// </summary>
+    private sealed class OpenEndedSeries : IDisposable
+    {
+        private const string Moved = "2026-03-22T09:00:00";
+        private readonly JsonObject _sourceOccurrence = Occurrence("source-instance", Time, "source-master");
+        private readonly JsonObject _edited = Occurrence("dest-edit", Moved, "dest-master");
+        private readonly JsonObject _cancelled = Occurrence("dest-cancel", "2026-03-15T09:00:00", "dest-master");
+        private JsonObject? _destinationMaster;
+
+        public OpenEndedSeries()
+        {
+            var sourceEdit = Occurrence("source-edit", Moved, "source-master");
+            sourceEdit["type"] = "exception";
+            sourceEdit["start"] = At("2026-03-23T10:00:00");
+            sourceEdit["end"] = At("2026-03-23T10:30:00");
+            SourceMaster["exceptionOccurrences"] = new JsonArray(sourceEdit);
+            SourceMaster["cancelledOccurrences"] = new JsonArray("OID.source-master.2026-03-15");
+            SourceMaster["recurrence"] = JsonNode.Parse("""
+                {"pattern":{"type":"weekly","interval":1,"daysOfWeek":["sunday"],"firstDayOfWeek":"sunday"},
+                 "range":{"type":"noEnd","startDate":"2026-03-01","recurrenceTimeZone":"UTC"}}
+                """);
+            Accounts = Calendars(Respond);
+        }
+
+        public JsonObject SourceMaster { get; } = Event("source-master", "2026-03-01T09:00:00", "seriesMaster");
+
+        public CalendarAccounts Accounts { get; }
+
+        public List<HttpMethod> Order { get; } = [];
+
+        /// <summary>Copies only the series master, as an import interrupted before its occurrence changes would.</summary>
+        public async Task AddSeriesAsync()
+        {
+            var plan = await Accounts.Destination.PreviewAsync(Import, Accounts.Source, default);
+            await Accounts.Destination.ApplyAsync(Destination, plan.Actions[0], new Dictionary<string, string>(), Guard, default);
+        }
+
+        /// <summary>Copies the series master and then its occurrence changes.</summary>
+        public async Task CopyAllAsync()
+        {
+            await AddSeriesAsync();
+            foreach (var action in (await Accounts.Destination.PreviewAsync(Import, Accounts.Source, default)).Actions)
+            {
+                await Accounts.Destination.ApplyAsync(Destination, action, new Dictionary<string, string>(), Guard, default);
+            }
+        }
+
+        private object Respond(HttpRequestMessage request)
         {
             var path = request.RequestUri!.AbsolutePath;
             var query = Uri.UnescapeDataString(request.RequestUri.Query);
@@ -367,8 +583,8 @@ public sealed class GraphCalendarChangesTests
                 body["attendees"] = new JsonArray();
                 body["isOrganizer"] = true;
                 body["changeKey"] = "version";
-                destinationMaster = body;
-                order.Add(request.Method);
+                _destinationMaster = body;
+                Order.Add(request.Method);
                 return body;
             }
             if (request.Method == HttpMethod.Patch)
@@ -376,55 +592,37 @@ public sealed class GraphCalendarChangesTests
                 Assert.Equal("/v1.0/me/calendars/dest/events/dest-edit", path);
                 Assert.Single(request.Headers.IfMatch);
                 var body = JsonNode.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult())!.AsObject();
-                foreach (var pair in body) edited[pair.Key] = pair.Value?.DeepClone();
-                edited["type"] = "exception";
-                destinationMaster!["exceptionOccurrences"] = new JsonArray(edited);
-                order.Add(request.Method);
+                foreach (var pair in body) _edited[pair.Key] = pair.Value?.DeepClone();
+                _edited["type"] = "exception";
+                _destinationMaster!["exceptionOccurrences"] = new JsonArray(_edited);
+                Order.Add(request.Method);
                 return new HttpResponseMessage(HttpStatusCode.NoContent);
             }
             if (request.Method == HttpMethod.Delete)
             {
                 Assert.Equal("/v1.0/me/calendars/dest/events/dest-cancel", path);
                 Assert.Single(request.Headers.IfMatch);
-                destinationMaster!["cancelledOccurrences"] = new JsonArray("OID.dest-master.2026-03-15");
-                order.Add(request.Method);
+                _destinationMaster!["cancelledOccurrences"] = new JsonArray("OID.dest-master.2026-03-15");
+                Order.Add(request.Method);
                 return new HttpResponseMessage(HttpStatusCode.NoContent);
             }
             return path switch
             {
                 "/v1.0/me/calendars/src" => Calendar("src", false),
                 "/v1.0/me/calendars/dest" => Calendar("dest", true),
-                "/v1.0/me/calendars/src/calendarView" => Page(sourceOccurrence),
-                "/v1.0/me/calendars/src/events/source-master" => sourceMaster,
+                "/v1.0/me/calendars/src/calendarView" => Page(_sourceOccurrence),
+                "/v1.0/me/calendars/src/events/source-master" => SourceMaster,
                 "/v1.0/me/calendars/dest/calendarView" => Page(),
-                "/v1.0/me/calendars/dest/events" => destinationMaster is null ? Page() : Page(destinationMaster),
-                "/v1.0/me/calendars/dest/events/dest-master" => destinationMaster!,
-                "/v1.0/me/calendars/dest/events/dest-edit" => edited,
-                "/v1.0/me/calendars/dest/events/dest-cancel" => cancelled,
-                "/v1.0/me/events/dest-master/instances" => query.Contains("2026-03-20", StringComparison.Ordinal) ? Page(edited) : Page(cancelled),
+                "/v1.0/me/calendars/dest/events" => _destinationMaster is null ? Page() : Page(_destinationMaster),
+                "/v1.0/me/calendars/dest/events/dest-master" => _destinationMaster!,
+                "/v1.0/me/calendars/dest/events/dest-edit" => _edited,
+                "/v1.0/me/calendars/dest/events/dest-cancel" => _cancelled,
+                "/v1.0/me/events/dest-master/instances" => query.Contains("2026-03-20", StringComparison.Ordinal) ? Page(_edited) : Page(_cancelled),
                 _ => throw new InvalidOperationException("Unexpected fake request."),
             };
-        });
-        var first = await calendar.Destination.PreviewAsync(Import, calendar.Source, default);
-        Assert.Equal(new[] { "Add series", "Edit occurrence", "Cancel occurrence" }, first.Actions.Select(a => a.Label));
-        Assert.Contains("no end date", first.Actions[0].Details);
-        Assert.Contains("2026-03-22T09:00:00Z", first.Actions[1].Details);
-        Assert.Contains("2026-03-15", first.Actions[2].Details);
-        Assert.Equal(first.Actions[0].Key, first.Actions[1].MasterKey);
-        Assert.Empty(order);
-        Assert.Equal("dest-master", await calendar.Destination.ApplyAsync(Destination, first.Actions[0],
-            new Dictionary<string, string>(), Guard, default));
-
-        var resume = await calendar.Destination.PreviewAsync(Import, calendar.Source, default);
-        Assert.Equal(new[] { "Edit occurrence", "Cancel occurrence" }, resume.Actions.Select(a => a.Label));
-        foreach (var action in resume.Actions)
-        {
-            Assert.Null(await calendar.Destination.ApplyAsync(Destination, action, new Dictionary<string, string>(), Guard, default));
         }
-        Assert.Equal(new[] { HttpMethod.Post, HttpMethod.Patch, HttpMethod.Delete }, order);
-        Assert.Empty((await calendar.Destination.PreviewAsync(Import, calendar.Source, default)).Actions);
-        sourceMaster.Remove("cancelledOccurrences");
-        await Assert.ThrowsAsync<CalendarChangeFailureException>(() => calendar.Destination.PreviewAsync(Import, calendar.Source, default));
+
+        public void Dispose() => Accounts.Dispose();
     }
 
     private static CalendarAccounts Calendars(Func<HttpRequestMessage, object> response) => new(new Transport(response));
