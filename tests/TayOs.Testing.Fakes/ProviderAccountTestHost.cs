@@ -50,7 +50,7 @@ public sealed class ProviderAccountTestHost : IAsyncDisposable
         {
             await using var host = new ProviderAccountTestHost(configure);
             var grant = await host.SaveGrantAsync(providerId, new ProviderAccount(providerAccountId, "Synthetic"),
-                ConnectedAccountAccess.MailRead);
+                MailAccountAccess.Read);
             return grant.ProviderRow ?? throw new InvalidOperationException("The saved test grant has no provider row.");
         }).GetAwaiter().GetResult();
 
@@ -160,7 +160,7 @@ public sealed class ProviderAccountTestHost : IAsyncDisposable
         public HttpClient Http => client;
         public bool IsCurrentClient => true;
         public bool Allows(Type feature) => services.GetRequiredService<IOptions<ConnectedAccountScopeOptions>>().Value.Requests
-            .Any(request => request.Provider == grant.Provider && Access.HasFlag(request.Access) && request.Features.Contains(feature));
+            .Any(request => request.Provider == grant.Provider && Access.Contains(request.Access) && request.Features.Contains(feature));
         public TRow? ProviderRow<TRow>() where TRow : class =>
             grant.ProviderRow is { } row && row.GetType() == typeof(TRow) ? (TRow)row : null;
     }

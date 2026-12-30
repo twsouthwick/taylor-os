@@ -11,7 +11,12 @@ public abstract class ProviderAccountRow : IOwnedEntity
     public string ProviderAccountId { get; init; } = null!;
     public Guid Revision { get; set; }
     public byte[] ProtectedTokens { get; set; } = null!;
-    public ConnectedAccountAccess Access { get; set; }
+    public string[] AccessIds { get; set; } = [];
+    public ConnectedAccountAccess Access
+    {
+        get => new(AccessIds);
+        set => AccessIds = [.. value.Ids];
+    }
     public AccountConnection Connection { get; init; } = null!;
 
     public static void Configure<TRow>(EntityTypeBuilder<TRow> entity) where TRow : ProviderAccountRow
@@ -21,6 +26,8 @@ public abstract class ProviderAccountRow : IOwnedEntity
             entity.Ignore(a => a.ProtectedTokens);
         }
         entity.ToTable("accounts");
+        entity.Ignore(a => a.Access);
+        entity.PrimitiveCollection(a => a.AccessIds).HasColumnName("Access");
         entity.HasKey(a => new { a.OwnerId, a.Alias });
         entity.HasIndex(a => new { a.OwnerId, a.ProviderAccountId }).IsUnique();
         entity.Property(a => a.ProviderAccountId).HasMaxLength(255).AsOrdinal();

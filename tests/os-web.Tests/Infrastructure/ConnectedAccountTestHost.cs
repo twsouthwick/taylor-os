@@ -62,6 +62,7 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
 
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" }).UseSettings(variables);
         builder.RegisterTestAccountProviders();
+        builder.TayOs.AddTestAccessAreas();
         configure?.Invoke(builder.TayOs);
         var registration = Assert.Single(new ConnectedAccountSettings(builder.TayOs.AccountProviders, variables.GetValueOrDefault).Enabled);
         if (inMemory)
@@ -238,11 +239,10 @@ internal sealed class Browser(HttpClient client) : IDisposable
     }
 
     public Task<HttpResponseMessage> PostAsync(string path, bool includeAntiforgery = true, string host = "accounts.example.test",
-        ConnectedAccountAccess access = ConnectedAccountAccess.None) =>
+        ConnectedAccountAccess access = default) =>
         SendAsync(HttpMethod.Post, path, includeAntiforgery
             ? new FormUrlEncodedContent([new("__RequestVerificationToken", Session.AntiforgeryToken),
-                .. Enumerable.Range(0, 31).Select(bit => 1 << bit).Where(area => ((int)access & area) != 0)
-                    .Select(area => KeyValuePair.Create("access", area.ToString()))]) : null, host);
+                .. access.Ids.Select(area => KeyValuePair.Create("access", area))]) : null, host);
 
     public async Task<string?> CallbackAsync(string path, string host = "accounts.example.test", bool includeCorrelation = true)
     {

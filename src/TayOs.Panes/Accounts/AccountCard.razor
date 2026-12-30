@@ -9,7 +9,7 @@
             </div>
             @if (!Account.SavedSignInUnreadable)
             {
-                <p class="account-card__summary">@AccountAccessText.Summary(Account.Access, Account.Provider?.Areas)</p>
+                <p class="account-card__summary">@AccountAccessText.Summary(Account.Access, Account.Provider?.Areas ?? Account.PreviousAccessAreas)</p>
             }
             @if (Account.SavedSignInUnreadable)
             {
@@ -41,7 +41,7 @@
     {
         @if (Account.ChangeAccessAction is { } reconnect && Account.Provider is { } provider)
         {
-            var access = provider.Areas.Where(area => Account.Access.HasFlag(area.Access)).Select(area => area.Access).ToArray();
+            var access = provider.Areas.Where(area => Account.Access.Contains(area.Id)).Select(area => area.Id).ToArray();
             @if (provider.CredentialFields is null && access.Length > 0)
             {
                 <AccountActionForm Action="@reconnect" Label="Reconnect" Kind="AccountActionKind.Primary" Access="access" />
@@ -104,7 +104,7 @@
     [Parameter] public EventCallback<AccountCalendarChange> OnCalendarChange { get; set; }
     [Parameter] public PaneViewContext? FolderContext { get; set; }
 
-    private bool ShowFolders => FolderContext is not null && Account.Access.HasFlag(ConnectedAccountAccess.MailRead);
+    private bool ShowFolders => FolderContext is not null && Account.Access.Contains(MailAccountAccess.Read);
     private bool UsesCredentials => Account.Provider?.CredentialFields is not null;
     private bool UsesKey => Account.KeyCredential is not null;
     private bool NeedsUpdate => Account.NeedsReconnect || Account.KeyCredential?.IsExpired == true;
@@ -112,9 +112,9 @@
         : Account.ChangeAccessAction is null ? "Reconnect required."
         : UsesCredentials ? "Reconnect required. Update your credentials." : "Reconnect required. Use Change access to sign in again.";
 
-    private ConnectedAccountAccess SuggestedRead => Account.AddAccess is
-        ConnectedAccountAccess.MailRead or ConnectedAccountAccess.CalendarRead or ConnectedAccountAccess.TasksRead
-        ? Account.AddAccess.Value : ConnectedAccountAccess.None;
+    private ConnectedAccountAccess SuggestedRead => Account.AddAccess is { } requested && Account.Provider is { } provider
+        ? AccountAccessText.SuggestedRead(provider.Areas, requested)
+        : ConnectedAccountAccess.None;
 
     // The card header already states the current access, so this section only flags what needs action.
     private string? AccessSummary => NeedsUpdate ? UsesKey ? "Key update required" : "Reconnect required"

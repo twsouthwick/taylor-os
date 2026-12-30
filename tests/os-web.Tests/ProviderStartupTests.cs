@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -112,6 +113,62 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
             Assert.NotEmpty(migrations);
             Assert.EndsWith("_InitialCreate", migrations[0], StringComparison.Ordinal);
             Assert.Empty(await context.Database.GetPendingMigrationsAsync());
+        }
+    }
+
+    [PostgresFact]
+    public async Task UpgradingTheProviderBaselinesPreservesExistingGrantIdsAndDropsUnknownBits()
+    {
+        // Arrange
+        await using var database = await fixture.CreateEmptyAsync();
+        await using var app = DashboardHost.Build(NewBuilder(database.ConnectionString));
+        await using var scope = app.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        await using var platform = await services.GetRequiredService<IDbContextFactory<TayOsDbContext>>().CreateDbContextAsync();
+        await ApplyBaselineAsync(platform);
+        var providers = services.GetServices<IDatabaseMigration>()
+            .Where(migration => migration.Name is "caldav" or "google" or "ics" or "microsoft");
+        foreach (var provider in providers)
+        {
+            await using var context = await provider.CreateContextAsync(default);
+            await ApplyBaselineAsync(context);
+        }
+        var owner = Guid.NewGuid();
+        var revision = Guid.NewGuid();
+        await platform.Database.ExecuteSqlAsync($"""
+            INSERT INTO public.owners ("Id", "CreatedAtUtc") VALUES ({owner}, now());
+            INSERT INTO public.account_connections ("OwnerId", "Alias", "Provider", "CreatedAtUtc")
+                VALUES ({owner}, 'g', 'google', now()), ({owner}, 'm', 'graph', now()),
+                    ({owner}, 'c', 'caldav', now()), ({owner}, 'i', 'ics', now());
+            INSERT INTO google.accounts ("OwnerId", "Alias", "ProviderAccountId", "Revision", "ProtectedTokens", "Access")
+                VALUES ({owner}, 'g', 'google-subject', {revision}, decode('aa', 'hex'), 55 | (1 << 27));
+            INSERT INTO microsoft.accounts ("OwnerId", "Alias", "ProviderAccountId", "Revision", "ProtectedTokens", "Access")
+                VALUES ({owner}, 'm', 'microsoft-subject', {revision}, decode('bb', 'hex'), 63);
+            INSERT INTO caldav.accounts ("OwnerId", "Alias", "ProviderAccountId", "Revision", "ProtectedCredential", "CredentialRejected", "Access")
+                VALUES ({owner}, 'c', 'caldav-subject', {revision}, decode('cc', 'hex'), false, 18);
+            INSERT INTO ics.accounts ("OwnerId", "Alias", "ProviderAccountId", "Revision", "ProtectedCredential", "CredentialRejected", "Access")
+                VALUES ({owner}, 'i', 'ics-subject', {revision}, decode('dd', 'hex'), false, 1 << 27);
+            """);
+
+        // Act
+        await app.Services.GetServices<IHostedService>().OfType<DatabaseMigrator>().Single().StartingAsync(default);
+
+        // Assert
+        var query = services.GetRequiredService<IConnectedAccountState>().Query(platform).Where(account => account.OwnerId == owner);
+        var rows = await query.ToDictionaryAsync(row => row.Alias);
+        Assert.Equal(4, rows.Count);
+        Assert.All(rows.Values, row => Assert.Equal(revision, row.Revision));
+        Assert.Equal(["calendar.read", "mail.read", "mail.write", "tasks.read", "tasks.write"], rows["g"].Access.Ids.ToArray());
+        Assert.Equal(["calendar.read", "calendar.write", "mail.read", "mail.write", "tasks.read", "tasks.write"], rows["m"].Access.Ids.ToArray());
+        Assert.Equal(["calendar.read", "tasks.read"], rows["c"].Access.Ids.ToArray());
+        Assert.True(rows["i"].Access.IsEmpty);
+        Assert.Equal(["g", "m"], await query.Where(row => ConnectedAccountState.HasAccess(row.AccessIds, "mail.write"))
+            .OrderBy(row => row.Alias).Select(row => row.Alias).ToArrayAsync());
+
+        static Task ApplyBaselineAsync(DbContext context)
+        {
+            var script = context.GetService<IMigrator>().GenerateScript(toMigration: context.Database.GetMigrations().First());
+            return context.Database.ExecuteSqlRawAsync(script);
         }
     }
 
@@ -267,7 +324,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         var paneInbox = Assert.IsAssignableFrom<IMailPaneInbox>(alice.Features.Get<IMailPaneInbox>());
         var paneQuery = new PaneInboxQuery(null, null, false, PaneInboxSort.Newest, new Dictionary<PaneInboxGroup, int>());
         await settings.SetEnabledAsync("tasks", true, ct);
-        Assert.Equal(ConnectedAccountAccess.TasksRead, (await alice.ReadAccountAsync(alias, ct))?.Access);
+        Assert.Equal(TasksAccountAccess.Read, (await alice.ReadAccountAsync(alias, ct))?.Access);
         Assert.Equal([real], (await today.GetTodayAsync(ct)).Mailboxes.Select(mailbox => mailbox.Alias));
         Assert.Equal([real], (await paneInbox.GetOverviewAsync(paneQuery, ct)).Mailboxes.Select(mailbox => mailbox.Alias));
         await settings.SetEnabledAsync("tasks", false, ct);
@@ -278,7 +335,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         Assert.Equal((alias, "Test provider"), (await paneInbox.GetOverviewAsync(paneQuery, ct)).Mailboxes
             .Where(mailbox => mailbox.Alias == alias).Select(mailbox => (mailbox.Alias, mailbox.ProviderLabel)).Single());
         var mailAccount = Assert.IsAssignableFrom<IConnectedAccount>(await alice.ReadAccountAsync(alias, ct));
-        Assert.Equal(ConnectedAccountAccess.MailRead, mailAccount.Access);
+        Assert.Equal(MailAccountAccess.Read, mailAccount.Access);
         Assert.Null(mailAccount.Features.Get<IMailMoveFeature>());
         var staleMail = Assert.IsAssignableFrom<IInboxChangesFeature>(mailAccount.Features.Get<IInboxChangesFeature>());
         await RefreshAsync(alias, MailJobKinds.SyncInbox);
@@ -299,7 +356,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
 
         await settings.SetEnabledAsync("calendar", true, ct);
         var both = Assert.IsAssignableFrom<IConnectedAccount>(await alice.ReadAccountAsync(alias, ct));
-        Assert.Equal(ConnectedAccountAccess.MailRead | ConnectedAccountAccess.CalendarRead, both.Access);
+        Assert.Equal(MailAccountAccess.Read | CalendarAccountAccess.Read, both.Access);
         Assert.Null(both.Features.Get<ICalendarWriteFeature>());
         var staleCalendar = Assert.IsAssignableFrom<ICalendarReadFeature>(both.Features.Get<ICalendarReadFeature>());
         await RefreshAsync(alias, CalendarJobKinds.SyncCalendar);
@@ -379,8 +436,8 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         tayOs.AddAccountProvider<SyncProvider, SyntheticAccountRow>(kind, _ => AccountProviderConfiguration.Valid(new(
                 kind, SyncProvider.ClientId, "synthetic", "https://provider.example.test/authorize",
                 "https://provider.example.test/token", "https://provider.example.test/userinfo", ["openid"], new Dictionary<string, string>())))
-            .AddAccountScopes(kind.Id, ConnectedAccountAccess.MailRead, ["mail.read"], typeof(IInboxChangesFeature))
-            .AddAccountScopes(kind.Id, ConnectedAccountAccess.CalendarRead, ["calendar.read"], typeof(ICalendarReadFeature))
+            .AddAccountScopes(kind.Id, MailAccountAccess.ReadId, ["mail.read"], typeof(IInboxChangesFeature))
+            .AddAccountScopes(kind.Id, CalendarAccountAccess.ReadId, ["calendar.read"], typeof(ICalendarReadFeature))
             .AddFeatureProvider<IAccountFeatureContext, SyncProvider>();
     }
 
@@ -714,7 +771,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
             Assert.Equal("connected", await accounts.SaveAsync(SyncProvider.ProviderKind.Id, null,
                 new("synthetic-subject", "Synthetic connection"), new("synthetic-access", "synthetic-refresh",
                     clock.GetUtcNow().AddHours(1), SyncProvider.ClientId), ct,
-                ConnectedAccountAccess.MailRead | ConnectedAccountAccess.CalendarRead));
+                MailAccountAccess.Read | CalendarAccountAccess.Read));
             Alias = Assert.Single(await user.ReadAccountsAsync(ct)).Alias;
             var changes = user.Changes;
             InboxChanged = changes.Watch(MailChangeTopics.Inbox(Alias));

@@ -37,9 +37,12 @@ internal sealed class TestAccounts : ILocalAccountSource
                {
                    OwnerId = connection.OwnerId, Alias = connection.Alias, DisplayName = DisplayName, Provider = Kind.Id,
                    Revision = Revision, CacheGeneration = 0,
-                   Access = (tasks ? ConnectedAccountAccess.TasksRead : 0)
-                       | (mail ? ConnectedAccountAccess.MailRead : 0)
-                       | (calendar ? ConnectedAccountAccess.CalendarRead : 0)
+                   AccessIds = new[]
+                   {
+                       tasks ? TasksAccountAccess.ReadId : "",
+                       mail ? MailAccountAccess.ReadId : "",
+                       calendar ? CalendarAccountAccess.ReadId : ""
+                   }
                };
     }
 
@@ -49,7 +52,7 @@ internal sealed class TestAccounts : ILocalAccountSource
             return [];
 
         await using var db = await user.Data.CreateDbContextAsync(ct);
-        var access = await Query(db).Select(account => account.Access).SingleOrDefaultAsync(ct);
+        var access = new ConnectedAccountAccess(await Query(db).Select(account => account.AccessIds).SingleOrDefaultAsync(ct) ?? []);
         return access != ConnectedAccountAccess.None
             ? [new AccountGrant(Alias, Kind, Revision, access, DisplayName)
                 { ProviderRow = new TestAccountBinding(user) }]

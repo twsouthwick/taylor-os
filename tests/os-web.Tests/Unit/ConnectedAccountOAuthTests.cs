@@ -15,8 +15,8 @@ namespace TayOs.Tests.Unit;
 [Trait("Category", "Unit")]
 public sealed class ConnectedAccountOAuthTests
 {
-    private const ConnectedAccountAccess SyntheticAccess = (ConnectedAccountAccess)(1 << 28);
-    private const ConnectedAccountAccess UnregisteredAccess = (ConnectedAccountAccess)(1 << 29);
+    private const string SyntheticAccess = "contacts.read";
+    private const string UnregisteredAccess = "unregistered.read";
     private static readonly Guid Saved = Guid.NewGuid();
 
     [Fact]
@@ -37,9 +37,9 @@ public sealed class ConnectedAccountOAuthTests
     }
 
     [Theory]
-    [InlineData("4", "8", "Mail.Read Mail.ReadWrite Calendars.Read Calendars.ReadWrite")]
-    [InlineData("1", "0", "Mail.Read")]
-    [InlineData("0", "2", "Calendars.Read")]
+    [InlineData("mail.write", "calendar.write", "Mail.Read Mail.ReadWrite Calendars.Read Calendars.ReadWrite")]
+    [InlineData("mail.read", "0", "Mail.Read")]
+    [InlineData("0", "calendar.read", "Calendars.Read")]
     [InlineData("0", "0", "")]
     public async Task ConnectRequestsExactlyTheScopesForTheNativeAreaChoices(string mail, string calendar, string expected)
     {
@@ -47,7 +47,7 @@ public sealed class ConnectedAccountOAuthTests
         using var owner = await test.SignInAsync(Guid.NewGuid());
         using var response = await owner.SendAsync(HttpMethod.Post, "/auth/accounts/graph/connect",
             new FormUrlEncodedContent([new("__RequestVerificationToken", owner.Session.AntiforgeryToken),
-                new("mailAccess", mail), new("calendarAccess", calendar)]));
+                new("access.mail.read", mail), new("access.calendar.read", calendar)]));
 
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
         var destination = Assert.IsType<Uri>(response.Headers.Location);
@@ -64,8 +64,9 @@ public sealed class ConnectedAccountOAuthTests
     }
 
     [Theory]
-    [InlineData("mailAccess", "2")] // Calendar scope in the Mail field.
-    [InlineData("calendarAccess", "8")] // Calendar write is unavailable for Google.
+    [InlineData("access.mail.read", "calendar.read")]
+    [InlineData("access.calendar.read", "calendar.write")]
+    [InlineData("access", "MAIL.READ")]
     public async Task ConnectRejectsInvalidAreaChoices(string field, string choice)
     {
         await using var test = await ConnectedAccountTestHost.StartAsync(new OwnerStores(), new FakeTimeProvider());
@@ -92,7 +93,7 @@ public sealed class ConnectedAccountOAuthTests
         using var response = await owner.SendAsync(HttpMethod.Post, "/auth/accounts/graph/connect",
             new FormUrlEncodedContent([new("__RequestVerificationToken", owner.Session.AntiforgeryToken),
                 new("setup", "1"), new("intent", "calendar"), new("returnTo", "calendar"),
-                new("mailAccess", "0"), new("calendarAccess", "2")]));
+                new("access.mail.read", "0"), new("access.calendar.read", "calendar.read")]));
         var challenge = test.ReadChallenge(response, test.Registration.Provider.SignInScopes.Concat(["Calendars.Read"]));
         var callback = outcome switch
         {
@@ -111,7 +112,7 @@ public sealed class ConnectedAccountOAuthTests
             location);
         if (outcome == "connected")
         {
-            Assert.Equal(ConnectedAccountAccess.CalendarRead, Assert.Single(grants.Accounts).Value.Access);
+            Assert.Equal(CalendarAccountAccess.Read, Assert.Single(grants.Accounts).Value.Access);
         }
         else
         {
@@ -134,7 +135,7 @@ public sealed class ConnectedAccountOAuthTests
         await using var test = await ConnectedAccountTestHost.StartAsync(stores, new FakeTimeProvider(), "graph");
         using var owner = await test.SignInAsync(ownerId);
         List<KeyValuePair<string, string>> fields =
-            [new("__RequestVerificationToken", owner.Session.AntiforgeryToken), new("setup", "1"), new("mailAccess", "1")];
+            [new("__RequestVerificationToken", owner.Session.AntiforgeryToken), new("setup", "1"), new("access.mail.read", "mail.read")];
         if (returnTo is not null)
             fields.Add(new("returnTo", returnTo));
         if (chooser)
@@ -142,7 +143,7 @@ public sealed class ConnectedAccountOAuthTests
         using var response = await owner.SendAsync(HttpMethod.Post, "/auth/accounts/graph/connect", new FormUrlEncodedContent(fields));
         var challenge = test.ReadChallenge(response, test.Registration.Provider.SignInScopes.Concat(["Mail.Read"]));
         stores[ownerId].SaveGrantAsync(null, Arg.Any<ProviderAccount>(), Arg.Any<DelegatedTokens>(), default,
-            ConnectedAccountAccess.MailRead).ReturnsForAnyArgs(new ConnectedAccountSave("connected", Saved) { Alias = "fixture" });
+            MailAccountAccess.Read).ReturnsForAnyArgs(new ConnectedAccountSave("connected", Saved) { Alias = "fixture" });
 
         var profile = test.Provider.Seed(ownerId, "synthetic", "Synthetic account");
         Assert.Equal(expected, await owner.CallbackAsync(test.Authorize(challenge, profile, "connected")));
@@ -160,7 +161,7 @@ public sealed class ConnectedAccountOAuthTests
         using var response = await owner.SendAsync(HttpMethod.Post, $"/auth/accounts/graph/reconnect/{alias}",
             new FormUrlEncodedContent([new("__RequestVerificationToken", owner.Session.AntiforgeryToken),
                 new("setup", "1"), new("intent", "calendar"), new("returnTo", "calendar"),
-                new("mailAccess", "1"), new("calendarAccess", "2")]));
+                new("access.mail.read", "mail.read"), new("access.calendar.read", "calendar.read")]));
         var challenge = test.ReadChallenge(response, test.Registration.Provider.SignInScopes.Concat(["Mail.Read", "Calendars.Read"]));
         var callback = QueryHelpers.AddQueryString(challenge.Path, new Dictionary<string, string?>
             { ["state"] = challenge.State, ["error"] = "access_denied" });
@@ -182,7 +183,7 @@ public sealed class ConnectedAccountOAuthTests
         using var owner = await test.SignInAsync(Guid.NewGuid());
         using var response = await owner.SendAsync(HttpMethod.Post, "/auth/accounts/graph/connect",
             new FormUrlEncodedContent([new("__RequestVerificationToken", owner.Session.AntiforgeryToken),
-                new("setup", "1"), new("intent", intent), new("returnTo", returnTo), new("calendarAccess", "2")]));
+                new("setup", "1"), new("intent", intent), new("returnTo", returnTo), new("access.calendar.read", "calendar.read")]));
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Null(response.Headers.Location);
@@ -295,12 +296,12 @@ public sealed class ConnectedAccountOAuthTests
         var path = $"/auth/accounts/{provider}/connect";
         string[] all = [.. signIn, mailRead, mailWrite, calendarRead, .. new[] { calendarWrite, tasksRead, tasksWrite }.OfType<string>()];
         await test.BeginAsync(owner, path, expectedScopes: all);
-        await test.BeginAsync(owner, path, ConnectedAccountAccess.CalendarRead, [.. signIn, calendarRead]);
-        await test.BeginAsync(owner, path, ConnectedAccountAccess.MailWrite, [.. signIn, mailRead, mailWrite]);
+        await test.BeginAsync(owner, path, CalendarAccountAccess.Read, [.. signIn, calendarRead]);
+        await test.BeginAsync(owner, path, MailAccountAccess.Write, [.. signIn, mailRead, mailWrite]);
         if (tasksRead is not null && tasksWrite is not null)
         {
-            await test.BeginAsync(owner, path, ConnectedAccountAccess.TasksRead, [.. signIn, tasksRead]);
-            await test.BeginAsync(owner, path, ConnectedAccountAccess.TasksWrite | ConnectedAccountAccess.TasksRead,
+            await test.BeginAsync(owner, path, TasksAccountAccess.Read, [.. signIn, tasksRead]);
+            await test.BeginAsync(owner, path, TasksAccountAccess.Write | TasksAccountAccess.Read,
                 [.. signIn, tasksRead, tasksWrite]);
         }
 
@@ -308,17 +309,16 @@ public sealed class ConnectedAccountOAuthTests
         Assert.Equal("/connections/accounts?accounts=select-access", none.Headers.Location?.OriginalString);
         if (provider == "google")
         {
-            using var unsupported = await owner.PostAsync(path, access: ConnectedAccountAccess.CalendarWrite);
+            using var unsupported = await owner.PostAsync(path, access: CalendarAccountAccess.Write);
             Assert.Equal(HttpStatusCode.BadRequest, unsupported.StatusCode);
         }
     }
 
     [Theory]
-    [InlineData("0", "Mail.Read", ConnectedAccountAccess.MailRead)]
-    [InlineData("16", "Mail.Read Tasks.Read", ConnectedAccountAccess.MailRead | ConnectedAccountAccess.TasksRead)]
-    [InlineData("32", "Mail.Read Tasks.Read Tasks.ReadWrite",
-        ConnectedAccountAccess.MailRead | ConnectedAccountAccess.TasksRead | ConnectedAccountAccess.TasksWrite)]
-    public async Task ChangeAccessCanAddOrRemoveTasksWithoutChangingMail(string choice, string requested, ConnectedAccountAccess expected)
+    [InlineData("0", "Mail.Read", "mail.read")]
+    [InlineData("tasks.read", "Mail.Read Tasks.Read", "mail.read,tasks.read")]
+    [InlineData("tasks.write", "Mail.Read Tasks.Read Tasks.ReadWrite", "mail.read,tasks.read,tasks.write")]
+    public async Task ChangeAccessCanAddOrRemoveTasksWithoutChangingMail(string choice, string requested, string expected)
     {
         // Arrange
         var store = new OwnerStores();
@@ -331,12 +331,12 @@ public sealed class ConnectedAccountOAuthTests
 
         var path = $"/auth/accounts/graph/reconnect/{target.Id}";
         using var response = await owner.SendAsync(HttpMethod.Post, path, new FormUrlEncodedContent(
-            [new("__RequestVerificationToken", owner.Session.AntiforgeryToken), new("mailAccess", "1"), new("tasksAccess", choice)]));
+            [new("__RequestVerificationToken", owner.Session.AntiforgeryToken), new("access.mail.read", "mail.read"), new("access.tasks.read", choice)]));
         var start = test.ReadChallenge(response,
             [.. test.Registration.Provider.SignInScopes, .. requested.Split(' ')]);
         var profile = test.Provider.Seed(ownerId, "provider-subject", "synthetic");
         // Earlier provider consent may still appear in the token response after the owner turns Tasks off.
-        var returned = choice == "16" ? "Mail.Read Tasks.Read" : "Mail.Read https://graph.microsoft.com/Tasks.ReadWrite";
+        var returned = choice == "tasks.read" ? "Mail.Read Tasks.Read" : "Mail.Read https://graph.microsoft.com/Tasks.ReadWrite";
         var callback = test.Authorize(start, profile, "tasks-access", scope: returned);
 
         // Act
@@ -344,7 +344,7 @@ public sealed class ConnectedAccountOAuthTests
 
         // Assert
         Assert.Equal("/connections/accounts?accounts=reconnected", location);
-        Assert.Equal(expected, grants.Accounts[target.Id].Access);
+        Assert.Equal(new ConnectedAccountAccess(expected.Split(',')), grants.Accounts[target.Id].Access);
     }
 
     [Fact]
@@ -352,59 +352,67 @@ public sealed class ConnectedAccountOAuthTests
     {
         var services = new ServiceCollection();
         services.AddOptions<ConnectedAccountScopeOptions>();
-        services.Configure<ConnectedAccountScopeOptions>(options => options.Add(ConnectedAccountProviders.Graph,
-            ConnectedAccountAccess.MailRead, ["Mail.Read"], [typeof(IInboxChangesFeature)]));
+        services.Configure<ConnectedAccountScopeOptions>(options =>
+        {
+            options.RegisterAccessArea(TestAccountProviders.MailRead);
+            options.Add(ConnectedAccountProviders.Graph, MailAccountAccess.ReadId, ["Mail.Read"], [typeof(IInboxChangesFeature)]);
+        });
         var scopes = new ConnectedAccountScopes(services.BuildServiceProvider()
             .GetRequiredService<Microsoft.Extensions.Options.IOptions<ConnectedAccountScopeOptions>>());
         var registration = new ConnectedAccountRegistration(new AccountProviderRegistration(TestAccountProviders.GraphKind,
             "client", "secret", "https://example.test/authorize", "https://example.test/token", "https://example.test/userinfo",
             ["openid"], new Dictionary<string, string>()), "https://accounts.example.test");
 
-        Assert.Equal(["openid", "Mail.Read"], scopes.Requested(registration.Provider, ConnectedAccountAccess.MailRead));
-        Assert.Equal(ConnectedAccountAccess.MailRead, scopes.Supported("graph"));
+        Assert.Equal(["openid", "Mail.Read"], scopes.Requested(registration.Provider, MailAccountAccess.Read));
+        Assert.Equal(MailAccountAccess.Read, scopes.Supported("graph"));
         using var omitted = System.Text.Json.JsonDocument.Parse("{}");
-        Assert.Equal(ConnectedAccountAccess.MailRead, scopes.Granted(omitted.RootElement, "graph", ConnectedAccountAccess.MailRead));
+        Assert.Equal(MailAccountAccess.Read, scopes.Granted(omitted.RootElement, "graph", MailAccountAccess.Read));
     }
 
     [Fact]
     public void RegisteredAccessAreasAndProviderNormalizersApplyRegardlessOfRegistrationOrder()
     {
-        const ConnectedAccountAccess extra = SyntheticAccess;
+        // Arrange
+        var extra = new ConnectedAccountAccess(SyntheticAccess);
         var builder = Host.CreateApplicationBuilder();
-        builder.TayOs.AddAccountScopes("custom", extra, ["read"], typeof(IInboxChangesFeature))
-            .AddAccountScopes("other", extra, ["read"], typeof(IInboxChangesFeature))
-            .AddAccountAccessArea(extra, "Read contacts")
+        builder.TayOs.AddAccountScopes("custom", SyntheticAccess, ["read"], includesWriteAccess: true, typeof(IInboxChangesFeature))
+            .AddAccountScopes("other", SyntheticAccess, ["read"], typeof(IInboxChangesFeature))
+            .AddAccountScopes("custom", UnregisteredAccess, ["read"], typeof(IMessageLinkFeature))
+            .AddAccountAccessArea(new(SyntheticAccess, "Read contacts", "See saved contacts."))
             .AddAccountScopeNormalizer("custom", scope => scope == "urn:custom:read" ? "read" : scope);
         using var services = builder.Services.BuildServiceProvider();
-        var options = services.GetRequiredService<IOptions<ConnectedAccountScopeOptions>>();
-        var scopes = new ConnectedAccountScopes(options);
+        var scopes = new ConnectedAccountScopes(services.GetRequiredService<IOptions<ConnectedAccountScopeOptions>>());
         using var response = System.Text.Json.JsonDocument.Parse("""{"scope":"urn:custom:read"}""");
 
+        // Act
+        var grant = scopes.Granted(response.RootElement, "custom", extra | new ConnectedAccountAccess(UnregisteredAccess));
+
+        // Assert
         Assert.Equal(extra, scopes.Supported("custom"));
-        Assert.Equal("Read contacts", scopes.AreaLabel(extra));
-        Assert.Equal(extra, scopes.Granted(response.RootElement, "custom", extra));
+        Assert.True(Assert.Single(scopes.Areas("custom")).IncludesWriteAccess);
+        Assert.Equal(extra, grant);
+        Assert.True(scopes.Allows("custom", grant, typeof(IInboxChangesFeature)));
+        Assert.False(scopes.Allows("custom", new(UnregisteredAccess), typeof(IMessageLinkFeature)));
         Assert.Equal(ConnectedAccountAccess.None, scopes.Granted(response.RootElement, "other", extra));
-        Assert.Equal(ConnectedAccountAccess.None, scopes.Granted(response.RootElement, "custom", ConnectedAccountAccess.MailRead));
-        Assert.Throws<ArgumentException>(() => options.Value.Add("custom", UnregisteredAccess, ["read"], [typeof(IInboxChangesFeature)]));
-        Assert.Throws<ArgumentException>(() => options.Value.RegisterAccessArea(extra | ConnectedAccountAccess.MailRead, "Invalid"));
+        Assert.Equal(ConnectedAccountAccess.None, scopes.Granted(response.RootElement, "custom", MailAccountAccess.Read));
     }
 
     [Fact]
     public async Task OAuthAcceptsRegisteredAreaButRejectsUnknownAndCombinedFormValues()
     {
         // Arrange
-        const ConnectedAccountAccess extra = SyntheticAccess;
+        var extra = new ConnectedAccountAccess(SyntheticAccess);
         const string path = "/auth/accounts/google/connect";
         var store = new OwnerStores();
         await using var test = await ConnectedAccountTestHost.StartAsync(store, new FakeTimeProvider(), configure: builder => builder
-            .AddAccountAccessArea(extra, "Read contacts")
-            .AddAccountScopes("google", extra, ["test.contacts"], typeof(IInboxChangesFeature)));
+            .AddAccountAccessArea(new(SyntheticAccess, "Read contacts", "See saved contacts."))
+            .AddAccountScopes("google", SyntheticAccess, ["test.contacts"], typeof(IInboxChangesFeature)));
         var ownerId = Guid.NewGuid();
         using var owner = await test.SignInAsync(ownerId);
         var grants = new OAuthGrants(store[ownerId]);
-        using var unknown = await owner.PostAsync(path, access: UnregisteredAccess);
+        using var unknown = await owner.PostAsync(path, access: new(UnregisteredAccess));
         using var combined = await owner.SendAsync(HttpMethod.Post, path, new FormUrlEncodedContent(
-            [new("__RequestVerificationToken", owner.Session.AntiforgeryToken), new("access", $"{(int)(extra | ConnectedAccountAccess.MailRead)}")]));
+            [new("__RequestVerificationToken", owner.Session.AntiforgeryToken), new("access", $"{SyntheticAccess},mail.read")]));
 
         var mailbox = test.Provider.Seed(ownerId, "provider-subject", "contact@example.test");
         var start = await test.BeginAsync(owner, path, extra, ["openid", "profile", "email", "test.contacts"]);
@@ -438,8 +446,8 @@ public sealed class ConnectedAccountOAuthTests
         var location = await owner.CallbackAsync(callback);
 
         // Assert
-        Assert.Equal("/connections/accounts?accounts=connected-partial-11", location);
-        Assert.Equal(ConnectedAccountAccess.MailRead | ConnectedAccountAccess.CalendarRead | ConnectedAccountAccess.CalendarWrite,
+        Assert.Equal("/connections/accounts?accounts=connected-partial", location);
+        Assert.Equal(MailAccountAccess.Read | CalendarAccountAccess.Read | CalendarAccountAccess.Write,
             Assert.Single(grants.Accounts).Value.Access);
     }
 
@@ -454,8 +462,8 @@ public sealed class ConnectedAccountOAuthTests
         var mailbox = test.Provider.Seed(ownerId, "provider-subject", "calendar@example.test");
         var target = new ReconnectTarget(Guid.NewGuid().ToString("N"), Guid.NewGuid());
         var grants = new OAuthGrants(store[ownerId]);
-        grants.Seed(target, ConnectedAccountAccess.MailWrite | ConnectedAccountAccess.CalendarRead);
-        var reconnect = await test.BeginAsync(owner, $"/auth/accounts/google/reconnect/{target.Id}", ConnectedAccountAccess.CalendarRead);
+        grants.Seed(target, MailAccountAccess.Write | CalendarAccountAccess.Read);
+        var reconnect = await test.BeginAsync(owner, $"/auth/accounts/google/reconnect/{target.Id}", CalendarAccountAccess.Read);
         var callback = test.Authorize(reconnect, mailbox, "narrow",
             scope: "openid https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/gmail.modify");
 
@@ -464,7 +472,7 @@ public sealed class ConnectedAccountOAuthTests
 
         // Assert
         Assert.Equal("/connections/accounts?accounts=reconnected", location);
-        Assert.Equal(ConnectedAccountAccess.CalendarRead, grants.Accounts[target.Id].Access);
+        Assert.Equal(CalendarAccountAccess.Read, grants.Accounts[target.Id].Access);
     }
 
     [Fact]
@@ -569,7 +577,7 @@ public sealed class ConnectedAccountOAuthTests
 
         public IReadOnlyDictionary<string, StoredGrant> Accounts => _accounts;
 
-        public void Seed(ReconnectTarget target, ConnectedAccountAccess access = ConnectedAccountAccess.None) =>
+        public void Seed(ReconnectTarget target, ConnectedAccountAccess access = default) =>
             _accounts.Add(target.Id, new(target.Revision, null, null, access));
     }
 

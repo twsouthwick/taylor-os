@@ -54,7 +54,7 @@ internal sealed class MailFolderBrowsing(MailFolderStore store, MailAccounts acc
         }
 
         var grant = await accounts.GetGrantAsync(folder.Alias, ct);
-        if (grant is null || !grant.Access.HasFlag(ConnectedAccountAccess.MailRead))
+        if (grant is null || !grant.Access.Contains(MailAccountAccess.Read))
         {
             return null;
         }

@@ -32,6 +32,37 @@ namespace TayOs.Tests;
 [Trait("Category", "Unit")]
 public sealed class ProviderCompositionTests
 {
+    [Fact]
+    public async Task ADisabledConfiguredProviderKeepsSavedAccessDetailsWithoutOfferingReconnect()
+    {
+        // Arrange
+        var builder = NewBuilder(new()
+        {
+            ["TAYOS_CONNECTED_ACCOUNTS_ORIGIN"] = "https://dashboard.example.test",
+            ["GOOGLE_CLIENT_ID"] = "synthetic.apps.googleusercontent.com",
+            ["GOOGLE_CLIENT_SECRET"] = "synthetic"
+        });
+        builder.AddDashboard();
+        builder.AddConnectedAccounts();
+        builder.TayOs.AddPlatform().AddPostgres().AddGoogle().AddMail();
+        await using var app = builder.Build();
+        using var scope = app.Services.CreateScope();
+        var user = TestUsers.Features(Guid.NewGuid());
+        user.Features.AddKeyed("work", new AccountProviderUnavailable("work", ConnectedAccountProviders.Google, "Work mail",
+            MailAccountAccess.Read) { DisabledProviderName = "Google" });
+        await new AccountsPaneInputs.Link().BindAsync(user, scope.ServiceProvider);
+        var source = user.Features.Get<IAccountsPaneSource>()!;
+
+        // Act
+        var accounts = await source.ListAsync(default);
+
+        // Assert
+        var account = Assert.Single(accounts);
+        Assert.Equal("Mail: read", AccountAccessText.Summary(account.Access, account.PreviousAccessAreas));
+        Assert.Null(account.Provider);
+        Assert.Null(account.ChangeAccessAction);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData(ConnectedAccountProviders.Google)]

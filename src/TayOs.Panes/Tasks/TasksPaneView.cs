@@ -14,7 +14,7 @@ public sealed class TasksPaneView : ControlPaneView<TasksTab>, IPaneView
     public PaneVisibility Visibility { get; } = PaneVisibility.WhenUserHas<IConnectedAccount, ITaskReadFeature>(
         static (user, ct) => user.ReadAccountsAsync(ct));
     public PaneDestination? SetupDestination => AccountSetupLinks.AccountsDestination;
-    public AccountSetupIntent AccountSetup => new(ConnectedAccountAccess.TasksRead,
+    public AccountSetupIntent AccountSetup => new(TasksAccountAccess.Read,
         "Read-only Tasks access lets Taylor OS show your lists and due dates without changing tasks.", "Open Tasks");
 
     public IEnumerable<PaneControl> TodayControls => [PaneControl.For<TasksTodayCard>("tasks-today", PaneRegion.Side)];

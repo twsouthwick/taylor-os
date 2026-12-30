@@ -60,6 +60,7 @@ a currently granted feature.
    `context.Services`; read provider fields such as the provider account ID from the row.
 4. Every feature the provider binds needs a scope request: the grant scope policy wraps the
    ordinary links and removes any covered feature the grant doesn't allow when `next()` returns.
+   Map stable IDs registered by the area owner with `AddAccountAccessArea`; don't grant unregistered IDs.
 5. Test by running the chain over a fake `IAccountFeatureContext` whose `ProviderRow<TRow>()` returns a
    row of the provider's type, as `GoogleTestServices` and `MicrosoftTestServices` do in their
    provider test projects. Cover the wrong row type and disallowed grant.

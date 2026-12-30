@@ -68,7 +68,7 @@ public sealed class AccountsTab : ControlPane
         if (setup?.Unavailable != true && outcome is not null && AccountsOutcomes.Message(outcome) is not null)
         {
             var openLabel = succeeded && setup?.Intent is { } intent
-                && accounts.Any(account => !account.SavedSignInUnreadable && account.Provider is not null && account.Access.HasFlag(intent.ReadAccess))
+                && accounts.Any(account => !account.SavedSignInUnreadable && account.Provider is not null && account.Access.Contains(intent.ReadAccess))
                 ? intent.OpenLabel : null;
             yield return PaneControl.For<AccountsOutcome, AccountsOutcome.Data>("account-outcome", PaneRegion.Intro,
                 new(outcome, setup, openLabel));
@@ -136,7 +136,7 @@ public sealed class AccountsTab : ControlPane
     private PaneAccount[] ChangeAccessCandidates(PaneAccount[] accounts, AccountSetupContext? setup, bool succeeded) =>
         setup?.Intent is { } requested && !succeeded && !_unavailable
             ? accounts.Where(account => !account.SavedSignInUnreadable && account.ChangeAccessAction is not null && account.Provider is { } provider
-                && Supports(provider, requested) && !account.Access.HasFlag(requested.ReadAccess)).ToArray()
+                && Supports(provider, requested) && !account.Access.Contains(requested.ReadAccess)).ToArray()
             : [];
 
     private static PaneControl ConnectControls(IReadOnlyList<AccountProvider> providers, AccountSetupContext setup, PaneAccount[] candidates)
@@ -153,7 +153,7 @@ public sealed class AccountsTab : ControlPane
                 Handle<AccountCalendarChange>(SetIncludedAsync)) { FolderContext = _hasFolderSelection ? Context : null });
 
     private static bool Supports(AccountProvider provider, AccountSetupIntent intent) =>
-        provider.Areas.Any(area => area.Access == intent.ReadAccess);
+        new ConnectedAccountAccess(provider.Areas.Select(area => area.Id)).Contains(intent.ReadAccess);
 
     private PaneAccount WithAttention(PaneAccount account, PaneAccount? target, AccountSetupContext? setup)
     {
@@ -163,11 +163,11 @@ public sealed class AccountsTab : ControlPane
         }
         else if (setup is null && Context.AccountsOutcome == "change" && account.Alias == Context.ChangeAccessAlias
             && Context.AddAccess is { } access
-            && account.Provider?.Areas.Any(area => area.Access == access) == true)
+            && account.Provider?.Areas.Any(area => access.Contains(area.Id)) == true)
         {
             account = account with { AddAccess = access };
         }
-        if (account.Access.HasFlag(ConnectedAccountAccess.CalendarRead) && _unsuccessfulSyncs.Contains(account.Alias))
+        if (account.Access.Contains(CalendarAccountAccess.Read) && _unsuccessfulSyncs.Contains(account.Alias))
         {
             account = account with { CalendarSyncWarning = "The latest calendar refresh did not complete." };
         }

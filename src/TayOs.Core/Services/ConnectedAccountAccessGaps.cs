@@ -11,4 +11,7 @@ public interface IConnectedAccountAccessGaps
     Task<IReadOnlyList<ConnectedAccountAccessGap>> ReadMissingAsync(ConnectedAccountAccess access, CancellationToken ct);
 }
 
-public sealed record ConnectedAccountAccessGap(string Alias, string DisplayName, ConnectedAccountAccess Access);
+public sealed record ConnectedAccountAccessGap(string Alias, string DisplayName, ConnectedAccountAccess Access)
+{
+    public string? AccessLabel { get; init; }
+}

@@ -55,15 +55,15 @@ internal sealed class TasksTestHost : IAsyncDisposable
                     builder.AddTasks();
                     if (credential)
                     {
-                        builder.AddCredentialAccountAccess(test._kind.Id, ConnectedAccountAccess.TasksRead, typeof(ITaskReadFeature));
+                        builder.AddCredentialAccountAccess(test._kind.Id, TasksAccountAccess.ReadId, typeof(ITaskReadFeature));
                         if (supportsWrites)
-                            builder.AddCredentialAccountAccess(test._kind.Id, ConnectedAccountAccess.TasksWrite, typeof(ITaskWriteFeature));
+                            builder.AddCredentialAccountAccess(test._kind.Id, TasksAccountAccess.WriteId, typeof(ITaskWriteFeature));
                     }
                     else
                     {
-                        builder.AddAccountScopes(test._kind.Id, ConnectedAccountAccess.TasksRead, ["tasks.read"], typeof(ITaskReadFeature));
+                        builder.AddAccountScopes(test._kind.Id, TasksAccountAccess.ReadId, ["tasks.read"], typeof(ITaskReadFeature));
                         if (supportsWrites)
-                            builder.AddAccountScopes(test._kind.Id, ConnectedAccountAccess.TasksWrite, ["tasks.write"], typeof(ITaskWriteFeature));
+                            builder.AddAccountScopes(test._kind.Id, TasksAccountAccess.WriteId, ["tasks.write"], typeof(ITaskWriteFeature));
                     }
                 });
             test._user = await test._host.OpenUserAsync(test.Owner,

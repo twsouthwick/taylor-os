@@ -71,8 +71,8 @@ public sealed class TodayPaperCurationTests
         var calendar = Substitute.For<ICalendarAgenda>();
         calendar.ReadAsync(default).Returns([]);
         var gaps = Substitute.For<IConnectedAccountAccessGaps>();
-        gaps.ReadMissingAsync(ConnectedAccountAccess.CalendarRead, default)
-            .Returns([new ConnectedAccountAccessGap("mail-only", "Mail only", ConnectedAccountAccess.CalendarRead)]);
+        gaps.ReadMissingAsync(CalendarAccountAccess.Read, default)
+            .Returns([new ConnectedAccountAccessGap("mail-only", "Mail only", CalendarAccountAccess.Read)]);
         await using var none = new ServiceCollection().BuildServiceProvider();
         var host = Host.CreateApplicationBuilder();
         host.Services.AddSingleton(calendar).AddSingleton(gaps);
@@ -393,8 +393,8 @@ public sealed class TodayPaperCurationTests
     public async Task EmptySavedTasksWarnWhenAnotherAccountLacksTasksAccess()
     {
         var gaps = Substitute.For<IConnectedAccountAccessGaps>();
-        gaps.ReadMissingAsync(ConnectedAccountAccess.TasksRead, default)
-            .Returns([new("ungranted", "Mail only", ConnectedAccountAccess.TasksRead)]);
+        gaps.ReadMissingAsync(TasksAccountAccess.Read, default)
+            .Returns([new("ungranted", "Mail only", TasksAccountAccess.Read)]);
         await using var services = TaskServices([TaskSnapshot(TaskSourceStatus.Fresh)], out var user, gaps);
         var section = Assert.Single((await ReadAsync(services, user)).Sections).Content;
 

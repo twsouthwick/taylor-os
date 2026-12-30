@@ -280,7 +280,13 @@ To add a feature:
 
 1. Define its public interface in Core (`TayOs.Mail`, `TayOs.Calendar` or a new area). Its methods
    take no `HttpClient` or access token; the implementation gets them from the `IAccountFeatureContext`.
-2. Register the feature's consent requirements with `AddAccountScopes(provider, access, scopes, typeof(TFeature))`.
+2. In the owning module, register a stable string ID, label and help text with
+   `AddAccountAccessArea(new("example.read", "Read examples", "See saved examples."))`.
+   Use `WriteId` to pair a read definition with a separately registered write definition. IDs are
+   compared ordinally and persisted; don't rename or reuse them.
+   A provider maps the ID to capabilities with `AddAccountScopes(provider, id, scopes, typeof(TFeature))`
+   or `AddCredentialAccountAccess(provider, id, typeof(TFeature))`. A standalone mapping can set
+   `includesWriteAccess: true` to warn owners when the provider's grant also permits writes.
 3. In each provider that supports it, set it from the provider's account link with
    `context.Bind<TFeature>(create)`.
 4. Add binding cases to `tests/os-web.Tests/Unit/ConnectedAccountResolverTests.cs`. Cover both an

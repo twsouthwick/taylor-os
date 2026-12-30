@@ -3,7 +3,7 @@
     @if (!Mailbox.CanReadMail)
     {
         <p>Taylor OS can't read mail for this account.
-            <MissingAccountAccess Alias="@Mailbox.Alias" Access="TayOs.Accounts.ConnectedAccountAccess.MailRead" />
+            <MissingAccountAccess Alias="@Mailbox.Alias" Access="TayOs.Accounts.MailAccountAccess.Read" Label="Read mail" />
         </p>
     }
     else

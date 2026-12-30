@@ -44,13 +44,13 @@ public sealed class MailModuleTests(PostgresFixture postgres)
 
         // Act
         var status = reconnect
-            ? await accounts.SaveAsync(ConnectedAccountProviders.Google, target, profile, tokens, default, ConnectedAccountAccess.MailRead)
+            ? await accounts.SaveAsync(ConnectedAccountProviders.Google, target, profile, tokens, default, MailAccountAccess.Read)
             : Read(await aliceOps.CancelOperationAsync(prepared), "status");
 
         // Assert
         Assert.Equal(reconnect ? "reconnected" : "canceled", status);
         if (reconnect)
-            Assert.Equal(ConnectedAccountAccess.MailRead, (await accounts.GetGrantAsync(aliceMail, default))!.Access);
+            Assert.Equal(MailAccountAccess.Read, (await accounts.GetGrantAsync(aliceMail, default))!.Access);
         Assert.Equal("not-found", Read(await aliceOps.ConfirmReviewAsync(prepared, aliceMail, dryRun: false), "status"));
         Assert.Equal("confirmed-dry-run", Read(await bobOps.ConfirmReviewAsync(bobApproval, bobMail, dryRun: true), "status"));
         Assert.Empty(test.Provider.AttemptedWrites);

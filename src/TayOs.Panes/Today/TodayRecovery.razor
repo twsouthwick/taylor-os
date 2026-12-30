@@ -9,7 +9,7 @@
     @foreach (var gap in Model.Access)
     {
         <span @key="(gap.Alias, gap.Source)">Taylor OS can't read @gap.Source for @gap.DisplayName.
-            <MissingAccountAccess Alias="@gap.Alias" Access="gap.Access" />
+            <MissingAccountAccess Alias="@gap.Alias" Access="gap.Access" Label="@gap.AccessLabel" />
         </span><br />
     }
     </ChildContent>
@@ -17,5 +17,6 @@
 
 @code {
     public sealed record Content(IReadOnlyList<string> Warnings, IReadOnlyList<AccessGap> Access);
-    public sealed record AccessGap(string Alias, string DisplayName, string Source, TayOs.Accounts.ConnectedAccountAccess Access);
+    public sealed record AccessGap(string Alias, string DisplayName, string Source, TayOs.Accounts.ConnectedAccountAccess Access,
+        string? AccessLabel);
 }
