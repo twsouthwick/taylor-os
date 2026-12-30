@@ -222,8 +222,13 @@ public static class TayOsBuilderExtensions
         });
         services.AddSingleton(definition);
         services.TryAddKeyedSingleton<IAccountProvider, TProvider>(id);
-        services.AddSingleton(new AccountStoreRegistration(id, definition.CredentialFields is not null,
-            (sp, user) => ActivatorUtilities.CreateInstance<ProviderAccountStore<TRow>>(sp, id, user)));
+        services.TryAddSingleton<UnreadableAccountWarnings>();
+        services.AddSingleton(new AccountStoreRegistration(id, definition.CredentialFields is not null, (sp, user) =>
+        {
+            var store = ActivatorUtilities.CreateInstance<ProviderAccountStore<TRow>>(sp, id, user);
+            store.ReadWarnings = sp.GetRequiredService<UnreadableAccountWarnings>();
+            return store;
+        }));
         tayOs.AddFeatureProvider<IUserFeatureContext, UserAccountStoresLink>(UserAccountStoresLink.Order);
         services.AddSingleton(ProviderAccountStateQuery.For<TRow>(id));
         if (metadata is not null)

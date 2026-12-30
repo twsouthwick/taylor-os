@@ -71,6 +71,11 @@ public sealed record AccountGrant
         ConnectedAccountAccess access, string displayName)
         : this(connectionId, provider.Id, connectionId, revision, access, displayName) => LocalProvider = provider;
 
+    /// <summary>Retains connection metadata when its saved sign-in cannot be read. Contains no credential or provider row.</summary>
+    public static AccountGrant Unreadable(string connectionId, string provider, Guid revision,
+        ConnectedAccountAccess access, string? displayName) =>
+        new(connectionId, provider, string.Empty, revision, access, displayName) { IsUnreadable = true };
+
     public string ConnectionId { get; init; }
     public string Provider { get; init; }
     public string ProviderAccountId { get; init; }
@@ -80,6 +85,7 @@ public sealed record AccountGrant
     [System.Text.Json.Serialization.JsonIgnore]
     public ServerAccountCredential? Credential { get; }
     public bool CredentialRejected { get; }
+    public bool IsUnreadable { get; private init; }
     public AccountProviderKind? LocalProvider { get; }
     public DelegatedTokens Tokens
     {
