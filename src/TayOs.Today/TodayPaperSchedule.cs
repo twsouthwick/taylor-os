@@ -4,6 +4,7 @@ namespace TayOs.Today;
 
 /// <summary>The handed user's daily Today Paper schedule.</summary>
 internal sealed class TodayPaperScheduleStore(IOwnerChangePublisher changes, TimeProvider time)
+    : ITodayPaperSchedule, ITodayPaperScheduleStore
 {
     public Task<TodayPaperScheduleSettings?> ReadAsync(ITayOsUser user, CancellationToken ct) => WithDatabaseAsync(user, ct, async db =>
         await db.TodayPaperSchedules.AsNoTracking().SingleOrDefaultAsync(ct) is { } schedule ? ToSettings(schedule) : null);
@@ -37,10 +38,7 @@ internal sealed class TodayPaperScheduleStore(IOwnerChangePublisher changes, Tim
         });
     }
 
-    /// <summary>
-    /// Records a handled tick, unless the owner changed or paused the schedule since <paramref name="handled"/> was read.
-    /// </summary>
-    public Task RecordTickAsync(ITayOsUser user, TodayPaperScheduleSettings handled, TodayPaperScheduleTick tick,
+    public Task<bool> RecordTickAsync(ITayOsUser user, TodayPaperScheduleSettings handled, TodayPaperScheduleTick tick,
         CancellationToken ct) =>
         WithDatabaseAsync(user, ct, async db =>
         {
@@ -77,15 +75,9 @@ internal sealed class TodayPaperScheduleStore(IOwnerChangePublisher changes, Tim
 /// Runs the handed user's due daily curation: queues the existing curation job for today's local edition unless the
 /// schedule already handled that date or a curated edition for it was already completed, then advances the schedule.
 /// </summary>
-internal sealed class TodayPaperDailyCuration(TodayPaperScheduleStore store, ITodayPaperCurations curations, TimeProvider time,
-    ILogger<TodayPaperDailyCuration> logger) : ITodayPaperSchedule
+internal sealed class TodayPaperDailyCuration(ITodayPaperScheduleStore store, ITodayPaperCurations curations, TimeProvider time,
+    ILogger<TodayPaperDailyCuration> logger)
 {
-    public Task<TodayPaperScheduleSettings?> ReadAsync(ITayOsUser user, CancellationToken ct) => store.ReadAsync(user, ct);
-
-    public Task<TodayPaperScheduleSettings> SaveAsync(ITayOsUser user, bool enabled, TimeOnly localTime, string timeZoneId,
-        CancellationToken ct) =>
-        store.SaveAsync(user, enabled, localTime, timeZoneId, ct);
-
     public async Task RunDueAsync(ITayOsUser user, CancellationToken ct)
     {
         if (await store.ReadAsync(user, ct) is not { Enabled: true, NextDueUtc: { } due } settings)
@@ -184,8 +176,8 @@ internal sealed class TodayPaperDailyAdmission(IJobStateStore jobs, TimeProvider
 }
 
 /// <summary>Checks every minute for owners whose daily Today Paper curation is due, and runs each as its opened user.</summary>
-internal sealed class TodayPaperScheduler(IOwnerScopeFactory scopes, TodayPaperDailyCuration daily, TodayPaperFailures failures,
-    TimeProvider time, ILogger<TodayPaperScheduler> logger) : BackgroundService
+internal sealed class TodayPaperScheduler(IOwnerScopeFactory scopes, ITodayPaperDueOwners dueOwners, TodayPaperDailyCuration daily,
+    TodayPaperFailures failures, TimeProvider time, ILogger<TodayPaperScheduler> logger) : BackgroundService, IScheduledWork
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -196,7 +188,7 @@ internal sealed class TodayPaperScheduler(IOwnerScopeFactory scopes, TodayPaperD
             {
                 try
                 {
-                    await RunDueAsync(stoppingToken);
+                    await RunOnceAsync(stoppingToken);
                 }
                 catch (Exception ex) when (failures.IsTransient(ex) && !stoppingToken.IsCancellationRequested)
                 {
@@ -210,14 +202,10 @@ internal sealed class TodayPaperScheduler(IOwnerScopeFactory scopes, TodayPaperD
         }
     }
 
-    internal async Task RunDueAsync(CancellationToken ct)
+    /// <summary>Runs the daily curation of each owner whose schedule is due.</summary>
+    public async Task RunOnceAsync(CancellationToken ct)
     {
-        IReadOnlyList<Guid> due;
-        await using (var scope = await scopes.CreateSystemScopeAsync())
-        {
-            due = await ListDueOwnersAsync(scope.ServiceProvider, time.GetUtcNow(), ct);
-        }
-
+        var due = await dueOwners.ListAsync(time.GetUtcNow(), ct);
         foreach (var ownerId in due)
         {
             try
@@ -234,10 +222,15 @@ internal sealed class TodayPaperScheduler(IOwnerScopeFactory scopes, TodayPaperD
         }
     }
 
-    /// <summary>Owners whose enabled schedule is due. Only owner IDs cross scopes; each schedule is reread in its owner's scope.</summary>
-    private static async Task<IReadOnlyList<Guid>> ListDueOwnersAsync(IServiceProvider system, DateTimeOffset now, CancellationToken ct)
+}
+
+/// <summary>Owners whose enabled schedule is due. Only owner IDs cross scopes; each schedule is reread in its owner's scope.</summary>
+internal sealed class TodayPaperDueOwners(IOwnerScopeFactory scopes) : ITodayPaperDueOwners
+{
+    public async Task<IReadOnlyList<Guid>> ListAsync(DateTimeOffset now, CancellationToken ct)
     {
-        await using var db = await system.GetRequiredService<ISystemDbContextFactory>().CreateDbContextAsync(ct);
+        await using var scope = await scopes.CreateSystemScopeAsync();
+        await using var db = await scope.ServiceProvider.GetRequiredService<ISystemDbContextFactory>().CreateDbContextAsync(ct);
         return await db.TodayPaperSchedules.IgnoreQueryFilters().AsNoTracking()
             .Where(schedule => schedule.Enabled && schedule.NextDueUtc <= now)
             .Select(schedule => schedule.OwnerId).Distinct().ToListAsync(ct);
@@ -252,10 +245,16 @@ internal static class TodayPaperScheduleRegistration
         {
             var services = builder.Builder.Services;
             services.TryAddSingleton<TodayPaperScheduleStore>();
+            services.TryAddSingleton<ITodayPaperSchedule>(sp => sp.GetRequiredService<TodayPaperScheduleStore>());
+            services.TryAddSingleton<ITodayPaperScheduleStore>(sp => sp.GetRequiredService<TodayPaperScheduleStore>());
+            services.TryAddSingleton<ITodayPaperDueOwners, TodayPaperDueOwners>();
             services.TryAddSingleton<TodayPaperDailyCuration>();
-            services.TryAddSingleton<ITodayPaperSchedule>(sp => sp.GetRequiredService<TodayPaperDailyCuration>());
             services.TryAddEnumerable(ServiceDescriptor.Scoped<IJobAdmissionPolicy, TodayPaperDailyAdmission>());
-            services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, TodayPaperScheduler>());
+            if (services.Any(descriptor => descriptor.ServiceType == typeof(TodayPaperScheduler)))
+                return builder;
+            services.AddSingleton<TodayPaperScheduler>();
+            services.AddHostedService(sp => sp.GetRequiredService<TodayPaperScheduler>());
+            services.AddSingleton<IScheduledWork>(sp => sp.GetRequiredService<TodayPaperScheduler>());
             return builder;
         }
     }
