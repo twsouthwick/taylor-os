@@ -1,3 +1,7 @@
 .settings-revision {
     overflow-wrap: anywhere;
 }
+
+.settings-revision code {
+    user-select: text;
+}

@@ -355,6 +355,7 @@ public sealed class DesignStyleBrowserTests
         await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Account" })).ToBeVisibleAsync();
         var revision = page.Locator(".settings-revision code");
         await Expect(revision).ToHaveTextAsync(FixtureRevision);
+        await Expect(revision).ToHaveCSSAsync("user-select", "text");
         Assert.True(await revision.EvaluateAsync<bool>("code => code.getBoundingClientRect().right <= window.innerWidth"));
         await Expect(design).ToHaveValueAsync("taylor");
 
