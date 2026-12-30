@@ -79,8 +79,9 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
-    public async Task HostedOAuthConnectsReconnectsAndRemovesAccountWithoutReplacingSignIn()
+    public async Task HostedOAuthReplacesAnUnreadableGrantInPlaceWithoutReplacingTheOwnerSignIn()
     {
+        // Arrange
         await using var database = await postgres.CreateAppMigratedAsync(includeAccounts: true);
         var clock = new FakeTimeProvider();
         var factory = database.CreateAccountContextFactory();
@@ -88,8 +89,8 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         var protection = new EphemeralDataProtectionProvider();
         var changes = new OwnerChanges(clock, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
         var contexts = new OwnerContexts(factory);
-        var store = await PostgresTestDatabase.CreateAccountStoreAsync(ConnectedAccountProviders.Google, ownerId,
-            contexts.For(ownerId), protection, clock, changes, new UserJobStateStore(contexts.User(ownerId), new ProtectedJobData(protection)));
+        var jobLifecycle = new UserJobStateStore(contexts.User(ownerId), new ProtectedJobData(protection));
+        var store = await OpenStoreAsync(protection);
         await using var host = await ConnectedAccountTestHost.StartAsync(
             owner => owner == ownerId ? store : throw new InvalidOperationException("Only the signed-in owner has a store."),
             clock, inMemory: false);
@@ -97,18 +98,32 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         var mailbox = host.Provider.Seed(ownerId, "provider-subject", "synthetic@example.test");
         const string connect = "/auth/accounts/google/connect";
         var start = await host.BeginAsync(browser, connect);
-        Assert.Equal("/connections/accounts?accounts=connected", await browser.CallbackAsync(host.Authorize(start, mailbox, "initial")));
+        var connectedOutcome = await browser.CallbackAsync(host.Authorize(start, mailbox, "initial"));
         var connected = Assert.Single(await store.LoadAllAsync(default));
         var initial = Assert.IsType<AccountGrant>(await store.GetGrantAsync(connected.ConnectionId, default));
+
+        store = await OpenStoreAsync(new EphemeralDataProtectionProvider());
+        var unreadable = Assert.Single(await store.LoadAllAsync(default));
+        var reconnect = $"/auth/accounts/google/reconnect/{connected.ConnectionId}";
+        start = await host.BeginAsync(browser, reconnect, ConnectedAccountAccess.CalendarRead);
+
+        // Act
+        var reconnectedOutcome = await browser.CallbackAsync(host.Authorize(start, mailbox, "new"));
+
+        // Assert
+        Assert.Equal("/connections/accounts?accounts=connected", connectedOutcome);
         Assert.Equal("provider-subject", initial.ProviderAccountId);
         Assert.Equal("synthetic-refresh-initial", initial.Tokens.RefreshToken);
         Assert.Equal(ConnectedAccountAccess.MailRead | ConnectedAccountAccess.MailWrite | ConnectedAccountAccess.CalendarRead
             | ConnectedAccountAccess.TasksRead | ConnectedAccountAccess.TasksWrite, initial.Access);
-
-        var reconnect = $"/auth/accounts/google/reconnect/{connected.ConnectionId}";
-        start = await host.BeginAsync(browser, reconnect, ConnectedAccountAccess.CalendarRead);
-        Assert.Equal("/connections/accounts?accounts=reconnected", await browser.CallbackAsync(host.Authorize(start, mailbox, "new")));
+        Assert.True(unreadable.IsUnreadable);
+        Assert.Equal(connected.ConnectionId, unreadable.ConnectionId);
+        Assert.Equal(connected.Revision, unreadable.Revision);
+        Assert.Equal(connected.Access, unreadable.Access);
+        Assert.Null(unreadable.ProviderRow);
+        Assert.Equal("/connections/accounts?accounts=reconnected", reconnectedOutcome);
         var renewed = Assert.IsType<AccountGrant>(await store.GetGrantAsync(connected.ConnectionId, default));
+        Assert.False(renewed.IsUnreadable);
         Assert.NotEqual(initial.Revision, renewed.Revision);
         Assert.Equal("synthetic-refresh-new", renewed.Tokens.RefreshToken);
         Assert.Equal(ConnectedAccountAccess.CalendarRead, renewed.Access);
@@ -121,6 +136,10 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         Assert.Empty(await store.LoadAllAsync(default));
         Assert.Equal(2, host.Provider.ExchangeAttempts);
         Assert.Empty(host.Provider.AttemptedWrites);
+
+        Task<IProviderAccountStore> OpenStoreAsync(IDataProtectionProvider keys) =>
+            PostgresTestDatabase.CreateAccountStoreAsync(ConnectedAccountProviders.Google, ownerId,
+                contexts.For(ownerId), keys, clock, changes, jobLifecycle);
     }
 
     private static async Task AssertAccountFormsAsync(ConnectedAccountSettings settings, IProviderAccountStore store,

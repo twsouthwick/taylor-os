@@ -68,7 +68,7 @@ public sealed class AccountsTab : ControlPane
         if (setup?.Unavailable != true && outcome is not null && AccountsOutcomes.Message(outcome) is not null)
         {
             var openLabel = succeeded && setup?.Intent is { } intent
-                && accounts.Any(account => account.Provider is not null && account.Access.HasFlag(intent.ReadAccess))
+                && accounts.Any(account => !account.SavedSignInUnreadable && account.Provider is not null && account.Access.HasFlag(intent.ReadAccess))
                 ? intent.OpenLabel : null;
             yield return PaneControl.For<AccountsOutcome, AccountsOutcome.Data>("account-outcome", PaneRegion.Intro,
                 new(outcome, setup, openLabel));
@@ -135,7 +135,7 @@ public sealed class AccountsTab : ControlPane
 
     private PaneAccount[] ChangeAccessCandidates(PaneAccount[] accounts, AccountSetupContext? setup, bool succeeded) =>
         setup?.Intent is { } requested && !succeeded && !_unavailable
-            ? accounts.Where(account => account.ChangeAccessAction is not null && account.Provider is { } provider
+            ? accounts.Where(account => !account.SavedSignInUnreadable && account.ChangeAccessAction is not null && account.Provider is { } provider
                 && Supports(provider, requested) && !account.Access.HasFlag(requested.ReadAccess)).ToArray()
             : [];
 

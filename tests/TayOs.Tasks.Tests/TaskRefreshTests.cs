@@ -8,6 +8,29 @@ namespace TayOs.Tasks.Tests;
 [Trait("Category", "Unit")]
 public sealed class TaskRefreshTests
 {
+    [Theory]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, true)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, false)]
+    public async Task SavedTaskListsDistinguishProviderWriteSupportFromTheOwnersGrant(
+        bool supportsWrites, bool grantedWrites, bool credential)
+    {
+        // Arrange
+        await using var test = await CreateAsync(supportsWrites, credential);
+        var alias = test.Connect("Tasks", write: grantedWrites);
+        await test.RefreshAsync(alias);
+
+        // Act
+        var source = await test.SourceAsync(alias);
+
+        // Assert
+        Assert.NotEmpty(source.Lists);
+        Assert.Equal(!supportsWrites, source.IsReadOnlySource);
+        Assert.Equal(supportsWrites, source.CanChangeAccess);
+        Assert.Equal(grantedWrites, source.HasWriteGrant);
+    }
+
     [Fact]
     public async Task ARefreshSavesEveryListUnderItsOwnAccountAndListIdentity()
     {
