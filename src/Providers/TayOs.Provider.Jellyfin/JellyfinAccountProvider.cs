@@ -67,8 +67,8 @@ internal sealed class JellyfinAccountProvider : ICredentialAccountExchange
 
         return verified.IsAdministrator
             ? new CredentialVerification.Confirm(verified.Profile,
-                "This Jellyfin user is an administrator. Jellyfin tokens are unscoped, so this token grants administrator access. " +
-                "Use a non-administrator account if possible.")
+                "This Jellyfin user is an administrator. Jellyfin tokens are unscoped, so this token isn't limited to read access " +
+                "and can change the server. Use a non-administrator account if possible.")
             : new CredentialVerification.Accepted(verified.Profile);
     }
 

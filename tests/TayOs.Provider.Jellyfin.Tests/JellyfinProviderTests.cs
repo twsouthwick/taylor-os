@@ -82,7 +82,7 @@ public sealed class JellyfinProviderTests
         if (isAdministrator.Value)
         {
             var confirm = Assert.IsType<CredentialVerification.Confirm>(decision);
-            Assert.Contains("unscoped", confirm.Warning);
+            Assert.Contains("isn't limited to read access", confirm.Warning);
             Assert.DoesNotContain(Token, confirm.Warning);
             profile = confirm.Profile;
         }
