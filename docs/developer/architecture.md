@@ -115,9 +115,7 @@ target. The module areas are listed in `ModuleAreas`.
 Today's violations are listed in `KnownOwnershipViolations`, one `#<issue> <source type> -> <target type, constant or literal>`
 line each, grouped by the sub-issue of [#502](https://github.com/twsouthwick/taylor-os/issues/502) that removes them. The PR that delivers each of those issues
 removes its own lines: the test fails when a listed violation no longer occurs, as well as on a new one.
-Don't add lines for new code; add the extension point instead. A narrow Core contract that a scanned project
-genuinely shares, such as Today reading `IDailyWeather`, goes in `SharedModuleContracts` with its reason,
-and only after review.
+Don't add lines for new code; add an extension point that the owning module registers instead.
 
 ### Application workflows
 

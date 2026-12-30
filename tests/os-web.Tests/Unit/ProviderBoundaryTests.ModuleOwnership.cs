@@ -21,7 +21,7 @@ public sealed partial class ProviderBoundaryTests
     // matches by prefix. Shared code may use only its own area.
     private static readonly Dictionary<string, string[]> ModuleAreas = new(StringComparer.Ordinal)
     {
-        ["Agents"] = ["TayOs.Services.Agents", "TayOs.Models.AgentRunSource"],
+        ["Agents"] = ["TayOs.Services.Agents"],
         ["Calendar"] = ["TayOs.Calendar", "TayOs.Models.Calendar*", "TayOs.Services.Calendar*", "TayOs.Services.ProviderCalendar",
             "TayOs.Services.AgendaDay"],
         ["Mail"] = ["TayOs.Mail", "TayOs.Models.InboxBriefing", "TayOs.Models.Briefing*", "TayOs.Models.InboxTriageStatus",
@@ -36,18 +36,6 @@ public sealed partial class ProviderBoundaryTests
 
     // Account provider IDs, which belong in their providers.
     private static readonly string[] VendorIds = ["graph", "google"];
-
-    // Narrow Core contracts that a scanned project genuinely shares, as "<scanned assembly> -> <Core type>" and the reason
-    // it's allowed. Add an entry only after review; prefer an extension point that the owner registers.
-    private static readonly Dictionary<string, string> SharedModuleContracts = new(StringComparer.Ordinal)
-    {
-        ["TayOs.Today -> TayOs.Services.Weather.IDailyWeather"] =
-            "Today Paper's weather strip reads the Weather module's daily forecast as a masthead-only display, not a curated section.",
-        ["TayOs.Today -> TayOs.Services.Weather.DailyWeather"] = "The forecast IDailyWeather returns, saved with each Today edition.",
-        ["TayOs.Today -> TayOs.Services.Weather.DailyWeatherUnavailableException"] = "How IDailyWeather reports a missing forecast.",
-        ["TayOs.Plugins -> TayOs.Models.AgentRunSource"] =
-            "AgentWorkflowResult, the SDK's workflow result projection, returns run source links that any module's workflow fills.",
-    };
 
     // The ratchet: today's violations as "#<issue> <source type> -> <target type, constant or vendor ID>", grouped by the sub-issue of #502
     // that removes them. The PR that delivers each issue removes its own lines: the test fails when an entry no longer
@@ -67,26 +55,11 @@ public sealed partial class ProviderBoundaryTests
     }
 
     [Fact]
-    public void ReviewedSharedModuleContractsAreStillUsed()
-    {
-        var used = SharedOwnershipScan()
-            .SelectMany(scan => scan.Types.SelectMany(type => PaneNamespaceBoundary.DependenciesOf(type)
-                .Select(dependency => $"{scan.Assembly.GetName().Name} -> {dependency.Target.FullName}")))
-            .ToHashSet(StringComparer.Ordinal);
-
-        Assert.All(SharedModuleContracts, contract =>
-        {
-            Assert.False(string.IsNullOrWhiteSpace(contract.Value), $"{contract.Key} needs a reason.");
-            Assert.Contains(contract.Key, used);
-        });
-    }
-
-    [Fact]
     public void OwnershipViolationsReportSourceMemberAndTarget()
     {
         var fixture = typeof(ModuleOwnershipFixture).Assembly.GetTypes()
             .Where(type => Outermost(type) == typeof(ModuleOwnershipFixture)).ToArray();
-        var violations = FindOwnershipViolations([new(typeof(ModuleOwnershipFixture).Assembly, null, fixture)]);
+        var violations = FindOwnershipViolations([new(null, fixture)]);
         var source = typeof(ModuleOwnershipFixture).FullName;
 
         Assert.Equal(
@@ -99,7 +72,7 @@ public sealed partial class ProviderBoundaryTests
             ],
             violations.Select(violation => violation.ToString()));
         Assert.Equal(["\"google\"", "\"graph\""],
-            FindOwnershipViolations([new(typeof(ModuleOwnershipFixture).Assembly, "Mail", fixture)])
+            FindOwnershipViolations([new("Mail", fixture)])
                 .Where(violation => !violation.Detail.StartsWith("News:", StringComparison.Ordinal)).Select(violation => violation.Target));
     }
 
@@ -108,7 +81,7 @@ public sealed partial class ProviderBoundaryTests
     {
         var fixture = typeof(ModuleOwnershipFixture).Assembly.GetTypes()
             .Where(type => Outermost(type) == typeof(ModuleOwnershipFixture)).ToArray();
-        var violations = FindOwnershipViolations([new(typeof(ModuleOwnershipFixture).Assembly, null, fixture)]);
+        var violations = FindOwnershipViolations([new(null, fixture)]);
         var source = typeof(ModuleOwnershipFixture).FullName;
         string[] allowlist =
         [
@@ -124,7 +97,7 @@ public sealed partial class ProviderBoundaryTests
         Assert.Empty(CompareWithAllowlist(violations, [.. allowlist, $"#509 {source} -> {typeof(CleanupPlanStatus).FullName}"]));
     }
 
-    private sealed record OwnershipScan(Assembly Assembly, string? Area, Type[] Types);
+    private sealed record OwnershipScan(string? Area, Type[] Types);
 
     private sealed record OwnershipViolation(string Source, string Target, string Detail, IReadOnlyList<string> Vias)
     {
@@ -137,7 +110,7 @@ public sealed partial class ProviderBoundaryTests
     private static IEnumerable<OwnershipScan> SharedOwnershipScan()
     {
         OwnershipScan Scan(Assembly assembly, string? area, Func<Type, bool>? include = null) =>
-            new(assembly, area, assembly.GetTypes().Where(include ?? (_ => true)).ToArray());
+            new(area, assembly.GetTypes().Where(include ?? (_ => true)).ToArray());
 
         yield return Scan(typeof(JobsModule).Assembly, null);
         yield return Scan(typeof(AiRegistration).Assembly, null);
@@ -173,7 +146,6 @@ public sealed partial class ProviderBoundaryTests
         var found = new List<(string Source, string Target, string Detail, string Via)>();
         foreach (var scan in scans)
         {
-            var assembly = scan.Assembly.GetName().Name;
             foreach (var type in scan.Types)
             {
                 var source = Outermost(type).FullName ?? type.Name;
@@ -182,8 +154,7 @@ public sealed partial class ProviderBoundaryTests
                 {
                     if (sharedChainCode && implementationNames.Contains(dependency.Target.Assembly))
                         found.Add((source, dependency.Target.FullName!, dependency.Target.FullName!, dependency.Via));
-                    if (dependency.Target.Assembly == core && AreaOf(dependency.Target) is { } area && area != scan.Area
-                        && !SharedModuleContracts.ContainsKey($"{assembly} -> {dependency.Target.FullName}"))
+                    if (dependency.Target.Assembly == core && AreaOf(dependency.Target) is { } area && area != scan.Area)
                     {
                         found.Add((source, dependency.Target.FullName!, $"{area}: {dependency.Target.FullName}", dependency.Via));
                     }

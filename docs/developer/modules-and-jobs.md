@@ -43,8 +43,10 @@ require a provider change, and a module never assumes that a provider is configu
    stable: saved editions use it to locate the lead without loading the module. Supply the section's
    order, notices and display stories separately from bounded model candidates. Recheck current
    source access before the model call and before saving. If a candidate supports enrichment, the
-   owner authorizes the additional read; enriched text is never part of the model prompt. The masthead
-   weather strip is a display-only exception through `IDailyWeather`, not a curation source.
+   owner authorizes the additional read; enriched text is never part of the model prompt. For display-only
+   masthead content, implement `ITodayPaperMastheadContributor` and register it with
+   `builder.TayOs.AddTodayPaperMastheadContributor<T>()`. The owner provides the finished display text
+   or a notice. Today saves it with the edition but never includes it as a story or curation candidate.
 
 ## Module primitives
 

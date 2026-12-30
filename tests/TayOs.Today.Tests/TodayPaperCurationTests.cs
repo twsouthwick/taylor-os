@@ -8,7 +8,6 @@ using TayOs.Papers;
 using TayOs.Calendar;
 using TayOs.Mail;
 using TayOs.Services.News;
-using TayOs.Services.Weather;
 using TayOs.Tasks;
 using TayOs.Tests.Infrastructure;
 using Xunit;
@@ -84,7 +83,7 @@ public sealed class TodayPaperCurationTests
         var agenda = await ReadAsync(calendarOnly, user);
 
         Assert.Empty(empty.Sections);
-        Assert.Equal(new PaperSourceNotice(PaperSourceState.Disabled, "Weather is disabled."), Assert.Single(empty.Weather.Notices));
+        Assert.Empty(empty.Masthead);
         Assert.Null(empty.Lead);
         var section = Assert.Single(agenda.Sections);
         Assert.Equal("agenda", section.Descriptor.Id);
@@ -93,33 +92,20 @@ public sealed class TodayPaperCurationTests
     }
 
     [Fact]
-    public async Task WeatherIsTheDefaultPlacesForecastForTheDeviceDayAndAFailedForecastLeavesANotice()
+    public async Task RegisteredMastheadContributionsUseTheOwnerAndDeviceDayWithoutBecomingStories()
     {
-        var daily = Substitute.For<IDailyWeather>();
-        daily.ReadAsync(new DateOnly(2026, 12, 21), default).Returns(Forecast);
-        var noPlace = Substitute.For<IDailyWeather>();
-        var failing = Substitute.For<IDailyWeather>();
-        failing.ReadAsync(default, default).ReturnsForAnyArgs<DailyWeather?>(_ => throw new DailyWeatherUnavailableException());
+        var user = UserWith(new FeatureCollection());
+        var contributor = Substitute.For<ITodayPaperMastheadContributor>();
+        contributor.ReadAsync(Arg.Is<PaperReadContext>(context => context.User == user && context.Date == new DateOnly(2026, 12, 21)), default)
+            .Returns(Masthead);
+        var quiet = Substitute.For<ITodayPaperMastheadContributor>();
+        await using var services = new ServiceCollection().AddSingleton(quiet).AddSingleton(contributor).BuildServiceProvider();
 
-        await using var services = new ServiceCollection().BuildServiceProvider();
-        var source = Source(services);
-        Task<TodayPaperEdition> ReadWith(IDailyWeather weather)
-        {
-            var features = new FeatureCollection();
-            features.Set(weather);
-            return source.ReadAsync(UserWith(features), Pacific, null, default);
-        }
+        var edition = await ReadAsync(services, user);
 
-        var forecast = await ReadWith(daily);
-        var missing = await ReadWith(noPlace);
-        var failed = await ReadWith(failing);
-
-        Assert.Same(Forecast, Assert.Single(forecast.Weather.Items));
-        Assert.Empty(forecast.Weather.Notices);
-        Assert.Null(forecast.Lead);
-        Assert.Equal(new PaperSourceNotice(PaperSourceState.Missing, "No default weather place is saved."), Assert.Single(missing.Weather.Notices));
-        Assert.Empty(failed.Weather.Items);
-        Assert.Equal(new PaperSourceNotice(PaperSourceState.Failed, "The weather forecast could not be loaded."), Assert.Single(failed.Weather.Notices));
+        Assert.Equal(Masthead, Assert.Single(edition.Masthead));
+        Assert.Empty(edition.Sections);
+        Assert.Null(edition.Lead);
     }
 
     [Fact]
@@ -164,7 +150,7 @@ public sealed class TodayPaperCurationTests
     [Fact]
     public async Task CurationLoadsOnlyCurrentNominatedMessagesAndSavesARebuildableSnapshot()
     {
-        var edition = CurationEdition(out var proofs, out var invoice) with { Weather = new([Forecast], []) };
+        var edition = CurationEdition(out var proofs, out var invoice) with { Masthead = [Masthead] };
         var curation = new CurationHost(edition, """
             {"lead":"m1","layout":"frontPage","standfirst":"Proofs are due before the handoff.","standfirstIds":["m1"],
              "stories":[{"id":"m1","priority":1,"fullText":true},{"id":"m2","priority":2,"fullText":true}]}
@@ -191,29 +177,21 @@ public sealed class TodayPaperCurationTests
         Assert.Empty(curated.Sections.Single(section => section.Descriptor.Id == "news").Content.Items);
         var appointment = Assert.IsType<PaperAppointment>(Assert.Single(curated.Sections.Single(section => section.Descriptor.Id == "agenda").Content.Items));
         Assert.Equal(Assert.IsType<PaperAppointment>(edition.Sections.Single(section => section.Descriptor.Id == "agenda").Content.Items[0]).Event.Start, appointment.Event.Start);
-        Assert.Equal(Forecast, Assert.Single(curated.Weather.Items));
+        Assert.Equal(Masthead, Assert.Single(curated.Masthead));
         await curation.Bodies.DidNotReceive().ReadBodyAsync(invoice.Facts.MessageId, Arg.Any<ProviderRequestCheck>(), Arg.Any<CancellationToken>());
         var (prompt, options) = Assert.Single(curation.Chat.Sent);
         Assert.Equal(true, options.AdditionalProperties![AiChatOptions.DiscardSessionFiles]);
         Assert.DoesNotContain("Line one", prompt);
+        Assert.DoesNotContain(Masthead.Text!, prompt);
         Assert.Contains("Confirm the proofs", prompt);
     }
 
     [Fact]
-    public void APreviouslySavedEditionStillReadsItsForecastWhenTheSnapshotIncludesCredit()
+    public void ACurrentSnapshotRequiresMastheadContentEvenWhenEmpty()
     {
         using var snapshot = System.Text.Json.JsonDocument.Parse("""
             {
-              "PreparedAt": "2026-12-21T16:00:00Z", "ZoneId": "America/Los_Angeles", "Sections": [],
-              "Weather": {
-                "Items": [{
-                  "Place": "Home", "Date": "2026-12-21", "High": 54, "Low": 41, "PrecipitationChance": 40,
-                  "Fahrenheit": true, "RetrievedAt": "2026-12-21T15:55:00Z",
-                  "Credit": {"Source": "Open-Meteo.com", "SourceUrl": "https://open-meteo.com/", "Licence": "CC BY 4.0",
-                             "LicenceUrl": "https://creativecommons.org/licenses/by/4.0/"}
-                }],
-                "Notices": []
-              }
+              "PreparedAt": "2026-12-21T16:00:00Z", "ZoneId": "America/Los_Angeles", "Sections": []
             }
             """);
         var result = new JobResult([], [], 1, 0)
@@ -221,10 +199,7 @@ public sealed class TodayPaperCurationTests
             Sections = new() { [TodayPaperSnapshot.SectionName] = snapshot.RootElement },
         };
 
-        var edition = TodayPaperSnapshot.ReadEdition(result);
-        Assert.NotNull(edition);
-        Assert.Equal(new DailyWeather("Home", new(2026, 12, 21), 54, 41, 40, true, edition.PreparedAt.AddMinutes(-5)),
-            Assert.Single(edition.Weather.Items));
+        Assert.Throws<JsonException>(() => TodayPaperSnapshot.ReadEdition(result));
     }
 
     [Fact]
@@ -460,10 +435,11 @@ public sealed class TodayPaperCurationTests
         return BuildSourceServices(host, out user, UserWith(features));
     }
 
-    private static readonly DailyWeather Forecast = new("Home", new(2026, 12, 21), 54, 41, 40, true, Now.AddMinutes(-5));
+    private static readonly PaperMastheadContent Masthead = new("Display-only edition information");
 
     private static TodayPaperSource Source(IServiceProvider services) =>
-        new(services.GetServices<ITodayPaperContributor>(), new TodayPaperFailures(new TransientDatabaseFailureDetector()),
+        new(services.GetServices<ITodayPaperContributor>(), services.GetServices<ITodayPaperMastheadContributor>(),
+            new TodayPaperFailures(new TransientDatabaseFailureDetector()),
             new FakeTimeProvider(Now), NullLogger<TodayPaperSource>.Instance);
 
     private static Task<TodayPaperEdition> ReadAsync(IServiceProvider services, ITayOsUser? user = null) =>
