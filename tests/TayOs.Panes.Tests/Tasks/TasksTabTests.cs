@@ -24,22 +24,19 @@ public sealed class TasksTabTests
     private readonly IAgentOrchestratorService _jobs = Substitute.For<IAgentOrchestratorService>();
 
     [Fact]
-    public void GroupsListsByAccountAndShowsDueDatesCompletionAndPlainTextNotes()
+    public void GroupsListsByAccountAndShowsDueDatesOfIncompleteTasks()
     {
-        var inputs = new Inputs(new([
-            Source("personal", "Personal", TaskSourceStatus.Fresh, List("personal",
-                ("Finished", new DateDue(new(2026, 12, 1)), true, null),
-                ("Due today", new TimedDue(Now), false, null),
-                ("Past due", new DateDue(new(2026, 12, 22)), false, "<b>Not markup</b>\nSecond line"))),
-            Source("work", "Work", TaskSourceStatus.Fresh, List("work", ("Work task", null, false, null)))
-        ], []));
-        using var ui = CreateContext(inputs, out _);
+        // Arrange
+        using var ui = CreateContext(AccountListsInputs(), out _);
+
+        // Act
         var tab = Render(ui);
 
+        // Assert
         var groups = tab.FindAll(".task-account");
         Assert.Equal(["Personal", "Work"], groups.Select(group => group.GetAttribute("aria-label")));
-        Assert.All(groups, group => Assert.Equal("Inbox", group.QuerySelector(".pane-rail-item__text")!.TextContent));
-        Assert.Equal(["2", "1"], groups.Select(group => group.QuerySelector(".pane-rail-item__count")!.TextContent));
+        Assert.All(groups, group => Assert.Equal("Inbox", Assert.Single(group.RailItems()).RailText()));
+        Assert.Equal(["2", "1"], groups.Select(group => group.RailItems()[0].RailCount()));
         Assert.Equal("page", groups[0].QuerySelector("li button")!.GetAttribute("aria-current"));
         Assert.Equal(["Past due", "Due today"], Titles(tab));
         var rows = tab.FindAll(".task-items__row");
@@ -50,9 +47,20 @@ public sealed class TasksTabTests
         Assert.DoesNotContain("Incomplete", tab.Find(".task-items").TextContent);
         Assert.Single(tab.FindAll(".task-items__row:first-child button"));
         Assert.Equal("Personal / Inbox", tab.Find("#task-items-title").TextContent.Trim());
-        Assert.DoesNotContain("Personal", tab.Find(".pane-layout__rail-summary").TextContent);
+        Assert.Equal("Incomplete", tab.Shell().RailSummary);
+    }
 
-        tab.Find("button[aria-label='View notes for Past due']").Click();
+    [Fact]
+    public void ViewingATasksNotesShowsThemAsPlainTextWithItsListAndDueDate()
+    {
+        // Arrange
+        using var ui = CreateContext(AccountListsInputs(), out _);
+        var tab = Render(ui);
+
+        // Act
+        OpenNotes(tab, "Past due");
+
+        // Assert
         Assert.Contains("task-items__row--selected", tab.FindAll(".task-items__row")[0].ClassName);
         Assert.Equal("<b>Not markup</b>\nSecond line", tab.Find(".task-notes").TextContent);
         Assert.Empty(tab.FindAll(".task-notes b"));
@@ -60,12 +68,38 @@ public sealed class TasksTabTests
         Assert.Empty(tab.FindAll(".task-notes-detail [role=toolbar]"));
         Assert.Contains($"Overdue · Due {new DateOnly(2026, 12, 22):d}", tab.Find(".task-notes-detail").TextContent);
         Assert.DoesNotContain("Incomplete", tab.Find(".task-notes-detail").TextContent);
+    }
 
+    [Fact]
+    public void ShowingCompletedTasksListsThemAfterTheIncompleteOnes()
+    {
+        // Arrange
+        using var ui = CreateContext(AccountListsInputs(), out _);
+        var tab = Render(ui);
+        OpenNotes(tab, "Past due");
+
+        // Act
         Button(tab, "Show completed").Click();
+
+        // Assert
         Assert.Equal(["Past due", "Due today", "Finished"], Titles(tab));
         Assert.Equal("Completed", tab.FindAll(".task-items__status")[2].TextContent.Trim());
         Assert.Equal([false, false, true], tab.FindAll(".task-items__row").Select(row => row.ClassList.Contains("task-items__row--completed")));
+    }
+
+    [Fact]
+    public void ChoosingAnotherAccountsListShowsItsTasksAndClosesTheNotes()
+    {
+        // Arrange
+        using var ui = CreateContext(AccountListsInputs(), out _);
+        var tab = Render(ui);
+        OpenNotes(tab, "Past due");
+        Button(tab, "Show completed").Click();
+
+        // Act
         tab.Find("[aria-label=Work] li button").Click();
+
+        // Assert
         Assert.Equal(["Work task"], Titles(tab));
         Assert.Empty(tab.FindAll(".task-notes"));
     }
@@ -73,24 +107,33 @@ public sealed class TasksTabTests
     [Fact]
     public void DistinguishesAnEmptyListFromFailedAndReconnectSources()
     {
-        var inputs = new Inputs(new([
-            Source("empty", "Empty account", TaskSourceStatus.Fresh, List("empty")),
-            Source("stale", "Stale account", TaskSourceStatus.Stale, List("stale")),
-            Source("failed", "Failed account", TaskSourceStatus.Unavailable),
-            Source("reconnect", "Reconnect account", TaskSourceStatus.Reconnect)
-        ], [new("missing", "Mail only", ConnectedAccountAccess.TasksRead)]));
-        using var ui = CreateContext(inputs, out _);
+        // Arrange
+        using var ui = CreateContext(SourceStatesInputs(), out _);
+
+        // Act
         var tab = Render(ui);
 
+        // Assert
         Assert.Contains("This list has no tasks.", tab.Find("[data-state=tasks-empty]").TextContent);
         Assert.Contains("Last refreshed just now.", tab.Find("[aria-label='Empty account'] [role=status]").TextContent);
-        Assert.Equal("0", tab.Find("[aria-label='Empty account'] .pane-rail-item__count").TextContent);
+        Assert.Equal("0", Assert.Single(tab.Find("[aria-label='Empty account']").RailItems()).RailCount());
         Assert.Contains("Tasks are unavailable.", tab.Find("[aria-label='Failed account'] [role=status]").TextContent);
         Assert.Contains("Reconnect this account", tab.Find("[aria-label='Reconnect account'] [role=status]").TextContent);
         Assert.Equal("./connections/accounts", tab.Find("[aria-label='Reconnect account'] a").GetAttribute("href"));
         Assert.Equal("./connections/accounts/add?intent=tasks&returnTo=tasks", tab.Find("[data-state=task-access-missing] a").GetAttribute("href"));
+    }
 
+    [Fact]
+    public void ChoosingAStaleListReportsItsFailedRefreshInsteadOfAnEmptyList()
+    {
+        // Arrange
+        using var ui = CreateContext(SourceStatesInputs(), out _);
+        var tab = Render(ui);
+
+        // Act
         tab.Find("[aria-label='Stale account'] li button").Click();
+
+        // Assert
         Assert.Contains("Refresh failed", tab.Find("[data-state=task-list-status]").TextContent);
         Assert.Empty(tab.FindAll("[data-state=tasks-empty]"));
     }
@@ -332,6 +375,21 @@ public sealed class TasksTabTests
         Assert.Equal(["Personal task"], tab.FindAll(".task-items__title").Select(element => element.TextContent));
     }
 
+    private Inputs AccountListsInputs() => new(new([
+        Source("personal", "Personal", TaskSourceStatus.Fresh, List("personal",
+            ("Finished", new DateDue(new(2026, 12, 1)), true, null),
+            ("Due today", new TimedDue(Now), false, null),
+            ("Past due", new DateDue(new(2026, 12, 22)), false, "<b>Not markup</b>\nSecond line"))),
+        Source("work", "Work", TaskSourceStatus.Fresh, List("work", ("Work task", null, false, null)))
+    ], []));
+
+    private Inputs SourceStatesInputs() => new(new([
+        Source("empty", "Empty account", TaskSourceStatus.Fresh, List("empty")),
+        Source("stale", "Stale account", TaskSourceStatus.Stale, List("stale")),
+        Source("failed", "Failed account", TaskSourceStatus.Unavailable),
+        Source("reconnect", "Reconnect account", TaskSourceStatus.Reconnect)
+    ], [new("missing", "Mail only", ConnectedAccountAccess.TasksRead)]));
+
     private BunitContext CreateContext(Inputs inputs, out FakeOwnerChanges changes)
     {
         var ui = new BunitContext();
@@ -346,7 +404,7 @@ public sealed class TasksTabTests
         ui.Services.AddSingleton(new AccountPaneProviders(new Dictionary<string, AccountProvider>()));
         ui.Services.AddPaneView<TayOs.Components.Panes.Settings.ConnectionsPaneView>().AddSettingsSection<AccountsSection>();
         ui.JSInterop.SetupModule("./_content/TayOs.Panes/tasks.js").Setup<string>("getTimeZone").SetResult("America/Los_Angeles");
-        ui.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js").Setup<bool>("openDetail", _ => true).SetResult(false);
+        ui.JSInterop.Mode = JSRuntimeMode.Loose;
         return ui;
     }
 
