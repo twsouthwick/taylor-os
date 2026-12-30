@@ -76,7 +76,7 @@ internal sealed class WeatherAlertScope(ITayOsUser user) : WeatherPlaceScope<Wea
 {
     public override string ToolLabel => "Weather alerts";
     public override string ScopeLabel => "Saved weather place with official alerts";
-    public override string Missing => "Save a place that an alert provider covers, and set that provider up in Manage.";
+    public override string Missing => "Save a place that an alert provider covers, and set that provider up in Connections.";
     protected override Type Capability => typeof(IAlertFeature);
     protected override WeatherAlertSource Create(long placeId) => new(placeId);
     public override string Describe(WeatherAlertSource resource) => $"Weather place: {resource.PlaceId}";

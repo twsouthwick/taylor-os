@@ -103,9 +103,24 @@ public sealed class PaneDetailRoute
 
     public static PaneDetailRoute ForSection(string section) => new(section);
 
+    /// <summary>Literal segments that open the pane's destination without a view or item, such as a path it used to have.</summary>
+    internal static PaneDetailRoute Path(params string[] literals) =>
+        literals.All(PaneRoutes.IsSafeSegment)
+            ? new(null, [.. literals.Select(literal => (literal, (PaneRouteParameter?)null))], null)
+            : throw new ArgumentException("Invalid pane route segment.", nameof(literals));
+
     internal PaneDetailRoute WithinSection(string section) => new(section,
         [(section, null), .. Segments], Section);
 
+    /// <summary>The same route below a leading literal segment, keeping the destination it opens.</summary>
+    internal PaneDetailRoute Under(string literal) => PaneRoutes.IsSafeSegment(literal)
+        ? new(Section, [(literal, null), .. Segments], Detail)
+        : throw new ArgumentException($"Invalid pane route segment '{literal}'.", nameof(literal));
+
+    /// <summary>
+    /// Matches incoming links at another top-level segment, such as a destination's earlier path. Generated links always use
+    /// the pane's own segment.
+    /// </summary>
     internal PaneDetailRoute AtSegment(string segment) => new(Section, Segments, Detail) { RouteSegment = segment };
 
     private PaneDetailRoute(string? section, (string, PaneRouteParameter?)[] segments, string? detail)
@@ -226,8 +241,8 @@ public sealed class PaneRoutes
                 false => _setup.SetupDestination,
                 _ => null,
             };
-        if (segments.Length == 1)
-            return entry.Root is { } root ? new(root) : null;
+        if (segments.Length == 1 && entry.Root is { } root)
+            return new(root);
         foreach (var (paneId, detail) in entry.Details)
             if (Bind(detail, segments.AsSpan(1), new(paneId)) is { } bound)
                 return bound;
@@ -275,12 +290,12 @@ public sealed class PaneRoutes
         if (!_byId.TryGetValue(destination.PaneId, out var pane))
             return null;
 
-        foreach (var detail in pane.DetailRoutes)
+        foreach (var detail in pane.DetailRoutes.Where(detail => detail.RouteSegment is null))
         {
             var segments = detail.Segments.Select(segment => segment.Parameter is { } parameter
                 ? parameter.Format(destination) : segment.Literal).ToArray();
             if (segments.All(IsSafeSegment) && Bind(detail, segments, new(pane.Id)) == destination)
-                return $"./{detail.RouteSegment ?? pane.RouteSegment}/{string.Join('/', segments)}";
+                return $"./{pane.RouteSegment}/{string.Join('/', segments)}";
         }
 
         // A view or section without an item opens the pane's canonical path; the shell keeps the destination in memory.

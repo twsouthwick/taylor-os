@@ -16,7 +16,7 @@ public static class AccountsOutcomes
         "connected" => $"Account connected. {SyncPending}",
         "reconnected" => "Account access updated. New data may take until the next sync. Prepare a new preview before confirming any changes.",
         "cleanup-enabled" => "Account access updated.",
-        "provider-disabled" => "This provider isn't available. Check its setup in Manage under Connections before connecting an account.",
+        "provider-disabled" => "This provider isn't available. Check its setup in Connections before connecting an account.",
         "select-access" => "Select at least one kind of access before continuing.",
         "no-access" => "None of the selected access was granted. No connection was saved.",
         "already-connected" => "This account is already connected. Use Change access to renew its access.",
