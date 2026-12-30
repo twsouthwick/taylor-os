@@ -74,7 +74,7 @@ public sealed class AgentScheduleDispatchTests
     {
         // Arrange
         var owner = Guid.NewGuid();
-        var sources = new TestSources(owner, new AgentFeedTarget(Guid.NewGuid()));
+        var sources = new TestSources(owner, new AgentFeedResource(Guid.NewGuid()));
         var test = new AgentUnitHost { BuiltIns = [FeedAgent], Sources = sources };
         await using var host = test.Build();
         var (user, _) = await test.OpenAsync(host, ownerId: owner);

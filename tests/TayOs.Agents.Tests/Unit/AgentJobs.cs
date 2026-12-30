@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using TayOs.Testing.Fakes;
 
@@ -12,6 +13,7 @@ namespace TayOs.Tests.Unit;
 internal sealed class AgentJobs(InMemoryAgentRunRecordStore records, TimeProvider time) : IAgentOrchestratorService
 {
     private readonly Dictionary<Guid, string?> _payloads = [];
+    private readonly Dictionary<Guid, JobResult> _partials = [];
     private readonly DbContextOptions _options = new DbContextOptionsBuilder()
         .UseInMemoryDatabase($"agent-jobs-{Guid.NewGuid():N}")
         .ConfigureWarnings(warnings => warnings.Ignore(InMemoryEventId.TransactionIgnoredWarning))
@@ -22,6 +24,9 @@ internal sealed class AgentJobs(InMemoryAgentRunRecordStore records, TimeProvide
     /// <summary>Every request the owner queued, including rejected ones.</summary>
     public List<TabWorkRequest> Requests { get; } = [];
 
+    /// <summary>The ID of every job the queue admitted, in order.</summary>
+    public List<Guid> Queued { get; } = [];
+
     /// <summary>An admission error to throw for a request instead of admitting it, or null to admit it.</summary>
     public Func<TabWorkRequest, Exception?>? Reject { get; set; }
 
@@ -30,6 +35,12 @@ internal sealed class AgentJobs(InMemoryAgentRunRecordStore records, TimeProvide
     /// transaction, which PostgreSQL tests cover, so schedule dispatch tests queue without it.
     /// </summary>
     public bool Admit { get; set; } = true;
+
+    /// <summary>Every partial result a running job checkpointed, in order.</summary>
+    public List<JobResult> Checkpoints { get; } = [];
+
+    /// <summary>Whether checkpoints are saved. A rejected checkpoint means the worker lost the job's lease.</summary>
+    public bool AcceptCheckpoints { get; set; } = true;
 
     public TayOsTestHost.OpenedUser User
     {
@@ -56,11 +67,21 @@ internal sealed class AgentJobs(InMemoryAgentRunRecordStore records, TimeProvide
             "Queued.", now, now) { InputJson = decision.ProtectedInput };
         _payloads[job.Id] = decision.Payload ?? Registration(request.Kind).CreatePayload(request);
         records.Save(User.Id, job);
+        Queued.Add(job.Id);
         return Progress(job);
     }
 
     /// <summary>The dispatch payload saved for a queued job.</summary>
     public string? Payload(Guid id) => _payloads[id];
+
+    /// <summary>Replaces the protected input saved for a queued job, as a tampered or stale saved job would read.</summary>
+    public void EditInput(Guid id, Action<JsonObject> edit)
+    {
+        var job = records.Get(User.Id, id) ?? throw new InvalidOperationException("The job wasn't queued.");
+        var input = JsonNode.Parse(job.InputJson ?? throw new InvalidOperationException("The job has no input."))!.AsObject();
+        edit(input);
+        records.Save(User.Id, job with { InputJson = input.ToJsonString() });
+    }
 
     /// <summary>Runs one attempt of a queued job and records its outcome as the job worker would.</summary>
     public async Task<AgentRunRecord> RunAsync(Guid id, CancellationToken ct = default)
@@ -70,7 +91,7 @@ internal sealed class AgentJobs(InMemoryAgentRunRecordStore records, TimeProvide
         var running = job with { Status = WorkItemStatus.Running, Attempts = attempt, StartedAt = time.GetUtcNow(), UpdatedAt = time.GetUtcNow() };
         records.Save(User.Id, running);
         var payload = _payloads[id] ?? throw new InvalidOperationException("The job has no payload.");
-        var context = new Attempt(User, job.Kind, id, attempt);
+        var context = new Attempt(this, User, job.Kind, id, attempt);
         try
         {
             var outcome = await Registration(job.Kind).RunAsync(User.Services, payload, context, ct);
@@ -86,9 +107,18 @@ internal sealed class AgentJobs(InMemoryAgentRunRecordStore records, TimeProvide
     public Task<IReadOnlyList<WorkItemProgress>> GetAllAsync(CancellationToken cancellationToken = default) =>
         throw new NotSupportedException("Read runs through the Agents history.");
 
-    public async Task<WorkItemProgress?> GetByIdAsync(string workItemId, CancellationToken cancellationToken = default) =>
-        Guid.TryParse(workItemId, out var id) && await records.FindAsync(User, id, [AgentJobKinds.Run, AgentJobKinds.ReviewDefinition],
-            cancellationToken) is { } job ? Progress(job) : null;
+    public async Task<WorkItemProgress?> GetByIdAsync(string workItemId, CancellationToken cancellationToken = default)
+    {
+        if (!Guid.TryParse(workItemId, out var id)
+            || await records.FindAsync(User, id, [AgentJobKinds.Run, AgentJobKinds.ReviewDefinition], cancellationToken) is not { } job)
+        {
+            return null;
+        }
+        // The worker shows a running or failed job's progress through its kind's projection of the last checkpoint.
+        return Registration(job.Kind).Progress is { } project && _payloads.GetValueOrDefault(id) is { } payload
+            ? project(Progress(job), payload, _partials.GetValueOrDefault(id))
+            : Progress(job);
+    }
 
     public Task<bool> CancelAsync(string workItemId, CancellationToken cancellationToken = default)
     {
@@ -117,18 +147,24 @@ internal sealed class AgentJobs(InMemoryAgentRunRecordStore records, TimeProvide
         new(job.Id.ToString(), "agents", "Agent run", job.Status, job.Status == WorkItemStatus.Completed ? 100 : 0, job.Message,
             job.UpdatedAt, [], [], job.Kind, job.ConnectionAlias, job.CancelRequested) { ErrorCode = job.Error };
 
-    private sealed class Attempt(ITayOsUser user, JobKind kind, Guid jobId, int attempt)
+    private sealed class Attempt(AgentJobs jobs, ITayOsUser user, JobKind kind, Guid jobId, int attempt)
         : JobContext(new(jobId, Guid.NewGuid(), kind, attempt, null, new(user.Id, jobId, Guid.NewGuid())),
             user, JobConnection.None, 0, 0, null)
     {
-        private JobResult? _partial;
-
-        public override JobResult? PartialResult => _partial;
+        public override JobResult? PartialResult => jobs._partials.GetValueOrDefault(jobId);
 
         protected override Task<bool> SaveCheckpointAsync(int checkpoint, int progress, string message, JobResult partialResult,
             CancellationToken cancellationToken)
         {
-            _partial = partialResult;
+            lock (jobs._partials)
+            {
+                if (!jobs.AcceptCheckpoints)
+                {
+                    return Task.FromResult(false);
+                }
+                jobs._partials[jobId] = partialResult;
+                jobs.Checkpoints.Add(partialResult);
+            }
             return Task.FromResult(true);
         }
     }
