@@ -31,7 +31,7 @@ namespace TayOs.Tests;
 
 [Trait("Category", "Integration")]
 [Collection(AppHostCollection.Name)]
-public sealed class AutheliaSignInTests(ITestOutputHelper output)
+public sealed partial class AutheliaSignInTests(ITestOutputHelper output)
 {
     [Fact]
     public async Task AspireOidcSignInIsolatesUsersAndRejectsAnUntrustedTenant()
@@ -55,6 +55,9 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
             ["Parameters:authelia-client-secret"] = fixture.ClientSecret
         });
         Assert.Contains(builder.Resources, resource => resource.Name == "authelia");
+        // The circuit registry and host log when a pause starts and when the paused circuit's state has been stored.
+        builder.CreateResourceBuilder(builder.Resources.OfType<IResourceWithEnvironment>().Single(resource => resource.Name == "os-web"))
+            .WithEnvironment("Logging__LogLevel__Microsoft.AspNetCore.Components.Server.Circuits", "Debug");
         await using var app = await builder.BuildAsync(cancellation);
         await app.StartAsync(cancellation);
         try
@@ -83,7 +86,9 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
         var wrongIssuer = app.GetEndpoint("os-web-wrong-issuer", "https");
         var issuer = new UriBuilder(app.GetEndpoint("authelia", "https")) { Host = "127.0.0.1" }.Uri;
         using var anonymous = AutheliaFixture.CreateClient(new CookieContainer());
-        var discovery = await WaitForDiscoveryAsync(anonymous, issuer, cancellation);
+        // Authelia's health check reads its HTTPS health endpoint, so discovery is served once it reports healthy.
+        await app.ResourceNotifications.WaitForResourceHealthyAsync("authelia", cancellation);
+        var discovery = await ReadDiscoveryAsync(anonymous, issuer, cancellation);
         Assert.Equal(issuer.GetLeftPart(UriPartial.Authority), discovery.Issuer);
         using (var dashboard = await anonymous.GetAsync(web, cancellation))
         {
@@ -158,7 +163,9 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
         {
             await AssertCircuitOwnershipAsync(fixture, protocol, web, aliceCookies, bobCookies, cancellation);
             await AssertUntrustedOriginsAreRejectedAsync(fixture, protocol, web, alice, aliceCookies, cancellation);
-            await AssertCircuitResumeOwnershipAsync(fixture, protocol, web, aliceCookies, bobCookies, cancellation);
+            Assert.True(app.ResourceNotifications.TryGetCurrentState("os-web", out var webState));
+            await AssertCircuitResumeOwnershipAsync(fixture, protocol, web, aliceCookies, bobCookies,
+                () => app.Services.GetRequiredService<ResourceLoggerService>().WatchAsync(webState!.ResourceId), cancellation);
             await AssertSignOutRevokesSessionAsync(fixture, protocol, web, alice, aliceCookies, repeat, cancellation);
         }
     }
@@ -317,27 +324,11 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
         return new Uri(origin, response.Headers.Location!);
     }
 
-    private static async Task<OpenIdConnectConfiguration> WaitForDiscoveryAsync(HttpClient client, Uri issuer, CancellationToken cancellation)
+    private static async Task<OpenIdConnectConfiguration> ReadDiscoveryAsync(HttpClient client, Uri issuer, CancellationToken cancellation)
     {
-        using var ready = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        ready.CancelAfter(TimeSpan.FromSeconds(30));
-        while (true)
-        {
-            try
-            {
-                using var response = await client.GetAsync(new Uri(issuer, "/.well-known/openid-configuration"), ready.Token);
-                if (response.IsSuccessStatusCode)
-                {
-                    return OpenIdConnectConfiguration.Create(await response.Content.ReadAsStringAsync(ready.Token));
-                }
-            }
-            catch (HttpRequestException ex) when (ex.HttpRequestError is HttpRequestError.ConnectionError or HttpRequestError.ResponseEnded)
-            {
-                // Aspire has allocated the port but Authelia may still be starting.
-            }
-
-            await Task.Delay(TimeSpan.FromMilliseconds(250), ready.Token);
-        }
+        using var response = await client.GetAsync(new Uri(issuer, "/.well-known/openid-configuration"), cancellation);
+        response.EnsureSuccessStatusCode();
+        return OpenIdConnectConfiguration.Create(await response.Content.ReadAsStringAsync(cancellation));
     }
 
     private static async Task AssertAudienceValidationAsync(AutheliaFixture fixture, OpenIdConnectConfiguration discovery)
@@ -389,23 +380,32 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
     }
 
     private static async Task AssertCircuitResumeOwnershipAsync(AutheliaFixture fixture, IHubProtocol protocol, Uri web,
-        CookieContainer alice, CookieContainer bob, CancellationToken cancellation)
+        CookieContainer alice, CookieContainer bob, Func<IAsyncEnumerable<IReadOnlyList<LogLine>>> watchWeb,
+        CancellationToken cancellation)
     {
         string paused;
+        Task stored;
         using (var aliceSocket = await OpenCircuitSocketAsync(fixture, protocol, web, alice, cancellation))
         {
             paused = await InvokeCircuitAsync<string>(aliceSocket, protocol, "StartCircuit",
                 [web.AbsoluteUri, web.AbsoluteUri, "[]", ""], cancellation);
-            // The pause request completes and asks to save state in either order, so don't wait on the completion.
-            await socketSend(aliceSocket, protocol, new InvocationMessage(Guid.NewGuid().ToString("N"), "PauseCircuit", []), cancellation);
+            stored = WaitForPausedStateStoredAsync(watchWeb(), cancellation);
+            var pause = Guid.NewGuid().ToString("N");
+            await socketSend(aliceSocket, protocol, new InvocationMessage(pause, "PauseCircuit", []), cancellation);
 
-            // Decline the client-side copy so Blazor keeps the paused state on the server (an "ungraceful" pause).
-            var save = await WaitForInvocationAsync(aliceSocket, protocol, "JS.SavePersistedState", cancellation);
+            // The pause request completes and asks to save state in either order. Decline the client-side copy so Blazor
+            // keeps the paused state on the server (an "ungraceful" pause).
+            var save = await WaitForPauseAsync(aliceSocket, protocol, pause, cancellation);
             Assert.Equal(paused, save.Arguments[0]);
             await socketSend(aliceSocket, protocol, CompletionMessage.WithResult(save.InvocationId!, false), cancellation);
+
+            await aliceSocket.CloseAsync(WebSocketCloseStatus.NormalClosure, null, cancellation);
         }
 
-        await Task.Delay(TimeSpan.FromMilliseconds(500), cancellation);
+        // Blazor stores the declined state on the server before it disposes the paused circuit, so Bob's attempt
+        // below runs against stored state rather than racing the store.
+        await stored;
+
         object?[] resume = [paused, web.AbsoluteUri, web.AbsoluteUri, "[]", ""];
         using (var bobSocket = await OpenCircuitSocketAsync(fixture, protocol, web, bob, cancellation))
         {
@@ -474,21 +474,58 @@ public sealed class AutheliaSignInTests(ITestOutputHelper output)
         Assert.Equal(HttpStatusCode.OK, (await otherAliceSession.GetAsync(web, cancellation)).StatusCode);
     }
 
-    private static async Task<InvocationMessage> WaitForInvocationAsync(
-        ClientWebSocket socket, IHubProtocol protocol, string target, CancellationToken cancellation)
+    /// <summary>
+    /// Waits for os-web to log that a circuit pause started and that the same circuit was then disposed. Blazor persists
+    /// a declined pause's state before it disposes the circuit, and logs a failure if persisting throws.
+    /// </summary>
+    private static async Task WaitForPausedStateStoredAsync(IAsyncEnumerable<IReadOnlyList<LogLine>> logs,
+        CancellationToken cancellation)
     {
-        var binder = new CircuitResultBinder(typeof(object));
-        while (true)
+        string? circuit = null;
+        await foreach (var batch in logs.WithCancellation(cancellation))
+        {
+            foreach (var line in batch)
+            {
+                var content = line.Content;
+                Assert.DoesNotContain("An exception occurred while persisting circuit", content, StringComparison.Ordinal);
+                Assert.DoesNotContain("Failed to pause circuit", content, StringComparison.Ordinal);
+                if (circuit is null && PauseStarted().Match(content) is { Success: true } started)
+                    circuit = started.Groups[1].Value;
+                else if (circuit is not null && content.Contains($"Disposing circuit '{circuit}' succeeded.", StringComparison.Ordinal))
+                    return;
+            }
+        }
+        throw new InvalidOperationException("os-web stopped logging before the paused circuit was stored.");
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"Pausing circuit with id (\S+) from connection ")]
+    private static partial System.Text.RegularExpressions.Regex PauseStarted();
+
+    /// <summary>Reads a pause's completion and its request to save the circuit's state, which arrive in either order.</summary>
+    private static async Task<InvocationMessage> WaitForPauseAsync(
+        ClientWebSocket socket, IHubProtocol protocol, string pause, CancellationToken cancellation)
+    {
+        var binder = new CircuitResultBinder(typeof(bool));
+        InvocationMessage? save = null;
+        var completed = false;
+        while (save is null || !completed)
         {
             var frame = new ReadOnlySequence<byte>(await ReceiveMessageAsync(socket, cancellation));
             while (protocol.TryParseMessage(ref frame, binder, out var message))
             {
                 if (message is InvocationBindingFailureMessage failure)
                     failure.BindingFailure.Throw();
-                if (message is InvocationMessage invocation && invocation.Target == target)
-                    return invocation;
+                if (message is InvocationMessage { Target: "JS.SavePersistedState" } request)
+                    save = request;
+                if (message is CompletionMessage completion && completion.InvocationId == pause)
+                {
+                    Assert.Null(completion.Error);
+                    Assert.True(Assert.IsType<bool>(completion.Result));
+                    completed = true;
+                }
             }
         }
+        return save;
     }
 
     private static async Task WaitForCloseAsync(ClientWebSocket socket, CancellationToken cancellation)

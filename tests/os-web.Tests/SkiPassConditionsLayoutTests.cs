@@ -31,10 +31,12 @@ public sealed class SkiPassConditionsLayoutTests
     [InlineData("cupertino", 1280)]
     public async Task TodaySkiHighlightsWrapInTheSideRailAndLinkToSki(string design, int width)
     {
+        // Arrange
         await using var ui = new BunitContext();
         ui.JSInterop.Mode = JSRuntimeMode.Loose;
         var pane = new SkiPaneView();
         ui.Services.AddLogging().AddSingleton(TimeProvider.System).AddSingleton(Substitute.For<IPaneFailures>())
+            .AddBrowserLocalePreferences()
             .AddSingleton(new PaneRoutes([pane]));
         var resort = new FixtureResort();
         var forecast = Substitute.For<ISnowForecastFeature>();
@@ -66,8 +68,11 @@ public sealed class SkiPassConditionsLayoutTests
         });
         var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 800 } });
         await page.RouteAsync("https://ski.test/**", route => PaneLayoutPage.Serve(route, html));
+
+        // Act
         await page.GotoAsync("https://ski.test/");
 
+        // Assert
         var highlights = page.GetByRole(AriaRole.Region, new() { Name = "Ski conditions" });
         var link = highlights.GetByRole(AriaRole.Link);
         await Expect(link).ToBeVisibleAsync();

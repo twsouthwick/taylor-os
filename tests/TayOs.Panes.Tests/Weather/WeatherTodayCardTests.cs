@@ -160,15 +160,19 @@ public sealed class WeatherTodayCardTests
     }
 
     [Theory]
-    [InlineData("US", null, "50 °F")]
-    [InlineData("DE", null, "10 °C")]
-    [InlineData("US", TemperatureUnit.Celsius, "10 °C")]
-    public async Task WithoutAUnitChoiceTheBrowserRegionPicksTheUnits(string region, TemperatureUnit? choice, string temperature)
+    [InlineData(true, null, "50 °F")]
+    [InlineData(false, null, "10 °C")]
+    [InlineData(true, TemperatureUnit.Celsius, "10 °C")]
+    public async Task TheTodayCardUsesTheSavedChoiceOrTheBrowserDefault(bool customaryUnits, TemperatureUnit? choice, string temperature)
     {
+        // Arrange
         var inputs = new WeatherInputsFake(new SavedWeatherPlace(WeatherFakes.Oregon, null, true)) { Unit = choice };
-        await using var context = CreateContext(inputs, region: region);
+        await using var context = CreateContext(inputs, customaryUnits: customaryUnits);
+
+        // Act
         var card = Render(context);
 
+        // Assert
         card.WaitForAssertion(() => Assert.Contains(temperature, card.Find(".weather-today__now").TextContent));
     }
 
@@ -316,11 +320,11 @@ public sealed class WeatherTodayCardTests
         .Add(card => card.Context, new PaneViewContext([], null, default, default, OwnerId: OwnerId)));
 
     private static BunitContext CreateContext(WeatherInputsFake inputs, FakeOwnerChanges? changes = null, FakeTimeProvider? clock = null,
-        string? region = null)
+        bool? customaryUnits = null)
     {
         var context = new BunitContext();
-        context.JSInterop.SetupModule("./_content/TayOs.Panes/weather/device.js").Setup<string?>("getRegion").SetResult(region);
         context.Services.AddLogging().AddSingleton<IWeatherPaneInputs>(inputs)
+            .AddSingleton<IBrowserLocalePreferences>(new FakeBrowserLocalePreferences(customaryUnits))
             .AddSingleton<TimeProvider>(clock ?? new(WeatherFakes.Now)).AddSingleton(Substitute.For<IPaneFailures>())
             .AddSingleton<IOwnerChanges>(changes ?? new FakeOwnerChanges(OwnerId))
             .AddSingleton(new PaneRoutes([new WeatherPaneView(), new TayOs.Components.Panes.Settings.ConnectionsPaneView()]));
