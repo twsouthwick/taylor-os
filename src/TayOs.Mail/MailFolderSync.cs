@@ -12,7 +12,7 @@ internal sealed record MailFolderSyncSummary(int Synced, int Failed, bool Retry,
 /// handling. A folder's failure is recorded on that folder and leaves its last good copy; a rejected grant stops the whole
 /// sync. It never writes to the provider.
 /// </summary>
-internal sealed class MailFolderSync(MailFolderStore store, ILogger<MailFolderSync> logger, ITransientFailureDetector failures)
+internal sealed class MailFolderSync(IMailFolderStore store, ILogger<MailFolderSync> logger, ITransientFailureDetector failures)
 {
     public async Task<MailFolderSyncSummary> SyncAsync(string alias, IMailFoldersFeature? feature, InboxWriteFence fence, Guid jobId,
         CancellationToken ct)
@@ -161,7 +161,7 @@ internal sealed class MailFolderSync(MailFolderStore store, ILogger<MailFolderSy
 }
 
 /// <summary>The owner's choice of folders to sync beyond the Inbox, checked with the provider before a folder is watched.</summary>
-internal sealed class MailFolderSelection(MailAccounts accounts, MailFolderStore store) : IMailFolderSelection
+internal sealed class MailFolderSelection(MailAccounts accounts, IMailFolderStore store) : IMailFolderSelection
 {
     public async Task<IReadOnlyList<MailFolderEntry>?> ListAsync(string alias, string? parentId, CancellationToken ct)
     {

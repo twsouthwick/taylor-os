@@ -60,6 +60,7 @@
     <Project Path="tests/TayOs.Testing.Plugin/TayOs.Testing.Plugin.csproj" />
     <Project Path="tests/TayOs.Testing.Postgres/TayOs.Testing.Postgres.csproj" />
     <Project Path="tests/TayOs.Today.Tests/TayOs.Today.Tests.csproj" />
+    <Project Path="tests/TayOs.Mail.Tests/TayOs.Mail.Tests.csproj" />
     <Project Path="tests/TayOs.Mountains.Tests/TayOs.Mountains.Tests.csproj" />
     <Project Path="tests/TayOs.Traffic.Tests/TayOs.Traffic.Tests.csproj" />
     <Project Path="tests/TayOs.Weather.Tests/TayOs.Weather.Tests.csproj" />

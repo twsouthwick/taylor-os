@@ -16,6 +16,7 @@
     <TayOsModuleProjects>TayOs.Agents;TayOs.Calendar;TayOs.Mail;TayOs.Mountains;TayOs.News;TayOs.Tasks;TayOs.Today;TayOs.Traffic;TayOs.Weather</TayOsModuleProjects>
     <TayOsProviderProjects>TayOs.Provider.CalDav;TayOs.Provider.DriveBC;TayOs.Provider.Google;TayOs.Provider.Ibi511;TayOs.Provider.Ics;TayOs.Provider.Microsoft;TayOs.Provider.Nrcs;TayOs.Provider.Rss;TayOs.Provider.Noaa;TayOs.Provider.OpenMeteo;TayOs.Provider.Test;TayOs.Provider.TripCheck;TayOs.Provider.Wsdot;TayOs.Provider.AvalancheOrg</TayOsProviderProjects>
     <TayOsSharedProjects>TayOs.Core;TayOs.Plugins;TayOs.Panes;TayOs.ServiceDefaults;TayOs.AppHost</TayOsSharedProjects>
+    <TayOsModuleTestProjects>TayOs.Mail.Tests</TayOsModuleTestProjects>
     <_TayOsImplementationProjects>;$(TayOsPlatformProjects);$(TayOsModuleProjects);$(TayOsProviderProjects);</_TayOsImplementationProjects>
     <_TayOsSourceDirectory>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', 'src'))</_TayOsSourceDirectory>
     <_TayOsIsSource>$([System.String]::Copy('$(MSBuildProjectFullPath)').StartsWith('$(_TayOsSourceDirectory)'))</_TayOsIsSource>
@@ -27,6 +28,10 @@
     <TayOsLayer Condition="$([System.String]::Copy(';$(TayOsModuleProjects);').Contains(';$(MSBuildProjectName);'))">Module</TayOsLayer>
     <TayOsLayer Condition="$([System.String]::Copy(';$(TayOsProviderProjects);').Contains(';$(MSBuildProjectName);'))">Provider</TayOsLayer>
     <TayOsLayer Condition="$([System.String]::Copy(';$(TayOsSharedProjects);').Contains(';$(MSBuildProjectName);'))">Shared</TayOsLayer>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="$([System.String]::Copy(';$(TayOsModuleTestProjects);').Contains(';$(MSBuildProjectName);'))">
+    <TayOsLayer>ModuleTest</TayOsLayer>
   </PropertyGroup>
 
   <!-- The packages each platform service, module and provider may use. Add to a list only after review. -->

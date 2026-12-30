@@ -815,6 +815,94 @@ public sealed class MailTabTests
     }
 
     [Fact]
+    public async Task APendingQueueResultIsDroppedAfterTheSelectedMailboxChanges()
+    {
+        // Arrange
+        var orchestrator = new FakeOrchestrator();
+        var started = new TaskCompletionSource<TabWorkRequest>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var result = new TaskCompletionSource<WorkItemProgress>(TaskCreationOptions.RunContinuationsAsynchronously);
+        orchestrator.QueueResult = request =>
+        {
+            started.TrySetResult(request);
+            return result.Task;
+        };
+        await using var context = CreateContext(new FakeInbox(PaneInboxOverview.Empty), orchestrator: orchestrator);
+        var tab = Render(context);
+        ShowView(tab, "Settings");
+        Task click = Task.CompletedTask;
+        await tab.InvokeAsync(() => { click = Button(tab, "Sync and classify").ClickAsync(new()); });
+        var request = await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await tab.InvokeAsync(() => Button(tab, "Use personal").Click());
+
+        // Act
+        result.SetResult(new(request.Id, request.Source, request.Title, WorkItemStatus.Queued, 0, "Queued", Now, [], [],
+            request.Kind, request.ConnectionAlias));
+        await click;
+
+        // Assert
+        Assert.Equal("workiq", request.ConnectionAlias);
+        Assert.Equal("personal", tab.Find(".mailbox-status .pill").TextContent);
+        Assert.Empty(tab.FindAll("[role=status]"));
+    }
+
+    [Fact]
+    public async Task UndoReturnsAHandledMessageToTheNeedsYouList()
+    {
+        // Arrange
+        var message = Message("a", "Contract to sign", "Take action");
+        var handled = false;
+        var inbox = new FakeInbox(PaneInboxOverview.Empty)
+        {
+            Respond = _ => handled
+                ? Overview((PaneInboxGroup.LeftAlone, [message with { StatusLabel = "Handled", HandledAtUtc = Now }]))
+                : Overview((PaneInboxGroup.NeedsYou, [message])),
+            OnHandled = _ =>
+            {
+                handled = !handled;
+                return Task.FromResult(true);
+            }
+        };
+        await using var context = CreateContext(inbox);
+        var tab = Render(context);
+        Open(tab, PaneInboxGroup.NeedsYou, message.Subject);
+        await PaneButton(tab, "Mark handled").ClickAsync(new());
+        tab.WaitForAssertion(() => Assert.Contains("Handled", tab.Find(".pane-detail__meta .status-chip").TextContent));
+
+        // Act
+        await PaneButton(tab, "Undo").ClickAsync(new());
+
+        // Assert
+        Assert.Contains(message.Subject, Group(tab, PaneInboxGroup.NeedsYou));
+        Assert.Equal([true, false], inbox.Handled.Select(change => change.Item4));
+        Assert.Contains("Your mailbox was not changed", tab.Find("[role=status]").TextContent);
+    }
+
+    [Fact]
+    public async Task AFailedInboxReadRecoversOnTheNextPollWithoutAnInboxChange()
+    {
+        // Arrange
+        var available = false;
+        var inbox = new FakeInbox(PaneInboxOverview.Empty)
+        {
+            Respond = _ => available
+                ? Overview((PaneInboxGroup.LeftAlone, [Message("a", "Contract to sign", "Left alone")]))
+                : throw new TimeoutException()
+        };
+        var changes = new FakeOwnerChanges(OwnerId);
+        await using var context = CreateContext(inbox, changes: changes);
+        var tab = Render(context);
+        tab.WaitForAssertion(() => Assert.Contains("temporarily unavailable", tab.Markup));
+        available = true;
+
+        // Act
+        await tab.InvokeAsync(changes.Poll);
+
+        // Assert
+        tab.WaitForAssertion(() => Assert.Equal("1", RailItem(tab, "Inbox").QuerySelector(".pane-rail-item__count")!.TextContent));
+        Assert.DoesNotContain("could not be refreshed", tab.Markup);
+    }
+
+    [Fact]
     public async Task SelectingAMailboxIsExplicitAndScopesQueuedJobs()
     {
         var selection = new FakeSelection(new("workiq", "Selected workiq."));
@@ -1680,10 +1768,13 @@ public sealed class MailTabTests
         public List<(Guid OwnerId, TabWorkRequest Request)> Requests { get; } = [];
         public Guid? PreviewId { get; init; }
         public Exception? QueueFailure { get; init; }
+        public Func<TabWorkRequest, Task<WorkItemProgress>>? QueueResult { get; set; }
 
         public Task<WorkItemProgress> QueueAsync(TabWorkRequest request, CancellationToken cancellationToken = default)
         {
             Requests.Add((OwnerId, request));
+            if (QueueResult is { } queue)
+                return queue(request);
             if (QueueFailure is { } failure)
             {
                 return Task.FromException<WorkItemProgress>(failure);

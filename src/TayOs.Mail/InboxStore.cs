@@ -3,34 +3,6 @@ using Microsoft.AspNetCore.DataProtection;
 namespace TayOs.Mail;
 
 /// <summary>
-/// Binds Inbox writes to the grant and job attempt that produced them. A write commits only while the
-/// connection still has <see cref="GrantRevision"/> (when set) and the attempt still holds its lease.
-/// </summary>
-internal sealed record InboxWriteFence(Guid? GrantRevision, JobLease Lease);
-
-internal enum InboxWriteResult { Saved, ConnectionChanged, CancelRequested, LeaseLost }
-
-internal sealed record InboxApplyResult(InboxWriteResult Result, int Added = 0, int Updated = 0, int Removed = 0);
-
-/// <summary>Changes read from the provider in one sync, applied atomically.</summary>
-internal sealed record InboxSyncBatch(
-    IReadOnlyCollection<InboxMessage> Upserts, IReadOnlyCollection<string> Removed, bool IsFullSnapshot, string Cursor, bool CursorReset)
-{
-    public Guid? TriageConsentId { get; init; }
-    public IReadOnlySet<string> RemovedFromAllFolders { get; init; } = new HashSet<string>();
-}
-
-internal interface IInboxStore
-{
-    Task<InboxOverview> GetOverviewAsync(InboxQuery query, CancellationToken ct);
-    Task<bool> SetHandledAsync(string alias, string messageId, bool handled, CancellationToken ct);
-    Task<string?> GetCursorAsync(string alias, CancellationToken ct);
-    Task<InboxApplyResult> ApplyAsync(string alias, InboxSyncBatch batch, InboxWriteFence fence, CancellationToken ct);
-    Task<bool> RecordFailureAsync(string alias, InboxSyncStatus status, string error,
-        InboxWriteFence fence, CancellationToken ct, bool onlyIfCancelRequested = false);
-}
-
-/// <summary>
 /// The owner's local Inbox copy. It also feeds Copilot classification (<see cref="IMailContentSource"/>) and
 /// stores its results (<see cref="IMailClassificationStore"/>); neither reaches the provider.
 /// Sync, failure, disposition and classification writes live here; reads are in InboxStore.Queries.cs.
@@ -39,6 +11,9 @@ internal sealed partial class InboxStore(ITayOsUser user, TimeProvider time, Pro
     IOwnerChangePublisher ownerChanges, IDatabaseTextQueries textQueries)
     : IInboxStore, IMailInbox, IMailContentSource, IMailClassificationStore, IInboxThreadIndex
 {
+    public Task<(Guid? Consent, bool NeedsSnapshot)> SyncConsentAsync(string alias, Guid grant, CancellationToken ct) =>
+        InboxTriageStore.SyncConsentAsync(user, alias, grant, ct);
+
     /// <summary>
     /// Returns the saved cursor, or null when there is none or it can't be decrypted. Null makes the sync take a full
     /// snapshot, which replaces the cursor and previews only if <see cref="ApplyAsync"/> passes its write checks.
@@ -185,11 +160,12 @@ internal sealed partial class InboxStore(ITayOsUser user, TimeProvider time, Pro
         var current = fence.GrantRevision is { } revision
             ? await platform.Accounts(db).AnyAsync(a => a.Alias == alias && a.Revision == revision, ct)
             : await db.AccountConnections.AnyAsync(a => a.Alias == alias, ct);
-        return FenceResult(current, current ? await platform.LockAsync(fence.Lease, db, ct) : JobLeaseState.Lost);
+        return FenceResult(current, current
+            ? await platform.LockAsync(new JobLease(fence.OwnerId, fence.JobId, fence.LeaseToken), db, ct) : JobLeaseState.Lost);
     }
 
     /// <summary>A fence binds one owner's job lease; it never authorizes a write for another owner.</summary>
-    internal static bool IsOwnedBy(InboxWriteFence fence, Guid ownerId) => fence.Lease.OwnerId == ownerId;
+    internal static bool IsOwnedBy(InboxWriteFence fence, Guid ownerId) => fence.OwnerId == ownerId;
 
     /// <summary>A superseded grant takes precedence over the lease state: its reads must not be applied.</summary>
     internal static InboxWriteResult FenceResult(bool grantIsCurrent, JobLeaseState lease) =>

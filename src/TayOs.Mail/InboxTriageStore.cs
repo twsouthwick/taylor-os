@@ -97,7 +97,7 @@ internal sealed class InboxTriageStore(ITayOsUser user, ProtectedCache cache, Ti
             .Select(s => s.ConsentId).SingleOrDefaultAsync(ct);
     }
 
-    public async Task<(Guid? Consent, bool NeedsSnapshot)> SyncConsentAsync(string alias, Guid grant, CancellationToken ct)
+    internal static async Task<(Guid? Consent, bool NeedsSnapshot)> SyncConsentAsync(ITayOsUser user, string alias, Guid grant, CancellationToken ct)
     {
         await using var db = await user.Data.CreateDbContextAsync(ct);
         var state = await Consented(db.InboxTriageStates).AsNoTracking().SingleOrDefaultAsync(s => s.MailboxAlias == alias
