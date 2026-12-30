@@ -122,8 +122,6 @@ To run just one pane's tests, add a namespace filter such as
 use `--filter 'FullyQualifiedName~PaneNamespaceBoundaryTests'` in the same project.
 For the [assembly layering](../../docs/developer/architecture.md#assembly-layering) checks, run
 `dotnet test tests/os-web.Tests/os-web.Tests.csproj --filter 'FullyQualifiedName~ProviderBoundaryTests'`.
-For the [design token](../../docs/developer/dashboard.md#dashboard-themes) check on pane and shell styles, use
-`--filter 'FullyQualifiedName~DesignTokenStyleTests'` in the same project.
 
 ## Coverage report
 

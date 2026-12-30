@@ -41,7 +41,8 @@ public sealed class CustomPagesSettingsTabTests
         Assert.Null(rows[2].QuerySelector(".status-chip"));
         Assert.DoesNotContain("style", list.TextContent);
         Assert.DoesNotContain("template", list.TextContent);
-        Assert.Empty(harness.Tab.FindAll(".pane-layout__detail"));
+        Assert.Equal(0, harness.Tab.Shell().DetailRequest);
+        Assert.Empty(harness.Tab.RegionControlIds(PaneRegion.Detail));
     }
 
     [Fact]
@@ -78,19 +79,22 @@ public sealed class CustomPagesSettingsTabTests
         harness.Go(PagesPaneView.Page("today"));
 
         // Assert
-        var detail = harness.Tab.Find(".pane-layout__detail");
-        Assert.Equal("Mine", detail.GetAttribute("aria-label"));
-        Assert.Equal("true", harness.Tab.Find(".pane-layout__grid").GetAttribute("data-list-detail"));
+        var shell = harness.Tab.Shell();
+        Assert.Equal("Mine", shell.DetailLabel);
+        Assert.True(shell.DetailRequest > 0);
+        Assert.Equal(PaneRegion.Main, harness.Tab.RegionOf("pages-list"));
+        Assert.Equal(["pages-detail-header", "pages-form", "pages-visibility", "pages-danger"],
+            harness.Tab.RegionControlIds(PaneRegion.Detail));
         Assert.Equal("page", harness.Tab.Find(".pages-row[href='./pages/today']").GetAttribute("aria-current"));
-        Assert.Equal("Mine", detail.QuerySelector(".custom-page-head h3")!.TextContent);
-        Assert.Contains("From the Today template", detail.QuerySelector(".custom-page-head")!.TextContent);
-        Assert.Equal("./p/today", detail.QuerySelector("[aria-label='Open Mine']")!.GetAttribute("href"));
-        Assert.Equal("Mine", detail.QuerySelector("#pages-form-name")!.GetAttribute("value"));
-        Assert.True(detail.QuerySelector("input[type=radio][value=clock]")!.HasAttribute("checked"));
-        Assert.Equal("Save", detail.QuerySelector("form button[type=submit]")!.TextContent);
-        Assert.Null(detail.QuerySelector("#pages-form-template"));
-        Assert.True(detail.QuerySelector("[aria-label='Show Mine in the menu']")!.HasAttribute("checked"));
-        var danger = detail.QuerySelector(".custom-page-danger")!;
+        Assert.Equal("Mine", harness.Tab.Find(".custom-page-head h3").TextContent);
+        Assert.Contains("From the Today template", harness.Tab.Find(".custom-page-head").TextContent);
+        Assert.Equal("./p/today", harness.Tab.Find("[aria-label='Open Mine']").GetAttribute("href"));
+        Assert.Equal("Mine", harness.Tab.Find("#pages-form-name").GetAttribute("value"));
+        Assert.True(harness.Tab.Find("input[type=radio][value=clock]").HasAttribute("checked"));
+        Assert.Equal("Save", harness.Tab.Find("form button[type=submit]").TextContent);
+        Assert.Empty(harness.Tab.FindAll("#pages-form-template"));
+        Assert.True(harness.Tab.Find("[aria-label='Show Mine in the menu']").HasAttribute("checked"));
+        var danger = harness.Tab.Find(".custom-page-danger");
         Assert.Equal(["Reset to default", "Delete"], danger.QuerySelectorAll("button").Select(button => button.TextContent));
     }
 
@@ -133,10 +137,10 @@ public sealed class CustomPagesSettingsTabTests
         Assert.Equal(("Mornings", "clock", "newspaper", false, PageLayout.Empty),
             (page.Title, page.IconId, page.LayoutStyleId, page.IsHidden, page.Layout));
         Assert.Equal(PagesPaneView.Page(page.Id), harness.Requested.Last());
-        var detail = harness.Tab.Find(".pane-layout__detail");
-        Assert.Contains("Created Mornings. Open it to add blocks.", detail.QuerySelector("[data-state=pages-notice]")!.TextContent);
-        Assert.Equal($"./p/{page.Id}", detail.QuerySelector("[data-state=pages-notice] a")!.GetAttribute("href"));
-        Assert.Equal("Mornings", detail.QuerySelector(".custom-page-head h3")!.TextContent);
+        Assert.Equal(PaneRegion.Detail, harness.Tab.RegionOf("pages-notice"));
+        Assert.Contains("Created Mornings. Open it to add blocks.", harness.Tab.Find("[data-state=pages-notice]").TextContent);
+        Assert.Equal($"./p/{page.Id}", harness.Tab.Find("[data-state=pages-notice] a").GetAttribute("href"));
+        Assert.Equal("Mornings", harness.Tab.Find(".custom-page-head h3").TextContent);
         Assert.Contains("2 of 20", harness.Tab.Find(".pages-list__count").TextContent);
     }
 
@@ -192,7 +196,8 @@ public sealed class CustomPagesSettingsTabTests
         // Assert
         Assert.Equal(["b", "a"], pages.Pages.Select(page => page.Id));
         Assert.Equal(("Mornings", "focus", true), (pages.Pages[1].Title, pages.Pages[1].LayoutStyleId, pages.Pages[1].IsHidden));
-        Assert.Contains("Saved Mornings.", harness.Tab.Find(".pane-layout__detail [data-state=pages-notice]").TextContent);
+        Assert.Equal(PaneRegion.Detail, harness.Tab.RegionOf("pages-notice"));
+        Assert.Contains("Saved Mornings.", harness.Tab.Find("[data-state=pages-notice]").TextContent);
         Assert.Equal("Mornings", harness.Tab.Find(".custom-page-head h3").TextContent);
     }
 
@@ -249,8 +254,8 @@ public sealed class CustomPagesSettingsTabTests
         var harness = Harness.Render(context, PagesPaneView.Page("a"));
         await harness.Tab.Find("#pages-form-name").InputAsync("Mornings");
         await Label(harness.Tab, "Delete Alpha").ClickAsync(new());
-        Assert.Contains("Delete Alpha?", harness.Tab.Find(".pane-layout__detail .custom-page-danger [data-state=pages-delete-confirm]").TextContent);
-        Assert.Empty(harness.Tab.FindAll(".pane-layout__main [data-state=pages-delete-confirm]"));
+        Assert.Contains("Delete Alpha?", Assert.Single(harness.Tab.FindAll("[data-state=pages-delete-confirm]")).TextContent);
+        Assert.Single(harness.Tab.FindAll(".custom-page-danger [data-state=pages-delete-confirm]"));
 
         // Act
         await Button(harness.Tab, "Keep page").ClickAsync(new());
@@ -281,7 +286,8 @@ public sealed class CustomPagesSettingsTabTests
         Assert.Equal(PaneRegion.Top, harness.Tab.RegionOf("pages-notice"));
         Assert.Contains("Deleted Alpha.", harness.Tab.Find("[data-state=pages-notice]").TextContent);
         Assert.Contains("Landing page", harness.Tab.Find(".pages-row[href='./pages/b']").TextContent);
-        Assert.Empty(harness.Tab.FindAll(".pane-layout__detail"));
+        Assert.Equal(0, harness.Tab.Shell().DetailRequest);
+        Assert.Empty(harness.Tab.RegionControlIds(PaneRegion.Detail));
     }
 
     [Fact]
@@ -293,7 +299,7 @@ public sealed class CustomPagesSettingsTabTests
         var harness = Harness.Render(context, PagesPaneView.Page("today"));
         await Label(harness.Tab, "Reset Mine to the Today default").ClickAsync(new());
         Assert.Contains("Reset Mine to the Today default?",
-            harness.Tab.Find(".pane-layout__detail [data-state=pages-reset-confirm]").TextContent);
+            harness.Tab.Find(".custom-page-danger [data-state=pages-reset-confirm]").TextContent);
 
         // Act
         await Button(harness.Tab, "Reset page").ClickAsync(new());
@@ -321,7 +327,8 @@ public sealed class CustomPagesSettingsTabTests
         await Button(harness.Tab, "Delete page").ClickAsync(new());
 
         // Assert
-        Assert.Contains("Keep at least one page visible.", harness.Tab.Find(".pane-layout__detail [data-state=pages-write-error]").TextContent);
+        Assert.Equal(PaneRegion.Detail, harness.Tab.RegionOf("pages-write-error"));
+        Assert.Contains("Keep at least one page visible.", harness.Tab.Find("[data-state=pages-write-error]").TextContent);
         Assert.Equal(2, pages.Pages.Count);
         Assert.Empty(harness.Requested);
         Assert.True(Label(harness.Tab, "Delete Alpha").HasAttribute("disabled"));
@@ -359,51 +366,68 @@ public sealed class CustomPagesSettingsTabTests
     }
 
     [Fact]
-    public async Task OnANarrowPaneTheDetailReplacesTheListWithABackAction()
+    public async Task OpeningAPageAsksForItsDetailWithABackAction()
     {
         // Arrange
         await using var context = CreateContext(new PagesFake(Page("a", "Alpha"), Page("b", "Beta")));
-        var module = context.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js");
-        module.Setup<bool>("openDetail", _ => true).SetResult(true);
-        module.Setup<bool>("hasSelection", _ => true).SetResult(true);
-        module.SetupVoid("focusDetail", _ => true).SetVoidResult();
-        module.SetupVoid("restoreList", _ => true).SetVoidResult();
         var harness = Harness.Render(context, PagesPaneView.Destination);
-        harness.Go(PagesPaneView.Page("b"));
-        Assert.Equal("detail", harness.Tab.Find(".pane-layout__grid").GetAttribute("data-view"));
-        Assert.Equal("Back to pages", harness.Tab.Find(".pane-layout__back").TextContent);
 
         // Act
-        await harness.Tab.Find(".pane-layout__back").ClickAsync(new());
+        harness.Go(PagesPaneView.Page("b"));
+
+        // Assert
+        Assert.Equal(1, harness.Tab.Shell().DetailRequest);
+        Assert.Equal("Back to pages", harness.Tab.Shell().BackLabel);
+    }
+
+    [Fact]
+    public async Task GoingBackFromAPageReturnsToTheList()
+    {
+        // Arrange
+        await using var context = CreateContext(new PagesFake(Page("a", "Alpha"), Page("b", "Beta")));
+        var harness = Harness.Render(context, PagesPaneView.Destination);
+        harness.Go(PagesPaneView.Page("b"));
+        await harness.Tab.GoBackAsync();
+
+        // Act
         harness.Follow();
 
         // Assert
         Assert.Equal(PagesPaneView.Destination, harness.Requested.Single());
-        Assert.Equal("list", harness.Tab.Find(".pane-layout__grid").GetAttribute("data-view"));
+        Assert.Equal(0, harness.Tab.Shell().DetailRequest);
     }
 
     [Fact]
-    public async Task OnANarrowPaneAnUnavailableListCanBeRetriedFromTheOpenPage()
+    public async Task AnUnavailableListIsReportedInTheOpenPage()
+    {
+        // Arrange
+        await using var context = CreateContext(new PagesFake(Page("a", "Alpha")) { ListFailure = new TimeoutException() });
+
+        // Act
+        var harness = Harness.Render(context, PagesPaneView.Page("a"));
+
+        // Assert
+        Assert.Equal(1, harness.Tab.Shell().DetailRequest);
+        Assert.Equal(PaneRegion.Detail, harness.Tab.RegionOf("pages-unavailable"));
+        Assert.Contains("temporarily unavailable", harness.Tab.Find("[data-state=pages-unavailable]").TextContent);
+    }
+
+    [Fact]
+    public async Task RetryingAnUnavailableListFromTheOpenPageKeepsThePageOpen()
     {
         // Arrange
         var pages = new PagesFake(Page("a", "Alpha")) { ListFailure = new TimeoutException() };
         await using var context = CreateContext(pages);
-        var module = context.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js");
-        module.Setup<bool>("openDetail", _ => true).SetResult(true);
-        module.Setup<bool>("hasSelection", _ => true).SetResult(true);
-        module.SetupVoid("focusDetail", _ => true).SetVoidResult();
-        module.SetupVoid("restoreList", _ => true).SetVoidResult();
         var harness = Harness.Render(context, PagesPaneView.Page("a"));
-        Assert.Contains("temporarily unavailable", harness.Tab.Find(".pane-layout__detail [data-state=pages-unavailable]").TextContent);
-        Assert.Equal("detail", harness.Tab.Find(".pane-layout__grid").GetAttribute("data-view"));
         pages.ListFailure = null;
 
         // Act
         await Button(harness.Tab, "Try again").ClickAsync(new());
 
         // Assert
-        Assert.Equal("detail", harness.Tab.Find(".pane-layout__grid").GetAttribute("data-view"));
-        Assert.Equal("Alpha", harness.Tab.Find(".pane-layout__detail .custom-page-head h3").TextContent);
+        Assert.True(harness.Tab.Shell().DetailRequest > 0);
+        Assert.Equal(PaneRegion.Detail, harness.Tab.RegionOf("pages-detail-header"));
+        Assert.Equal("Alpha", harness.Tab.Find(".custom-page-head h3").TextContent);
     }
 
     [Theory]

@@ -20,31 +20,38 @@ public sealed class MessagesTabTests
     [Fact]
     public async Task OwnerWithoutConnectionsIsAskedToConnectAnAccount()
     {
+        // Arrange
         var source = new FakeSource(PaneMessages.Empty);
         await using var context = CreateContext(source);
 
+        // Act
         var tab = Render(context);
 
+        // Assert
         Assert.Equal(OwnerId, Assert.Single(source.RequestedOwners));
         Assert.Equal("./connections/accounts/add?intent=messages&returnTo=messages", tab.Find("[data-state=no-account] a").GetAttribute("href"));
         Assert.Empty(tab.FindAll("[data-state=empty]"));
         Assert.Empty(tab.FindAll(".thread-row"));
-        Assert.Empty(tab.FindAll(".pane-rail"));
+        Assert.Empty(tab.RegionControlIds(PaneRegion.Rail));
+        Assert.Empty(tab.FindAll("nav[aria-label='Messages navigation']"));
         Assert.Empty(tab.FindAll("button.refresh-digest"));
     }
 
     [Fact]
     public async Task ConnectedOwnerWithNoRecentThreadsSeesTheWindowAndFreshness()
     {
+        // Arrange
         await using var context = CreateContext(new FakeSource(new([
             new("work", "Work mail", new MessageSourceKind("Outlook"), MessageConnectionState.Connected, Now.AddMinutes(-5)),
             new("home", "Personal mail", new MessageSourceKind("Gmail"), MessageConnectionState.Connected, null)
         ], [])));
 
+        // Act
         var tab = Render(context);
 
+        // Assert
         Assert.Equal("No conversations in the last 7 days.", Text(tab.Find("[data-state=empty]")));
-        Assert.NotNull(tab.Find(".pane-rail__footer .messages-freshness"));
+        Assert.NotNull(tab.Find("nav[aria-label='Messages navigation'] .messages-freshness"));
         Assert.Collection(tab.FindAll(".messages-freshness li"),
             item => Assert.Equal(["Work mail (Outlook)", "Synced 5 minutes ago"], item.QuerySelectorAll("span").Select(Text)),
             item => Assert.Equal(["Personal mail (Gmail)", "Not synced yet"], item.QuerySelectorAll("span").Select(Text)));
@@ -84,32 +91,79 @@ public sealed class MessagesTabTests
     }
 
     [Fact]
-    public async Task NeedsYouFiltersTheListAndSelectingAThreadShowsItsFacts()
+    public async Task NeedsYouFiltersTheListToThreadsThatNeedYou()
     {
+        // Arrange
         await using var context = CreateContext(new FakeSource(Three));
         var tab = Render(context);
 
+        // Act
         await Navigate(tab, "Needs you");
-        Assert.Equal("Messages", tab.Find("[role=toolbar] h2").TextContent);
-        Assert.NotNull(tab.Find("[aria-label='Views and filters'] nav[aria-label='Messages navigation']"));
-        var row = Assert.Single(tab.FindAll("[aria-label='Main content'] .thread-row"));
-        await row.ClickAsync(new());
 
+        // Assert
+        Assert.Equal("Messages", tab.Find("[role=toolbar] h2").TextContent);
+        Assert.Equal(PaneRegion.Rail, tab.RegionOf("message-views"));
+        Assert.NotNull(tab.Find("nav[aria-label='Messages navigation']"));
+        Assert.Equal(PaneRegion.Main, tab.RegionOf("conversation-list-NeedsYou"));
+        Assert.Equal("Budget review", Assert.Single(tab.FindAll(".thread-row")).QuerySelector(".thread-row__subject")?.TextContent);
+    }
+
+    [Fact]
+    public async Task SelectingAThreadShowsItsFacts()
+    {
+        // Arrange
+        await using var context = CreateContext(new FakeSource(Three));
+        var tab = Render(context);
+        await Navigate(tab, "Needs you");
+
+        // Act
+        await tab.Find(".thread-row").ClickAsync(new());
+
+        // Assert
         Assert.Equal("true", tab.Find(".thread-row").GetAttribute("aria-current"));
-        var detail = tab.Find("[aria-label=Details] .pane-detail");
-        Assert.Equal("Budget review", detail.QuerySelector("h3")?.TextContent);
+        Assert.Equal(PaneRegion.Detail, tab.RegionOf("conversation-detail"));
+        var detail = tab.DetailArticle();
+        Assert.Equal("Budget review", tab.DetailHeading().TextContent);
         Assert.Equal("Outlook · Work mail", detail.QuerySelector(".thread-source")?.TextContent);
         Assert.Contains("isn't in your digest", detail.TextContent);
+    }
 
+    [Fact]
+    public async Task DigestViewHasNoConversationDetail()
+    {
+        // Arrange
+        await using var context = CreateContext(new FakeSource(Three));
+        var tab = Render(context);
+        await tab.FindAll(".thread-row")[1].ClickAsync(new());
+
+        // Act
         await Navigate(tab, "Digest");
-        Assert.Empty(tab.FindAll("[aria-label=Details]"));
+
+        // Assert
+        Assert.Empty(tab.RegionControlIds(PaneRegion.Detail));
+        Assert.Empty(tab.FindAll("article[aria-label]"));
+    }
+
+    [Fact]
+    public async Task ReturningToRecentKeepsTheSelectedThread()
+    {
+        // Arrange
+        await using var context = CreateContext(new FakeSource(Three));
+        var tab = Render(context);
+        await tab.FindAll(".thread-row")[1].ClickAsync(new());
+        await Navigate(tab, "Digest");
+
+        // Act
         await Navigate(tab, "Recent");
+
+        // Assert
         Assert.Equal("Budget review", tab.Find(".thread-row[aria-current=true] .thread-row__subject").TextContent);
     }
 
     [Fact]
     public async Task SelectingAThreadShowsSavedTextInOrderAndLabelsPreviewFallbacks()
     {
+        // Arrange
         var source = new FakeSource(Three);
         source.Messages["mail.work.needs"] =
         [
@@ -122,10 +176,12 @@ public sealed class MessagesTabTests
         await using var context = CreateContext(source);
         var tab = Render(context);
 
+        // Act
         await tab.FindAll(".thread-row")[1].ClickAsync(new());
 
+        // Assert
         Assert.Equal(["mail.work.needs"], source.MessageReads);
-        var messages = tab.FindAll("[aria-label=Details] .thread-message");
+        var messages = tab.DetailArticle().QuerySelectorAll(".thread-message");
         Assert.Equal(["Dana", "You", "Dana", "Dana", "Dana"], messages.Select(m => m.QuerySelector(".thread-message__sender")!.TextContent));
         Assert.Equal("Line one\n<b>not bold</b>", messages[0].QuerySelector(".thread-message__body")!.TextContent);
         Assert.Empty(messages[0].QuerySelectorAll("b"));
@@ -135,7 +191,7 @@ public sealed class MessagesTabTests
             [messages[2].QuerySelector(".thread-message__label")!.TextContent, messages[2].QuerySelector(".thread-message__body--preview")!.TextContent]);
         Assert.Equal("Full text not saved yet. Showing a preview.", messages[3].QuerySelector(".thread-message__label")!.TextContent);
         Assert.Equal("Only the start of this long message was saved.", messages[4].QuerySelector(".thread-message__label")!.TextContent);
-        Assert.Contains("Older mail and other folders aren't included", tab.Find("[aria-label=Details]").TextContent);
+        Assert.Contains("Older mail and other folders aren't included", tab.DetailArticle().TextContent);
     }
 
     [Theory]
@@ -274,8 +330,8 @@ public sealed class MessagesTabTests
         var tab = Render(context);
 
         // Assert
-        Assert.Contains("never sent", tab.Find(".pane-rail__footer .copilot-disclosure").TextContent);
-        Assert.Equal("2", tab.FindAll(".pane-rail-item").Single(item => item.TextContent.Contains("Digest")).QuerySelector(".pane-rail-item__count")?.TextContent);
+        Assert.Contains("never sent", tab.Find("nav[aria-label='Messages navigation'] .copilot-disclosure").TextContent);
+        Assert.Equal("2", tab.RailItem("Digest").RailCount());
     }
 
     [Fact]
@@ -327,31 +383,29 @@ public sealed class MessagesTabTests
         await tab.Find("button.digest-thread__open").ClickAsync(new());
 
         // Assert
-        Assert.Equal("Recent", tab.Find(".pane-rail-item[aria-current=page] .pane-rail-item__text").TextContent);
+        Assert.Equal("Recent", tab.SelectedRailItem().RailText());
         Assert.Equal("true", tab.Find(".thread-row").GetAttribute("aria-current"));
-        Assert.Equal("Budget review", tab.Find(".pane-detail h3").TextContent);
-        Assert.Equal("Dana needs budget approval by Friday.", tab.Find(".pane-detail .copilot-output .digest-summary").TextContent);
+        Assert.Equal("Budget review", tab.DetailHeading().TextContent);
+        Assert.Equal("Dana needs budget approval by Friday.", tab.DetailArticle().QuerySelector(".copilot-output .digest-summary")?.TextContent);
     }
 
     [Fact]
-    public async Task DigestLinkOpensNarrowConversationDetailAndBackShowsTheSelectedConversation()
+    public async Task OpeningADigestThreadShowsItsDetailWithAWayBackToRecentConversations()
     {
+        // Arrange
         await using var context = CreateContext(new FakeSource(OneThread), new FakeDigest(SavedDigest));
-        var module = context.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js");
-        module.Setup<bool>("openDetail", _ => true).SetResult(true);
-        module.SetupVoid("focusDetail", _ => true).SetVoidResult();
-        module.SetupVoid("restoreList", _ => true).SetVoidResult();
         var tab = Render(context);
         await Navigate(tab, "Digest");
+
+        // Act
         await tab.Find("button.digest-thread__open").ClickAsync(new());
 
-        Assert.Equal("detail", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
-        Assert.Equal("Budget review", tab.Find(".pane-detail h3").TextContent);
-        Assert.Equal("Back to conversations", tab.Find(".pane-layout__back").TextContent);
-        await tab.Find(".pane-layout__back").ClickAsync(new());
-
-        Assert.Equal("list", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
-        Assert.Equal("Recent", tab.Find(".pane-layout__rail-summary").TextContent);
+        // Assert
+        var shell = tab.Shell();
+        Assert.True(shell.DetailRequest > 0);
+        Assert.Equal("Back to conversations", shell.BackLabel);
+        Assert.Equal("Recent", shell.RailSummary);
+        Assert.Equal("Budget review", tab.DetailHeading().TextContent);
         Assert.Contains("Budget review", tab.Find(".thread-row[aria-current=true]").TextContent);
         Assert.Empty(tab.FindAll("button.refresh-digest"));
     }
@@ -506,16 +560,30 @@ public sealed class MessagesTabTests
     };
 
     [Fact]
-    public async Task ActionItemsAreOrderedByDueDateThenRecencyLabeledAsGeneratedAndOpenTheirThreads()
+    public async Task TheRailCountsActionItems()
     {
-        var source = new FakeSource(OneThread);
-        source.Older.Add(new("mail.work.old", "work", new MessageSourceKind("Outlook"), "Old thread", 2, 2, Now.AddDays(-9), false));
+        // Arrange
+        await using var context = CreateContext(CreateOlderThreadSource(), new FakeDigest(DigestWithActions));
+
+        // Act
+        var tab = Render(context);
+
+        // Assert
+        Assert.Equal("4", tab.RailItem("Action items").RailCount());
+    }
+
+    [Fact]
+    public async Task ActionItemsAreOrderedByDueDateThenRecencyAndLabeledAsGenerated()
+    {
+        // Arrange
+        var source = CreateOlderThreadSource();
         await using var context = CreateContext(source, new FakeDigest(DigestWithActions));
         var tab = Render(context);
-        Assert.Equal("4", tab.FindAll(".pane-rail-item").Single(item => item.TextContent.Contains("Action items")).QuerySelector(".pane-rail-item__count")?.TextContent);
 
+        // Act
         await Navigate(tab, "Action items");
 
+        // Assert
         var section = tab.Find(".action-items");
         Assert.Equal("Action items", section.QuerySelector("h4")?.TextContent);
         var label = section.Closest(".copilot-output")!.QuerySelector(".generated-label")!.TextContent;
@@ -541,13 +609,31 @@ public sealed class MessagesTabTests
             item => Assert.Equal("Old thread", item.QuerySelector("button.action-thread")?.TextContent));
         // A digest thread outside the recent list is read so it can be opened.
         Assert.Equal(["mail.home.dinner", "mail.work.old"], Assert.Single(source.ReadKeys));
+    }
 
+    [Fact]
+    public async Task OpeningAnOlderActionItemThreadSelectsItInOlderInDigest()
+    {
+        // Arrange
+        await using var context = CreateContext(CreateOlderThreadSource(), new FakeDigest(DigestWithActions));
+        var tab = Render(context);
+        await Navigate(tab, "Action items");
+
+        // Act
         await tab.FindAll("button.action-thread")[^1].ClickAsync(new());
 
-        Assert.Equal("Older in digest", tab.Find(".pane-rail-item[aria-current=page] .pane-rail-item__text").TextContent);
+        // Assert
+        Assert.Equal("Older in digest", tab.SelectedRailItem().RailText());
         Assert.Equal("Old thread", Assert.Single(tab.FindAll(".older-threads .thread-row")).QuerySelector(".thread-row__subject")?.TextContent);
-        Assert.Equal("Old thread", tab.Find(".pane-detail h3").TextContent);
-        Assert.Equal(["Book the room"], tab.FindAll(".pane-detail .action-text").Select(Text));
+        Assert.Equal("Old thread", tab.DetailHeading().TextContent);
+        Assert.Equal(["Book the room"], tab.DetailArticle().QuerySelectorAll(".action-text").Select(Text));
+    }
+
+    private static FakeSource CreateOlderThreadSource()
+    {
+        var source = new FakeSource(OneThread);
+        source.Older.Add(new("mail.work.old", "work", new MessageSourceKind("Outlook"), "Old thread", 2, 2, Now.AddDays(-9), false));
+        return source;
     }
 
     [Fact]
@@ -617,20 +703,37 @@ public sealed class MessagesTabTests
     }
 
     [Fact]
-    public async Task AThreadsActionItemsCanBeMarkedFromItsDetail()
+    public async Task AThreadsDetailListsItsActionItemsWithoutLinkingBackToIt()
     {
+        // Arrange
+        await using var context = CreateContext(new FakeSource(OneThread), new FakeDigest(DigestWithActions));
+        var tab = Render(context);
+
+        // Act
+        await tab.Find(".thread-row").ClickAsync(new());
+
+        // Assert
+        var detail = tab.DetailArticle();
+        Assert.Equal(["Approve the Q3 budget", "Send the slides"], detail.QuerySelectorAll(".action-text").Select(Text));
+        Assert.Empty(detail.QuerySelectorAll(".action-thread"));
+    }
+
+    [Fact]
+    public async Task MarkingAnActionItemDoneFromItsThreadDetailSavesItAndUpdatesTheRailCount()
+    {
+        // Arrange
         var digest = new FakeDigest(DigestWithActions);
         await using var context = CreateContext(new FakeSource(OneThread), digest);
         var tab = Render(context);
-
         await tab.Find(".thread-row").ClickAsync(new());
-        Assert.Equal(["Approve the Q3 budget", "Send the slides"], tab.FindAll(".pane-detail .action-text").Select(Text));
-        Assert.Empty(tab.FindAll(".pane-detail .action-thread"));
-        await tab.Find(".pane-detail button.action-done").ClickAsync(new());
 
+        // Act
+        await tab.DetailArticle().QuerySelector("button.action-done")!.ClickAsync(new());
+
+        // Assert
         Assert.Equal((OwnerId, "a-soon", PaneActionItemState.Done), Assert.Single(digest.Marks));
-        Assert.Equal(["open", "done"], tab.FindAll(".pane-detail .action-item").Select(item => item.GetAttribute("data-state")!));
-        Assert.Equal("3", tab.FindAll(".pane-rail-item").Single(item => item.TextContent.Contains("Action items")).QuerySelector(".pane-rail-item__count")?.TextContent);
+        Assert.Equal(["open", "done"], tab.DetailArticle().QuerySelectorAll(".action-item").Select(item => item.GetAttribute("data-state")!));
+        Assert.Equal("3", tab.RailItem("Action items").RailCount());
     }
 
     [Theory]
@@ -638,15 +741,11 @@ public sealed class MessagesTabTests
     [InlineData(true, "action-dismiss", "That action item is no longer in your digest.")]
     public async Task AFailedOrStaleMarkIsAnnouncedFromThreadDetail(bool stale, string action, string message)
     {
+        // Arrange
         var digest = new FakeDigest(DigestWithActions);
         await using var context = CreateContext(new FakeSource(OneThread), digest);
-        var module = context.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js");
-        module.Setup<bool>("openDetail", _ => true).SetResult(true);
-        module.Setup<bool>("hasSelection", _ => true).SetResult(true);
-        module.SetupVoid("focusDetail", _ => true).SetVoidResult();
         var tab = Render(context);
         await tab.Find(".thread-row").ClickAsync(new());
-
         if (stale)
         {
             digest.MarkResult = false;
@@ -656,17 +755,22 @@ public sealed class MessagesTabTests
         {
             digest.MarkFailure = new TimeoutException();
         }
-        await tab.Find($".pane-detail button.{action}").ClickAsync(new());
 
-        Assert.Equal("detail", tab.Find(".pane-layout__grid").GetAttribute("data-view"));
-        Assert.Equal(message, Text(tab.Find(".pane-layout__bar [data-state=action-notice][role=status]")));
+        // Act
+        await tab.DetailArticle().QuerySelector($"button.{action}")!.ClickAsync(new());
+
+        // Assert
+        Assert.True(tab.Shell().DetailRequest > 0);
+        Assert.Equal(PaneRegion.CommandInfo, tab.RegionOf("action-notice"));
+        Assert.Equal(message, Text(tab.Find("[data-state=action-notice][role=status]")));
+        var items = tab.DetailArticle().QuerySelectorAll(".action-item");
         if (stale)
         {
-            Assert.Empty(tab.FindAll(".pane-detail .action-item"));
+            Assert.Empty(items);
         }
         else
         {
-            Assert.Equal("open", tab.Find(".pane-detail .action-item").GetAttribute("data-state"));
+            Assert.Equal("open", items[0].GetAttribute("data-state"));
         }
     }
 
@@ -755,147 +859,318 @@ public sealed class MessagesTabTests
         Assert.Null(new PaneRoutes([new MessagesPaneView()]).Match(path));
 
     [Fact]
-    public async Task ADirectLinkOpensAConversationOutsideTheListsAndAnUnknownOneIsUnavailable()
+    public async Task ALinkedConversationShowsItIsLoadingUntilItsReadCompletes()
     {
-        var source = new FakeSource(OneThread);
-        var unlisted = new PaneMessageThread("mail.work.archived", "work", new MessageSourceKind("Outlook"), "Archived plan", 2, 2,
-            Now.AddDays(-20), false);
-        source.Messages[unlisted.Key] = [new("Dana", Now.AddDays(-20), false, "Preview", PaneMessageBodyState.Saved, "Old plan")];
-        var pending = new TaskCompletionSource<PaneThreadDetail?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var firstRead = CancellationToken.None;
-        source.PendingThread = (key, ct) =>
-        {
-            if (key == "mail.work.slow")
-            {
-                firstRead = ct;
-                return pending.Task;
-            }
-            return Task.FromResult(key == unlisted.Key ? new PaneThreadDetail(unlisted, OneThread.Connections[0], source.Messages[key]) : null);
-        };
-        await using var context = CreateContext(source);
-        var navigation = new List<PaneDestination>();
+        // Arrange
+        var links = new DirectLinkFixture();
+        await using var context = CreateContext(links.Source);
+        var host = new LinkHost(context);
 
-        var tab = context.Render<CascadingValue<PaneNavigation>>(p => Select(p, "mail.work.slow"));
-        Assert.Equal("Loading conversation…", tab.Find("[aria-label=Details] [data-state=loading]").TextContent);
+        // Act
+        var tab = host.Render(MessagesPaneView.Thread(DirectLinkFixture.SlowKey));
 
-        tab.Render(p => Select(p, unlisted.Key));
-        Assert.True(firstRead.IsCancellationRequested);
-        Assert.Equal("Archived plan", tab.Find(".pane-detail h3").TextContent);
-        Assert.Equal("Old plan", tab.Find(".pane-detail .thread-message__body").TextContent);
-        Assert.Equal("Outlook · Work mail", tab.Find(".pane-detail .thread-source").TextContent);
+        // Assert
+        Assert.Equal(PaneRegion.Detail, tab.RegionOf("conversation-detail"));
+        Assert.Equal("Loading conversation…", tab.DetailArticle().QuerySelector("[data-state=loading]")?.TextContent);
+    }
+
+    [Fact]
+    public async Task LinkingAnotherConversationCancelsThePendingReadAndOpensOneOutsideTheLists()
+    {
+        // Arrange
+        var links = new DirectLinkFixture();
+        await using var context = CreateContext(links.Source);
+        var host = new LinkHost(context);
+        var tab = host.Render(MessagesPaneView.Thread(DirectLinkFixture.SlowKey));
+
+        // Act
+        host.Show(MessagesPaneView.Thread(DirectLinkFixture.UnlistedKey));
+
+        // Assert
+        Assert.True(links.FirstRead.IsCancellationRequested);
+        var detail = tab.DetailArticle();
+        Assert.Equal("Archived plan", tab.DetailHeading().TextContent);
+        Assert.Equal("Old plan", detail.QuerySelector(".thread-message__body")?.TextContent);
+        Assert.Equal("Outlook · Work mail", detail.QuerySelector(".thread-source")?.TextContent);
         Assert.Empty(tab.FindAll(".thread-row[aria-current=true]"));
+    }
 
-        // A conversation that isn't the owner's, or no longer exists, looks the same and offers no actions.
-        tab.Render(p => Select(p, "mail.other-owner.key"));
-        Assert.Contains("This conversation is unavailable.", tab.Find("[aria-label=Details] [data-state=notice]").TextContent);
-        Assert.DoesNotContain("Archived plan", tab.Find("[aria-label=Details]").TextContent);
-        Assert.Empty(tab.FindAll("[aria-label=Details] button"));
+    [Fact]
+    public async Task ALinkedConversationThatIsntTheOwnersLooksUnavailableAndOffersNoActions()
+    {
+        // Arrange
+        var links = new DirectLinkFixture();
+        await using var context = CreateContext(links.Source);
+        var host = new LinkHost(context);
+        var tab = host.Render(MessagesPaneView.Thread(DirectLinkFixture.UnlistedKey));
+
+        // Act
+        host.Show(MessagesPaneView.Thread("mail.other-owner.key"));
+
+        // Assert
+        var detail = tab.DetailArticle();
+        Assert.Contains("This conversation is unavailable.", detail.QuerySelector("[data-state=notice]")?.TextContent);
+        Assert.DoesNotContain("Archived plan", detail.TextContent);
+        Assert.Empty(detail.QuerySelectorAll("button"));
         Assert.Single(tab.FindAll(".thread-row"));
+    }
 
+    [Fact]
+    public async Task ChoosingAListedConversationFromAnUnavailableLinkNavigatesToIt()
+    {
+        // Arrange
+        var links = new DirectLinkFixture();
+        await using var context = CreateContext(links.Source);
+        var host = new LinkHost(context);
+        var tab = host.Render(MessagesPaneView.Thread("mail.other-owner.key"));
+
+        // Act
         await tab.Find(".thread-row").ClickAsync(new());
-        Assert.Equal(MessagesPaneView.Thread("mail.work.budget"), Assert.Single(navigation));
-        Assert.Equal(["mail.work.slow", unlisted.Key, "mail.other-owner.key"], source.MessageReads);
 
-        tab.Render(p => Select(p, null));
-        Assert.NotNull(tab.Find("[aria-label=Details] [data-state=no-selection]"));
-
-        void Select(ComponentParameterCollectionBuilder<CascadingValue<PaneNavigation>> parameters, string? key) =>
-            parameters.Add(c => c.Value, new PaneNavigation(new PaneDestination(MessagesPaneView.PaneId, ItemId: key),
-                    EventCallback.Factory.Create<PaneDestination>(this, navigation.Add)))
-                .AddChildContent<MessagesTab>(child => child.Add(t => t.Context, new PaneViewContext([], null, default, default)));
+        // Assert
+        Assert.Equal(MessagesPaneView.Thread("mail.work.budget"), Assert.Single(host.Navigated));
+        Assert.Equal(["mail.other-owner.key"], links.Source.MessageReads);
     }
 
     [Fact]
-    public async Task HistoryReturnsFromADigestLinkToTheDigestAndForwardReopensTheConversation()
+    public async Task ClearingTheLinkShowsThatNoConversationIsSelected()
     {
+        // Arrange
+        var links = new DirectLinkFixture();
+        await using var context = CreateContext(links.Source);
+        var host = new LinkHost(context);
+        var tab = host.Render(MessagesPaneView.Thread(DirectLinkFixture.UnlistedKey));
+
+        // Act
+        host.Show(new PaneDestination(MessagesPaneView.PaneId));
+
+        // Assert
+        Assert.NotNull(tab.DetailArticle().QuerySelector("[data-state=no-selection]"));
+    }
+
+    [Fact]
+    public async Task OpeningADigestLinkNavigatesToTheConversationInRecent()
+    {
+        // Arrange
         await using var context = CreateContext(new FakeSource(OneThread), new FakeDigest(SavedDigest));
-        PaneDestination current = new(MessagesPaneView.PaneId);
-        IRenderedComponent<CascadingValue<PaneNavigation>> tab = null!;
-        tab = context.Render<CascadingValue<PaneNavigation>>(Parameters);
-        await tab.FindAll(".pane-rail-item").Single(item => item.TextContent.Contains("Digest")).ClickAsync(new());
+        var host = new LinkHost(context) { Follow = true };
+        var tab = host.Render(new PaneDestination(MessagesPaneView.PaneId));
+        await Navigate(tab, "Digest");
 
+        // Act
         await tab.Find("button.digest-thread__open").ClickAsync(new());
-        Assert.Equal(MessagesPaneView.Thread("mail.work.budget"), current);
-        Assert.Equal("Recent", tab.Find(".pane-rail-item[aria-current=page] .pane-rail-item__text").TextContent);
-        Assert.Equal("Budget review", tab.Find(".pane-detail h3").TextContent);
 
-        // Back
-        current = new(MessagesPaneView.PaneId);
-        tab.Render(Parameters);
-        Assert.Equal("Digest", tab.Find(".pane-rail-item[aria-current=page] .pane-rail-item__text").TextContent);
-        Assert.NotNull(tab.Find("button.digest-thread__open"));
-
-        // Forward
-        current = MessagesPaneView.Thread("mail.work.budget");
-        tab.Render(Parameters);
-        Assert.Equal("Recent", tab.Find(".pane-rail-item[aria-current=page] .pane-rail-item__text").TextContent);
-        Assert.Equal("true", tab.Find(".thread-row").GetAttribute("aria-current"));
-        Assert.Equal("Dana needs budget approval by Friday.", tab.Find(".pane-detail .digest-summary").TextContent);
-
-        void Parameters(ComponentParameterCollectionBuilder<CascadingValue<PaneNavigation>> parameters) =>
-            parameters.Add(c => c.Value, new PaneNavigation(current, EventCallback.Factory.Create<PaneDestination>(this, Navigate)))
-                .AddChildContent<MessagesTab>(child => child.Add(t => t.Context, new PaneViewContext([], null, default, default)));
-
-        void Navigate(PaneDestination destination)
-        {
-            current = destination;
-            tab.Render(Parameters);
-        }
+        // Assert
+        Assert.Equal(MessagesPaneView.Thread("mail.work.budget"), host.Current);
+        Assert.Equal("Recent", tab.SelectedRailItem().RailText());
+        Assert.Equal("Budget review", tab.DetailHeading().TextContent);
     }
 
     [Fact]
-    public async Task ALinkedConversationShowsWhenTheListFailsOrNoAccountIsConnected()
+    public async Task HistoryBackFromADigestLinkReturnsToTheDigest()
     {
+        // Arrange
+        await using var context = CreateContext(new FakeSource(OneThread), new FakeDigest(SavedDigest));
+        var host = new LinkHost(context) { Follow = true };
+        var tab = host.Render(new PaneDestination(MessagesPaneView.PaneId));
+        await Navigate(tab, "Digest");
+        await tab.Find("button.digest-thread__open").ClickAsync(new());
+
+        // Act
+        host.Show(new PaneDestination(MessagesPaneView.PaneId));
+
+        // Assert
+        Assert.Equal("Digest", tab.SelectedRailItem().RailText());
+        Assert.NotNull(tab.Find("button.digest-thread__open"));
+    }
+
+    [Fact]
+    public async Task HistoryForwardAfterReturningToTheDigestReopensTheConversation()
+    {
+        // Arrange
+        await using var context = CreateContext(new FakeSource(OneThread), new FakeDigest(SavedDigest));
+        var host = new LinkHost(context) { Follow = true };
+        var tab = host.Render(new PaneDestination(MessagesPaneView.PaneId));
+        await Navigate(tab, "Digest");
+        await tab.Find("button.digest-thread__open").ClickAsync(new());
+        host.Show(new PaneDestination(MessagesPaneView.PaneId));
+
+        // Act
+        host.Show(MessagesPaneView.Thread("mail.work.budget"));
+
+        // Assert
+        Assert.Equal("Recent", tab.SelectedRailItem().RailText());
+        Assert.Equal("true", tab.Find(".thread-row").GetAttribute("aria-current"));
+        Assert.Equal("Dana needs budget approval by Friday.", tab.DetailArticle().QuerySelector(".digest-summary")?.TextContent);
+    }
+
+    [Fact]
+    public async Task ALinkedConversationShowsWhenTheListFails()
+    {
+        // Arrange
         var source = new FakeSource(OneThread, new TimeoutException());
         await using var context = CreateContext(source);
+        var host = new LinkHost(context) { CanNavigate = false };
 
-        var tab = context.Render<CascadingValue<PaneNavigation>>(p => Select(p, "mail.work.budget"));
+        // Act
+        var tab = host.Render(MessagesPaneView.Thread("mail.work.budget"));
+
+        // Assert
         Assert.NotNull(tab.Find("[data-state=load-failed]"));
-        Assert.Equal("Budget review", tab.Find("[aria-label=Details] .pane-detail h3").TextContent);
+        Assert.Equal(PaneRegion.Detail, tab.RegionOf("conversation-detail"));
+        Assert.Equal("Budget review", tab.DetailHeading().TextContent);
+    }
 
+    [Fact]
+    public async Task AnUnavailableLinkedConversationShowsWhenNoAccountIsConnected()
+    {
+        // Arrange
+        var source = new FakeSource(OneThread, new TimeoutException());
+        await using var context = CreateContext(source);
+        var host = new LinkHost(context) { CanNavigate = false };
+        var tab = host.Render(MessagesPaneView.Thread("mail.work.budget"));
         source.Failure = null;
         source.Result = PaneMessages.Empty;
         await tab.Find("[data-state=load-failed] button").ClickAsync(new());
-        tab.Render(p => Select(p, "mail.work.gone"));
-        Assert.NotNull(tab.Find("[data-state=no-account]"));
-        Assert.Contains("This conversation is unavailable.", tab.Find("[aria-label=Details] [data-state=notice]").TextContent);
 
-        static void Select(ComponentParameterCollectionBuilder<CascadingValue<PaneNavigation>> parameters, string key) =>
-            parameters.Add(c => c.Value, new PaneNavigation(MessagesPaneView.Thread(key), default))
-                .AddChildContent<MessagesTab>(child => child.Add(t => t.Context, new PaneViewContext([], null, default, default)));
+        // Act
+        host.Show(MessagesPaneView.Thread("mail.work.gone"));
+
+        // Assert
+        Assert.NotNull(tab.Find("[data-state=no-account]"));
+        Assert.Contains("This conversation is unavailable.", tab.DetailArticle().QuerySelector("[data-state=notice]")?.TextContent);
     }
 
     [Fact]
-    public async Task EnteringADigestViewLeavesTheConversationPathAndReopeningTheCurrentOneRetriesItsRead()
+    public async Task AFailedReadOfTheLinkedConversationIsReported()
     {
-        var source = new FakeSource(OneThread);
+        // Arrange
+        var source = new FakeSource(OneThread) { PendingThread = (_, _) => Task.FromException<PaneThreadDetail?>(new TimeoutException()) };
         await using var context = CreateContext(source, new FakeDigest(SavedDigest));
-        var current = MessagesPaneView.Thread("mail.work.budget");
-        var navigated = new List<PaneDestination>();
-        source.PendingThread = (_, _) => Task.FromException<PaneThreadDetail?>(new TimeoutException());
-        var tab = context.Render<CascadingValue<PaneNavigation>>(Parameters);
-        Assert.Contains("couldn't be loaded", tab.Find("[aria-label=Details] [data-state=messages-failed]").TextContent);
+        var host = new LinkHost(context);
 
-        // Choosing the conversation the URL already names reads it again rather than navigating.
+        // Act
+        var tab = host.Render(MessagesPaneView.Thread("mail.work.budget"));
+
+        // Assert
+        Assert.Contains("couldn't be loaded", tab.DetailArticle().QuerySelector("[data-state=messages-failed]")?.TextContent);
+    }
+
+    [Fact]
+    public async Task ChoosingTheConversationTheLinkAlreadyNamesReadsItAgainRatherThanNavigating()
+    {
+        // Arrange
+        var source = new FakeSource(OneThread) { PendingThread = (_, _) => Task.FromException<PaneThreadDetail?>(new TimeoutException()) };
+        await using var context = CreateContext(source, new FakeDigest(SavedDigest));
+        var host = new LinkHost(context);
+        var tab = host.Render(MessagesPaneView.Thread("mail.work.budget"));
         source.PendingThread = null;
+
+        // Act
         await tab.Find(".thread-row").ClickAsync(new());
-        Assert.Empty(navigated);
+
+        // Assert
+        Assert.Empty(host.Navigated);
         Assert.Equal(2, source.MessageReads.Count);
         Assert.Empty(tab.FindAll("[data-state=messages-failed]"));
+    }
 
-        await tab.FindAll(".pane-rail-item").Single(item => item.TextContent.Contains("Digest")).ClickAsync(new());
-        Assert.Equal(new PaneDestination(MessagesPaneView.PaneId), Assert.Single(navigated));
-        current = navigated[0];
-        tab.Render(Parameters);
-        Assert.Equal("Digest", tab.Find(".pane-rail-item[aria-current=page] .pane-rail-item__text").TextContent);
+    [Fact]
+    public async Task EnteringADigestViewLeavesTheConversationPath()
+    {
+        // Arrange
+        await using var context = CreateContext(new FakeSource(OneThread), new FakeDigest(SavedDigest));
+        var host = new LinkHost(context);
+        var tab = host.Render(MessagesPaneView.Thread("mail.work.budget"));
 
-        void Parameters(ComponentParameterCollectionBuilder<CascadingValue<PaneNavigation>> parameters) =>
-            parameters.Add(c => c.Value, new PaneNavigation(current, EventCallback.Factory.Create<PaneDestination>(this, navigated.Add)))
+        // Act
+        await Navigate(tab, "Digest");
+
+        // Assert
+        Assert.Equal(new PaneDestination(MessagesPaneView.PaneId), Assert.Single(host.Navigated));
+    }
+
+    [Fact]
+    public async Task ArrivingAtThePaneAfterLeavingTheConversationPathKeepsTheDigestSelected()
+    {
+        // Arrange
+        await using var context = CreateContext(new FakeSource(OneThread), new FakeDigest(SavedDigest));
+        var host = new LinkHost(context);
+        var tab = host.Render(MessagesPaneView.Thread("mail.work.budget"));
+        await Navigate(tab, "Digest");
+
+        // Act
+        host.Show(host.Navigated[0]);
+
+        // Assert
+        Assert.Equal("Digest", tab.SelectedRailItem().RailText());
+    }
+
+    private static Task Navigate<TComponent>(IRenderedComponent<TComponent> tab, string text) where TComponent : IComponent =>
+        tab.RailItem(text).ClickAsync(new());
+
+    // Renders the pane under a navigation that records requests and, when following, moves to them.
+    private sealed class LinkHost(BunitContext context)
+    {
+        private IRenderedComponent<CascadingValue<PaneNavigation>>? _tab;
+
+        public PaneDestination Current { get; private set; } = new(MessagesPaneView.PaneId);
+        public List<PaneDestination> Navigated { get; } = [];
+        public bool Follow { get; init; }
+        public bool CanNavigate { get; init; } = true;
+
+        public IRenderedComponent<CascadingValue<PaneNavigation>> Render(PaneDestination destination)
+        {
+            Current = destination;
+            return _tab = context.Render<CascadingValue<PaneNavigation>>(Parameters);
+        }
+
+        public void Show(PaneDestination destination)
+        {
+            Current = destination;
+            _tab!.Render(Parameters);
+        }
+
+        private void Navigate(PaneDestination destination)
+        {
+            Navigated.Add(destination);
+            if (Follow)
+                Show(destination);
+        }
+
+        private void Parameters(ComponentParameterCollectionBuilder<CascadingValue<PaneNavigation>> parameters) =>
+            parameters.Add(c => c.Value, new PaneNavigation(Current,
+                    CanNavigate ? EventCallback.Factory.Create<PaneDestination>(this, Navigate) : default))
                 .AddChildContent<MessagesTab>(child => child.Add(t => t.Context, new PaneViewContext([], null, default, default)));
     }
 
-    private static Task Navigate(IRenderedComponent<MessagesTab> tab, string text) =>
-        tab.FindAll(".pane-rail-item").Single(item => item.QuerySelector(".pane-rail-item__text")?.TextContent == text).ClickAsync(new());
+    // A slow read that a later link cancels, an archived conversation outside the lists, and nothing else.
+    private sealed class DirectLinkFixture
+    {
+        public const string SlowKey = "mail.work.slow";
+        public const string UnlistedKey = "mail.work.archived";
+
+        private readonly TaskCompletionSource<PaneThreadDetail?> _pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public DirectLinkFixture()
+        {
+            var unlisted = new PaneMessageThread(UnlistedKey, "work", new MessageSourceKind("Outlook"), "Archived plan", 2, 2,
+                Now.AddDays(-20), false);
+            Source.Messages[UnlistedKey] = [new("Dana", Now.AddDays(-20), false, "Preview", PaneMessageBodyState.Saved, "Old plan")];
+            Source.PendingThread = (key, ct) =>
+            {
+                if (key == SlowKey)
+                {
+                    FirstRead = ct;
+                    return _pending.Task;
+                }
+                return Task.FromResult(key == UnlistedKey ? new PaneThreadDetail(unlisted, OneThread.Connections[0], Source.Messages[key]) : null);
+            };
+        }
+
+        public FakeSource Source { get; } = new(OneThread);
+        public CancellationToken FirstRead { get; private set; }
+    }
 
     private static AngleSharp.Dom.IElement Button(IRenderedComponent<MessagesTab> tab, string text) =>
         tab.FindAll("button").Single(button => button.TextContent.Trim() == text);
@@ -957,7 +1232,7 @@ public sealed class MessagesTabTests
     private static BunitContext CreateContext(FakeSource source, FakeDigest? digest = null, FakeOrchestrator? orchestrator = null)
     {
         var context = new BunitContext();
-        context.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js").Setup<bool>("openDetail", _ => true).SetResult(false);
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
         context.Services.AddSingleton<IMessagesPaneSource>(source);
         context.Services.AddSingleton<IMessagesPaneDigest>(digest ?? new FakeDigest(null));
         context.Services.AddSingleton<IAgentOrchestratorService>(orchestrator ?? new FakeOrchestrator());

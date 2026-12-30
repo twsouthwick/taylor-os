@@ -102,33 +102,86 @@ public sealed class CardImageCacheTests
     }
 
     [Fact]
-    public async Task PendingDownloadsAreBoundedAndQueueTimeCountsAgainstTheDeadline()
+    public async Task AFullDownloadQueueRefusesAnotherImage()
     {
-        var clock = new FakeTimeProvider();
+        // Arrange
         var release = new TaskCompletionSource();
         var transport = new Transport(async (_, ct) =>
         {
             await release.Task.WaitAsync(ct);
             return Image(Png, "image/png");
         });
-        using var cache = Cache(transport, clock, new CardImagePolicy(["images.test"]));
-        using var gone = new CancellationTokenSource();
-
+        using var cache = Cache(transport, new FakeTimeProvider(), new CardImagePolicy(["images.test"]));
         var pending = Enumerable.Range(0, CardImageCache.MaxPendingDownloads)
-            .Select(i => cache.LoadAsync(Owner, new Uri($"https://images.test/{i}.png"), gone.Token).AsTask()).ToArray();
-        Assert.Null(await cache.LoadAsync(Owner, new Uri("https://images.test/extra.png"), default));
-        gone.Cancel();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending[0]);
+            .Select(i => cache.LoadAsync(Owner, new Uri($"https://images.test/{i}.png"), default).AsTask()).ToArray();
 
-        // Downloads still queued behind the four running ones time out with them instead of lingering.
-        clock.Advance(CardImageCache.Timeout);
-        await Task.WhenAll(pending.Select(task => task.ContinueWith(_ => { }, TaskScheduler.Default)));
-        for (var i = 0; i < 100 && transport.Requests.Count < 4; i++)
-            await Task.Delay(10);
-        Assert.All(pending, task => Assert.True(task.IsCompleted));
-        Assert.InRange(transport.Requests.Count, 4, CardImageCache.MaxPendingDownloads - 1);
+        // Act
+        var extra = await cache.LoadAsync(Owner, new Uri("https://images.test/extra.png"), default);
+
+        // Assert
+        Assert.Null(extra);
         release.SetResult();
-        Assert.NotNull(await WaitForAsync(() => cache.LoadAsync(Owner, new Uri("https://images.test/next.png"), default).AsTask()));
+        Assert.All(await Task.WhenAll(pending), Assert.NotNull);
+    }
+
+    [Fact]
+    public async Task ACallersCancellationStopsItsWaitButNotTheSharedDownload()
+    {
+        // Arrange
+        var release = new TaskCompletionSource();
+        var transport = new Transport(async (_, ct) =>
+        {
+            await release.Task.WaitAsync(ct);
+            return Image(Png, "image/png");
+        });
+        using var cache = Cache(transport, new FakeTimeProvider(), new CardImagePolicy(["images.test"]));
+        var source = new Uri("https://images.test/a.png");
+        using var gone = new CancellationTokenSource();
+        var abandoned = cache.LoadAsync(Owner, source, gone.Token).AsTask();
+
+        // Act
+        gone.Cancel();
+        var joined = cache.LoadAsync(Owner, source, default).AsTask();
+        release.SetResult();
+
+        // Assert
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => abandoned);
+        Assert.NotNull(await joined);
+        Assert.Single(transport.Requests);
+    }
+
+    [Fact]
+    public async Task QueuedDownloadsTimeOutWithTheRunningOnesAndFreeTheQueue()
+    {
+        // Arrange
+        var clock = new FakeTimeProvider();
+        var running = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = 0;
+        var next = new Uri("https://images.test/next.png");
+        var transport = new Transport(async (request, ct) =>
+        {
+            if (request.RequestUri == next)
+                return Image(Png, "image/png");
+            if (Interlocked.Increment(ref started) == 4)
+                running.SetResult();
+            await new TaskCompletionSource().Task.WaitAsync(ct);
+            return Image(Png, "image/png");
+        });
+        using var cache = Cache(transport, clock, new CardImagePolicy(["images.test"]));
+        var pending = Enumerable.Range(0, CardImageCache.MaxPendingDownloads)
+            .Select(i => cache.LoadAsync(Owner, new Uri($"https://images.test/{i}.png"), default).AsTask()).ToArray();
+        await running.Task;
+
+        // Act
+        // The deadline includes queue time, so downloads still queued behind the four running ones time out with them.
+        clock.Advance(CardImageCache.Timeout);
+        var timedOut = await Task.WhenAll(pending);
+        var loaded = await cache.LoadAsync(Owner, next, default);
+
+        // Assert
+        Assert.All(timedOut, Assert.Null);
+        Assert.InRange(transport.Requests.Count(uri => uri != next), 4, CardImageCache.MaxPendingDownloads - 1);
+        Assert.NotNull(loaded);
     }
 
     [Fact]
@@ -178,18 +231,6 @@ public sealed class CardImageCacheTests
     }
 
     private static readonly Guid Owner = Guid.NewGuid();
-
-    private static async Task<string?> WaitForAsync(Func<Task<string?>> load)
-    {
-        string? url = null;
-        for (var i = 0; i < 100 && url is null; i++)
-        {
-            url = await load();
-            if (url is null)
-                await Task.Delay(10);
-        }
-        return url;
-    }
 
     private static Guid Key(string? url) => Guid.Parse(url![(ICardImageStore.RoutePrefix.Length + 1)..]);
 

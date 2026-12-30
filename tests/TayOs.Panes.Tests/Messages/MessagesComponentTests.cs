@@ -19,23 +19,47 @@ public sealed class MessagesComponentTests
         new DateOnly(2026, 12, 18), Now);
 
     [Fact]
-    public async Task RailHidesOlderUntilThereAreOlderThreadsAndReportsTheChosenView()
+    public async Task RailHidesOlderUntilThereAreOlderThreadsAndCountsTheCurrentViews()
     {
+        // Arrange
+        await using var ui = new BunitContext();
+
+        // Act
+        var rail = RenderRail(ui, RailModel(_ => { }));
+
+        // Assert
+        Assert.Equal(["Recent", "Needs you", "Action items", "Digest"], rail.RailItems().Select(item => item.RailText()));
+        Assert.Equal(["3", "1", null, null], rail.RailItems().Select(item => item.RailCount()));
+        Assert.Equal("Needs you", rail.SelectedRailItem().RailText());
+    }
+
+    [Fact]
+    public async Task RailShowsOlderOnceThereAreOlderThreads()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
+        var model = RailModel(_ => { });
+        var rail = RenderRail(ui, model);
+
+        // Act
+        rail.Render(parameters => parameters.Add(r => r.Model, model with { OlderCount = 2, OpenActionCount = 4, TopicCount = 5 }));
+
+        // Assert
+        Assert.Equal(["Recent", "Needs you", "Older in digest", "Action items", "Digest"], rail.RailItems().Select(item => item.RailText()));
+    }
+
+    [Fact]
+    public async Task ChoosingAViewInTheRailReportsIt()
+    {
+        // Arrange
         await using var ui = new BunitContext();
         MessagesView? chosen = null;
+        var rail = RenderRail(ui, RailModel(view => chosen = view) with { OlderCount = 2, OpenActionCount = 4, TopicCount = 5 });
 
-        var model = new MessagesRailData(MessagesView.NeedsYou, EventCallback.Factory.Create<MessagesView>(this, view => chosen = view),
-            3, 1, 0, null, null, [Work], Now);
-        var rail = ui.Render<MessagesRail>(parameters => parameters.Add(r => r.Model, model));
+        // Act
+        await rail.InvokeAsync(() => rail.RailItem("Action items").Click());
 
-        Assert.Equal(["Recent", "Needs you", "Action items", "Digest"], rail.FindAll(".pane-rail-item__text").Select(text => text.TextContent));
-        Assert.Equal(["3", "1"], rail.FindAll(".pane-rail-item__count").Select(count => count.TextContent));
-        Assert.Equal("Needs you", rail.Find("[aria-current=page] .pane-rail-item__text").TextContent);
-
-        rail.Render(parameters => parameters.Add(r => r.Model, model with { OlderCount = 2, OpenActionCount = 4, TopicCount = 5 }));
-        Assert.Equal(["Recent", "Needs you", "Older in digest", "Action items", "Digest"],
-            rail.FindAll(".pane-rail-item__text").Select(text => text.TextContent));
-        await rail.InvokeAsync(() => rail.FindAll(".pane-rail-item")[3].Click());
+        // Assert
         Assert.Equal(MessagesView.ActionItems, chosen);
     }
 
@@ -129,20 +153,44 @@ public sealed class MessagesComponentTests
     [Fact]
     public async Task ThreadDetailShowsTheDigestSummaryAndItsActionItemsAsGenerated()
     {
+        // Arrange
         await using var ui = new BunitContext();
 
-        var model = new ThreadDetailData(Budget, Work, Now, new(Budget.Key, Budget.Subject, "Dana needs approval.", true, Now),
-            [Approve], _ => false, default);
-        var detail = ui.Render<ThreadDetail>(parameters => parameters.Add(d => d.Model, model));
+        // Act
+        var detail = RenderThreadDetail(ui, ThreadDetailModel);
 
+        // Assert
         Assert.Equal("Budget review", detail.Find("h3").TextContent);
-        Assert.Equal("Needs you", detail.Find(".pane-detail__meta .status-chip").TextContent);
+        Assert.Equal("Needs you", detail.Find("header .status-chip").TextContent);
         var output = detail.Find(".copilot-output");
         Assert.Equal("Dana needs approval.", output.QuerySelector(".digest-summary")?.TextContent);
         Assert.Equal("Approve", output.QuerySelector(".action-text")?.TextContent);
         Assert.Null(output.QuerySelector(".action-thread"));
+    }
 
-        detail.Render(parameters => parameters.Add(d => d.Model, model with { Thread = null }));
+    [Fact]
+    public async Task ThreadDetailAsksForAConversationWhenNoneIsSelected()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
+
+        // Act
+        var detail = RenderThreadDetail(ui, ThreadDetailModel with { Thread = null });
+
+        // Assert
         Assert.Contains("Select a conversation", detail.Find("[data-state=no-selection]").TextContent);
     }
+
+    private static readonly ThreadDetailData ThreadDetailModel = new(Budget, Work, Now,
+        new(Budget.Key, Budget.Subject, "Dana needs approval.", true, Now), [Approve], _ => false, default);
+
+    private static MessagesRailData RailModel(Action<MessagesView> chosen) =>
+        new(MessagesView.NeedsYou, EventCallback.Factory.Create(new object(), chosen), 3, 1, 0, null, null, [Work], Now);
+
+    private static IRenderedComponent<MessagesRail> RenderRail(BunitContext ui, MessagesRailData model) =>
+        ui.Render<MessagesRail>(parameters => parameters.Add(r => r.Model, model));
+
+    private static IRenderedComponent<ThreadDetail> RenderThreadDetail(BunitContext ui, ThreadDetailData model) =>
+        ui.Render<ThreadDetail>(parameters => parameters.Add(d => d.Model, model));
+
 }

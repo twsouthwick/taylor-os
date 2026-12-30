@@ -20,18 +20,30 @@ public sealed class NewsComponentTests
     [Fact]
     public async Task RailCountsStoriesPerFeedAndHidesEmptyFeeds()
     {
+        // Arrange
+        await using var ui = new BunitContext();
+
+        // Act
+        var rail = RenderRail(ui, _ => { });
+
+        // Assert
+        Assert.Equal(["Grouped digest", "All stories", "Daily feed"], rail.RailItems().Select(item => item.RailText()));
+        Assert.Equal([null, "1", "1"], rail.RailItems().Select(item => item.RailCount()));
+        Assert.Equal("All stories", rail.SelectedRailItem().RailText());
+    }
+
+    [Fact]
+    public async Task ChoosingAFeedInTheRailReportsItsStoriesView()
+    {
+        // Arrange
         await using var ui = new BunitContext();
         NewsView? chosen = null;
+        var rail = RenderRail(ui, view => chosen = view);
 
-        var rail = ui.Render<NewsRail>(parameters => parameters.Add(r => r.Model,
-            new([Daily, Other], [Story], NewsView.AllStories, Callback<NewsView>(view => chosen = view))));
+        // Act
+        await rail.InvokeAsync(() => rail.RailItem("Daily feed").Click());
 
-        Assert.Equal(["Grouped digest", "All stories", "Daily feed"],
-            rail.FindAll(".pane-rail-item__text").Select(text => text.TextContent));
-        Assert.Equal(["1", "1"], rail.FindAll(".pane-rail-item__count").Select(count => count.TextContent));
-        Assert.Equal("All stories", rail.Find("[aria-current=page] .pane-rail-item__text").TextContent);
-
-        await rail.InvokeAsync(() => rail.FindAll(".pane-rail-item")[2].Click());
+        // Assert
         Assert.Equal(new NewsView(NewsViewKind.Stories, Daily.Id), chosen);
     }
 
@@ -115,23 +127,47 @@ public sealed class NewsComponentTests
     }
 
     [Fact]
-    public async Task FeedDetailSwapsActionsForTheEditFormAndRemovalConfirmation()
+    public async Task FeedDetailOffersEditAndRemoveActionsAlongsideAccess()
     {
+        // Arrange
         await using var ui = new BunitContext();
 
-        var model = new FeedDetailData(Daily, false, null, false, false);
-        var detail = ui.Render<FeedDetail>(parameters => parameters.Add(d => d.Model, model));
+        // Act
+        var detail = RenderFeedDetail(ui, FeedDetailModel);
 
+        // Assert
         Assert.Equal("Edit subscription", detail.Find("[role=toolbar] button").TextContent);
-        Assert.Equal("Remove feed", detail.Find(".pane-detail__body [data-action=destructive]").TextContent);
+        Assert.Equal("Remove feed", detail.Find("[data-action=destructive]").TextContent);
         Assert.Single(detail.FindAll(".news-access"));
+    }
 
-        detail.Render(parameters => parameters.Add(d => d.Model, model with { Editing = true }));
+    [Fact]
+    public async Task EditingAFeedSwapsItsActionsAndAccessForTheEditForm()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
+        var detail = RenderFeedDetail(ui, FeedDetailModel);
+
+        // Act
+        detail.Render(parameters => parameters.Add(d => d.Model, FeedDetailModel with { Editing = true }));
+
+        // Assert
         Assert.Empty(detail.FindAll("[role=toolbar]"));
         Assert.Single(detail.FindAll(".news-edit-form"));
         Assert.Empty(detail.FindAll(".news-access"));
+    }
 
-        detail.Render(parameters => parameters.Add(d => d.Model, model with { Removing = true }));
+    [Fact]
+    public async Task RemovingAFeedAsksForConfirmationInsteadOfShowingAccess()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
+        var detail = RenderFeedDetail(ui, FeedDetailModel);
+
+        // Act
+        detail.Render(parameters => parameters.Add(d => d.Model, FeedDetailModel with { Removing = true }));
+
+        // Assert
         Assert.Contains("Remove this feed from future digests?", detail.Find("[role=group]").TextContent);
         Assert.Empty(detail.FindAll(".news-access"));
     }
@@ -202,6 +238,15 @@ public sealed class NewsComponentTests
         await card.InvokeAsync(() => card.FindAll("button")[1].Click());
         Assert.Equal(1, removing);
     }
+
+    private static readonly FeedDetailData FeedDetailModel = new(Daily, false, null, false, false);
+
+    private static IRenderedComponent<NewsRail> RenderRail(BunitContext ui, Action<NewsView> chosen) =>
+        ui.Render<NewsRail>(parameters => parameters.Add(r => r.Model,
+            new([Daily, Other], [Story], NewsView.AllStories, Callback(chosen))));
+
+    private static IRenderedComponent<FeedDetail> RenderFeedDetail(BunitContext ui, FeedDetailData model) =>
+        ui.Render<FeedDetail>(parameters => parameters.Add(d => d.Model, model));
 
     private static EventCallback<T> Callback<T>(Action<T> handler) => EventCallback.Factory.Create(new object(), handler);
 }
