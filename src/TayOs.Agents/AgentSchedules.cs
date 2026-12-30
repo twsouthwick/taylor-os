@@ -19,32 +19,23 @@ internal sealed record SavedAgentSchedule(Guid Id, int Revision, string AgentId,
     DateTimeOffset? LastDispatchedDueUtc, Guid? LastJobId, string? LastErrorCode, string? LastError);
 
 /// <summary>
-/// Owner-scoped cron schedules. Every change runs under the owner lock that queue admission also takes, so an edit,
-/// pause, removal or archive is ordered against a dispatch: admission rejects any slot prepared for an earlier revision.
-/// New and edited schedules are paused until the owner approves and enables them.
+/// Owner-scoped cron schedule rules over <see cref="IAgentScheduleStore"/>. Every change runs under the owner lock that
+/// queue admission also takes, so an edit, pause, removal or archive is ordered against a dispatch: admission rejects any
+/// slot prepared for an earlier revision. New and edited schedules are paused until the owner approves and enables them.
 /// </summary>
-internal sealed class AgentScheduleStore(ITayOsUser user, IDataProtectionProvider protection,
-    IOwnerChangePublisher changes, TimeProvider time, ILogger<AgentScheduleStore> logger, BuiltInAgentCatalog builtIns)
+internal sealed class AgentScheduleService(ITayOsUser user, IAgentScheduleStore store, IDataProtectionProvider protection,
+    IOwnerChangePublisher changes, TimeProvider time, ILogger<AgentScheduleService> logger)
 {
     internal const string ChangedCode = "agent_schedule_changed";
     internal const string HandledCode = "agent_schedule_handled";
     internal const string OverlapCode = "agent_schedule_overlap";
     internal const string InvalidCode = "agent_schedule_invalid";
 
-    public async Task<IReadOnlyList<SavedAgentSchedule>> ListAsync(CancellationToken ct)
-    {
-        await using var db = await user.Data.CreateDbContextAsync(ct);
-        var rows = await db.AgentSchedules.AsNoTracking().OrderBy(schedule => schedule.AgentId).ThenBy(schedule => schedule.Id)
-            .ToListAsync(ct);
-        return [.. rows.Select(Read)];
-    }
+    public async Task<IReadOnlyList<SavedAgentSchedule>> ListAsync(CancellationToken ct) =>
+        [.. (await store.ListAsync(user, ct)).Select(Read)];
 
-    public async Task<SavedAgentSchedule?> FindAsync(Guid id, CancellationToken ct)
-    {
-        await using var db = await user.Data.CreateDbContextAsync(ct);
-        return await db.AgentSchedules.AsNoTracking().SingleOrDefaultAsync(schedule => schedule.Id == id, ct) is { } row
-            ? Read(row) : null;
-    }
+    public async Task<SavedAgentSchedule?> FindAsync(Guid id, CancellationToken ct) =>
+        await store.FindAsync(user, id, ct) is { } row ? Read(row) : null;
 
     public async Task<SavedAgentSchedule> SaveAsync(Guid? id, int? expectedRevision, string agentId, string? agentVersion,
         AgentRunToolSelection[] sources, string cronExpression, string timeZoneId, CancellationToken ct)
@@ -55,120 +46,119 @@ internal sealed class AgentScheduleStore(ITayOsUser user, IDataProtectionProvide
         {
             throw new JobFailedException(InvalidCode, error!);
         }
-        await using var locked = await user.Data.CreateOwnerLockedAsync(ct);
-        var db = locked.Db;
-        AgentSchedule schedule;
+        AgentScheduleRow saved;
         if (id is { } existing)
         {
-            schedule = await FindLockedAsync(db, existing, expectedRevision, ct);
+            saved = await UpdateCurrentAsync(existing, expectedRevision, schedule => Pause(schedule with
+            {
+                AgentId = agentId,
+                AgentVersion = agentVersion,
+                CronExpression = expression,
+                TimeZoneId = zone
+            }, sources, null, null), ct);
         }
         else
         {
-            schedule = new AgentSchedule
-            {
-                Id = Guid.NewGuid(),
-                OwnerId = db.RequiredOwnerId,
-                AgentId = agentId,
-                CronExpression = expression,
-                TimeZoneId = zone,
-                ProtectedConfiguration = ""
-            };
-            db.AgentSchedules.Add(schedule);
+            saved = Pause(new(Guid.NewGuid(), 0, agentId, agentVersion, expression, zone, false, ""), sources, null, null);
+            await store.AddAsync(user, saved, ct);
         }
-        schedule.AgentId = agentId;
-        schedule.AgentVersion = agentVersion;
-        schedule.CronExpression = expression;
-        schedule.TimeZoneId = zone;
-        Pause(schedule, sources, null, null);
-        await db.SaveChangesAsync(ct);
-        await locked.CommitAsync(ct);
-        changes.Publish(schedule.OwnerId, ChangeTopic.AgentSchedules);
-        return Read(schedule);
+        Publish();
+        return Read(saved);
     }
 
-    public async Task<SavedAgentSchedule> EnableAsync(Guid id, int expectedRevision, AgentScheduleRun run, CancellationToken ct)
+    /// <param name="requireAvailable">Checks the schedule's agent is still available, before and after enabling.</param>
+    public async Task<SavedAgentSchedule> EnableAsync(Guid id, int expectedRevision, AgentScheduleRun run,
+        Func<AgentDefinitionSnapshot, CancellationToken, Task> requireAvailable, CancellationToken ct)
     {
-        await using var locked = await user.Data.CreateOwnerLockedAsync(ct);
-        var schedule = await FindLockedAsync(locked.Db, id, expectedRevision, ct);
-        if (schedule.AgentId != run.Definition.Id || (schedule.AgentVersion is { } version && version != run.Definition.Revision))
+        var isPrivate = run.Definition.Id.StartsWith(SavedPrivateAgent.IdPrefix, StringComparison.Ordinal);
+        if (isPrivate)
         {
-            throw AgentRunToolBindings.NotAuthorized();
+            await requireAvailable(run.Definition, ct);
         }
-        if (schedule.AgentId.StartsWith(SavedPrivateAgent.IdPrefix, StringComparison.Ordinal))
+        var saved = await UpdateCurrentAsync(id, expectedRevision, schedule =>
         {
-            await PrivateAgentStore.RequireAvailableAsync(run.Definition, locked.Db, builtIns, ct);
-        }
-        var cron = Parse(schedule);
-        var sources = Read(schedule).Sources;
-        if (!run.Authorization.Matches(run.Definition) || run.Authorization.OwnerId != schedule.OwnerId)
+            if (schedule.AgentId != run.Definition.Id
+                || (schedule.AgentVersion is { } version && version != run.Definition.Revision))
+            {
+                throw AgentRunToolBindings.NotAuthorized();
+            }
+            var cron = Parse(schedule);
+            var sources = Read(schedule).Sources;
+            if (!run.Authorization.Matches(run.Definition) || run.Authorization.OwnerId != user.Id)
+            {
+                throw AgentRunToolBindings.NotAuthorized();
+            }
+            var enabled = schedule with
+            {
+                Enabled = true,
+                NextDueUtc = cron.Next(time.GetUtcNow())?.ToUniversalTime()
+                    ?? throw new JobFailedException(InvalidCode, "This schedule has no upcoming time."),
+                LastErrorCode = null,
+                LastError = null,
+                Revision = schedule.Revision + 1
+            };
+            return enabled with { ProtectedConfiguration = Protect(enabled.Id, new(sources, run)) };
+        }, ct);
+        Publish();
+        if (isPrivate)
         {
-            throw AgentRunToolBindings.NotAuthorized();
+            try
+            {
+                // An archive that committed before the enable couldn't pause it, so check again. The enable has
+                // committed, so finish the check and any pause even if the request is cancelled.
+                await requireAvailable(run.Definition, CancellationToken.None);
+            }
+            catch (JobFailedException error)
+            {
+                await store.UpdateAsync(user, id, schedule => schedule.Enabled && schedule.Revision == saved.Revision
+                    ? Pause(schedule, Read(schedule).Sources, error.ErrorCode, $"Paused: {error.UserMessage}") : null,
+                    CancellationToken.None);
+                Publish();
+                throw;
+            }
         }
-        schedule.Enabled = true;
-        schedule.NextDueUtc = cron.Next(time.GetUtcNow())?.ToUniversalTime()
-            ?? throw new JobFailedException(InvalidCode, "This schedule has no upcoming time.");
-        schedule.LastErrorCode = schedule.LastError = null;
-        schedule.Revision++;
-        schedule.ProtectedConfiguration = Protect(schedule, new(sources, run));
-        await locked.Db.SaveChangesAsync(ct);
-        await locked.CommitAsync(ct);
-        changes.Publish(schedule.OwnerId, ChangeTopic.AgentSchedules);
-        return Read(schedule);
+        return Read(saved);
     }
 
     public async Task PauseAsync(Guid id, int expectedRevision, CancellationToken ct)
     {
-        await using var locked = await user.Data.CreateOwnerLockedAsync(ct);
-        var schedule = await FindLockedAsync(locked.Db, id, expectedRevision, ct);
-        Pause(schedule, Read(schedule).Sources, null, null);
-        await locked.Db.SaveChangesAsync(ct);
-        await locked.CommitAsync(ct);
-        changes.Publish(schedule.OwnerId, ChangeTopic.AgentSchedules);
+        await UpdateCurrentAsync(id, expectedRevision, schedule => Pause(schedule, Read(schedule).Sources, null, null), ct);
+        Publish();
     }
 
     public async Task DeleteAsync(Guid id, int expectedRevision, CancellationToken ct)
     {
-        await using var locked = await user.Data.CreateOwnerLockedAsync(ct);
-        var schedule = await FindLockedAsync(locked.Db, id, expectedRevision, ct);
-        locked.Db.AgentSchedules.Remove(schedule);
-        await locked.Db.SaveChangesAsync(ct);
-        await locked.CommitAsync(ct);
-        changes.Publish(schedule.OwnerId, ChangeTopic.AgentSchedules);
+        if (!await store.DeleteAsync(user, id, expectedRevision, ct))
+        {
+            throw await store.FindAsync(user, id, ct) is null ? Unavailable() : Stale();
+        }
+        Publish();
     }
 
     /// <summary>Marks a tick handled without a run, because the previous scheduled run is still active.</summary>
     public Task RecordSkippedAsync(AgentScheduleSlot slot, string message, CancellationToken ct) =>
-        RecordAsync(slot, ct, schedule =>
-        {
-            if (schedule.NextDueUtc is { } next && next <= slot.DueUtc)
+        RecordAsync(slot, ct, schedule => schedule.NextDueUtc is { } next && next <= slot.DueUtc
+            ? schedule with
             {
-                schedule.NextDueUtc = Parse(schedule).Next(slot.DueUtc)?.ToUniversalTime();
-                schedule.LastDueUtc = slot.DueUtc;
-                schedule.LastErrorCode = OverlapCode;
-                schedule.LastError = message;
+                NextDueUtc = Parse(schedule).Next(slot.DueUtc)?.ToUniversalTime(),
+                LastDueUtc = slot.DueUtc,
+                LastErrorCode = OverlapCode,
+                LastError = message
             }
-        });
+            : schedule);
 
     /// <summary>Pauses the schedule with an actionable error. The owner re-approves when enabling it again.</summary>
     public Task RecordFailureAsync(AgentScheduleSlot slot, string code, string message, CancellationToken ct) =>
         RecordAsync(slot, ct, schedule =>
-        {
-            schedule.LastDueUtc = slot.DueUtc;
-            Pause(schedule, TryRead(schedule)?.Sources ?? [], code, message);
-        });
+            Pause(schedule with { LastDueUtc = slot.DueUtc }, TryRead(schedule)?.Sources ?? [], code, message));
 
-    private async Task RecordAsync(AgentScheduleSlot slot, CancellationToken ct, Action<AgentSchedule> update)
+    private async Task RecordAsync(AgentScheduleSlot slot, CancellationToken ct, Func<AgentScheduleRow, AgentScheduleRow> update)
     {
-        await using var locked = await user.Data.CreateOwnerLockedAsync(ct);
-        var schedule = await locked.Db.AgentSchedules.SingleOrDefaultAsync(row => row.Id == slot.ScheduleId, ct);
-        if (schedule is not { Enabled: true } || schedule.Revision != slot.Revision)
+        if (await store.UpdateAsync(user, slot.ScheduleId, schedule =>
+                schedule is not { Enabled: true } || schedule.Revision != slot.Revision ? null : update(schedule), ct) is not null)
         {
-            return;
+            Publish();
         }
-        update(schedule);
-        await locked.Db.SaveChangesAsync(ct);
-        await locked.CommitAsync(ct);
-        changes.Publish(schedule.OwnerId, ChangeTopic.AgentSchedules);
     }
 
     /// <summary>Checks a cron slot in the queue's owner transaction, before the run is admitted.</summary>
@@ -230,7 +220,7 @@ internal sealed class AgentScheduleStore(ITayOsUser user, IDataProtectionProvide
     {
         var schedule = await db.AgentSchedules.SingleAsync(row => row.Id == slot.ScheduleId, ct);
         // Missed ticks before the dispatched one are coalesced into it.
-        schedule.NextDueUtc = Parse(schedule).Next(slot.DueUtc)?.ToUniversalTime();
+        schedule.NextDueUtc = Parse(schedule.CronExpression, schedule.TimeZoneId).Next(slot.DueUtc)?.ToUniversalTime();
         schedule.LastDueUtc = schedule.LastDispatchedDueUtc = slot.DueUtc;
         // A new run is its own execution, so its job ID is also its execution ID.
         schedule.LastJobId = jobId;
@@ -247,7 +237,8 @@ internal sealed class AgentScheduleStore(ITayOsUser user, IDataProtectionProvide
         {
             var directlyArchived = schedule.AgentId == agentId;
             if (!directlyArchived && !referencingAgents.Contains(schedule.AgentId)
-                && TryRead(schedule)?.Run?.Definition.Descendants().Any(node => node.Definition.Id == agentId) != true)
+                && TryRead(schedule.Id, schedule.ProtectedConfiguration)?.Run?.Definition.Descendants()
+                    .Any(node => node.Definition.Id == agentId) != true)
             {
                 continue;
             }
@@ -262,28 +253,31 @@ internal sealed class AgentScheduleStore(ITayOsUser user, IDataProtectionProvide
         return paused;
     }
 
-    private void Pause(AgentSchedule schedule, AgentRunToolSelection[] sources, string? code, string? message)
-    {
-        schedule.Enabled = false;
-        schedule.NextDueUtc = null;
-        schedule.LastErrorCode = code;
-        schedule.LastError = message;
-        schedule.Revision++;
-        schedule.ProtectedConfiguration = Protect(schedule, new(sources, null));
-    }
+    private async Task<AgentScheduleRow> UpdateCurrentAsync(Guid id, int? expectedRevision,
+        Func<AgentScheduleRow, AgentScheduleRow> change, CancellationToken ct) =>
+        await store.UpdateAsync(user, id, schedule => schedule.Revision == expectedRevision ? change(schedule) : throw Stale(), ct)
+            ?? throw Unavailable();
 
-    private static async Task<AgentSchedule> FindLockedAsync(TayOsDbContextBase db, Guid id, int? expectedRevision, CancellationToken ct)
-    {
-        var schedule = await db.AgentSchedules.SingleOrDefaultAsync(row => row.Id == id, ct)
-            ?? throw new JobFailedException("agent_schedule_unavailable", "This schedule was removed.");
-        return schedule.Revision == expectedRevision ? schedule : throw Stale();
-    }
+    private void Publish() => changes.Publish(user.Id, ChangeTopic.AgentSchedules);
 
-    private static CronSchedule Parse(AgentSchedule schedule) =>
-        CronSchedule.TryParse(schedule.CronExpression, schedule.TimeZoneId, out var cron, out var error)
+    private AgentScheduleRow Pause(AgentScheduleRow schedule, AgentRunToolSelection[] sources, string? code, string? message) =>
+        schedule with
+        {
+            Enabled = false,
+            NextDueUtc = null,
+            LastErrorCode = code,
+            LastError = message,
+            Revision = schedule.Revision + 1,
+            ProtectedConfiguration = Protect(schedule.Id, new(sources, null))
+        };
+
+    private static CronSchedule Parse(AgentScheduleRow schedule) => Parse(schedule.CronExpression, schedule.TimeZoneId);
+
+    private static CronSchedule Parse(string expression, string timeZoneId) =>
+        CronSchedule.TryParse(expression, timeZoneId, out var cron, out var error)
             ? cron! : throw new JobFailedException(InvalidCode, error!);
 
-    private SavedAgentSchedule Read(AgentSchedule schedule)
+    private SavedAgentSchedule Read(AgentScheduleRow schedule)
     {
         // An unreadable row never dispatches; the owner can still see and remove it.
         var secrets = TryRead(schedule);
@@ -293,31 +287,140 @@ internal sealed class AgentScheduleStore(ITayOsUser user, IDataProtectionProvide
             secrets is null ? "This schedule's saved settings couldn't be read. Remove it and create it again." : schedule.LastError);
     }
 
-    private AgentScheduleSecrets? TryRead(AgentSchedule schedule)
+    private AgentScheduleSecrets? TryRead(AgentScheduleRow schedule) => TryRead(schedule.Id, schedule.ProtectedConfiguration);
+
+    private AgentScheduleSecrets? TryRead(Guid id, string protectedConfiguration)
     {
         try
         {
-            return JsonSerializer.Deserialize<AgentScheduleSecrets>(Protector(schedule).Unprotect(schedule.ProtectedConfiguration));
+            return JsonSerializer.Deserialize<AgentScheduleSecrets>(Protector(id).Unprotect(protectedConfiguration));
         }
         catch (Exception error) when (error is JsonException or CryptographicException)
         {
-            logger.LogWarning("Could not read agent schedule {ScheduleId} ({ExceptionType}).", schedule.Id, error.GetType().Name);
+            logger.LogWarning("Could not read agent schedule {ScheduleId} ({ExceptionType}).", id, error.GetType().Name);
             return null;
         }
     }
 
-    private string Protect(AgentSchedule schedule, AgentScheduleSecrets secrets) =>
-        Protector(schedule).Protect(JsonSerializer.Serialize(secrets));
+    private string Protect(Guid id, AgentScheduleSecrets secrets) => Protector(id).Protect(JsonSerializer.Serialize(secrets));
 
-    private IDataProtector Protector(AgentSchedule schedule) => protection.CreateProtector(
-        "TaylorOS.AgentSchedule.v1", schedule.OwnerId.ToString("N"), schedule.Id.ToString("N"));
+    private IDataProtector Protector(Guid id) => protection.CreateProtector(
+        "TaylorOS.AgentSchedule.v1", user.Id.ToString("N"), id.ToString("N"));
+
+    private static JobFailedException Unavailable() => new("agent_schedule_unavailable", "This schedule was removed.");
 
     internal static JobFailedException Stale() => new("agent_schedule_stale",
         "This schedule changed since you opened it. Refresh and review it before trying again.");
 }
 
-/// <summary>Queues one schedule's latest due tick through the same owner-scoped start path as manual runs.</summary>
-internal sealed class AgentScheduleDispatcher(AgentScheduleStore schedules, AgentRunService runs,
+/// <summary>Saves an owner's schedules in the <c>agents</c> schema, under the owner lock.</summary>
+internal sealed class AgentScheduleDbStore : IAgentScheduleStore
+{
+    public async Task<IReadOnlyList<AgentScheduleRow>> ListAsync(ITayOsUser user, CancellationToken ct)
+    {
+        await using var db = await user.Data.CreateDbContextAsync(ct);
+        var rows = await db.AgentSchedules.AsNoTracking().OrderBy(schedule => schedule.AgentId).ThenBy(schedule => schedule.Id)
+            .ToListAsync(ct);
+        return [.. rows.Select(ToRow)];
+    }
+
+    public async Task<AgentScheduleRow?> FindAsync(ITayOsUser user, Guid id, CancellationToken ct)
+    {
+        await using var db = await user.Data.CreateDbContextAsync(ct);
+        return await db.AgentSchedules.AsNoTracking().SingleOrDefaultAsync(schedule => schedule.Id == id, ct) is { } row
+            ? ToRow(row) : null;
+    }
+
+    public async Task AddAsync(ITayOsUser user, AgentScheduleRow row, CancellationToken ct)
+    {
+        await using var locked = await user.Data.CreateOwnerLockedAsync(ct);
+        var schedule = new AgentSchedule
+        {
+            Id = row.Id,
+            OwnerId = locked.Db.RequiredOwnerId,
+            AgentId = row.AgentId,
+            CronExpression = row.CronExpression,
+            TimeZoneId = row.TimeZoneId,
+            ProtectedConfiguration = row.ProtectedConfiguration
+        };
+        Copy(row, schedule);
+        locked.Db.AgentSchedules.Add(schedule);
+        await locked.Db.SaveChangesAsync(ct);
+        await locked.CommitAsync(ct);
+    }
+
+    public async Task<AgentScheduleRow?> UpdateAsync(ITayOsUser user, Guid id, Func<AgentScheduleRow, AgentScheduleRow?> change,
+        CancellationToken ct)
+    {
+        await using var locked = await user.Data.CreateOwnerLockedAsync(ct);
+        if (await locked.Db.AgentSchedules.SingleOrDefaultAsync(row => row.Id == id, ct) is not { } schedule
+            || change(ToRow(schedule)) is not { } updated)
+        {
+            return null;
+        }
+        Copy(updated, schedule);
+        await locked.Db.SaveChangesAsync(ct);
+        await locked.CommitAsync(ct);
+        return ToRow(schedule);
+    }
+
+    public async Task<bool> DeleteAsync(ITayOsUser user, Guid id, int expectedRevision, CancellationToken ct)
+    {
+        await using var locked = await user.Data.CreateOwnerLockedAsync(ct);
+        if (await locked.Db.AgentSchedules.SingleOrDefaultAsync(row => row.Id == id, ct) is not { } schedule
+            || schedule.Revision != expectedRevision)
+        {
+            return false;
+        }
+        locked.Db.AgentSchedules.Remove(schedule);
+        await locked.Db.SaveChangesAsync(ct);
+        await locked.CommitAsync(ct);
+        return true;
+    }
+
+    private static void Copy(AgentScheduleRow row, AgentSchedule schedule)
+    {
+        schedule.Revision = row.Revision;
+        schedule.AgentId = row.AgentId;
+        schedule.AgentVersion = row.AgentVersion;
+        schedule.CronExpression = row.CronExpression;
+        schedule.TimeZoneId = row.TimeZoneId;
+        schedule.Enabled = row.Enabled;
+        schedule.ProtectedConfiguration = row.ProtectedConfiguration;
+        schedule.NextDueUtc = row.NextDueUtc;
+        schedule.LastDueUtc = row.LastDueUtc;
+        schedule.LastDispatchedDueUtc = row.LastDispatchedDueUtc;
+        schedule.LastJobId = row.LastJobId;
+        schedule.LastErrorCode = row.LastErrorCode;
+        schedule.LastError = row.LastError;
+    }
+
+    private static AgentScheduleRow ToRow(AgentSchedule schedule) => new(schedule.Id, schedule.Revision, schedule.AgentId,
+        schedule.AgentVersion, schedule.CronExpression, schedule.TimeZoneId, schedule.Enabled, schedule.ProtectedConfiguration)
+    {
+        NextDueUtc = schedule.NextDueUtc,
+        LastDueUtc = schedule.LastDueUtc,
+        LastDispatchedDueUtc = schedule.LastDispatchedDueUtc,
+        LastJobId = schedule.LastJobId,
+        LastErrorCode = schedule.LastErrorCode,
+        LastError = schedule.LastError
+    };
+}
+
+/// <summary>Reads every owner's due schedules in a system scope.</summary>
+internal sealed class AgentScheduleDueReader(ISystemDbContextFactory contexts) : IDueAgentSchedules
+{
+    public async Task<IReadOnlyList<DueAgentSchedule>> ReadDueAsync(DateTimeOffset now, int limit, CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        return await db.AgentSchedules.IgnoreQueryFilters().AsNoTracking()
+            .Where(schedule => schedule.Enabled && schedule.NextDueUtc <= now)
+            .OrderBy(schedule => schedule.NextDueUtc).Take(limit)
+            .Select(schedule => new DueAgentSchedule(schedule.OwnerId, schedule.Id)).ToListAsync(ct);
+    }
+}
+
+internal sealed class AgentScheduleDispatcher(AgentScheduleService schedules, AgentRunService runs,
     IOptionsMonitor<AgentRunOptions> options, TimeProvider time)
 {
     public async Task<Guid?> DispatchAsync(Guid id, CancellationToken ct)
@@ -334,7 +437,7 @@ internal sealed class AgentScheduleDispatcher(AgentScheduleStore schedules, Agen
         }
         if (!CronSchedule.TryParse(schedule.CronExpression, schedule.TimeZoneId, out var cron, out var error))
         {
-            await schedules.RecordFailureAsync(new(id, schedule.Revision, next), AgentScheduleStore.InvalidCode, Paused(error!), ct);
+            await schedules.RecordFailureAsync(new(id, schedule.Revision, next), AgentScheduleService.InvalidCode, Paused(error!), ct);
             return null;
         }
         // After downtime, only the latest due tick runs.
@@ -355,11 +458,11 @@ internal sealed class AgentScheduleDispatcher(AgentScheduleStore schedules, Agen
                 AgentRunTrigger.Cron, true, ct, run.Authorization, slot);
             return Guid.Parse(queued.Id);
         }
-        catch (JobFailedException rejected) when (rejected.ErrorCode is AgentScheduleStore.ChangedCode or AgentScheduleStore.HandledCode)
+        catch (JobFailedException rejected) when (rejected.ErrorCode is AgentScheduleService.ChangedCode or AgentScheduleService.HandledCode)
         {
             return null;
         }
-        catch (JobFailedException rejected) when (rejected.ErrorCode == AgentScheduleStore.OverlapCode)
+        catch (JobFailedException rejected) when (rejected.ErrorCode == AgentScheduleService.OverlapCode)
         {
             await schedules.RecordSkippedAsync(slot, $"Skipped {CronSchedule.Format(cron.ToLocal(due))} because the previous scheduled run was still active.", ct);
             return null;
@@ -420,16 +523,10 @@ internal sealed class AgentScheduleScheduler(IOwnerScopeFactory scopes, TimeProv
 
     internal async Task<int> DispatchDueAsync(CancellationToken ct)
     {
-        (Guid Owner, Guid Id)[] due;
+        IReadOnlyList<DueAgentSchedule> due;
         await using (var system = await scopes.CreateSystemScopeAsync())
-        await using (var db = await system.ServiceProvider.GetRequiredService<ISystemDbContextFactory>()
-            .CreateDbContextAsync(ct))
         {
-            var now = time.GetUtcNow();
-            due = [.. (await db.AgentSchedules.IgnoreQueryFilters().AsNoTracking()
-                .Where(schedule => schedule.Enabled && schedule.NextDueUtc <= now)
-                .OrderBy(schedule => schedule.NextDueUtc).Select(schedule => new { schedule.OwnerId, schedule.Id })
-                .Take(500).ToArrayAsync(ct)).Select(schedule => (schedule.OwnerId, schedule.Id))];
+            due = await system.ServiceProvider.GetRequiredService<IDueAgentSchedules>().ReadDueAsync(time.GetUtcNow(), 500, ct);
         }
 
         var queued = 0;
@@ -466,6 +563,8 @@ internal static class AgentScheduleRegistration
         {
             var services = builder.Builder.Services;
             services.TryAddSingleton(TimeProvider.System);
+            services.TryAddSingleton<IAgentScheduleStore, AgentScheduleDbStore>();
+            services.TryAddScoped<IDueAgentSchedules, AgentScheduleDueReader>();
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, AgentScheduleScheduler>());
             return builder;
         }

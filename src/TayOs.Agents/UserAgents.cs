@@ -1,3 +1,6 @@
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.Options;
+
 namespace TayOs.Agents;
 
 internal sealed class UserAgentsLink : IFeatureProvider<IUserFeatureContext>
@@ -5,53 +8,88 @@ internal sealed class UserAgentsLink : IFeatureProvider<IUserFeatureContext>
     public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {
         var user = context.Host;
-        var services = context.Services;
-        var agents = new UserAgents(user, services);
+        var agents = context.Services.GetRequiredService<UserAgentsFactory>().Create(user);
         user.Features.Set(agents);
         user.Features.Set<IUserAgents>(agents);
         user.Features.Set<IAgentWorkflowEntryPoints>(agents);
         user.SetAgentToolScope<AgentOwnerResource>(() => new AgentOwnerScope(user));
-        user.Features.Set<IAgentRunStore>(new AgentRunStore(user, services.GetRequiredService<IJobStateStore>,
-            services.GetRequiredService<AgentWorkflows>()));
+        user.Features.Set<IAgentRunStore>(agents.CreateRunStore());
         return next();
     }
 }
 
-internal sealed class UserAgents(ITayOsUser user, IServiceProvider services) : IUserAgents, IAgentWorkflowEntryPoints
+/// <summary>
+/// Creates a user's Agents stores from the services they need. The user scope is passed only to tool bindings, which hand
+/// it to the tools they read.
+/// </summary>
+internal sealed class UserAgentsFactory(IServiceProvider services, IAgentScheduleStore schedules, IAgentSourceAccess access,
+    IOwnerChangePublisher changes, TimeProvider time, ILoggerFactory loggers, BuiltInAgentCatalog builtIns,
+    AgentWorkflows workflows, IOptionsMonitor<AgentRunOptions> options, IDataProtectionProvider? protection = null,
+    ITransientFailureDetector? failures = null, IJobStateStore? jobStates = null)
+{
+    public IServiceProvider Services => services;
+    public IAgentScheduleStore ScheduleRows => schedules;
+    public IAgentSourceAccess Access => access;
+    public IOwnerChangePublisher Changes => changes;
+    public TimeProvider Time => time;
+    public ILoggerFactory Loggers => loggers;
+    public BuiltInAgentCatalog BuiltIns => builtIns;
+    public AgentWorkflows Workflows => workflows;
+    public IOptionsMonitor<AgentRunOptions> Options => options;
+    public IDataProtectionProvider Protection => protection ?? throw Missing<IDataProtectionProvider>();
+    public ITransientFailureDetector Failures => failures ?? throw Missing<ITransientFailureDetector>();
+    public IJobStateStore JobStates => jobStates ?? throw Missing<IJobStateStore>();
+
+    public UserAgents Create(ITayOsUser user) => new(user, this);
+
+    private static InvalidOperationException Missing<T>() =>
+        new($"Agents need {typeof(T).Name}, which the host hasn't registered.");
+}
+
+internal sealed class UserAgents(ITayOsUser user, UserAgentsFactory deps) : IUserAgents, IAgentWorkflowEntryPoints
 {
     internal IAgentRunStore RunStore => user.Features.Get<IAgentRunStore>()
         ?? throw new InvalidOperationException("The Taylor OS user wasn't opened with an agent run store.");
 
-    internal AgentScheduleStore ScheduleStore => field ??= Create<AgentScheduleStore>(user);
-    internal PrivateAgentStore PrivateStore => field ??= Create<PrivateAgentStore>(user, ScheduleStore);
-    internal AgentRunToolBindings Tools => field ??= Create<AgentRunToolBindings>(user, services);
-    internal AgentSourceChoices Sources => field ??= Create<AgentSourceChoices>(user);
-    internal AgentRunService Runs => field ??= Create<AgentRunService>(user.Jobs, RunStore, Tools);
-    internal AgentScheduleDispatcher Dispatcher => field ??= Create<AgentScheduleDispatcher>(ScheduleStore, Runs);
-    internal AgentWorkflowEntryPoints Workflows => field ??= Create<AgentWorkflowEntryPoints>(Runs);
-    internal AgentDefinitionReviews Reviews => field ??= Create<AgentDefinitionReviews>(user, user.Jobs, Tools, Sources);
+    internal AgentScheduleService ScheduleService => field ??= new(user, deps.ScheduleRows, deps.Protection, deps.Changes,
+        deps.Time, deps.Loggers.CreateLogger<AgentScheduleService>());
+    internal PrivateAgentStore PrivateStore => field ??= new(user, deps.Protection, deps.Changes,
+        deps.Loggers.CreateLogger<PrivateAgentStore>(), deps.BuiltIns, ScheduleService);
+    internal AgentRunToolBindings Tools => field ??= new(user, deps.Services, deps.Access, deps.Failures);
+    internal AgentSourceChoices Sources => field ??= new(deps.Options, user);
+    internal AgentRunService Runs => field ??= new(user, RunStore, Tools, deps.Workflows);
+    internal AgentScheduleDispatcher Dispatcher => field ??= new(ScheduleService, Runs, deps.Options, deps.Time);
+    internal AgentWorkflowEntryPoints Workflows => field ??= new(Runs, deps.BuiltIns, deps.Workflows);
+    internal AgentDefinitionReviews Reviews => field ??= new(user, user.Jobs, deps.JobStates, Tools, Sources);
 
-    public IAgentRunHistory History => field ??= Create<AgentRunHistory>(user, user.Jobs);
-    public IBuiltInAgents BuiltIn => field ??= Create<BuiltInAgents>(user, Tools, Sources, Runs);
-    public IPrivateAgents PrivateAgents => field ??= Create<PrivateAgents>(PrivateStore, Tools, Sources, Runs, Reviews, BuiltIn, ScheduleStore);
-    public IAgentSchedules Schedules => field ??= Create<AgentSchedules>(ScheduleStore, PrivateStore, Tools, Sources, Runs);
+    public IAgentRunHistory History => field ??= new AgentRunHistory(user, deps.JobStates, user.Jobs, deps.Workflows,
+        deps.Loggers.CreateLogger<AgentRunHistory>());
+    public IBuiltInAgents BuiltIn => field ??= new BuiltInAgents(deps.BuiltIns, Tools, Runs, Sources, deps.Workflows, user,
+        deps.Changes);
+    public IPrivateAgents PrivateAgents => field ??= new PrivateAgents(PrivateStore, Tools, Sources, deps.BuiltIns, Runs,
+        Reviews, BuiltIn, ScheduleService);
+    public IAgentSchedules Schedules => field ??= new AgentSchedules(ScheduleService, deps.BuiltIns, PrivateStore, Tools,
+        Sources, Runs, deps.Time, deps.Workflows);
 
     Task<AgentWorkflowStart?> IAgentWorkflowEntryPoints.StartAsync(JobKind kind, CancellationToken ct) =>
         Workflows.StartAsync(kind, ct);
+
+    internal AgentRunStore CreateRunStore() => new(user, () => deps.JobStates, deps.Workflows);
 
     internal AgentToolScopeProvider? Scope(Type resourceType) => user.GetAgentToolScope(resourceType);
 
     internal static UserAgents Of(ITayOsUser user) => user.Features.Get<UserAgents>()
         ?? throw new InvalidOperationException("The Taylor OS user wasn't opened with Agents stores.");
-
-    private T Create<T>(params object[] arguments) => ActivatorUtilities.CreateInstance<T>(services, arguments);
 }
 
 internal static class UserAgentsRegistration
 {
     extension(ITayOsBuilder builder)
     {
-        internal ITayOsBuilder AddUserAgents() =>
-            builder.AddFeatureProvider<IUserFeatureContext, UserAgentsLink>();
+        internal ITayOsBuilder AddUserAgents()
+        {
+            builder.Builder.Services.TryAddScoped<UserAgentsFactory>();
+            return builder.AddFeatureProvider<IUserFeatureContext, UserAgentsLink>();
+        }
     }
 }

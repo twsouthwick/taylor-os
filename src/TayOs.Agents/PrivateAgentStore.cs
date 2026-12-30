@@ -44,7 +44,7 @@ internal sealed record SavedPrivateAgent(Guid Id, int Revision, bool Archived, P
 }
 
 internal sealed class PrivateAgentStore(ITayOsUser user, IDataProtectionProvider protection,
-    IOwnerChangePublisher changes, ILogger<PrivateAgentStore> logger, BuiltInAgentCatalog builtIns, AgentScheduleStore schedules)
+    IOwnerChangePublisher changes, ILogger<PrivateAgentStore> logger, BuiltInAgentCatalog builtIns, AgentScheduleService schedules)
 {
     public async Task<IReadOnlyList<(SavedPrivateAgent Agent, AgentSubagentState[] Subagents, AgentSourceSelectionNode[] SourceNodes)>>
         ListWithSubagentsAsync(CancellationToken ct)
@@ -141,6 +141,13 @@ internal sealed class PrivateAgentStore(ITayOsUser user, IDataProtectionProvider
         {
             throw Stale();
         }
+    }
+
+    /// <summary>Checks that a saved snapshot's agent and its exact pins are still available.</summary>
+    public async Task RequireAvailableAsync(AgentDefinitionSnapshot requested, CancellationToken ct)
+    {
+        await using var db = await user.Data.CreateDbContextAsync(ct);
+        await RequireAvailableAsync(requested, db, builtIns, ct);
     }
 
     // Retry reads a previously admitted, protected snapshot, so it only needs to check that its exact pins still exist.

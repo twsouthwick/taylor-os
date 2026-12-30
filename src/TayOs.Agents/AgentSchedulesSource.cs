@@ -1,6 +1,6 @@
 namespace TayOs.Agents;
 
-internal sealed class AgentSchedules(AgentScheduleStore schedules, BuiltInAgentCatalog builtIns,
+internal sealed class AgentSchedules(AgentScheduleService schedules, BuiltInAgentCatalog builtIns,
     PrivateAgentStore privateAgents, AgentRunToolBindings tools, AgentSourceChoices choices, AgentRunService runs,
     TimeProvider time, AgentWorkflows workflows) : IAgentSchedules
 {
@@ -125,7 +125,7 @@ internal sealed class AgentSchedules(AgentScheduleStore schedules, BuiltInAgentC
         var schedule = await schedules.FindAsync(id, ct) ?? throw Invalid("This schedule was removed.");
         if (schedule.Revision != revision)
         {
-            throw AgentScheduleStore.Stale();
+            throw AgentScheduleService.Stale();
         }
         var snapshot = schedule.AgentVersion is { } version
             ? builtIns.Snapshot(schedule.AgentId, version, schedule.Sources)
@@ -139,7 +139,8 @@ internal sealed class AgentSchedules(AgentScheduleStore schedules, BuiltInAgentC
             // The owner approved what they saw; image access added since then needs a fresh review.
             throw PrivateAgentStore.Stale();
         }
-        await schedules.EnableAsync(id, revision, new(snapshot, await runs.AuthorizeAsync(snapshot, ct)), ct);
+        await schedules.EnableAsync(id, revision, new(snapshot, await runs.AuthorizeAsync(snapshot, ct)),
+            privateAgents.RequireAvailableAsync, ct);
         return true;
     });
 
