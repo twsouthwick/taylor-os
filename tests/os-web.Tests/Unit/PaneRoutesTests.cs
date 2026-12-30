@@ -89,16 +89,19 @@ public sealed class PaneRoutesTests
     }
 
     [Fact]
-    public void SettingsOpensItsIndexInsteadOfTheFirstSection()
+    public void ManageAndSettingsHaveSeparateLandingsAndCanonicalSectionUrls()
     {
-        var view = new SettingsPaneView([new AccountsSection(new(new Dictionary<string, AccountProvider>()))]);
-        var routes = new PaneRoutes([view]);
-        var index = new PaneDestination("settings");
+        var routes = new PaneRoutes([new ManagePaneView([new ConnectionsSection(), new CustomPagesSection()]), new SettingsPaneView()]);
 
-        Assert.Equal(index, view.LandingDestination);
-        Assert.Equal(index, routes.Match("settings"));
-        Assert.Equal("./settings", routes.Href(index));
+        Assert.Equal(new PaneDestination("settings"), routes.Match("settings"));
+        Assert.Equal(new PaneDestination("manage"), routes.Match("manage"));
         Assert.Equal("./settings", routes.LandingHref("settings"));
+        Assert.Equal("./manage", routes.LandingHref("manage"));
+        Assert.Equal(CustomPagesSection.Destination, routes.Match("settings/pages?source=bookmark"));
+        Assert.Equal("./settings/pages", routes.Href(CustomPagesSection.Destination));
+        Assert.Equal(ConnectionRoutes.Item("accounts", "work"), routes.Match("settings/connections/accounts/work?accounts=connected"));
+        Assert.Equal("./settings/connections/accounts/work", routes.Href(ConnectionRoutes.Item("accounts", "work")));
+        Assert.Null(routes.Match("manage/connections"));
     }
 
     [Theory]
@@ -113,7 +116,7 @@ public sealed class PaneRoutesTests
     [InlineData("mail?returnTo=//outside.test", "./settings/connections#dashboard-heading")]
     public void AccountSetupIsDistinctFromAccountsAndOnlyReturnsToKnownPanePaths(string returnTo, string back)
     {
-        var routes = new PaneRoutes([new TodayPaneView(), new SettingsPaneView([new ConnectionsSection(),
+        var routes = new PaneRoutes([new TodayPaneView(), new SettingsPaneView(), new ManagePaneView([new ConnectionsSection(),
             new AccountsSection(new(new Dictionary<string, AccountProvider>()))]), new MailPaneView()]);
         var add = AccountSetupLinks.Destination;
         Assert.Equal(ConnectionRoutes.Add("accounts"), add);

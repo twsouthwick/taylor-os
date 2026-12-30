@@ -153,7 +153,7 @@ owner's provider choices, the owner link also watches `IUserProviders.Changed`, 
 providers changes rebuilds every resort.
 
 `TayOs.Provider.Nrcs` binds `ISnowDepthFeature` to resorts with an active USDA NRCS SNOTEL station within 30 km,
-preferring one within 600 m of the resort's elevation. It's off until the owner turns it on in Settings › Connections › Ski resorts
+preferring one within 600 m of the resort's elevation. It's off until the owner turns it on in Manage › Connections › Ski resorts
 (`RequiresSetup`). Until then it makes no requests for them, and resorts inside a coarse offline box around SNOTEL's
 area get an `ISnowDepthSetup` marker whose card region links to turn it on. Once it's on, the link chooses the station
 from a station list that is shared across owners and requested at most daily, even after a failure; if the list has
@@ -178,7 +178,7 @@ reads after one minute. Closing the pane cancels pending reads.
 `IPassConditionsFeature` reports the three nearest passes and keeps each report's direction restrictions, update time,
 agency link, and credit. Providers call `AddPassConditions` to combine their contributions rather than overwrite an
 existing feature. WSDOT matches its RSS reports to its KML locations within 60 km of a resort. Its separate **Mountain
-pass conditions** opt-in under Settings › Connections › Ski resorts defaults to off and doesn't change Traffic cameras. A shared refresh
+pass conditions** opt-in under Manage › Connections › Ski resorts defaults to off and doesn't change Traffic cameras. A shared refresh
 runs at most once per ten minutes, and the Ski card marks the last good reports when a refresh fails.
 
 The NWS provider prefers its forecast over Open-Meteo within a conservative offline footprint. The bundled

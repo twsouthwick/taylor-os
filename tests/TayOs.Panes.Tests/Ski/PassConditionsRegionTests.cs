@@ -47,7 +47,7 @@ public sealed class PassConditionsRegionTests
     private static IRenderedComponent<PassConditionsRegion> Render(BunitContext ui, PassConditionsReport report)
     {
         ui.Services.AddLogging().AddSingleton(TimeProvider.System).AddSingleton(Substitute.For<IPaneFailures>())
-            .AddSingleton(new PaneRoutes([new SettingsPaneView([new ConnectionsSection()])]));
+            .AddSingleton(new PaneRoutes([new ManagePaneView([new ConnectionsSection()])]));
         var feature = Substitute.For<IPassConditionsFeature>();
         feature.ReadAsync(Arg.Any<CancellationToken>()).Returns(report);
         return ui.Render<PassConditionsRegion>(p => p.Add(x => x.Feature, feature)

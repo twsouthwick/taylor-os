@@ -1,6 +1,5 @@
 ﻿@using Microsoft.AspNetCore.Components.Sections
 @using TayOs.Components.Panes
-@using System.Reflection
 @inherits LayoutComponentBase
 @inject PaneRoutes PaneRoutes
 
@@ -29,7 +28,6 @@
 </div>
 
 <SectionOutlet SectionName="@nameof(DashboardToasts)" />
-<DeploymentFooter Revision="@GitRevision" />
 <DesignStyleSync />
 
 <div id="blazor-error-ui" data-nosnippet>
@@ -37,9 +35,3 @@
     <a href="." class="reload">Reload</a>
     <span class="dismiss">🗙</span>
 </div>
-
-@code {
-    private static readonly string? GitRevision = typeof(MainLayout).Assembly
-        .GetCustomAttributes<AssemblyMetadataAttribute>()
-        .FirstOrDefault(attribute => attribute.Key == "GitRevision")?.Value;
-}

@@ -55,7 +55,7 @@ public sealed class SkiTab : ControlPane
         if (resorts.Count == 0)
         {
             yield return new PaneStateControl("ski-empty", PaneRegion.Main, PaneStateKind.Empty,
-                "No ski resorts yet. Add the resorts you ski in Settings to see them here.",
+                "No ski resorts yet. Add the resorts you ski in Manage to see them here.",
                 new("Add ski resorts", default) { Href = Routes.Href(SkiResortsSection.Destination()), SameTab = true });
             yield break;
         }

@@ -30,13 +30,13 @@ opens **Ski** for the details. Only available reports from enabled sources contr
 Choose **Refresh** in Today's command bar to refresh every connected calendar and Inbox at once. It's
 highlighted when a source is stale or its last refresh failed, and shows progress while refreshes run.
 The freshness chip next to it opens Sources without hiding Today. Refresh each connected calendar or
-Inbox and see its last successful sync. Choose which calendars to use in **Settings → Connections** or in
+Inbox and see its last successful sync. Choose which calendars to use in **Manage → Connections** or in
 Calendar's **Calendars** drawer. Unselected calendars don't appear in Calendar, Today or agent runs.
 Today refreshes calendars in the background every 15 minutes and keeps the last good agenda while
 it is cached for up to an hour.
 When jobs are active, the **Running** pill opens **Queue**.
 
-Manage optional services in **Settings → Connections**: Copilot and embeddings are under
+Manage optional services in **Manage → Connections**: Copilot and embeddings are under
 **AI and assistance**, radar and alerts are under **Weather places**, and camera sources are under
 **Traffic cameras**. Turning on a service doesn't connect an account or grant account access.
 
@@ -66,14 +66,14 @@ Open an event to see its details. The **Calendars** drawer shows sync freshness 
 refresh your calendars or change which ones Taylor OS uses. The Calendar pane doesn't offer
 import or clear actions.
 
-To subscribe to a calendar feed, go to **Settings → Connections → Connect an account → ICS calendar** and
+To subscribe to a calendar feed, go to **Manage → Connections → Connect an account → ICS calendar** and
 paste its `https://` or `webcal://` link. The calendar's published name is used unless you enter a
 display name. You can change it under **Update credentials**. Taylor OS hides the saved link and
 keeps the last cached agenda if a refresh fails. Accounts shows a warning until a later refresh
 succeeds. Events published without a time zone use your device's zone in Calendar and Today.
 Scheduled agents use their schedule's zone; agents without a known zone report those events as local times.
 
-To see iCloud, Fastmail, Nextcloud or other CalDAV calendars, go to **Settings → Connections → Connect an account →
+To see iCloud, Fastmail, Nextcloud or other CalDAV calendars, go to **Manage → Connections → Connect an account →
 CalDAV calendar** and enter the server address, your username and an app-specific password (iCloud and
 Fastmail require one). Choose calendar access, task access, or both. If the server rejects the password,
 Accounts asks you to update it. Taylor OS keeps credentials on the configured server origin, so a server

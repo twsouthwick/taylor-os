@@ -1,11 +1,12 @@
 using Microsoft.AspNetCore.Components;
+using TayOs.Components.Panes.Appearance;
 using TayOs.Components.Panes.Settings;
 
 namespace TayOs.Components.Panes;
 
-public sealed class SettingsPaneView(IEnumerable<ISettingsSection> sections) : IPaneView
+public sealed class SettingsPaneView(SettingsBuildInfo? build = null) : IPaneView
 {
-    private readonly ISettingsSection[] _sections = sections.ToArray();
+    private static readonly AppearanceSection Appearance = new();
 
     public const string PaneId = "settings";
 
@@ -13,19 +14,15 @@ public sealed class SettingsPaneView(IEnumerable<ISettingsSection> sections) : I
     public string Title => "Settings";
     public string Icon => "⚙";
     public PaneGroup Group => PaneGroup.Manage;
-    public PaneDestination LandingDestination => new(PaneId);
-
-    public static PaneDestination Destination(string section, string? detail = null) => new(PaneId, section, ItemId: detail);
-
-    public IReadOnlyList<PaneDetailRoute> DetailRoutes =>
-        [.. SettingsSections.Routed(_sections).SelectMany(section => new[] { PaneDetailRoute.ForSection(section.Id) }
-            .Concat(section.DetailRoutes.Select(route => route.WithinSection(section.Id))))];
+    public IReadOnlyList<PaneDetailRoute> DetailRoutes => [PaneDetailRoute.ForSection(Appearance.Id)];
 
     public RenderFragment<PaneViewContext> Content => context => builder =>
     {
         builder.OpenComponent<SettingsTab>(0);
-        builder.AddComponentParameter(1, nameof(SettingsTab.Context), context);
-        builder.AddComponentParameter(2, nameof(SettingsTab.Sections), _sections);
+        builder.AddComponentParameter(1, nameof(SettingsTab.Revision), build?.Revision);
+        builder.AddComponentParameter(2, nameof(SettingsTab.Appearance), Appearance.Content(context));
         builder.CloseComponent();
     };
 }
+
+public sealed record SettingsBuildInfo(string? Revision);
