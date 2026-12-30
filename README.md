@@ -99,7 +99,8 @@ with [private credential accounts](deploy/OPERATIONS.md#private-credential-accou
 and confirm the LAN address when asked; prefer HTTPS so the token isn't sent in clear text. If the
 server is temporarily unavailable, try again after it comes back. To rotate a token, create a new
 one in Home Assistant, select **Update credentials** in Taylor OS, and revoke the old token in Home
-Assistant.
+Assistant. In Accounts, select **Check connection** to verify a saved token without changing it.
+If Home Assistant rejects it, Taylor OS marks the connection for a credential update.
 
 Taylor OS starts with **Sage** (warm white and soft green). Use the theme picker in Settings to
 choose **System** (follows your device), **Paper** (light blue and white), **Midnight** (dark navy), or

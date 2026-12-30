@@ -171,6 +171,31 @@ public sealed class AccountsComponentTests
     }
 
     [Theory]
+    [InlineData(null, false, false)]
+    [InlineData("/fake/check/work", false, true)]
+    [InlineData("/fake/check/work", true, false)]
+    public async Task OnlyAHealthyOptedInConnectionCanBeChecked(string? action, bool needsUpdate, bool canCheck)
+    {
+        // Arrange
+        await using var context = CreateContext();
+        var account = new PaneAccount("work", "Calendar", "Server", "/fake/reconnect/work", "/fake/remove/work",
+            CalendarAccountAccess.Read, AccountsTabTests.Outlook with { CredentialFields = [] })
+        {
+            CheckConnectionAction = action,
+            NeedsReconnect = needsUpdate
+        };
+
+        // Act
+        var card = RenderCard(context, account);
+
+        // Assert
+        if (canCheck)
+            AccountsTabTests.AssertPost(card, action!, "Check connection");
+        else
+            Assert.DoesNotContain("Check connection", card.Markup);
+    }
+
+    [Theory]
     [InlineData(3, false, "Key expires in 3 days.")]
     [InlineData(0, true, "Update your key to use this account again.")]
     public async Task TheAccountCardExplainsKeyExpiryAndOffersAnUpdate(int days, bool expired, string warning)

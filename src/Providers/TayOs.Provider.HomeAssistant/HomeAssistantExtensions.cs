@@ -22,9 +22,10 @@ public static class HomeAssistantExtensions
                 .AddCredentialAccountProvider<HomeAssistantAccountProvider, HomeAssistantAccountRow>(kind,
                     HomeAssistantAccountProvider.Fields, description: "Connect a Home Assistant server with a long-lived access token.",
                     capabilities: [], requireExplicitAccessSelection: true)
-                .AddCredentialAccountAccess(kind.Id, CalendarAccountAccess.ReadId, typeof(ICalendarReadFeature))
-                .AddCredentialAccountAccess(kind.Id, TasksAccountAccess.ReadId, typeof(ITaskReadFeature))
-                .AddCredentialAccountAccess(kind.Id, HomeAccountAccess.ReadId, typeof(IHomeReadFeature));
+                .AddCredentialGrantArea(kind.Id, CalendarAccountAccess.ReadId, typeof(ICredentialConnectionCheck))
+                .AddCredentialGrantArea(kind.Id, TasksAccountAccess.ReadId, typeof(ICredentialConnectionCheck))
+                .AddCredentialGrantArea(kind.Id, HomeAccountAccess.ReadId, typeof(ICredentialConnectionCheck))
+                .AddFeatureProvider<IAccountFeatureContext, HomeAssistantAccountLink>();
         }
     }
 }

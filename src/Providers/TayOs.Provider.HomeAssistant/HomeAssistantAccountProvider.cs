@@ -54,11 +54,9 @@ internal sealed class HomeAssistantAccountProvider : ICredentialAccountProvider
         {
             return await VerifyAsync(client, access, ct) is { } profile ? new CredentialVerification.Accepted(profile) : null;
         }
-        catch (AccountProviderException ex) when (ex.Failure is AccountProviderFailure.ReconnectRequired or AccountProviderFailure.Transient)
+        catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.ReconnectRequired)
         {
-            return new CredentialVerification.Refused(ex.Failure == AccountProviderFailure.ReconnectRequired
-                ? "Home Assistant rejected the access token. Enter a valid token and try again."
-                : "Home Assistant is temporarily unavailable. Try again when the server is reachable.");
+            return new CredentialVerification.Refused("Home Assistant rejected the access token. Enter a valid token and try again.");
         }
     }
 
@@ -67,19 +65,39 @@ internal sealed class HomeAssistantAccountProvider : ICredentialAccountProvider
         if (access.IsEmpty || !SupportedAccess.Contains(access) || client.BaseAddress is not { } address)
             return null;
 
-        try
-        {
-            if (await ReadFieldAsync(client, "api/", "message", ct) != "API running."
-                || string.IsNullOrWhiteSpace(await ReadFieldAsync(client, "api/config", "version", ct)))
-                return null;
-        }
-        catch (JsonException)
-        {
+        if (!await HomeAssistantConnectionCheck.VerifyServerAsync(client, ct))
             return null;
-        }
 
         var id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(address.AbsoluteUri)));
         return new(id, Kind.Label);
+    }
+}
+
+internal sealed class HomeAssistantAccountLink : IFeatureProvider<IAccountFeatureContext>
+{
+    public ValueTask AddFeaturesAsync(IAccountFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+    {
+        if (context.ProviderRow<HomeAssistantAccountRow>() is not null)
+            context.Bind<ICredentialConnectionCheck>(() => new HomeAssistantConnectionCheck(context.Http));
+        return next();
+    }
+}
+
+internal sealed class HomeAssistantConnectionCheck(HttpClient client) : ICredentialConnectionCheck
+{
+    public Task<bool> CheckAsync(CancellationToken ct) => VerifyServerAsync(client, ct);
+
+    internal static async Task<bool> VerifyServerAsync(HttpClient client, CancellationToken ct)
+    {
+        try
+        {
+            return await ReadFieldAsync(client, "api/", "message", ct) == "API running."
+                && !string.IsNullOrWhiteSpace(await ReadFieldAsync(client, "api/config", "version", ct));
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     private static async Task<string?> ReadFieldAsync(HttpClient client, string path, string field, CancellationToken ct)

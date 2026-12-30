@@ -62,7 +62,10 @@ internal static class AccountsPaneInputs
         }
 
         static AccountAccessArea[] Areas(ConnectedAccountScopes scopes, string provider) =>
-            [.. scopes.Areas(provider).Select(area => new AccountAccessArea(area.Definition, area.Scopes, area.IncludesWriteAccess))];
+            [.. scopes.Areas(provider).Select(area => new AccountAccessArea(area.Definition, area.Scopes, area.IncludesWriteAccess)
+            {
+                GrantOnly = !scopes.SupportsArea(provider, area.Definition.Id, includeGrantOnly: false)
+            })];
     }
 
     internal sealed class Link : IFeatureProvider<IUserFeatureContext>
@@ -104,6 +107,8 @@ internal static class AccountsPaneInputs
                     KeyCredential = account.Features.Get<AccountKeyCredential>(),
                     SavedSignInUnreadable = unreadable is not null,
                     UsesUnencryptedHttp = account.Features.Get<AccountCredentialUsesHttp>() is not null,
+                    CheckConnectionAction = account.Features.Get<ICredentialConnectionCheck>() is not null
+                        ? $"{CredentialPrefix}/check/{account.Alias}" : null,
                     PreviousAccessAreas = providers.Unavailable.FirstOrDefault(item => item.ProviderId == account.Provider.Id)?.Areas
                 };
             });

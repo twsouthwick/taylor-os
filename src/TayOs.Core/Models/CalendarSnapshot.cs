@@ -51,6 +51,8 @@ public sealed record CalendarAccount(string Id, string Name, CalendarSnapshot? S
     /// </summary>
     public string? RefreshKey { get; init; }
 
+    public bool CanRefresh { get; init; } = true;
+
     /// <summary>Whether the Calendar pane can import into or clear this account's calendars. Only Outlook supports changes.</summary>
     public bool SupportsChanges { get; init; }
 

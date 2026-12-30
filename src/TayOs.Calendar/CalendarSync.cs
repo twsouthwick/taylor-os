@@ -142,7 +142,8 @@ internal sealed class CalendarSyncAdmission(IConnectedAccountState accounts) : I
 
     public async Task<JobAdmissionDecision> AdmitAsync(ITayOsUser user, TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
     {
-        if (request.ConnectionAlias is not { } alias || await CalendarStore.ReadConnectionAsync(accounts, db, alias, ct) is null)
+        if (request.ConnectionAlias is not { } alias || await CalendarStore.ReadConnectionAsync(accounts, db, alias, ct) is not { } connection
+            || await user.ReadAccountRevisionAsync<ICalendarReadFeature>(alias, ct) != connection.Revision)
         {
             throw new InvalidOperationException("Select an owned account with calendar access to refresh its calendars.");
         }

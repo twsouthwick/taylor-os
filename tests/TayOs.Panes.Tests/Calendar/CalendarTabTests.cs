@@ -354,6 +354,25 @@ public sealed class CalendarTabTests
     }
 
     [Fact]
+    public async Task RefreshQueuesOnlyConnectionsWithAnAvailableCalendarReader()
+    {
+        // Arrange
+        _source.ReadAsync(Arg.Any<CancellationToken>()).Returns([
+            Account("ready", "Work", "primary"),
+            new CalendarAccount("grant-only", "Personal", null, [], null) { CanRefresh = false }
+        ]);
+        await using var ui = CreateContext();
+        var tab = Render(ui);
+
+        // Act
+        await tab.Find(".desktop-drawer .pane-refresh").ClickAsync(new());
+
+        // Assert
+        var request = Assert.IsType<TabWorkRequest>(Assert.Single(_orchestrator.ReceivedCalls()).GetArguments()[0]);
+        Assert.Equal("ready", request.ConnectionAlias);
+    }
+
+    [Fact]
     public async Task UnsyncedAccountsCanRefreshAndAFailedAccountDoesNotBlockTheRest()
     {
         _source.ReadAsync(Arg.Any<CancellationToken>()).Returns(new[] {

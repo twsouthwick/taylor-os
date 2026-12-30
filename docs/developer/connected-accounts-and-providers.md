@@ -33,6 +33,10 @@ optional `Help` text is shown with it, so a provider can explain, for example, t
 app-specific password without the shared form naming a vendor.
 Set `requireExplicitAccessSelection: true` at registration to start new connections with no access
 selected, including when a pane asks for access. Credential updates keep the saved selection.
+Use `AddCredentialGrantArea` when Connections can save a grant before that area has a working
+feature; these grants aren't offered by pane setup. A credential provider can bind
+`ICredentialConnectionCheck` to use the saved account client when the owner selects **Check
+connection** in Accounts. Binding the feature must not probe the server.
 
 Derive the provider's internal row from `CredentialAccountRow` and use `ProviderAccountRow.Configure`
 in that provider's schema. `ProviderAccountStore<TRow>` protects the entire address and credential

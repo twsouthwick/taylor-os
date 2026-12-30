@@ -81,8 +81,7 @@ public sealed class HomeAssistantProviderTests
     [Theory]
     [InlineData(null)]
     [InlineData(HttpStatusCode.ServiceUnavailable)]
-    [InlineData(HttpStatusCode.Unauthorized)]
-    public async Task DistinguishesAnUnavailableOrRestartingServerFromARejectedToken(HttpStatusCode? status)
+    public async Task ReportsAnUnavailableOrRestartingServerAsTransient(HttpStatusCode? status)
     {
         // Arrange
         await using var host = CreateHost();
@@ -93,11 +92,28 @@ public sealed class HomeAssistantProviderTests
         using var client = fake.Client(new(new Uri(Server + "/"), $"Bearer {Token}"));
 
         // Act
+        var failure = await Assert.ThrowsAsync<AccountProviderException>(
+            () => Provider(host).CheckAsync(client, HomeAccountAccess.Read, default));
+
+        // Assert
+        Assert.Equal(AccountProviderFailure.Transient, failure.Failure);
+        Assert.Single(fake.Requests);
+    }
+
+    [Fact]
+    public async Task ARejectedSubmittedTokenReturnsASafeReason()
+    {
+        // Arrange
+        await using var host = CreateHost();
+        var fake = new FakeServer { Respond = _ => new(HttpStatusCode.Unauthorized) };
+        using var client = fake.Client(new(new Uri(Server + "/"), $"Bearer {Token}"));
+
+        // Act
         var result = await Provider(host).CheckAsync(client, HomeAccountAccess.Read, default);
 
         // Assert
         var reason = Assert.IsType<CredentialVerification.Refused>(result).Reason;
-        Assert.Contains(status == HttpStatusCode.Unauthorized ? "rejected the access token" : "temporarily unavailable", reason);
+        Assert.Contains("rejected the access token", reason);
         Assert.DoesNotContain(Token, reason);
         Assert.Single(fake.Requests);
     }
@@ -141,10 +157,8 @@ public sealed class HomeAssistantProviderTests
         Assert.Empty(fake.Requests);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task SavingAccessDoesNotBindReadersEvenWhenTheRowMatches(bool matchingProvider)
+    [Fact]
+    public async Task SavingAccessDoesNotBindDataReadersOrAutomaticallyContactTheServer()
     {
         // Arrange
         await using var host = CreateHost();
@@ -154,14 +168,34 @@ public sealed class HomeAssistantProviderTests
         var access = CalendarAccountAccess.Read | TasksAccountAccess.Read | HomeAccountAccess.Read;
 
         // Act
-        var account = await host.BindCredentialAsync(ProviderId, new("instance", "Home Assistant"), credential, client, access,
-            matchingProvider: matchingProvider);
+        var account = await host.BindCredentialAsync(ProviderId, new("instance", "Home Assistant"), credential, client, access);
 
         // Assert
         Assert.Equal(access, account.Access);
         Assert.Null(account.Features.Get<ICalendarReadFeature>());
         Assert.Null(account.Features.Get<ITaskReadFeature>());
-        Assert.Null(account.Features.Get<IHomeReadFeature>());
+        Assert.Empty(fake.Requests);
+    }
+
+    [Theory]
+    [InlineData(true, true, true)]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
+    public async Task OnlyAnOwnedProviderRowWithSelectedAccessBindsTheSavedConnectionCheck(
+        bool matchingProvider, bool selected, bool canCheck)
+    {
+        // Arrange
+        await using var host = CreateHost();
+        var credential = new ServerAccountCredential(new Uri(Server + "/"), $"Bearer {Token}");
+        var fake = new FakeServer();
+        using var client = fake.Client(credential);
+
+        // Act
+        var account = await host.BindCredentialAsync(ProviderId, new("instance", "Home Assistant"), credential, client,
+            selected ? HomeAccountAccess.Read : ConnectedAccountAccess.None, matchingProvider: matchingProvider);
+
+        // Assert
+        Assert.Equal(canCheck, account.Features.Get<ICredentialConnectionCheck>() is not null);
         Assert.Empty(fake.Requests);
     }
 

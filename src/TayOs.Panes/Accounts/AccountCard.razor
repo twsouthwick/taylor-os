@@ -88,6 +88,10 @@
             }
         </div>
     }
+    @if (!Account.SavedSignInUnreadable && !NeedsUpdate && Account.CheckConnectionAction is { } checkAction)
+    {
+        <AccountActionForm Action="@checkAction" Label="Check connection" />
+    }
     <PaneActionConfirmation Label="Remove account" AccessibleLabel="@($"Remove account {Account.DisplayName}")"
                             Prompt="@($"Disconnect {Account.DisplayName} from Taylor OS?")">
         <AccountActionForm Action="@Account.RemoveAction" Label="Confirm removal" Kind="AccountActionKind.Danger" />

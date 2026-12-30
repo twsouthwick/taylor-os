@@ -140,6 +140,14 @@ public static class TayOsBuilderExtensions
             return tayOs;
         }
 
+        /// <summary>Offers a grant in Connections without advertising it to feature setup.</summary>
+        public ITayOsBuilder AddCredentialGrantArea(string provider, string access, params Type[] features)
+        {
+            tayOs.Builder.Services.PostConfigure<ConnectedAccountScopeOptions>(options =>
+                options.AddCredentialAccess(provider, access, features, includesWriteAccess: false, grantOnly: true));
+            return tayOs;
+        }
+
         /// <summary>Registers a capability of a provider-managed account that has no external credentials.</summary>
         public ITayOsBuilder AddLocalAccountAccess(string provider, string access, params Type[] features) =>
             tayOs.AddCredentialAccountAccess(provider, access, features);

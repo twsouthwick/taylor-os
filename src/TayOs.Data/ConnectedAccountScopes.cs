@@ -18,12 +18,14 @@ internal sealed class ConnectedAccountScopes(IOptions<ConnectedAccountScopeOptio
     public ConnectedAccountAccess Supported(string provider) =>
         new(Areas(provider).Select(area => area.Definition.Id));
 
-    public bool SupportsArea(string provider, string access) =>
-        _options.Area(access) is not null
-            && _options.IncludingReads(new(access)).Ids.All(id => HasMapping(provider, id));
+    public ConnectedAccountAccess SupportedForSetup(string provider) =>
+        new(_options.Requests.Where(request => request.Provider == provider && SupportsArea(provider, request.Access, includeGrantOnly: false))
+            .Select(request => request.Access));
 
-    private bool HasMapping(string provider, string access) =>
-        _options.Requests.Any(request => request.Provider == provider && request.Access == access);
+    public bool SupportsArea(string provider, string access, bool includeGrantOnly = true) =>
+        _options.Area(access) is not null
+            && _options.IncludingReads(new(access)).Ids.All(id => _options.Requests.Any(request =>
+                request.Provider == provider && request.Access == id && (includeGrantOnly || !request.GrantOnly)));
 
     public AccountAccessDefinition? Area(string id) => _options.Area(id);
 

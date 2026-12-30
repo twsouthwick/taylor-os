@@ -54,6 +54,12 @@ public abstract record CredentialVerification
 /// <summary>Safe Settings marker for a private credential connection that uses unencrypted HTTP.</summary>
 public sealed record AccountCredentialUsesHttp;
 
+/// <summary>An opt-in, owner-initiated check using the saved account's authenticated client.</summary>
+public interface ICredentialConnectionCheck
+{
+    Task<bool> CheckAsync(CancellationToken ct);
+}
+
 public interface ICredentialAccountProvider : IAccountProvider
 {
     /// <summary>Use key-specific Settings labels, including for keys with no expiry.</summary>
