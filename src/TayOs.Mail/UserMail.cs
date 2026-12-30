@@ -25,13 +25,15 @@ internal sealed class UserMail(ITayOsUser user, IServiceProvider services) : IUs
 
     internal MailAccounts Accounts => field ??= Create<MailAccounts>(user);
     internal InboxStore InboxStore => field ??= Create<InboxStore>(user);
+    internal IInboxStore InboxSyncStore => field ??= ResolveStore<IInboxStore>();
     internal InboxMessageThreadSource ThreadSource => field ??= Create<InboxMessageThreadSource>(InboxStore, user);
     internal MailFolderStore FolderStore => field ??= Create<MailFolderStore>(user);
+    private IMailFolderStore FolderSyncStore => field ??= ResolveStore<IMailFolderStore>();
     internal MessageBodyStore Bodies => field ??= Create<MessageBodyStore>(user);
-    internal SentMailStore Sent => field ??= Create<SentMailStore>(user);
-    internal SentMailSync SentSync => field ??= Create<SentMailSync>(Sent, Bodies);
-    internal MailFolderSync FolderSync => field ??= Create<MailFolderSync>(FolderStore);
+    internal SentMailSync SentSync => field ??= Create<SentMailSync>(FolderSyncStore, Bodies);
+    internal MailFolderSync FolderSync => field ??= Create<MailFolderSync>(FolderSyncStore);
     internal InboxBriefingStore BriefingStore => field ??= Create<InboxBriefingStore>(user);
+    internal IInboxBriefingSource BriefingSource => field ??= ResolveStore<IInboxBriefingSource>();
     internal InboxTriageStore TriageStore => field ??= Create<InboxTriageStore>(user);
     internal CleanupPlanStore CleanupPlanStore => field ??= Create<CleanupPlanStore>(user);
     internal CleanupInstructionStore CleanupInstructionStore => field ??= Create<CleanupInstructionStore>(user);
@@ -47,7 +49,7 @@ internal sealed class UserMail(ITayOsUser user, IServiceProvider services) : IUs
     public IInboxBriefings Briefings => BriefingStore;
     public ISavedTodayInbox SavedToday => field ??= new SavedTodayInbox(InboxStore, BriefingStore);
     public IInboxTriage Triage => TriageStore;
-    public IMailFolderSelection FolderSelection => field ??= Create<MailFolderSelection>(Accounts, FolderStore);
+    public IMailFolderSelection FolderSelection => field ??= Create<MailFolderSelection>(Accounts, FolderSyncStore);
     public IMailFolderBrowsing Folders => field ??= Create<MailFolderBrowsing>(FolderStore, Accounts);
     public ICleanupPlans CleanupPlans => CleanupPlanStore;
     public ICleanupInstructions CleanupInstructions => CleanupInstructionStore;
@@ -61,6 +63,10 @@ internal sealed class UserMail(ITayOsUser user, IServiceProvider services) : IUs
 
     private T Create<T>(params object[] arguments) => ActivatorUtilities.CreateInstance<T>(services, arguments);
 
+    // An override can supply a test store; the default receives the opened owner explicitly, never from DI.
+    private T ResolveStore<T>() where T : class =>
+        services.GetService<T>() ?? services.GetRequiredService<Func<ITayOsUser, T>>()(user);
+
     private sealed class SavedTodayInbox(InboxStore inbox, InboxBriefingStore briefings) : ISavedTodayInbox
     {
         public Task<InboxToday> ReadNeedsYouAsync(CancellationToken ct) => inbox.ReadForPaperAsync(ct);
@@ -73,6 +79,13 @@ internal static class MailUserRegistration
     extension(ITayOsBuilder builder)
     {
         /// <summary>Adds the Mail owner link to the user chain.</summary>
-        internal ITayOsBuilder AddMailUser() => builder.AddFeatureProvider<IUserFeatureContext, MailUserLink>();
+        internal ITayOsBuilder AddMailUser()
+        {
+            var services = builder.Builder.Services;
+            services.TryAddSingleton<Func<ITayOsUser, IInboxStore>>(_ => user => UserMail.Of(user).InboxStore);
+            services.TryAddSingleton<Func<ITayOsUser, IMailFolderStore>>(_ => user => UserMail.Of(user).FolderStore);
+            services.TryAddSingleton<Func<ITayOsUser, IInboxBriefingSource>>(_ => user => UserMail.Of(user).BriefingStore);
+            return builder.AddFeatureProvider<IUserFeatureContext, MailUserLink>();
+        }
     }
 }

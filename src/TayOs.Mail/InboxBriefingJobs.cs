@@ -29,7 +29,7 @@ internal sealed class DigestInboxBriefingJobHandler(TimeProvider clock) : IJobHa
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken ct)
     {
         var alias = context.Job.ConnectionAlias ?? throw new InvalidOperationException("An Inbox briefing requires a connection.");
-        var source = UserMail.Of(context.User).BriefingStore;
+        var source = UserMail.Of(context.User).BriefingSource;
         var snapshot = await source.ReadInputsAsync(alias, Limit + 1, ct)
             ?? throw new JobReconnectException("Reconnect the account in Accounts before refreshing the briefing.");
         var rows = snapshot.Messages;

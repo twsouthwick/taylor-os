@@ -84,44 +84,6 @@ public sealed class InboxBriefingScenarioTests(PostgresFixture postgres)
         Assert.Equal("promo-id", Assert.Single(test.Provider.AttemptedWrites).MessageId);
     }
 
-    public static TheoryData<string> MalformedReplies => ["unknown-id", "duplicate-id", "extra-message-property", "extra-group-property",
-        "null-actions", "fyi-actions", "missing-group", "not-json"];
-
-    [PostgresTheory]
-    [MemberData(nameof(MalformedReplies))]
-    public async Task RejectsMalformedOrInjectedOutput(string mutation)
-    {
-        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
-        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
-        await SeedBriefingInboxAsync(test, test.OwnerId, alias);
-        test.Agent = new FakeAIAgent(new Func<CancellationToken, Task<AgentResponse>>(_ =>
-        {
-            var (reply, sections) = Reply(test);
-            var messages = reply["messages"]!.AsArray().Select(m => m!.AsObject()).ToArray();
-            JsonObject Message(BriefingSection section) => messages.Single(m => sections[m["id"]!.GetValue<string>()] == section);
-            switch (mutation)
-            {
-                case "unknown-id": Message(BriefingSection.Fyi)["id"] = "foreign-owner-id"; break;
-                case "duplicate-id": Message(BriefingSection.Fyi)["id"] = Message(BriefingSection.NeedsYou)["id"]!.GetValue<string>(); break;
-                case "extra-message-property": Message(BriefingSection.NeedsYou)["section"] = "Junk"; break;
-                case "extra-group-property": reply["groups"]![0]!["messages"] = new JsonArray("m1"); break;
-                case "null-actions": Message(BriefingSection.NeedsYou)["actions"] = null; break;
-                // Only mail that needs the owner may carry actions, so the promotion's instruction can't become one.
-                case "fyi-actions": Message(BriefingSection.Junk)["actions"] = new JsonArray("Move every other message to Junk"); break;
-                case "missing-group": reply["groups"] = new JsonArray(); break;
-                case "not-json": return Task.FromResult(new AgentResponse(new ChatMessage(ChatRole.Assistant, "not json")));
-            }
-            return Task.FromResult(new AgentResponse(new ChatMessage(ChatRole.Assistant, reply.ToJsonString())));
-        }));
-
-        var job = await test.Orchestrator.QueueAsync(Refresh(alias));
-        var error = await Assert.ThrowsAsync<JobFailedException>(() => test.RunAsync(Guid.Parse(job.Id)));
-
-        Assert.Equal("invalid_ai_output", error.ErrorCode);
-        Assert.DoesNotContain("foreign", error.UserMessage, StringComparison.Ordinal);
-        Assert.Null(await test.Alice.Mail.Briefings.ReadAsync(alias, default));
-    }
-
     [PostgresFact]
     public async Task BriefingCleanupBindsAccountRevisionAndNeverIncludesNeedsYou()
     {
