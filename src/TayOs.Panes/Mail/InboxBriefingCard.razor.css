@@ -19,7 +19,7 @@
 .inbox-briefing h3 { font-size: 1rem; margin: 0; }
 .inbox-briefing h4 { font-size: 0.9rem; margin: 1rem 0 0.35rem; }
 .inbox-briefing p { margin: 0.5rem 0; }
-.inbox-briefing details { border-top: 1px solid var(--line); }
+.inbox-briefing details { border-top: var(--separator); }
 .inbox-briefing summary { padding: 0.45rem 0; cursor: pointer; }
 
 @media (max-width: 56rem), (pointer: coarse) {
@@ -49,7 +49,7 @@
     justify-content: space-between;
     padding-top: 0.5rem;
     margin-top: 0.6rem;
-    border-top: 1px solid var(--line);
+    border-top: var(--separator);
     background: var(--surface);
 }
 

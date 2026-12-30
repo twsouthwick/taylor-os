@@ -225,7 +225,7 @@ internal static class AgentDefinitionReviewer
 }
 
 /// <summary>Queues and reads the owner's definition reviews. Each review is one owner-scoped job.</summary>
-internal sealed class AgentDefinitionReviews(ITayOsUser user, Func<IJobStateStore> jobStateStore,
+internal sealed class AgentDefinitionReviews(ITayOsUser user, IAgentRunRecordStore records,
     AgentRunToolBindings tools, AgentSourceChoices choices)
 {
     public async Task<PrivateAgentReview> RequestAsync(PrivateAgentDraft draft, bool approved, CancellationToken ct)
@@ -280,16 +280,11 @@ internal sealed class AgentDefinitionReviews(ITayOsUser user, Func<IJobStateStor
         {
             return null;
         }
-        JobState? job;
-        await using (var db = await user.Data.CreateDbContextAsync(ct))
-        {
-            job = await jobStateStore().Query(db).SingleOrDefaultAsync(job => job.Id == id && job.Kind == AgentJobKinds.ReviewDefinition, ct);
-        }
-        if (job is null)
+        if (await records.FindAsync(user, id, [AgentJobKinds.ReviewDefinition], ct) is not { } job)
         {
             return null;
         }
-        var input = jobStateStore().TryReadInput(job, out var json) ? AgentDefinitionReviewJobHandler.ReadInput(json) : null;
+        var input = AgentDefinitionReviewJobHandler.ReadInput(job.InputJson);
         if (input is null)
         {
             return new(id, new(null, null, "", "", []), progress) { Error = "This review can't be read. Request a new review." };
@@ -301,9 +296,9 @@ internal sealed class AgentDefinitionReviews(ITayOsUser user, Func<IJobStateStor
                 AgentReviewResult? result = null;
                 try
                 {
-                    if (jobStateStore().TryReadResult(job, out var saved))
+                    if (await records.ReadResultAsync(user, job.Id, ct) is { } saved)
                     {
-                        result = saved?.GetSection<AgentReviewResult>(AgentDefinitionReviewer.Section);
+                        result = JsonSerializer.Deserialize<JobResult>(saved)?.GetSection<AgentReviewResult>(AgentDefinitionReviewer.Section);
                     }
                 }
                 catch (JsonException)
@@ -404,7 +399,7 @@ internal sealed class AgentDefinitionReviewAdmission : IJobAdmissionPolicy
 
 /// <summary>Runs one review turn with no tools and saves only the validated proposals and notes.</summary>
 internal sealed class AgentDefinitionReviewJobHandler(IOptionsMonitor<AgentRunOptions> options, TimeProvider time,
-    IJobStateStore jobStates, ITransientFailureDetector failures) : IJobHandler<AgentReviewPayload>
+    IAgentRunRecordStore records, ITransientFailureDetector failures) : IJobHandler<AgentReviewPayload>
 {
     public async Task<JobOutcome> RunAsync(AgentReviewPayload payload, JobContext context, CancellationToken ct)
     {
@@ -430,16 +425,8 @@ internal sealed class AgentDefinitionReviewJobHandler(IOptionsMonitor<AgentRunOp
         {
             throw AgentRunToolBindings.AccessChanged();
         }
-        AgentReviewInput? input = null;
-        await using (var db = await context.User.Data.CreateDbContextAsync(ct))
-        {
-            var job = await jobStates.Query(db).SingleOrDefaultAsync(
-                job => job.Id == context.Job.Id && job.Kind == AgentJobKinds.ReviewDefinition, ct);
-            if (job is not null && job.OwnerId == context.User.Id && jobStates.TryReadInput(job, out var json))
-            {
-                input = ReadInput(json);
-            }
-        }
+        var job = await records.FindAsync(context.User, context.Job.Id, [AgentJobKinds.ReviewDefinition], ct);
+        var input = ReadInput(job?.InputJson);
         if (input is null || input.ReviewId != payload.ReviewId)
         {
             throw new JobFailedException("agent_review_configuration",

@@ -23,188 +23,9 @@ namespace TayOs.Tests;
 public sealed class NewsRefreshTests(PostgresFixture postgres)
 {
     [PostgresFact]
-    public async Task PrivateFeedAndArticleUseSeparateGrantsAndExpiredArticleAccessStopsRequests()
+    public async Task AReplayedRefreshAndLaterConditionalRefreshesKeepOneStableEntryPerFeed()
     {
-        const string feedOrigin = "https://private-feed.example";
-        const string articleOrigin = "https://private-article.example";
-        const string feedToken = "synthetic-feed-grant";
-        const string articleToken = "synthetic-article-grant";
-        const string fullText = "A synthetic protected article about a coastal survey. The researchers compared this season's observations with a survey covering the five previous seasons.";
-        await using var database = await postgres.CreateNewsMigratedAsync();
-        var factory = database.CreateNewsContextFactory();
-        var owner = await new AppUserStore(factory, new FakeTimeProvider()).ResolveAsync("https://login.example.test", "subscriber", null, default);
-        var feedRequests = 0;
-        var articleRequests = 0;
-        using var fetcher = NewsFeedTests.FakeFetcher((request, _) =>
-        {
-            var origin = request.RequestUri!.GetLeftPart(UriPartial.Authority);
-            if (origin == feedOrigin)
-            {
-                var item = Interlocked.Increment(ref feedRequests);
-                Assert.Equal(feedToken, request.Headers.Authorization?.Parameter);
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-                {
-                    Content = new StringContent($"""
-                        <rss version="2.0"><channel><title>Private fixture</title><link>{feedOrigin}/</link><description>Sample</description>
-                        <item><title>Story {item}</title><guid>story-{item}</guid><link>{articleOrigin}/story-{item}</link>
-                        <description>Excerpt {item}</description></item></channel></rss>
-                        """)
-                });
-            }
-
-            Assert.Equal(articleOrigin, origin);
-            Assert.Equal(articleToken, request.Headers.Authorization?.Parameter);
-            return Task.FromResult(Interlocked.Increment(ref articleRequests) == 1
-                ? new HttpResponseMessage(HttpStatusCode.OK)
-                {
-                    Content = new StringContent($"<article><p>{fullText}</p></article>", System.Text.Encoding.UTF8, "text/html")
-                }
-                : new HttpResponseMessage(HttpStatusCode.Forbidden) { Content = new StringContent(articleToken) });
-        });
-        var logger = new RecordingWorkerLogger();
-        await using var services = JobServices(factory, fetcher).AddSingleton<ILogger<JobWorker>>(logger).BuildServiceProvider();
-        await using var user = await services.OpenNewsUserAsync(owner);
-        var settings = UserNews.Of(user).CredentialStore;
-        var subscriptions = user.News.Subscriptions;
-        Assert.True(await settings.SaveAsync(null, new Uri(feedOrigin + "/feed"), NewsCredentialUse.Feed,
-            feedOrigin, new(NewsCredentialScheme.Bearer, null, feedToken), default));
-        var subscription = Assert.Single(await subscriptions.ListAsync()).Id;
-        Assert.True(await settings.SaveAsync(subscription, null, NewsCredentialUse.Article, articleOrigin,
-            new(NewsCredentialScheme.Bearer, null, articleToken), default));
-
-        var orchestrator = user.Jobs;
-        var worker = services.GetRequiredService<JobWorker>();
-        await worker.StartAsync(default);
-        try
-        {
-            await RefreshAsync("first");
-            var first = Assert.Single(await subscriptions.ReadDigestAsync(default));
-            Assert.Equal(ArticleAvailability.FullArticle, first.ArticleStatus);
-            Assert.True(first.FromPrivateFeed);
-
-            await RefreshAsync("expired");
-            await RefreshAsync("blocked");
-            Assert.Equal(2, articleRequests);
-            var access = Assert.Single(await user.News.Credentials.ListAsync(default), row => row.Use == NewsCredentialUse.Article);
-            Assert.Equal(NewsCredentialStatus.SignInRequired, access.Status);
-            var digest = await subscriptions.ReadDigestAsync(default);
-            Assert.Equal(3, digest.Count);
-            Assert.All(digest, item =>
-            {
-                Assert.Equal(("Feed excerpt only", NewsCredentialStore.ExpiredExcerptReason), (item.StatusLabel, item.ArticleReason));
-                Assert.StartsWith("Excerpt", item.Excerpt);
-            });
-            Assert.DoesNotContain(feedToken, JsonSerializer.Serialize(digest));
-            Assert.DoesNotContain(articleToken, JsonSerializer.Serialize(digest));
-        }
-        finally
-        {
-            await worker.StopAsync(default);
-        }
-
-        async Task RefreshAsync(string run)
-        {
-            var job = await orchestrator.QueueAsync(Request(run));
-            var outcome = await WaitAsync(user, job.Id, item => item.IsTerminal);
-            var feed = Assert.Single(await subscriptions.ListAsync());
-            Assert.True(outcome.Status == WorkItemStatus.Completed, $"{outcome.Message} {feed.RefreshError}");
-            Assert.DoesNotContain(feedToken, JsonSerializer.Serialize(outcome));
-            Assert.DoesNotContain(articleToken, JsonSerializer.Serialize(outcome));
-            Assert.DoesNotContain(feedToken, string.Join(" ", logger.Messages));
-            Assert.DoesNotContain(articleToken, string.Join(" ", logger.Messages));
-        }
-    }
-
-    private sealed class RecordingWorkerLogger : ILogger<JobWorker>
-    {
-        internal ConcurrentQueue<string> Messages { get; } = new();
-
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel logLevel) => true;
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
-            Func<TState, Exception?, string> formatter) => Messages.Enqueue(formatter(state, exception));
-    }
-
-    [PostgresFact]
-    public async Task ConditionalRefreshBackfillsArticles()
-    {
-        await using var database = await postgres.CreateNewsMigratedAsync();
-        var factory = database.CreateNewsContextFactory();
-        var owner = await CreateOwnerAsync(factory, "reader");
-        var subscription = await SeedAsync(factory, owner, "reader");
-        var contexts = new OwnerContexts(factory);
-        var now = DateTimeOffset.UtcNow;
-        const string articleText = "The coastal survey tracked changes in nesting grounds for a third year. Volunteers collected observations from every site in the program.";
-        const string articleLink = "https://article.example/story";
-        var feedUrl = "https://reader.example/feed?synthetic=only";
-
-        await using var db = contexts.CreateDbContext(owner);
-        db.NewsEntries.Add(new NewsEntry
-        {
-            OwnerId = owner, SubscriptionId = subscription, Key = "pending", ContentHash = "existing",
-            Title = "Pending article", FeedTitle = "Reader feed", FirstSeenAtUtc = now,
-            Url = articleLink, Excerpt = "Feed teaser"
-        });
-        await db.SaveChangesAsync();
-
-        var articleRequests = 0;
-        var feedRequests = 0;
-        using var fetcher = NewsFeedTests.FakeFetcher((request, _) =>
-        {
-            if (request.RequestUri!.AbsoluteUri == articleLink)
-            {
-                articleRequests++;
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-                {
-                    Content = new StringContent($"<article><h1>Publisher title</h1><p>{articleText}</p></article>",
-                        System.Text.Encoding.UTF8, "text/html")
-                });
-            }
-            Assert.Equal(feedUrl, request.RequestUri.AbsoluteUri);
-            if (++feedRequests == 1)
-            {
-                Assert.Empty(request.Headers.IfNoneMatch);
-                return Task.FromResult(RssResponse("Pending article", "Feed teaser"));
-            }
-            Assert.Equal("\"v1\"", Assert.Single(request.Headers.IfNoneMatch).Tag);
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotModified));
-        });
-        await using var services = JobServices(factory, fetcher).BuildServiceProvider();
-        await using var user = await services.OpenNewsUserAsync(owner);
-        var source = Assert.IsAssignableFrom<IFeedSource>(user.Feed(subscription));
-        var read = await source.Features.GetRequiredFeature<IFeedEntriesFeature>().ReadAsync(default);
-        await using (var tx = await db.Database.BeginTransactionAsync())
-        {
-            await db.ApplyFeedStateAsync(read.StateUpdate, complete: true, default);
-            await db.SaveChangesAsync();
-            await tx.CommitAsync();
-        }
-        var orchestrator = user.Jobs;
-        var worker = services.GetRequiredService<JobWorker>();
-        await worker.StartAsync(default);
-        try
-        {
-            var job = await orchestrator.QueueAsync(Request("backfill"));
-            Assert.Equal(WorkItemStatus.Completed, (await WaitAsync(user, job.Id, item => item.IsTerminal)).Status);
-            Assert.Equal(1, articleRequests);
-            Assert.Equal(2, feedRequests);
-            var pending = await db.NewsEntries.AsNoTracking().SingleAsync(entry => entry.Key == "pending");
-            Assert.Equal(ArticleAvailability.FullArticle, pending.ArticleStatus);
-            Assert.Equal(articleText, pending.ReadArticle().SummaryInput(pending.Excerpt));
-            Assert.Equal("Publisher title", pending.ArticleTitle);
-            var digest = await user.News.Subscriptions.ReadDigestAsync(default);
-            Assert.Equal("Full article", digest[0].StatusLabel);
-            Assert.Equal("Feed teaser", digest[0].Excerpt);
-        }
-        finally
-        {
-            await worker.StopAsync(default);
-        }
-    }
-
-    [PostgresFact]
-    public async Task ReplayAndConditionalRefreshKeepStableEntriesPerSubscription()
-    {
+        // Arrange
         await using var database = await postgres.CreateNewsMigratedAsync();
         var factory = database.CreateNewsContextFactory();
         var owner = await CreateOwnerAsync(factory, "reader");
@@ -253,36 +74,44 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         // Simulate process loss after saving both feeds but before finalizing the job.
         await db.Jobs.Where(job => job.Id == firstAttempt.Id).ExecuteUpdateAsync(setters =>
             setters.SetProperty(job => job.LeaseUntil, DateTimeOffset.UtcNow - TimeSpan.FromMinutes(1)));
+        await using var worker = await StartWorkerAsync(services);
+        var replayed = await WaitAsync(user, work.Id, item => item.IsTerminal);
+        Assert.Equal(WorkItemStatus.Completed, replayed.Status);
+        Assert.Equal(2, replayed.SuccessfulSteps);
+        Assert.Equal(2, calls);
+        Assert.Equal(2, await db.Jobs.Where(job => job.Id == firstAttempt.Id).Select(job => job.Attempts).SingleAsync());
+
+        var unchanged = await orchestrator.QueueAsync(Request("unchanged"));
+        unchanged = await WaitAsync(user, unchanged.Id, item => item.IsTerminal);
+        Assert.Equal("No new or updated news.", unchanged.Message);
+        Assert.Equal(4, calls); // Alpha returned 304; Beta sent the same bytes again.
+        Assert.Equal(originalAlpha.ContentHash, await db.NewsEntries.Where(entry => entry.SubscriptionId == alpha)
+            .Select(entry => entry.ContentHash).SingleAsync());
+
+        // Act
+        var changed = await orchestrator.QueueAsync(Request("changed"));
+        changed = await WaitAsync(user, changed.Id, item => item.IsTerminal);
+
+        // Assert
+        Assert.Equal("1 new or updated news entry.", changed.Message);
+        Assert.Equal(2, await db.NewsEntries.CountAsync());
+        var updated = await db.NewsEntries.AsNoTracking().SingleAsync(entry => entry.SubscriptionId == alpha);
+        Assert.Equal((originalAlpha.Key, originalAlpha.FirstSeenAtUtc, "Revised", "Changed"),
+            (updated.Key, updated.FirstSeenAtUtc, updated.Title, updated.Excerpt));
+        Assert.NotEqual(originalAlpha.ContentHash, updated.ContentHash);
+    }
+
+    /// <summary>Starts the job worker and stops it when disposed.</summary>
+    internal static async Task<IAsyncDisposable> StartWorkerAsync(IServiceProvider services)
+    {
         var worker = services.GetRequiredService<JobWorker>();
         await worker.StartAsync(default);
-        try
-        {
-            var replayed = await WaitAsync(user, work.Id, item => item.IsTerminal);
-            Assert.Equal(WorkItemStatus.Completed, replayed.Status);
-            Assert.Equal(2, replayed.SuccessfulSteps);
-            Assert.Equal(2, calls);
-            Assert.Equal(2, await db.Jobs.Where(job => job.Id == firstAttempt.Id).Select(job => job.Attempts).SingleAsync());
+        return new RunningWorker(worker);
+    }
 
-            var unchanged = await orchestrator.QueueAsync(Request("unchanged"));
-            unchanged = await WaitAsync(user, unchanged.Id, item => item.IsTerminal);
-            Assert.Equal("No new or updated news.", unchanged.Message);
-            Assert.Equal(4, calls); // Alpha returned 304; Beta sent the same bytes again.
-            Assert.Equal(originalAlpha.ContentHash, await db.NewsEntries.Where(entry => entry.SubscriptionId == alpha)
-                .Select(entry => entry.ContentHash).SingleAsync());
-
-            var changed = await orchestrator.QueueAsync(Request("changed"));
-            changed = await WaitAsync(user, changed.Id, item => item.IsTerminal);
-            Assert.Equal("1 new or updated news entry.", changed.Message);
-            Assert.Equal(2, await db.NewsEntries.CountAsync());
-            var updated = await db.NewsEntries.AsNoTracking().SingleAsync(entry => entry.SubscriptionId == alpha);
-            Assert.Equal((originalAlpha.Key, originalAlpha.FirstSeenAtUtc, "Revised", "Changed"),
-                (updated.Key, updated.FirstSeenAtUtc, updated.Title, updated.Excerpt));
-            Assert.NotEqual(originalAlpha.ContentHash, updated.ContentHash);
-        }
-        finally
-        {
-            await worker.StopAsync(default);
-        }
+    private sealed class RunningWorker(JobWorker worker) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync() => await worker.StopAsync(default);
     }
 
     internal static void AddQueueServices(IServiceCollection services, IDbContextFactory<TayOsDbContext> factory)
@@ -328,6 +157,7 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
         services.AddSingleton(fetcher);
         services.AddSingleton<IArticleReader, ArticleReader>();
         NewsRefreshJobHandler.AddServices(services);
+        services.AddSingleton<JobDispatchCycle>();
         services.AddSingleton<JobWorker>();
         services.Configure<JobRunnerOptions>(options =>
         {

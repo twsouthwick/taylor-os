@@ -1,6 +1,5 @@
 [
-  { "id": "taylor", "displayName": "Taylor" },
-  { "id": "material", "displayName": "Material" },
   { "id": "fluent", "displayName": "Fluent" },
+  { "id": "material", "displayName": "Material" },
   { "id": "cupertino", "displayName": "Cupertino" }
 ]

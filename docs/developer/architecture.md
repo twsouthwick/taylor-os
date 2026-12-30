@@ -98,7 +98,7 @@ Good examples:
 - Account features: Google's account link binds Gmail's implementations of the Mail
   feature contracts, so Mail asks the connected account for `IInboxChangesFeature` without knowing the
   vendor. See [connected accounts and features](connected-accounts-and-providers.md#connected-accounts-and-features).
-- Retention: `DatabaseRetention` prunes the platform's data, then runs every registered `IRetentionPolicy`.
+- Retention: `DatabaseRetention` runs every registered `IRetentionPolicy` once an hour, including the platform's job-history policy. It implements `IScheduledWork`, so one sweep can run without the hosted loop.
   Mail registers its own policy instead of Data deleting Mail rows.
 - Today controls: each pane descriptor returns its own `IPaneView.TodayControls`, and Today composes them
   without referencing other panes.

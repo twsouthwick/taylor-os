@@ -18,7 +18,7 @@
     gap: 0.2rem 0.6rem;
     position: relative;
     padding: 0.45rem 0.5rem;
-    border-bottom: 1px solid var(--line);
+    border-bottom: var(--separator);
 }
 
 .weather-daily__day[aria-current] {
@@ -37,7 +37,7 @@
 
 .weather-daily__name {
     grid-area: name;
-    font-weight: 600;
+    font-weight: var(--weight-label);
     white-space: nowrap;
 }
 
@@ -100,7 +100,7 @@
 }
 
 .weather-daily__high {
-    font-weight: 600;
+    font-weight: var(--weight-label);
 }
 
 .weather-daily__low,
@@ -111,7 +111,7 @@
 .weather-daily--unavailable {
     color: var(--text-muted);
     font-size: 0.8rem;
-    font-weight: 400;
+    font-weight: normal;
 }
 
 .weather-daily__range {
@@ -151,7 +151,7 @@
 }
 
 .weather-daily__label {
-    font-weight: 600;
+    font-weight: var(--weight-label);
 }
 
 .visually-hidden {

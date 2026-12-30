@@ -4,7 +4,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 0.5rem;
-    font-weight: 600;
+    font-weight: var(--weight-label);
     overflow-wrap: anywhere;
 }
 
@@ -57,7 +57,7 @@ button.traffic-map-pin {
     color: var(--surface);
     box-shadow: 0 0 0 var(--control-border-width) var(--text-muted);
     font-size: 0.7rem;
-    font-weight: 800;
+    font-weight: var(--weight-strong);
 }
 
 .traffic-map-pin:is(:hover, :focus-visible, [aria-expanded="true"]) {

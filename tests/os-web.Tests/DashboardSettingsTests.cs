@@ -88,9 +88,9 @@ public sealed class DashboardSettingsTests
         var select = settings.Find(".appearance-pickers .design-picker select");
         Assert.Single(settings.FindAll(".appearance-pickers .theme-picker select"));
         Assert.Equal("Design", settings.Find(".design-picker span").TextContent);
-        Assert.Equal(["Taylor", "Material", "Fluent", "Cupertino"], select.QuerySelectorAll("option").Select(option => option.TextContent));
-        Assert.Equal(["taylor", "material", "fluent", "cupertino"], select.QuerySelectorAll("option").Select(option => option.GetAttribute("value")));
-        Assert.Equal("taylor", select.QuerySelector("option[selected]")?.GetAttribute("value"));
+        Assert.Equal(["Fluent", "Material", "Cupertino"], select.QuerySelectorAll("option").Select(option => option.TextContent));
+        Assert.Equal(["fluent", "material", "cupertino"], select.QuerySelectorAll("option").Select(option => option.GetAttribute("value")));
+        Assert.Equal("fluent", select.QuerySelector("option[selected]")?.GetAttribute("value"));
 
         select.Change("cupertino");
 
@@ -108,15 +108,15 @@ public sealed class DashboardSettingsTests
         using var ui = CreateDashboardContext();
         var designs = new FakeDesignStyles();
         var owner = Guid.NewGuid();
-        designs.Save(owner, "taylor");
+        designs.Save(owner, "fluent");
         if (transient)
             designs.FailNextSave = new TimeoutException();
         var settings = RenderAppearance(ui, DesignUser(designs, owner));
 
         settings.Find(".design-picker select").Change(chosen);
 
-        Assert.Equal("taylor", designs.Saved(owner));
-        Assert.Equal("taylor", settings.Find(".design-picker option[selected]").GetAttribute("value"));
+        Assert.Equal("fluent", designs.Saved(owner));
+        Assert.Equal("fluent", settings.Find(".design-picker option[selected]").GetAttribute("value"));
         Assert.Contains(message, settings.Markup);
 
         // A poll deadline reloads the picker but leaves the notice until the next save attempt.
@@ -156,7 +156,7 @@ public sealed class DashboardSettingsTests
         var settings = RenderAppearance(ui, DesignUser(designs, owner));
 
         designs.Save(Guid.NewGuid(), "material");
-        Assert.Equal("taylor", settings.Find(".design-picker option[selected]").GetAttribute("value"));
+        Assert.Equal("fluent", settings.Find(".design-picker option[selected]").GetAttribute("value"));
 
         designs.Save(owner, "material");
         settings.WaitForAssertion(() => Assert.Equal("material", settings.Find(".design-picker option[selected]").GetAttribute("value")));
@@ -183,19 +183,21 @@ public sealed class DashboardSettingsTests
 
         // A poll deadline without a change doesn't restyle the document again.
         designs.Poll(owner);
-        designs.Save(owner, "taylor");
-        sync.WaitForAssertion(() => Assert.Equal(["material", "taylor"], apply.Invocations.Select(call => call.Arguments[0])));
+        designs.Save(owner, "cupertino");
+        sync.WaitForAssertion(() => Assert.Equal(["material", "cupertino"], apply.Invocations.Select(call => call.Arguments[0])));
     }
 
     [Fact]
-    public void DesignCatalogStartsWithTaylorAndEveryStyleIsDefinedInTheStylesheet()
+    public void DesignCatalogStartsWithFluentAndEveryOtherStyleIsDefinedInTheStylesheet()
     {
         var catalog = DesignStyles.Load();
         var stylesheet = File.ReadAllText(Path.Combine(PaneLayoutPage.Repository, "src", "os-web", "wwwroot", "designs.css"));
 
-        Assert.Equal("taylor", catalog.Default.Id);
-        Assert.Contains("material", catalog.Styles.Select(style => style.Id));
-        Assert.All(catalog.Styles, style => Assert.Contains($":root[data-design=\"{style.Id}\"]", stylesheet));
+        Assert.Equal(["fluent", "material", "cupertino"], catalog.Styles.Select(style => style.Id));
+        Assert.Equal("fluent", catalog.Default.Id);
+        Assert.Equal("fluent", catalog.Resolve("taylor").Id);
+        Assert.All(catalog.Styles.Skip(1), style => Assert.Contains($":root[data-design=\"{style.Id}\"]", stylesheet));
+        Assert.DoesNotContain("data-design=\"taylor\"", stylesheet);
     }
 
     [Theory]

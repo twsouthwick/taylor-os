@@ -87,7 +87,7 @@
     gap: 0 0.35rem;
     min-height: 2.1rem;
     font-size: 0.75rem;
-    font-weight: 600;
+    font-weight: var(--weight-label);
     line-height: 1.05rem;
 }
 
@@ -96,7 +96,7 @@
 }
 
 .weather-hourly__time {
-    font-weight: 600;
+    font-weight: var(--weight-label);
 }
 
 .weather-hourly__sky {
@@ -117,12 +117,12 @@
 
 .weather-hourly__temperature {
     font-size: 1.15rem;
-    font-weight: 600;
+    font-weight: var(--weight-label);
 }
 
 .weather-hourly__temperature--unavailable {
     font-size: 0.85rem;
-    font-weight: 400;
+    font-weight: normal;
     color: var(--text-muted);
 }
 
@@ -160,7 +160,7 @@
 }
 
 .weather-hourly__label {
-    font-weight: 600;
+    font-weight: var(--weight-label);
 }
 
 .visually-hidden {

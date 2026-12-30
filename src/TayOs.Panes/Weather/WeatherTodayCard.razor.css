@@ -21,7 +21,7 @@
 }
 
 .weather-today__sky {
-    font-weight: 600;
+    font-weight: var(--weight-label);
 }
 
 .weather-today__sky ::deep .weather-condition > svg {
@@ -31,7 +31,7 @@
 
 .weather-today__temperature {
     font-size: 1.6rem;
-    font-weight: 700;
+    font-weight: var(--weight-strong);
     color: var(--accent);
 }
 
@@ -58,7 +58,7 @@
 }
 
 .weather-today__facts dt { font-size: 0.8rem; color: var(--text-muted); }
-.weather-today__facts dd { margin: 0; font-weight: 600; }
+.weather-today__facts dd { margin: 0; font-weight: var(--weight-label); }
 
 .weather-today__updated {
     display: flex;

@@ -14,8 +14,6 @@ TayOs.AI.Tests/Unit/EmbeddingRegistrationTests.cs
 TayOs.AI.Tests/Unit/EndpointEmbeddingGeneratorTests.cs
 TayOs.AI.Tests/Unit/UserCopilotLinkTests.cs
 TayOs.Agents.Tests/AgentRunCardLiveTests.cs
-TayOs.Agents.Tests/AgentRunTests.Cards.cs
-TayOs.Agents.Tests/AgentRunTests.Reviews.cs
 TayOs.Agents.Tests/AgentRunTests.Schedules.cs
 TayOs.Agents.Tests/AgentRunTests.Subagents.cs
 TayOs.Agents.Tests/AgentRunTests.cs
@@ -73,9 +71,6 @@ TayOs.News.Tests/Data/NewsPublisherStoreTests.cs
 TayOs.News.Tests/Data/NewsSubscriptionStoreTests.cs
 TayOs.News.Tests/NewsFeedTests.cs
 TayOs.News.Tests/NewsOpmlRefreshTests.cs
-TayOs.News.Tests/NewsRefreshPaneTests.cs
-TayOs.News.Tests/NewsRefreshSchedulingTests.cs
-TayOs.News.Tests/NewsRefreshTests.cs
 TayOs.News.Tests/RssFeedStateTests.cs
 TayOs.News.Tests/Unit/DigestNewsJobHandlerTests.cs
 TayOs.News.Tests/Unit/FeedSourceLinksTests.cs
@@ -83,7 +78,6 @@ TayOs.News.Tests/Unit/NewsArticleTests.cs
 TayOs.News.Tests/Unit/NewsCredentialSettingsTests.cs
 TayOs.News.Tests/Unit/NewsOpmlSyncTests.cs
 TayOs.News.Tests/Unit/NewsPublisherCatalogTests.cs
-TayOs.News.Tests/Unit/NewsRefreshJobHandlerTests.cs
 TayOs.News.Tests/Unit/NewsServiceDefaultsTests.cs
 TayOs.News.Tests/Unit/NewsSourceHelperTests.cs
 TayOs.News.Tests/Unit/NewsSubscriptionUnitTests.cs

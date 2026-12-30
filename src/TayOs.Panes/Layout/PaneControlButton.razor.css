@@ -7,18 +7,19 @@ button[data-warning="true"]:not(:disabled), a[data-warning="true"]:not([aria-dis
     display: inline-flex;
     align-items: center;
     min-height: var(--control-height);
-    padding: 0.4rem 0.7rem;
-    border: 1px solid var(--control-border);
+    padding: var(--control-padding);
+    border: var(--control-border-width) solid var(--button-border-color);
     border-radius: var(--radius-button);
-    background: var(--surface);
-    color: var(--text);
-    font-size: 0.875rem;
-    font-weight: 600;
+    background: var(--button-bg);
+    color: var(--button-text);
+    font-size: var(--button-font-size);
+    font-weight: var(--button-weight);
+    letter-spacing: var(--button-tracking);
     text-decoration: none;
 }
 
 .pane-link-button[href]:hover {
-    background: var(--state-hover);
+    background: var(--button-hover-bg);
 }
 
 .pane-link-button[aria-disabled="true"] {
@@ -48,8 +49,8 @@ a.pane-action[data-action="primary"][href]:hover, button.pane-action[data-action
 }
 
 .pane-action[data-action="destructive"] {
-    border-color: currentColor;
-    background: transparent;
+    border-color: var(--button-destructive-border-color);
+    background: var(--button-destructive-bg);
     color: var(--danger);
 }
 

@@ -5,16 +5,16 @@ using TayOs.Models;
 namespace TayOs.Jobs;
 
 /// <summary>
-/// Runs every registered <see cref="AccountSyncSchedule"/>: it lists every owner's due connections in a system scope, opens
-/// each owner's user and queues the schedule's job when an account has the schedule's feature. It never reads account
-/// data itself.
+/// Runs every registered <see cref="AccountSyncSchedule"/>: it lists every owner's due connections, opens each owner's
+/// user and queues the schedule's job when an account has the schedule's feature. It never reads account data itself.
 /// </summary>
 internal sealed class AccountSyncScheduler(
     IOwnerScopeFactory scopes,
+    IAccountSyncDueConnections dueConnections,
     IEnumerable<AccountSyncSchedule> schedules,
     TimeProvider time,
     ITransientFailureDetector failures,
-    ILogger<AccountSyncScheduler> logger) : BackgroundService
+    ILogger<AccountSyncScheduler> logger) : BackgroundService, IScheduledWork
 {
     private readonly AccountSyncSchedule[] _schedules = [.. schedules];
 
@@ -31,17 +31,7 @@ internal sealed class AccountSyncScheduler(
         {
             do
             {
-                foreach (var schedule in _schedules)
-                {
-                    try
-                    {
-                        await EnqueueDueAsync(schedule, stoppingToken);
-                    }
-                    catch (Exception ex) when (failures.IsTransient(ex) && !stoppingToken.IsCancellationRequested)
-                    {
-                        logger.LogWarning(ex, "Could not schedule {Kind} jobs; trying again later.", schedule.Kind);
-                    }
-                }
+                await RunOnceAsync(stoppingToken);
             }
             while (await timer.WaitForNextTickAsync(stoppingToken));
         }
@@ -50,20 +40,30 @@ internal sealed class AccountSyncScheduler(
         }
     }
 
-    /// <summary>Queues <paramref name="schedule"/>'s job for each due account that has its feature, and returns how many.</summary>
-    public async Task<int> EnqueueDueAsync(AccountSyncSchedule schedule, CancellationToken ct)
+    /// <summary>Runs every schedule once. A schedule's transient failure is logged and doesn't stop the others.</summary>
+    public async Task RunOnceAsync(CancellationToken ct)
+    {
+        foreach (var schedule in _schedules)
+        {
+            try
+            {
+                await EnqueueDueAsync(schedule, ct);
+            }
+            catch (Exception ex) when (failures.IsTransient(ex) && !ct.IsCancellationRequested)
+            {
+                logger.LogWarning(ex, "Could not schedule {Kind} jobs; trying again later.", schedule.Kind);
+            }
+        }
+    }
+
+    /// <summary>Queues <paramref name="schedule"/>'s job for each due account that has its feature.</summary>
+    private async Task EnqueueDueAsync(AccountSyncSchedule schedule, CancellationToken ct)
     {
         var now = time.GetUtcNow();
-        IReadOnlyList<(Guid OwnerId, string Alias)> due;
-        await using (var scope = await scopes.CreateSystemScopeAsync())
-        {
-            due = await scope.ServiceProvider.GetRequiredService<IAccountSyncScheduleStore>()
-                .ListDueAsync(schedule.Kind, now - schedule.Interval, ct);
-        }
+        var due = await dueConnections.ListAsync(schedule.Kind, now - schedule.Interval, ct);
 
         // One request per account and interval slot, so a replay in the same slot returns the same job.
         var slot = now.UtcTicks / schedule.Interval.Ticks;
-        var queued = 0;
         foreach (var owner in due.GroupBy(connection => connection.OwnerId))
         {
             IOpenTayOsUser opened;
@@ -91,7 +91,6 @@ internal sealed class AccountSyncScheduler(
                     await user.Jobs.QueueAsync(new TabWorkRequest(
                         $"account-sync:{schedule.Kind}:{alias}:{slot}", schedule.Source, schedule.Title,
                         Kind: schedule.Kind, ConnectionAlias: alias), ct);
-                    queued++;
                 }
                 catch (InvalidOperationException ex)
                 {
@@ -100,7 +99,6 @@ internal sealed class AccountSyncScheduler(
                 }
             }
         }
-        return queued;
     }
 }
 
@@ -111,8 +109,12 @@ internal static class AccountSyncSchedulerExtensions
         /// <summary>Registers the scheduler that runs every module's <see cref="AccountSyncSchedule"/>.</summary>
         public IServiceCollection AddAccountSyncScheduler()
         {
+            if (services.Any(descriptor => descriptor.ServiceType == typeof(AccountSyncScheduler)))
+                return services;
             services.TryAddSingleton(TimeProvider.System);
-            services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, AccountSyncScheduler>());
+            services.AddSingleton<AccountSyncScheduler>();
+            services.AddHostedService(sp => sp.GetRequiredService<AccountSyncScheduler>());
+            services.AddSingleton<IScheduledWork>(sp => sp.GetRequiredService<AccountSyncScheduler>());
             return services;
         }
     }

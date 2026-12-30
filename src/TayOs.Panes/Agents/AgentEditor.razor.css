@@ -12,7 +12,7 @@
 
 .agent-editor-row + .agent-editor-row {
   padding-top: .75rem;
-  border-top: 1px solid var(--line);
+  border-top: var(--separator);
 }
 
 .agent-editor-row h4 {
@@ -94,7 +94,7 @@
   min-width: 0;
   margin-block: .75rem;
   padding-top: .75rem;
-  border-top: 1px solid var(--line);
+  border-top: var(--separator);
 }
 
 .agent-review h4,

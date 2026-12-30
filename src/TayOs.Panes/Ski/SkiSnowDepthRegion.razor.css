@@ -30,7 +30,7 @@
 .ski-snow__fact dd {
     margin: 0;
     font-size: 1.15rem;
-    font-weight: 600;
+    font-weight: var(--weight-label);
     font-variant-numeric: tabular-nums;
 }
 

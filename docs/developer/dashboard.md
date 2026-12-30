@@ -349,9 +349,27 @@ The web app uses standard CSS custom properties in two stylesheets, loaded from 
   color tokens such as `--surface`, `--text`, `--accent` and the `--shadow` color. Palettes hold
   colors only.
 - `src/os-web/wwwroot/designs.css` holds the design style (`data-design` on `<html>`): shape,
-  elevation, typography, density, strokes, focus and interaction states. Taylor is defined on
-  `:root` and `:root[data-design="taylor"]`, so it's the fallback when there is no attribute.
-  Each other style overrides the tokens in its own `:root[data-design="..."]` rule.
+  elevation, typography, density, strokes, focus and interaction states, and how navigation,
+  lists, cards, buttons, fields and switches look. Fluent is defined on `:root`, so it's the
+  default and the fallback for a missing or unknown attribute. Material and Cupertino override
+  the tokens in their own `:root[data-design="..."]` rules.
+
+The three styles differ well beyond radius and shadow:
+
+| Part | Fluent (default) | Material | Cupertino |
+|---|---|---|---|
+| Navigation | Neutral selected item with an accent bar (an underline on horizontal tabs), small corners | Pill-shaped tonal indicator | Selected item filled with the accent |
+| Lists | Full-width 1px dividers, compact rows | No dividers; roomier rows | Hairline dividers, taller rows |
+| Cards and surfaces | Stroked panes and cards, cards with a light shadow | Elevated, borderless panes and cards; cards are tinted with the accent | Panes take the page background; cards are borderless, unshadowed groups on it |
+| Buttons | Outlined secondary, 4px corners, outlined destructive | Outlined pill secondary with accent label, tonal destructive | Borderless accent-tinted secondary, plain destructive label |
+| Fields and switches | Stroked fields with a stronger bottom edge and accent underline on focus; small outlined switch | Filled fields with a bottom indicator; tall pill switch whose thumb grows | Rounded, evenly stroked 44px fields; wide switch that fills with the success color |
+| Type | Semibold headings, compact scale | Large regular headlines, medium labels, tracked buttons | Bold, tightly tracked titles |
+| Focus | 2px text-colored ring with an inner surface ring | 3px accent ring, offset 2px | 4px soft accent halo that hugs the control |
+
+Font stacks are local only. Each style lists its preferred font and then local relatives (Fluent:
+Segoe UI, Selawik, Noto Sans; Material: Roboto, Droid Sans, Arimo or Liberation Sans; Cupertino:
+the Apple system font, Helvetica, Nimbus Sans). The type scale, weights and tracking differ too, so
+the styles stay distinct when every preferred font is missing.
 
 Shared form controls live in `app.css`; Blazor's isolated styles handle component layout and
 consume the same tokens. Any style works with any palette, so design tokens reference palette
@@ -359,24 +377,33 @@ colors rather than defining their own.
 
 | Group | Tokens |
 |---|---|
-| Shape | `--radius-xsmall`, `--radius-small`, `--radius`, `--radius-large`, `--radius-pill`; component shapes `--radius-button`, `--radius-field` (text fields and selects) and `--radius-card` |
-| Surfaces | `--surface-card`, derived from palette colors |
+| Shape | `--radius-xsmall`, `--radius-small`, `--radius`, `--radius-large`, `--radius-pill`; component shapes `--radius-button`, `--radius-field` (text fields and selects), `--radius-card` and `--radius-nav` (navigation items) |
+| Surfaces | `--surface-pane`, `--pane-border-color` and `--pane-shadow` (a pane's outer surface); `--surface-card`, `--card-border-color`, `--card-border` and `--card-shadow` (cards and sections). All derive from palette colors |
 | Elevation | `--elevation-1` (raised controls), `--elevation-2` (dialogs), `--elevation-3` (popovers and toasts), `--elevation-bar` and `--elevation-sheet` (bottom-docked surfaces) |
-| Typography | `--font-body`, `--font-heading`, `--font-mono`, `--heading-weight` (H1), `--subheading-weight` (H2–H5) |
+| Typography | `--font-body`, `--font-heading`, `--font-mono`, `--font-editorial`; `--type-h1`, `--type-h2`, `--type-h3`, `--heading-tracking`; `--heading-weight` (H1), `--title-weight` (H2), `--subheading-weight` (H3–H5); `--weight-label` (emphasized labels), `--weight-strong` (strong values) and `--weight-medium` (medium metadata) |
 | Density | `--control-height-small`, `--control-height`, `--control-height-large`, `--field-min-height`, `--control-padding`, `--touch-target`, `--space-1`…`--space-6`, `--workspace-width`, `--gutter`, `--panel-padding` |
 | Strokes and focus | `--control-border-width`, `--focus-ring`, `--focus-ring-width`, `--focus-ring-offset`, `--focus-ring-inner` (optional inner stroke for shared controls) |
 | Selection | `--selected-indicator-width` (inset bar on the current row), `--selected-ring-width` (inset ring on the selected item) |
+| Navigation | `--nav-selected-bg`, `--nav-selected-text`, `--nav-selected-weight`, `--nav-selected-indicator` (vertical navigation) and `--tab-selected-indicator` (horizontal tabs and segmented navigation) |
+| Lists | `--separator` (from `--separator-width` and `--separator-color`) for row and section dividers, `--list-row-padding` |
+| Buttons | `--button-bg`, `--button-text`, `--button-border-color`, `--button-weight`, `--button-font-size`, `--button-tracking`, `--button-hover-bg`, `--button-pressed-bg`; `--button-destructive-bg` and `--button-destructive-border-color` |
+| Fields | `--field-bg`, `--field-border-color`, `--field-border-bottom-color`, `--field-focus-indicator` |
+| Switches | `--switch-width`, `--switch-height`, `--switch-thumb`, `--switch-thumb-checked`, `--switch-track`, `--switch-track-border`, `--switch-thumb-color`, `--switch-track-checked`, `--switch-thumb-checked-color`, `--switch-thumb-shadow`. `app.css` styles every `input[type="checkbox"][role="switch"]` |
 | States | `--state-hover` and `--state-pressed` (neutral controls), `--state-hover-accent` (accent-tinted controls), `--state-hover-filled`, `--state-hover-filled-text` and `--state-hover-filled-button` (filled primary links and pane actions, their text, and native filled buttons) |
 
-**Panes use tokens only.** Pane and shell styles take radii, shadows, font stacks, control
-heights, focus rings and hover backgrounds from these tokens, never literal values; `0`, `none`,
-`inherit` and `50%` circles are fine. No pane, controller or renderer switches on the design
-style or palette. `DesignTokenStyleTests` fails when a stylesheet adds a literal `border-radius`,
-`box-shadow` or `font-family`. The printable Today Paper, the weather radar map and calendar
-swatch colors keep their own styling and are excluded.
+**Panes use tokens only.** Pane and shell styles take radii, shadows, font stacks, font weights,
+control heights, focus rings and hover backgrounds from these tokens, never literal values; `0`,
+`none`, `inherit`, `normal` (a regular-weight reset) and `50%` circles are fine. Use `--separator`
+for row and section dividers and the card tokens for card-like surfaces. No pane, controller or
+renderer switches on the design style or palette. `DesignTokenStyleTests` fails when a stylesheet
+adds a literal `border-radius`, `box-shadow`, `font-family` or `font-weight`. The printable Today
+Paper (`today-paper.css` and `TodayPaper.razor.css`) keeps its newspaper weights and shadows, and
+the weather radar map keeps its data styling; both are intentionally independent of the style and
+excluded. Calendar swatch colors also keep their own styling.
 
 The theme and design are owner preferences. `wwwroot/designs.json` is the static, data-only catalog of styles:
-each entry's stable `id` and `displayName`, in picker order, with the default first. The host embeds it
+each entry's stable `id` and `displayName`, in picker order, with the default (Fluent) first. A missing or
+unknown saved style, including a retired one, renders as the default with no notice. The host embeds it
 (it isn't served) and registers it as `DesignStyleCatalog`. `user.Design` (`IUserDesign`) reads the
 owner's effective style and saves a new one through `user.Data`, rejecting IDs the catalog doesn't list;
 the platform stores it in `dashboard_preferences` and publishes `IUserDesign.Changed` after the
