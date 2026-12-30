@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
+using TayOs.Accounts;
 using TayOs.Models;
 using TayOs.Services;
 using TayOs.Ai;
@@ -154,8 +155,8 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
         var accounts = await PostgresTestDatabase.CreateAccountStoreAsync("graph", alice, contexts.For(alice),
             protection, clock, changes, jobStates, new CopilotSessionLifecycle(jobStates));
         var tokens = new DelegatedTokens("synthetic-access", "synthetic-refresh", Now.AddHours(1), "client");
-        await accounts.SaveGrantAsync(null, new ProviderAccount("first", "first@example.test"), tokens, default);
-        await accounts.SaveGrantAsync(null, new ProviderAccount("second", "second@example.test"), tokens, default);
+        await accounts.SaveGrantAsync(null, new ProviderAccount("first", "first@example.test"), tokens, default, MailAccountAccess.Read);
+        await accounts.SaveGrantAsync(null, new ProviderAccount("second", "second@example.test"), tokens, default, MailAccountAccess.Read);
         var connections = (await accounts.LoadAllAsync(default)).Select(a => a.ConnectionId).ToList();
         var removed = await AddSessionAsync(contexts, alice,
             await AddJobAsync(contexts, alice, WorkItemStatus.Completed, 1, connections[0]), 1, CopilotSessionStatus.Completed, Now);

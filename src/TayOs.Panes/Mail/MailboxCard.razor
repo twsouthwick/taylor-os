@@ -13,7 +13,7 @@
     @if (!Mailbox.CanReadMail)
     {
         <span>Taylor OS can't read mail for this account.</span>
-        <MissingAccountAccess Alias="@Mailbox.Alias" Access="ConnectedAccountAccess.MailRead" />
+        <MissingAccountAccess Alias="@Mailbox.Alias" Access="MailAccountAccess.Read" Label="Read mail" />
     }
     else
     {

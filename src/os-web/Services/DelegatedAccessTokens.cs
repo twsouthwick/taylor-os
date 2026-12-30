@@ -48,13 +48,26 @@ internal sealed class DelegatedAccessTokens(IProviderAccountStore accounts, Conn
 }
 
 internal sealed class AccountBindingClients(ConnectedAccountSettings settings, IDelegatedTokenRefresher tokenRefresher,
-    IHttpClientFactory http, CredentialAccountHttp credentials, TimeProvider time, ILogger<ConnectedAccountResolver> logger) : IAccountBindingClients
+    IHttpClientFactory http, CredentialAccountHttp credentials, TimeProvider time, ILogger<ConnectedAccountResolver> logger,
+    CredentialAccessTokens credentialTokens) : IAccountBindingClients
 {
     internal const string HttpClientName = "TaylorOS.InboxSync";
 
-    public HttpClient CreateCredentialClient(ServerAccountCredential credential, Func<CancellationToken, Task> rejected,
-        bool needsUpdate, Func<CancellationToken, Task> checkConnection) =>
-        credentials.Create(credential, rejected, needsUpdate, checkConnection);
+    public HttpClient CreateCredentialClient(Guid owner, AccountGrant grant, ServerAccountCredential credential,
+        ICredentialAccountTokenSource? source, Func<CancellationToken, Task> rejected, bool needsUpdate,
+        Func<CancellationToken, Task> checkConnection)
+    {
+        if (source is null)
+            return credentials.Create(credential, rejected, needsUpdate, checkConnection);
+
+        var key = new CredentialAccessTokens.Key(owner, grant.Provider, grant.ConnectionId, grant.Revision);
+        return credentials.Create(credential, token =>
+        {
+            credentialTokens.Remove(key);
+            return rejected(token);
+        }, needsUpdate, checkConnection, token => credentialTokens.GetAsync(key, source, credential, checkConnection, token),
+            generation => credentialTokens.Remove(key, generation));
+    }
 
     public (HttpClient Client, IAccessTokenSource Tokens, bool IsCurrentClient) CreateDelegatedClient(
         IProviderAccountStore store, AccountGrant grant, Func<CancellationToken, Task> checkConnection)
@@ -75,6 +88,13 @@ internal static class AccountBindingClientsExtensions
             services.TryAddSingleton<IDelegatedTokenRefresher, DelegatedTokenRefresher>();
             services.TryAddScoped<IAccountBindingClients, AccountBindingClients>();
             services.TryAddSingleton<CredentialAccountHttp>();
+            services.TryAddSingleton<CredentialAccessTokens>();
+            services.TryAddSingleton<CredentialConfirmations>();
+            services.TryAddSingleton<CredentialPrivateNetwork>();
+            services.TryAddSingleton<CredentialAccountConfirmation>();
+            services.AddOptions<CredentialPrivateNetworkOptions>().BindConfiguration(CredentialPrivateNetwork.Section)
+                .Validate(CredentialPrivateNetwork.IsValid, "Private account ranges must be inside an enabled private address family.")
+                .ValidateOnStart();
             services.AddHttpClient(CredentialAccountHttp.ClientName)
                 .ConfigurePrimaryHttpMessageHandler(CredentialAccountHttp.CreateTransport)
                 .RemoveAllLoggers();

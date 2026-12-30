@@ -190,7 +190,7 @@ internal sealed class MailFolderSelection(MailAccounts accounts, IMailFolderStor
             await store.UnwatchAsync(alias, folderId, ct);
             return MailFolderWatchResult.Saved;
         }
-        if (!grant.Access.HasFlag(ConnectedAccountAccess.MailRead))
+        if (!grant.Access.Contains(MailAccountAccess.Read))
         {
             return MailFolderWatchResult.MailReadRequired;
         }
@@ -217,7 +217,7 @@ internal sealed class MailFolderSelection(MailAccounts accounts, IMailFolderStor
     private async Task<IMailFoldersFeature?> FeatureAsync(string alias, CancellationToken ct)
     {
         var grant = await accounts.GetGrantAsync(alias, ct);
-        if (grant is null || !grant.Access.HasFlag(ConnectedAccountAccess.MailRead))
+        if (grant is null || !grant.Access.Contains(MailAccountAccess.Read))
         {
             return null;
         }

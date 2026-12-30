@@ -2,14 +2,18 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
 using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.OAuth;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using TayOs.Components.Panes;
@@ -31,13 +35,6 @@ internal static class ConnectedAccountOAuth
     private const string IntentKey = "intent";
     private const string ReturnToKey = "returnTo";
     internal static readonly TimeSpan FlowLifetime = TimeSpan.FromMinutes(10);
-
-    private static readonly (string Name, ConnectedAccountAccess Read, ConnectedAccountAccess Write)[] AccessFields =
-    [
-        ("mailAccess", ConnectedAccountAccess.MailRead, ConnectedAccountAccess.MailWrite),
-        ("calendarAccess", ConnectedAccountAccess.CalendarRead, ConnectedAccountAccess.CalendarWrite),
-        ("tasksAccess", ConnectedAccountAccess.TasksRead, ConnectedAccountAccess.TasksWrite),
-    ];
 
     extension(IHostApplicationBuilder builder)
     {
@@ -142,7 +139,8 @@ internal static class ConnectedAccountOAuth
                 ConnectedAccountScopes scopes, TimeProvider time) => BeginAsync(provider, null, context, antiforgery, settings, scopes, time));
             routes.MapPost("/{provider}/reconnect/{id:guid}", (string provider, Guid id, HttpContext context, IAntiforgery antiforgery,
                 ConnectedAccountScopes scopes, TimeProvider time) => BeginAsync(provider, id, context, antiforgery, settings, scopes, time));
-            CredentialAccountEndpoints.Map(routes);
+            if (settings.CredentialProviders.Count != 0)
+                CredentialAccountEndpoints.Map(routes);
             routes.MapPost("/remove/{id:guid}", async (Guid id, HttpContext context, IAntiforgery antiforgery,
                 IEnumerable<AccountProviderDefinition> providers) =>
             {
@@ -194,7 +192,7 @@ internal static class ConnectedAccountOAuth
             RedirectUri = AccountsUrl(context, "failed"), IssuedUtc = time.GetUtcNow(), Scope = scopes.Requested(registration.Provider, selected)
         };
         SetSetup(properties, setup);
-        properties.Items.Add(AccessKey, ((int)selected).ToString(CultureInfo.InvariantCulture));
+        properties.Items.Add(AccessKey, string.Join(',', selected.Ids));
         properties.Items.Add(OwnerKey, user.Id.ToString("N"));
         properties.Items.Add(SessionKey, sessionId);
         if (id is Guid connectionId)
@@ -236,7 +234,7 @@ internal static class ConnectedAccountOAuth
                 FromChooser = form[ConnectionRoutes.FromChooserQuery] == "true",
             };
             if (setup.Unavailable || form.ContainsKey(ReturnToKey) && setup.ReturnTo is null
-                || setup.Intent is { } intent && !scopes.SupportsArea(provider, intent.ReadAccess))
+                || setup.Intent is { } intent && !scopes.Supported(provider).Contains(intent.ReadAccess))
             {
                 return false;
             }
@@ -246,33 +244,36 @@ internal static class ConnectedAccountOAuth
             return false;
         }
 
-        foreach (var value in form[AccessKey])
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var id in form[AccessKey])
         {
-            if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var area)
-                || !scopes.SupportsArea(provider, (ConnectedAccountAccess)area))
+            if (id is null || !scopes.SupportsArea(provider, id))
             {
                 return false;
             }
-            selected |= (ConnectedAccountAccess)area;
+            ids.Add(id);
         }
-        // Post the native radio values so a quick submit cannot send a stale choice from the Blazor circuit.
-        foreach (var (name, read, write) in AccessFields)
+        foreach (var (name, values) in form)
         {
-            var values = form[name];
-            if (values.Count == 0 || (values.Count == 1 && values[0] == "0"))
+            const string prefix = AccessKey + ".";
+            if (!name.StartsWith(prefix, StringComparison.Ordinal))
             {
                 continue;
             }
-            if (values.Count != 1 || !int.TryParse(values[0], NumberStyles.None, CultureInfo.InvariantCulture, out var area)
-                || ((ConnectedAccountAccess)area != read && (ConnectedAccountAccess)area != write)
-                || !scopes.SupportsArea(provider, (ConnectedAccountAccess)area))
+            var read = name[prefix.Length..];
+            if (scopes.Area(read) is not { WriteId: { } write } || !scopes.SupportsArea(provider, read)
+                || values.Count != 1 || values[0] is not { } id)
             {
                 return false;
             }
-            selected |= (ConnectedAccountAccess)area;
+            if (id == "0")
+                continue;
+            if ((id != read && id != write) || !scopes.SupportsArea(provider, id))
+                return false;
+            ids.Add(id);
         }
-        selected = selected.IncludingReads();
-        return (selected & ~scopes.Supported(provider)) == 0;
+        selected = scopes.IncludingReads(new(ids));
+        return scopes.Supported(provider).Contains(selected);
     }
 
     internal static void SetSetup(AuthenticationProperties properties, AccountSetupContext? setup)
@@ -324,26 +325,30 @@ internal static class ConnectedAccountOAuth
 internal static class CredentialAccountEndpoints
 {
     private const int MaxFormBytes = 32 * 1024;
+    private const string ConfirmationField = "credentialConfirmation";
     internal const string RouteSegment = "/credentials";
 
     internal static void Map(RouteGroupBuilder accounts)
     {
         var routes = accounts.MapGroup(RouteSegment);
         routes.MapPost("/{provider}/connect", (string provider, HttpContext context, IAntiforgery antiforgery,
-            ConnectedAccountSettings settings, ConnectedAccountScopes scopes, CredentialAccountHttp http, OwnerSessions sessions) =>
-            SaveAsync(provider, null, context, antiforgery, settings, scopes, http, sessions));
+            ConnectedAccountSettings settings, ConnectedAccountScopes scopes, CredentialAccountHttp http, OwnerSessions sessions,
+            CredentialConfirmations confirmations, CredentialAccountConfirmation confirmation) =>
+            SaveAsync(provider, null, context, antiforgery, settings, scopes, http, sessions, confirmations, confirmation));
         routes.MapPost("/{provider}/reconnect/{id:guid}", (string provider, Guid id, HttpContext context, IAntiforgery antiforgery,
-            ConnectedAccountSettings settings, ConnectedAccountScopes scopes, CredentialAccountHttp http, OwnerSessions sessions) =>
-            SaveAsync(provider, id, context, antiforgery, settings, scopes, http, sessions));
+            ConnectedAccountSettings settings, ConnectedAccountScopes scopes, CredentialAccountHttp http, OwnerSessions sessions,
+            CredentialConfirmations confirmations, CredentialAccountConfirmation confirmation) =>
+            SaveAsync(provider, id, context, antiforgery, settings, scopes, http, sessions, confirmations, confirmation));
     }
 
     private static async Task<IResult> SaveAsync(string providerId, Guid? id, HttpContext context, IAntiforgery antiforgery,
-        ConnectedAccountSettings settings, ConnectedAccountScopes scopes, CredentialAccountHttp http, OwnerSessions sessions)
+        ConnectedAccountSettings settings, ConnectedAccountScopes scopes, CredentialAccountHttp http, OwnerSessions sessions,
+        CredentialConfirmations confirmations, CredentialAccountConfirmation confirmation)
     {
         var fields = settings.CredentialProviders.SingleOrDefault(provider => provider.Kind.Id == providerId)?.CredentialFields;
         if (fields is null)
             return Results.NotFound();
-        if (OwnerSessions.GetSessionId(context.User) is not { } sessionId)
+        if (OwnerSessions.GetSessionId(context.User) is not { } sessionId || !sessions.IsActive(sessionId))
             return Results.Forbid();
 
         ConnectedAccountOAuth.SetResponseHeaders(context);
@@ -356,19 +361,46 @@ internal static class CredentialAccountEndpoints
 
         var ct = context.RequestAborted;
         var form = await context.Request.ReadFormAsync(ct);
-        if (!ConnectedAccountOAuth.TryReadSelection(providerId, context, form, scopes, out var setup, out var access))
-            return Results.BadRequest();
+        var user = context.GetTayOsUser();
+        var binding = new CredentialConfirmations.Binding(user.Id, sessionId, providerId, id);
+        if (form.TryGetValue(ConfirmationField, out var tickets))
+        {
+            if (!sessions.IsActive(sessionId))
+                return Results.Forbid();
+            if (tickets.Count != 1 || tickets[0] is not { } ticket || confirmations.Take(binding, ticket) is not { } confirmed)
+                return Results.LocalRedirect(ConnectedAccountOAuth.AccountsUrl(context, "credential-confirmation-expired"));
+            return await CommitAsync(confirmed);
+        }
 
         var properties = new AuthenticationProperties();
-        ConnectedAccountOAuth.SetSetup(properties, setup);
-        if (id is { } connectionId)
-            properties.SetString(ConnectedAccountOAuth.ConnectionKey, connectionId.ToString("N"));
         IResult Outcome(string outcome) => Results.LocalRedirect(ConnectedAccountOAuth.AccountsUrl(context, outcome, properties));
+        var privateConfirmations = form[CredentialAccountConfirmation.FormKey];
+        CredentialAccountConfirmation.Pending? pending = null;
+        ConnectedAccountAccess access;
+        if (privateConfirmations.Count != 0)
+        {
+            if (privateConfirmations.Count != 1 || !Guid.TryParseExact(privateConfirmations[0], "N", out var confirmationId))
+                return Results.BadRequest();
+            pending = confirmation.Take(confirmationId, user.Id, sessionId, providerId, id);
+            if (pending is null)
+                return Outcome("credential-confirmation-expired");
+            properties = pending.Properties;
+            access = pending.Access;
+        }
+        else if (!ConnectedAccountOAuth.TryReadSelection(providerId, context, form, scopes, out var setup, out var selection))
+        {
+            return Results.BadRequest();
+        }
+        else
+        {
+            ConnectedAccountOAuth.SetSetup(properties, setup);
+            if (id is { } connectionId)
+                properties.SetString(ConnectedAccountOAuth.ConnectionKey, connectionId.ToString("N"));
+            if (selection.IsEmpty || setup?.Intent is { } intent && !selection.Contains(intent.ReadAccess))
+                return Outcome("select-access");
+            access = selection;
+        }
 
-        if (access == ConnectedAccountAccess.None || setup?.Intent is { } intent && !access.HasFlag(intent.ReadAccess))
-            return Outcome("select-access");
-
-        var user = context.GetTayOsUser();
         ReconnectTarget? target = null;
         if (id is { } alias)
         {
@@ -376,6 +408,8 @@ internal static class CredentialAccountEndpoints
             if (target is null)
                 return Results.NotFound();
         }
+        if (pending is not null && pending.Target != target)
+            return Outcome("connection-changed");
 
         var choices = user.Providers;
         if (!await choices.IsEnabledAsync(providerId, ct))
@@ -383,38 +417,62 @@ internal static class CredentialAccountEndpoints
         if (context.RequestServices.GetKeyedService<IAccountProvider>(providerId) is not ICredentialAccountProvider provider)
             return Results.NotFound();
 
-        var input = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var field in fields)
+        string? name;
+        ServerAccountCredential credential;
+        IReadOnlyDictionary<string, string> input;
+        if (pending is not null)
         {
-            var posted = form[field.FormName];
-            var value = posted.FirstOrDefault();
-            if (posted.Count > 1 || value is { Length: > 4096 } || field.Required && string.IsNullOrWhiteSpace(value))
+            credential = pending.Credential;
+            name = pending.DisplayName;
+            input = pending.Input;
+        }
+        else
+        {
+            var submitted = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var field in fields)
+            {
+                var posted = form[field.FormName];
+                var value = posted.FirstOrDefault();
+                if (posted.Count > 1 || value is { Length: > 4096 } || field.Required && string.IsNullOrWhiteSpace(value))
+                    return Outcome("credential-invalid");
+                if (value is { Length: > 0 })
+                    submitted.Add(field.Name, value);
+            }
+            input = submitted;
+
+            var names = form["displayName"];
+            name = names.FirstOrDefault()?.Trim();
+            if (names.Count > 1 || name is { Length: > 256 } || name?.Any(char.IsControl) == true)
                 return Outcome("credential-invalid");
-            if (value is { Length: > 0 })
-                input.Add(field.Name, value);
+
+            try
+            {
+                if (provider.Validate(input) is not { } validated || http.Normalize(validated) is not { } normalized)
+                    return Outcome("credential-invalid");
+                credential = normalized;
+                if (await http.ResolveAsync(credential, ct) is { } pin)
+                {
+                    // Only an exchanging provider needs the submitted fields after the owner confirms; they stay in memory.
+                    IReadOnlyDictionary<string, string> retained = provider is ICredentialAccountExchange
+                        ? input : new Dictionary<string, string>(StringComparer.Ordinal);
+                    return confirmation.Prompt(context, antiforgery, new(user.Id, sessionId, providerId, id, target,
+                        credential with { ConfirmedAddress = pin.ToString() }, access, name, properties, retained));
+                }
+            }
+            catch (Exception ex) when (ex is DestinationBlockedException or FormatException)
+            {
+                return Outcome("credential-invalid");
+            }
+            catch (Exception ex) when (ex is SocketException || ex is OperationCanceledException && !ct.IsCancellationRequested)
+            {
+                return Outcome("credential-verification-failed");
+            }
         }
 
-        ServerAccountCredential? credential;
+        (ServerAccountCredential Credential, CredentialVerification Verification)? result;
         try
         {
-            credential = provider.Validate(input) is { } submitted ? CredentialAccountHttp.Normalize(submitted) : null;
-        }
-        catch (FormatException)
-        {
-            return Outcome("credential-invalid");
-        }
-        if (credential is null)
-            return Outcome("credential-invalid");
-
-        var names = form["displayName"];
-        var name = names.FirstOrDefault()?.Trim();
-        if (names.Count > 1 || name is { Length: > 256 } || name?.Any(char.IsControl) == true)
-            return Outcome("credential-invalid");
-
-        ProviderAccount? profile;
-        try
-        {
-            profile = await http.VerifyAsync(provider, credential, access, ct,
+            result = await http.VerifyAsync(provider, credential, input, access, ct,
                 token => choices.RequireEnabledAsync(new(provider.Kind.Id, provider.Kind.Label), token));
         }
         catch (ProviderDisabledException)
@@ -426,23 +484,204 @@ internal static class CredentialAccountEndpoints
         {
             return Outcome("credential-verification-failed");
         }
-        if (profile is null || string.IsNullOrWhiteSpace(profile.Id) || profile.Id.Length > 255)
+        if (result is not { } verified)
             return Outcome("credential-verification-failed");
 
         if (!sessions.IsActive(sessionId))
             return Results.Forbid();
-        var store = user.CredentialAccountStore(providerId);
-        var display = string.IsNullOrEmpty(name) ? profile.DisplayName : name;
-        var saved = await store.SaveCredentialAsync(target, profile with { DisplayName = display }, credential, access, ct);
-        if (saved.Alias is { } savedAlias)
-            properties.SetString(ConnectedAccountOAuth.SavedAliasKey, savedAlias);
-        return Outcome(saved.Outcome switch
+
+        if (verified.Verification is CredentialVerification.Refused refused)
+            return ShowDecision(context, "Key refused", refused.Reason, ConnectedAccountOAuth.AccountsUrl(context, "credential-refused", properties));
+
+        var profile = verified.Verification switch
         {
-            "already-connected" => "credential-already-connected",
-            "account-mismatch" => "credential-account-mismatch",
-            "reconnected" => "credential-updated",
-            _ => saved.Outcome,
-        });
+            CredentialVerification.Accepted accepted => accepted.Profile,
+            CredentialVerification.Confirm confirm => confirm.Profile,
+            _ => null,
+        };
+        if (profile is null || string.IsNullOrWhiteSpace(profile.Id) || profile.Id.Length > 255)
+            return Outcome("credential-verification-failed");
+
+        var display = string.IsNullOrEmpty(name) ? profile.DisplayName : name;
+        var values = new CredentialConfirmations.Verified(profile with { DisplayName = display }, verified.Credential, access,
+            target, new Dictionary<string, string?>(properties.Items));
+        if (verified.Verification is CredentialVerification.Confirm warning)
+        {
+            if (confirmations.Issue(binding, values) is not { } ticket)
+                return Outcome("credential-confirmation-expired");
+            return ShowDecision(context, "Confirm this key", warning.Warning,
+                ConnectedAccountOAuth.AccountsUrl(context, "credential-confirmation-cancelled", properties),
+                ticket, antiforgery.GetAndStoreTokens(context));
+        }
+        return await CommitAsync(values);
+
+        async Task<IResult> CommitAsync(CredentialConfirmations.Verified values)
+        {
+            var savedProperties = new AuthenticationProperties(values.Setup);
+            IResult Finish(string outcome) => Results.LocalRedirect(ConnectedAccountOAuth.AccountsUrl(context, outcome, savedProperties));
+            if (values.Access.IsEmpty || !scopes.Supported(providerId).Contains(values.Access))
+                return Finish("credential-invalid");
+            if (!sessions.IsActive(sessionId))
+                return Results.Forbid();
+            var saved = await user.CredentialAccountStore(providerId)
+                .SaveCredentialAsync(values.Target, values.Profile, values.Credential, values.Access, ct);
+            if (saved.Alias is { } savedAlias)
+                savedProperties.SetString(ConnectedAccountOAuth.SavedAliasKey, savedAlias);
+            return Finish(saved.Outcome switch
+            {
+                "already-connected" => "credential-already-connected",
+                "account-mismatch" => "credential-account-mismatch",
+                "reconnected" => "credential-updated",
+                _ => saved.Outcome,
+            });
+        }
+    }
+
+    private static IResult ShowDecision(HttpContext context, string title, string message, string back,
+        string? ticket = null, AntiforgeryTokenSet? tokens = null)
+    {
+        static string Encode(string value) => HtmlEncoder.Default.Encode(value);
+
+        context.Response.Headers.ContentSecurityPolicy = "default-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+        var form = ticket is not null && tokens?.RequestToken is { } forgery ? $"""
+            <form method="post" action="{Encode(context.Request.PathBase + context.Request.Path)}">
+              <input type="hidden" name="{Encode(tokens.FormFieldName)}" value="{Encode(forgery)}">
+              <input type="hidden" name="{ConfirmationField}" value="{Encode(ticket)}">
+              <button type="submit">Confirm and save</button>
+            </form>
+            """ : string.Empty;
+        return Results.Content($"""
+            <!doctype html>
+            <html lang="en">
+            <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{title}</title></head>
+            <body><main><h1>{title}</h1><p>{Encode(message)}</p>{form}<a href="{Encode(back)}">Back to accounts</a></main></body>
+            </html>
+            """, "text/html; charset=utf-8");
+    }
+}
+
+/// <summary>Short-lived, single-use confirmation for the exact verified credential and access selection.</summary>
+internal sealed class CredentialConfirmations(IDataProtectionProvider protection, TimeProvider time) : IDisposable
+{
+    private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
+    private readonly IDataProtector _protector = protection.CreateProtector("TaylorOS.CredentialConfirmation.v1");
+    private readonly MemoryCache _cache = new(new MemoryCacheOptions { SizeLimit = 256 });
+    private readonly Lock _gate = new();
+
+    internal sealed record Binding(Guid Owner, string Session, string Provider, Guid? Connection);
+    internal sealed record Verified(ProviderAccount Profile, ServerAccountCredential Credential, ConnectedAccountAccess Access,
+        ReconnectTarget? Target, Dictionary<string, string?> Setup);
+    private sealed record ProtectedSelection(ProviderAccount Profile, ServerAccountCredential Credential, string[] AccessIds,
+        ReconnectTarget? Target, Dictionary<string, string?> Setup);
+    private sealed record Entry(Binding Binding, DateTimeOffset ExpiresAt, byte[] ProtectedValues);
+
+    public string? Issue(Binding binding, Verified verified)
+    {
+        var ticket = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        var selection = new ProtectedSelection(verified.Profile, verified.Credential, [.. verified.Access.Ids],
+            verified.Target, verified.Setup);
+        var entry = new Entry(binding, time.GetUtcNow() + Lifetime, _protector.Protect(JsonSerializer.SerializeToUtf8Bytes(selection)));
+        _cache.Set(ticket, entry, new MemoryCacheEntryOptions { Size = 1, AbsoluteExpirationRelativeToNow = Lifetime });
+        return _cache.TryGetValue(ticket, out _) ? ticket : null;
+    }
+
+    public Verified? Take(Binding binding, string ticket)
+    {
+        if (ticket.Length != 64)
+            return null;
+
+        Entry entry;
+        lock (_gate)
+        {
+            if (_cache.Get<Entry>(ticket) is not { } found || found.Binding != binding)
+                return null;
+            entry = found;
+            _cache.Remove(ticket);
+        }
+
+        if (entry.ExpiresAt <= time.GetUtcNow()
+            || JsonSerializer.Deserialize<ProtectedSelection>(_protector.Unprotect(entry.ProtectedValues)) is not { AccessIds: { } ids } selection
+            || ids.Any(id => !AccountAccessDefinition.IsValidId(id)))
+            return null;
+
+        return new(selection.Profile, selection.Credential, new(ids), selection.Target, selection.Setup);
+    }
+
+    public void Dispose() => _cache.Dispose();
+}
+
+internal sealed class CredentialAccountConfirmation(TimeProvider time) : IDisposable
+{
+    internal const string FormKey = "confirmPrivateConnection";
+    private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
+    private readonly MemoryCache _pending = new(new MemoryCacheOptions { SizeLimit = 128, Clock = new CacheClock(time) });
+    private readonly object _gate = new();
+
+    internal sealed record Pending(Guid Owner, string Session, string Provider, Guid? Connection, ReconnectTarget? Target,
+        ServerAccountCredential Credential, ConnectedAccountAccess Access, string? DisplayName, AuthenticationProperties Properties,
+        IReadOnlyDictionary<string, string> Input)
+    {
+        public override string ToString() => nameof(Pending);
+    }
+
+    internal IResult Prompt(HttpContext context, IAntiforgery antiforgery, Pending pending)
+    {
+        var id = Guid.NewGuid();
+        lock (_gate)
+        {
+            _pending.Set(id, pending, new MemoryCacheEntryOptions { Size = 1, AbsoluteExpirationRelativeToNow = Lifetime });
+            if (!_pending.TryGetValue(id, out _))
+                return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
+        var tokens = antiforgery.GetAndStoreTokens(context);
+        var encode = HtmlEncoder.Default;
+        var action = encode.Encode(context.Request.PathBase.Add(context.Request.Path).ToUriComponent());
+        var origin = encode.Encode(pending.Credential.Address.GetLeftPart(UriPartial.Authority));
+        var address = encode.Encode(pending.Credential.ConfirmedAddress!);
+        var warning = pending.Credential.Address.Scheme == "http"
+            ? "<p><strong>Warning:</strong> HTTP sends credentials and data without encryption on the local network.</p>"
+            : "";
+        var cancel = encode.Encode(ConnectedAccountOAuth.AccountsUrl(context, "denied", pending.Properties));
+        context.Response.Headers.ContentSecurityPolicy = "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+        return Results.Content($"""
+            <!doctype html>
+            <html lang="en">
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <title>Confirm private connection</title>
+            <main>
+              <h1>Confirm private connection</h1>
+              <p>Taylor OS will connect to <strong>{origin}</strong> at the pinned address <strong>{address}</strong>.
+                 Continue only if this is the service you intended to connect.</p>
+              {warning}
+              <form method="post" action="{action}">
+                <input type="hidden" name="{encode.Encode(tokens.FormFieldName)}" value="{encode.Encode(tokens.RequestToken!)}">
+                <input type="hidden" name="{FormKey}" value="{id:N}">
+                <button type="submit">Confirm and connect</button>
+                <a href="{cancel}">Cancel</a>
+              </form>
+            </main>
+            </html>
+            """, "text/html; charset=utf-8");
+    }
+
+    internal Pending? Take(Guid id, Guid owner, string session, string provider, Guid? connection)
+    {
+        lock (_gate)
+        {
+            if (!_pending.TryGetValue<Pending>(id, out var pending) || pending is null
+                || pending.Owner != owner || pending.Session != session || pending.Provider != provider || pending.Connection != connection)
+                return null;
+            _pending.Remove(id);
+            return pending;
+        }
+    }
+
+    public void Dispose() => _pending.Dispose();
+
+    private sealed class CacheClock(TimeProvider time) : Microsoft.Extensions.Internal.ISystemClock
+    {
+        public DateTimeOffset UtcNow => time.GetUtcNow();
     }
 }
 
@@ -651,7 +890,7 @@ internal sealed class ConnectedAccountOAuthHandler(
             properties.SetString(ConnectedAccountOAuth.SavedAliasKey, savedAlias);
         if (granted != selected && outcome is "connected" or "reconnected")
         {
-            outcome = $"{outcome}-partial-{(int)granted}";
+            outcome = $"{outcome}-partial";
         }
         return Ticket(outcome);
 
@@ -664,10 +903,13 @@ internal sealed class ConnectedAccountOAuthHandler(
 
     private bool TryReadSelection(AuthenticationProperties properties, out ConnectedAccountAccess selected)
     {
-        var valid = int.TryParse(properties.GetString(ConnectedAccountOAuth.AccessKey), NumberStyles.None, CultureInfo.InvariantCulture, out var bits);
-        selected = (ConnectedAccountAccess)bits;
-        return valid && selected != ConnectedAccountAccess.None && selected == selected.IncludingReads()
-            && (selected & ~scopes.Supported(Registration.ProviderId)) == 0;
+        selected = default;
+        if (properties.GetString(ConnectedAccountOAuth.AccessKey)?.Split(',') is not { } ids
+            || ids.Any(id => !scopes.SupportsArea(Registration.ProviderId, id)))
+            return false;
+        selected = new(ids);
+        return !selected.IsEmpty && selected == scopes.IncludingReads(selected)
+            && scopes.Supported(Registration.ProviderId).Contains(selected);
     }
 
     private HandleRequestResult Reject(string reason, AuthenticationProperties? properties = null)

@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authentication.OAuth;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
@@ -200,11 +201,11 @@ internal sealed class FakeMailProvider
     {
         var features = context.Host.Features;
         var account = ProviderAccountKey.For(context);
-        if (context.Access.HasFlag(ConnectedAccountAccess.MailRead))
+        if (context.Access.Contains(MailAccountAccess.Read))
         {
             features.Set<IInboxChangesFeature>(new Inbox(context, this, account));
         }
-        if (BindsMoves && context.Access.HasFlag(ConnectedAccountAccess.MailWrite))
+        if (BindsMoves && context.Access.Contains(MailAccountAccess.Write))
         {
             features.Set<IMailMoveFeature>(new MailMoveFeature(context, new Writer(this, account)));
         }
@@ -216,11 +217,11 @@ internal sealed class FakeMailProvider
         {
             features.Set(raw);
         }
-        if (context.Access.HasFlag(ConnectedAccountAccess.MailRead) && MessageBodies?.Invoke(context) is { } bodies)
+        if (context.Access.Contains(MailAccountAccess.Read) && MessageBodies?.Invoke(context) is { } bodies)
         {
             features.Set(bodies);
         }
-        if (context.Access.HasFlag(ConnectedAccountAccess.MailRead) && Folders?.Invoke(context) is { } folders)
+        if (context.Access.Contains(MailAccountAccess.Read) && Folders?.Invoke(context) is { } folders)
         {
             features.Set(folders);
         }
@@ -450,8 +451,11 @@ internal static class TestAccountResolver
         var builder = Host.CreateEmptyApplicationBuilder(null);
         builder.TayOs.AddAccountFeatures().AddAccountBindingClients();
         var services = builder.Services.AddOptions().AddSingleton<ConnectedAccountScopes>().AddSingleton(TimeProvider.System);
+        services.AddSingleton<IDataProtectionProvider, EphemeralDataProtectionProvider>();
         var settings = TestAccountProviders.Settings();
         var kind = settings.Kind(ConnectedAccountProviders.Google)!;
+        builder.TayOs.AddTestAccessAreas()
+            .AddAccountScopes(kind.Id, CalendarAccountAccess.ReadId, ["calendar.read"], typeof(ICalendarReadFeature));
         services.AddSingleton(new AccountProviderDefinition(kind, _ => AccountProviderConfiguration.NotConfigured(kind)));
         services.AddKeyedSingleton<IAccountProvider>(kind.Id, new TestAccountProvider(kind));
         var user = TestAccountStores.User(Guid.NewGuid(), new Dictionary<string, IProviderAccountStore> { [kind.Id] = accounts });
@@ -459,9 +463,11 @@ internal static class TestAccountResolver
         var http = Substitute.For<IHttpClientFactory>();
         http.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient());
         var clients = new AccountBindingClients(settings, Substitute.For<IDelegatedTokenRefresher>(), http,
-            built.GetRequiredService<CredentialAccountHttp>(), TimeProvider.System, NullLogger<ConnectedAccountResolver>.Instance);
+            built.GetRequiredService<CredentialAccountHttp>(), TimeProvider.System, NullLogger<ConnectedAccountResolver>.Instance,
+            built.GetRequiredService<CredentialAccessTokens>());
         var binder = new ConnectedAccountResolver(built.GetServices<AccountProviderDefinition>(),
-            built.GetRequiredService<ConnectedAccountScopes>(), clients, built, built.GetRequiredService<IFeatureChain<IAccountFeatureContext>>());
+            built.GetRequiredService<ConnectedAccountScopes>(), clients, built,
+            built.GetRequiredService<IFeatureChain<IAccountFeatureContext>>(), TimeProvider.System);
         List<IConnectedAccount> bound = [];
         foreach (var grant in await accounts.LoadAllAsync(default))
             bound.Add(await binder.BindAsync(user, grant, Microsoft.Extensions.FileProviders.NullChangeToken.Singleton, default)

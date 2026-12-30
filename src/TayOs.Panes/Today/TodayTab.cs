@@ -486,9 +486,9 @@ public abstract class TodayPagePane : PageLayoutPane
                 ? "An Inbox couldn't be refreshed. See Sources for details." : null,
         }.OfType<string>().ToArray();
         var gaps = State.MissingCalendarAccess
-            .Select(gap => new TodayRecovery.AccessGap(gap.Alias, gap.DisplayName, "calendars", gap.Access))
+            .Select(gap => new TodayRecovery.AccessGap(gap.Alias, gap.DisplayName, "calendars", gap.Access, gap.AccessLabel))
             .Concat(mailboxes.Where(mailbox => !mailbox.CanReadMail).Select(mailbox =>
-                new TodayRecovery.AccessGap(mailbox.Alias, mailbox.DisplayName, "mail", TayOs.Accounts.ConnectedAccountAccess.MailRead)))
+                new TodayRecovery.AccessGap(mailbox.Alias, mailbox.DisplayName, "mail", TayOs.Accounts.MailAccountAccess.Read, "Read mail")))
             .ToArray();
         return warnings.Length == 0 && gaps.Length == 0 ? null :
             PaneControl.For<TodayRecovery, TodayRecovery.Content>("today-recovery", PaneRegion.Top, new(warnings, gaps));

@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using TayOs.Accounts;
 using TayOs.Data;
 using TayOs.Plugins;
 using TayOs.Services;
@@ -14,7 +15,12 @@ public static class TasksModule
     {
         public ITayOsBuilder AddTasks()
         {
-            builder.AddDbModelPlugin<TaskModel>()
+            builder.AddAccountAccessArea(new(TasksAccountAccess.ReadId, "Read tasks", "See tasks without changing them.")
+                    { GroupLabel = "Tasks", WriteId = TasksAccountAccess.WriteId, SelectedByDefault = false })
+                .AddAccountAccessArea(new(TasksAccountAccess.WriteId, "Change tasks",
+                    "See tasks and create, edit, complete or reopen them.")
+                    { ChoiceLabel = "Read and change", SummaryLabel = "read and change", SelectedByDefault = false })
+                .AddDbModelPlugin<TaskModel>()
                 .AddTodayAccountSource<ITaskReadFeature>()
                 .AddTodayPaperContributor<TasksPaperContributor>()
                 .AddJob<DashboardJobPayload, TaskRefresh>(TaskJobKinds.Refresh, replaySafe: true,

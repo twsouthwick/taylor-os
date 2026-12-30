@@ -39,18 +39,18 @@ public static class MicrosoftExtensions
                     GraphAccountProvider.Metadata)
                 .AddAccountScopeNormalizer(ConnectedAccountProviders.Graph, scope =>
                     scope.StartsWith(ScopePrefix, StringComparison.Ordinal) ? scope[ScopePrefix.Length..] : scope)
-                .AddAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountAccess.MailRead,
+                .AddAccountScopes(ConnectedAccountProviders.Graph, MailAccountAccess.ReadId,
                     [GraphAccountProvider.MailReadScope], typeof(IInboxChangesFeature), typeof(IMailFoldersFeature), typeof(IConversationFeature),
                     typeof(IMessageBodyFeature),                     typeof(IRawMessageFeature), typeof(IMessageLinkFeature))
-                .AddAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountAccess.MailWrite,
+                .AddAccountScopes(ConnectedAccountProviders.Graph, MailAccountAccess.WriteId,
                     [GraphAccountProvider.MailCleanupScope], typeof(IMailMoveFeature))
-                .AddAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountAccess.CalendarRead,
+                .AddAccountScopes(ConnectedAccountProviders.Graph, CalendarAccountAccess.ReadId,
                     [GraphAccountProvider.CalendarReadScope], typeof(ICalendarReadFeature))
-                .AddAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountAccess.CalendarWrite,
+                .AddAccountScopes(ConnectedAccountProviders.Graph, CalendarAccountAccess.WriteId,
                     [GraphAccountProvider.CalendarWriteScope], typeof(ICalendarWriteFeature))
-                .AddAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountAccess.TasksRead,
+                .AddAccountScopes(ConnectedAccountProviders.Graph, TasksAccountAccess.ReadId,
                     [GraphAccountProvider.TasksReadScope], typeof(ITaskReadFeature))
-                .AddAccountScopes(ConnectedAccountProviders.Graph, ConnectedAccountAccess.TasksWrite,
+                .AddAccountScopes(ConnectedAccountProviders.Graph, TasksAccountAccess.WriteId,
                     [GraphAccountProvider.TasksWriteScope], typeof(ITaskWriteFeature))
                 .AddFeatureProvider<IAccountFeatureContext, GraphAccountFeatures>()
                 .AddProviderHttpClient(CalendarClientName);

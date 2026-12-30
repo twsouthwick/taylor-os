@@ -13,7 +13,7 @@ namespace TayOs.Mail.Tests;
 [Trait("Category", "Unit")]
 public sealed class CleanupPlanningTests
 {
-    private const ConnectedAccountAccess CanMove = ConnectedAccountAccess.MailRead | ConnectedAccountAccess.MailWrite;
+    private static readonly ConnectedAccountAccess CanMove = MailAccountAccess.Read | MailAccountAccess.Write;
 
     [Fact]
     public async Task APreviewGroupsMailBySenderSubjectPatternDestinationAndFolder()

@@ -48,7 +48,7 @@ public sealed class MessageDigestScenarioTests(PostgresFixture postgres)
         // Act
         var result = await store.SaveAsync(ConnectedAccountProviders.Google, reconnect, new("scoped", "Scoped"),
             new("synthetic-access", "synthetic-refresh", Now.AddHours(1), InboxDatabaseTest.GoogleClientId), default,
-            access: ConnectedAccountAccess.CalendarRead);
+            access: CalendarAccountAccess.Read);
 
         // Assert
         Assert.Equal("reconnected", result);

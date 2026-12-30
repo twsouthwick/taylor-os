@@ -25,7 +25,7 @@ public sealed class AccountConnectionsTests
         account.Alias.Returns("saved");
         account.Provider.Returns(provider);
         account.DisplayName.Returns("Saved account");
-        account.Features.Returns(new FeatureCollection { [typeof(AccountGrantUnreadable)] = new AccountGrantUnreadable(ConnectedAccountAccess.MailRead) });
+        account.Features.Returns(new FeatureCollection { [typeof(AccountGrantUnreadable)] = new AccountGrantUnreadable(MailAccountAccess.Read) });
         user.Features.SetKeyed(account.Alias, account);
         var providers = new AccountPaneProviders(new Dictionary<string, AccountProvider>());
 
@@ -63,7 +63,7 @@ public sealed class AccountConnectionsTests
         AddAccount("server", credential, needsCredentials: true);
         AddAccount("healthy", oauth);
         user.Features.SetKeyed("unavailable", new AccountProviderUnavailable("unavailable", oauth.Id, "Unavailable title",
-            ConnectedAccountAccess.MailRead));
+            MailAccountAccess.Read));
         var group = new AccountConnectionGroup(new(new Dictionary<string, AccountProvider>
         {
             [oauth.Id] = new(oauth.Label, "", [], []),

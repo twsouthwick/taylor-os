@@ -58,7 +58,7 @@ internal static class MicrosoftTestServices
     {
         public IConnectedAccount Host => account;
         public IServiceProvider Services => services;
-        public ConnectedAccountAccess Access => ConnectedAccountAccess.MailRead | ConnectedAccountAccess.CalendarRead;
+        public ConnectedAccountAccess Access => MailAccountAccess.Read | CalendarAccountAccess.Read;
         public Guid Revision => Guid.Empty;
         public IAccessTokenSource Tokens => tokens;
         public HttpClient Http => http;

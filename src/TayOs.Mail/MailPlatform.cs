@@ -18,10 +18,10 @@ internal sealed class MailPlatform(IJobStateStore jobs, IConnectedAccountState a
 
     /// <summary>The owner's connections that can read mail.</summary>
     public IQueryable<ConnectedAccountState> Mailboxes(TayOsDbContextBase db) =>
-        accounts.Query(db).Where(a => (a.Access & ConnectedAccountAccess.MailRead) != 0);
+        accounts.Query(db).Where(a => ConnectedAccountState.HasAccess(a.AccessIds, MailAccountAccess.ReadId));
 
     public IQueryable<ConnectedAccountState> AccountsWithoutMailRead(TayOsDbContextBase db) =>
-        accounts.Query(db).Where(a => (a.Access & ConnectedAccountAccess.MailRead) == 0);
+        accounts.Query(db).Where(a => !ConnectedAccountState.HasAccess(a.AccessIds, MailAccountAccess.ReadId));
 
     public IQueryable<MailGrant> Grants(TayOsDbContextBase db) =>
         accounts.Query(db).Select(account => new MailGrant
@@ -30,8 +30,8 @@ internal sealed class MailPlatform(IJobStateStore jobs, IConnectedAccountState a
             Provider = account.Provider,
             Revision = account.Revision,
             CacheGeneration = account.CacheGeneration,
-            Access = account.Access,
-            CanMoveMail = (account.Access & ConnectedAccountAccess.MailWrite) != 0
+            AccessIds = account.AccessIds,
+            CanMoveMail = ConnectedAccountState.HasAccess(account.AccessIds, MailAccountAccess.WriteId)
         });
 
     public Task<JobLeaseState> LockAsync(JobLease lease, TayOsDbContextBase db, CancellationToken ct) =>

@@ -99,7 +99,7 @@ internal sealed class CalendarPaperContributor(ITransientFailureDetector transie
     /// <summary>The user's accounts that could, but don't, grant calendar read access. Empty when the host can't tell.</summary>
     private static async Task<IReadOnlyList<ConnectedAccountAccessGap>> ReadMissingCalendarAccessAsync(ITayOsUser user,
         CancellationToken ct) => user.Features.Get<IConnectedAccountAccessGaps>() is { } gaps
-        ? await gaps.ReadMissingAsync(ConnectedAccountAccess.CalendarRead, ct)
+        ? await gaps.ReadMissingAsync(CalendarAccountAccess.Read, ct)
         : [];
 
     /// <summary>The event's time on <paramref name="date"/>, with dates for the ends that fall on other days.</summary>

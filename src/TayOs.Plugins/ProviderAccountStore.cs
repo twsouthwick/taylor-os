@@ -2,13 +2,18 @@ using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using TayOs.Accounts;
 using TayOs.Data;
 using TayOs.Models;
+using TayOs.Plugins;
 
 namespace TayOs.Services;
 
-public sealed record ReconnectTarget(string Id, Guid Revision);
+public sealed record ReconnectTarget(string Id, Guid Revision)
+{
+    public bool CredentialRejected { get; init; }
+}
 
 /// <summary>The outcome of saving a grant, and the saved grant's revision when one was saved.</summary>
 public sealed record ConnectedAccountSave(string Outcome, Guid? Revision = null)
@@ -23,7 +28,7 @@ public interface IProviderAccountStore
     Task<ReconnectTarget?> GetReconnectTargetAsync(string id, CancellationToken ct);
     Task<ConnectedAccountSave> SaveGrantAsync(ReconnectTarget? target,
         ProviderAccount profile, DelegatedTokens tokens, CancellationToken ct,
-        ConnectedAccountAccess access = ConnectedAccountAccess.MailRead);
+        ConnectedAccountAccess access);
     Task<bool> RemoveAsync(string id, CancellationToken ct);
     Task BumpCacheGenerationAsync(string connectionId, CancellationToken ct);
     Task<CacheScope?> GetCacheScopeAsync(string connectionId, CancellationToken ct);
@@ -46,7 +51,7 @@ public sealed class ProviderAccountStore<TRow>(string provider,
     ITayOsUser user, IDataProtectionProvider protection, TimeProvider time,
     IOwnerChangePublisher changes, IJobLifecycleStore jobLifecycle, ILogger<ProviderAccountStore<TRow>> logger,
     IEnumerable<JobRegistration> jobs, IEnumerable<IAccountReconnectObserver> reconnectObservers,
-    IEnumerable<IAccountRemovalObserver> removalObservers) : IProviderAccountStore, ICredentialAccountStore
+    IEnumerable<IAccountRemovalObserver> removalObservers, IOptions<ConnectedAccountScopeOptions> scopes) : IProviderAccountStore, ICredentialAccountStore
     where TRow : ProviderAccountRow, new()
 {
     internal UnreadableAccountWarnings ReadWarnings { private get; set; } = new();
@@ -62,9 +67,13 @@ public sealed class ProviderAccountStore<TRow>(string provider,
     public async Task<ReconnectTarget?> GetReconnectTargetAsync(string id, CancellationToken ct)
     {
         await using var db = await user.Data.CreateDbContextAsync(ct);
-        return await db.Set<TRow>().Where(a => a.Alias == id)
-            .Select(a => new ReconnectTarget(a.Alias, a.Revision))
-            .SingleOrDefaultAsync(ct);
+        var accounts = db.Set<TRow>().Where(a => a.Alias == id);
+        return await (typeof(CredentialAccountRow).IsAssignableFrom(typeof(TRow))
+            ? accounts.Select(a => new ReconnectTarget(a.Alias, a.Revision)
+            {
+                CredentialRejected = EF.Property<bool>(a, nameof(CredentialAccountRow.CredentialRejected))
+            })
+            : accounts.Select(a => new ReconnectTarget(a.Alias, a.Revision))).SingleOrDefaultAsync(ct);
     }
 
     /// <summary>
@@ -74,7 +83,7 @@ public sealed class ProviderAccountStore<TRow>(string provider,
     /// </summary>
     public Task<ConnectedAccountSave> SaveGrantAsync(ReconnectTarget? target,
         ProviderAccount profile, DelegatedTokens tokens, CancellationToken ct,
-        ConnectedAccountAccess access = ConnectedAccountAccess.MailRead) =>
+        ConnectedAccountAccess access) =>
         SaveAsync(target, profile, tokens, access, TokenPurpose, static (row, ciphertext) => row.ProtectedTokens = ciphertext, ct);
 
     public Task<ConnectedAccountSave> SaveCredentialAsync(ReconnectTarget? target, ProviderAccount profile,
@@ -93,6 +102,14 @@ public sealed class ProviderAccountStore<TRow>(string provider,
         await using var db = await user.Data.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockOwnerAsync(ct);
+
+        if (secret is ServerAccountCredential credential)
+        {
+            if (!await user.Providers.IsEnabledAsync(provider, ct))
+                return new("provider-disabled");
+            if (credential.ExpiresAtUtc <= time.GetUtcNow())
+                return new("credential-invalid");
+        }
 
         var accounts = db.Set<TRow>().Include(a => a.Connection);
         var account = target is null
@@ -115,12 +132,13 @@ public sealed class ProviderAccountStore<TRow>(string provider,
         var ciphertext = Protector(purpose, ownerId, profile.Id).Protect(JsonSerializer.SerializeToUtf8Bytes(secret));
         var connectionId = account?.Alias ?? Guid.NewGuid().ToString("N");
         var revision = Guid.NewGuid();
+        access = scopes.Value.IncludingReads(access);
         if (account is null)
         {
             account = new TRow
             {
                 OwnerId = ownerId, ProviderAccountId = profile.Id, Alias = connectionId,
-                Revision = revision, Access = access.IncludingReads(),
+                Revision = revision, Access = access,
                 Connection = new AccountConnection
                 {
                     OwnerId = ownerId, Provider = provider, Alias = connectionId, DisplayName = profile.DisplayName,
@@ -134,7 +152,7 @@ public sealed class ProviderAccountStore<TRow>(string provider,
         {
             account.Revision = revision;
             saveSecret(account, ciphertext);
-            account.Access = access.IncludingReads();
+            account.Access = access;
             await ConnectedAccountCacheGeneration.BumpAsync(db, account.Alias, ct);
             account.Connection.DisplayName = profile.DisplayName;
 

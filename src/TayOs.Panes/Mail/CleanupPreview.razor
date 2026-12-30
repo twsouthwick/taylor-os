@@ -39,7 +39,7 @@
             </ul>
             @if (!Mailbox.CanMoveMail)
             {
-                <MissingAccountAccess Alias="@Mailbox.Alias" Access="ConnectedAccountAccess.MailWrite" />
+                <MissingAccountAccess Alias="@Mailbox.Alias" Access="MailAccountAccess.Write" Label="Move mail" />
             }
             else if (State.Confirming == Plan.Id)
             {

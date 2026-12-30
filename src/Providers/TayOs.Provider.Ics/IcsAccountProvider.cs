@@ -21,7 +21,7 @@ internal sealed class IcsAccountProvider(TimeProvider time) : ICredentialAccount
     {
         if (!fields.TryGetValue("link", out var link)
             || !Uri.TryCreate(link.Trim(), UriKind.Absolute, out var address)
-            || address.Scheme is not ("https" or "webcal") || address.Host.Length == 0
+            || address.Scheme is not ("http" or "https" or "webcal") || address.Host.Length == 0
             || address.UserInfo.Length != 0 || address.Fragment.Length != 0)
             return null;
 
@@ -32,7 +32,7 @@ internal sealed class IcsAccountProvider(TimeProvider time) : ICredentialAccount
 
     public async Task<ProviderAccount?> VerifyAsync(HttpClient client, ConnectedAccountAccess access, CancellationToken ct)
     {
-        if (access != ConnectedAccountAccess.CalendarRead)
+        if (access != CalendarAccountAccess.Read)
             return null;
 
         try

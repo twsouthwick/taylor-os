@@ -4,32 +4,6 @@ using TayOs.Services;
 
 namespace TayOs.Accounts;
 
-/// <summary>What a connection grants Taylor OS. Stored as an integer; never renumber.</summary>
-[Flags]
-public enum ConnectedAccountAccess
-{
-    None = 0,
-    MailRead = 1,
-    CalendarRead = 2,
-    MailWrite = 4,
-    CalendarWrite = 8,
-    TasksRead = 16,
-    TasksWrite = 32,
-
-    All = MailRead | CalendarRead | MailWrite | CalendarWrite | TasksRead | TasksWrite,
-}
-
-public static class ConnectedAccountAccessExtensions
-{
-    extension(ConnectedAccountAccess access)
-    {
-        public ConnectedAccountAccess IncludingReads() =>
-            access | (access.HasFlag(ConnectedAccountAccess.MailWrite) ? ConnectedAccountAccess.MailRead : 0)
-                | (access.HasFlag(ConnectedAccountAccess.CalendarWrite) ? ConnectedAccountAccess.CalendarRead : 0)
-                | (access.HasFlag(ConnectedAccountAccess.TasksWrite) ? ConnectedAccountAccess.TasksRead : 0);
-    }
-}
-
 /// <summary>A connection's delegated tokens and the app registration they were issued to.</summary>
 public sealed record DelegatedTokens(string AccessToken, string RefreshToken, DateTimeOffset ExpiresAtUtc, string ClientId)
 {

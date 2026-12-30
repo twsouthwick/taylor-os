@@ -44,7 +44,7 @@ internal sealed class CalDavAccountProvider : ICredentialAccountProvider
         if (!server.Contains("://", StringComparison.Ordinal))
             server = "https://" + server;
         username = username.Trim();
-        if (!Uri.TryCreate(server, UriKind.Absolute, out var address) || address.Scheme != Uri.UriSchemeHttps
+        if (!Uri.TryCreate(server, UriKind.Absolute, out var address) || address.Scheme is not ("http" or "https")
             || address.Host.Length == 0 || address.UserInfo.Length != 0 || address.Query.Length != 0 || address.Fragment.Length != 0
             || username.Length is 0 or > 256 || username.Contains(':') || username.Any(char.IsControl)
             || password.Length is 0 or > 1024 || password.Any(char.IsControl))
@@ -54,14 +54,14 @@ internal sealed class CalDavAccountProvider : ICredentialAccountProvider
 
     public async Task<ProviderAccount?> VerifyAsync(HttpClient client, ConnectedAccountAccess access, CancellationToken ct)
     {
-        const ConnectedAccountAccess supported = ConnectedAccountAccess.CalendarRead | ConnectedAccountAccess.TasksRead;
-        if (access == ConnectedAccountAccess.None || (access & ~supported) != 0)
+        var supported = CalendarAccountAccess.Read | TasksAccountAccess.Read;
+        if (access.IsEmpty || !supported.Contains(access))
             return null;
 
         try
         {
             var home = await CalDavDiscovery.DiscoverAsync(client, ct);
-            var collections = access.HasFlag(ConnectedAccountAccess.CalendarRead)
+            var collections = access.Contains(CalendarAccountAccess.Read)
                 ? await CalDavDiscovery.ListCalendarsAsync(client, home.Home, ct)
                 : await CalDavDiscovery.ListTaskListsAsync(client, home.Home, ct);
             if (collections is null)

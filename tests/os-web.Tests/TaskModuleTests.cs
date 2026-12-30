@@ -17,8 +17,8 @@ namespace TayOs.Tests;
 [Collection(AppHostCollection.Name)]
 public sealed class TaskModuleTests(PostgresFixture postgres)
 {
-    private const ConnectedAccountAccess Read = ConnectedAccountAccess.TasksRead;
-    private const ConnectedAccountAccess Write = ConnectedAccountAccess.TasksWrite;
+    private static readonly ConnectedAccountAccess Read = TasksAccountAccess.Read;
+    private static readonly ConnectedAccountAccess Write = TasksAccountAccess.Write;
     private const string Primary = "Primary";
     private const string OtherList = "primary";
     private const string TaskId = "opaque-task";
@@ -31,7 +31,7 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
         await using var bob = await host.OpenAsync("bob");
         var personal = await host.ConnectAsync(alice, "Personal", Read);
         var other = await host.ConnectAsync(bob, "Other owner", Read);
-        await host.ConnectAsync(alice, "Mail only", ConnectedAccountAccess.MailRead | ConnectedAccountAccess.CalendarRead);
+        await host.ConnectAsync(alice, "Mail only", MailAccountAccess.Read | CalendarAccountAccess.Read);
         var manual = await alice.Jobs.QueueAsync(
             new(Guid.NewGuid().ToString("N"), "Tasks", "Refresh", Kind: TaskJobKinds.Refresh, ConnectionAlias: personal));
 
@@ -249,8 +249,8 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
             SyntheticAccountModel.Register(builder.TayOs);
             builder.TayOs.AddAccountProvider<FakeProvider, SyntheticAccountRow>(Provider.Kind,
                     _ => AccountProviderConfiguration.NotConfigured(Provider.Kind))
-                .AddAccountScopes(Provider.Kind.Id, Read, ["synthetic.read"], typeof(ITaskReadFeature))
-                .AddAccountScopes(Provider.Kind.Id, Write, ["synthetic.write"], typeof(ITaskWriteFeature));
+                .AddAccountScopes(Provider.Kind.Id, TasksAccountAccess.ReadId, ["synthetic.read"], typeof(ITaskReadFeature))
+                .AddAccountScopes(Provider.Kind.Id, TasksAccountAccess.WriteId, ["synthetic.write"], typeof(ITaskWriteFeature));
             await using (var model = services.BuildServiceProvider())
             {
                 _factory = database.CreateContextFactory(model.GetServices<IDbModelBuilderPlugin>(), Faults);

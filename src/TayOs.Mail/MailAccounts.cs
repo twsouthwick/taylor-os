@@ -7,8 +7,15 @@ internal sealed record MailGrant
     public required string Provider { get; init; }
     public Guid Revision { get; init; }
     public long CacheGeneration { get; init; }
-    public ConnectedAccountAccess Access { get; init; }
+    public required string[] AccessIds { get; init; }
+    public ConnectedAccountAccess Access => new(AccessIds);
     public bool CanMoveMail { get; init; }
+
+    public bool Equals(MailGrant? other) => other is not null
+        && Alias == other.Alias && Provider == other.Provider && Revision == other.Revision
+        && CacheGeneration == other.CacheGeneration && Access == other.Access && CanMoveMail == other.CanMoveMail;
+
+    public override int GetHashCode() => HashCode.Combine(Alias, Provider, Revision, CacheGeneration, Access, CanMoveMail);
 }
 
 /// <summary>

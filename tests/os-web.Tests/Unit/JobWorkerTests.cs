@@ -70,7 +70,7 @@ public sealed class JobWorkerTests
         const string alias = "saved-account";
         var account = Substitute.For<IConnectedAccount>();
         account.Alias.Returns(alias);
-        account.Features.Returns(new FeatureCollection { [typeof(AccountGrantUnreadable)] = new AccountGrantUnreadable(ConnectedAccountAccess.MailRead) });
+        account.Features.Returns(new FeatureCollection { [typeof(AccountGrantUnreadable)] = new AccountGrantUnreadable(MailAccountAccess.Read) });
         await using var test = new Harness(job => job with { ConnectionAlias = alias }, account: account);
 
         // Act

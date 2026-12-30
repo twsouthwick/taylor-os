@@ -23,6 +23,7 @@ public sealed class ProviderAccountTestHost : IAsyncDisposable
     public ProviderAccountTestHost(Action<ITayOsBuilder> configure)
     {
         _host.With<IDataProtectionProvider>(new EphemeralDataProtectionProvider())
+            .With<IUserProviders>(new EnabledProviders())
             .With<IJobLifecycleStore>(new UnexpectedJobLifecycle())
             .Configure(tayOs =>
             {
@@ -49,7 +50,7 @@ public sealed class ProviderAccountTestHost : IAsyncDisposable
         {
             await using var host = new ProviderAccountTestHost(configure);
             var grant = await host.SaveGrantAsync(providerId, new ProviderAccount(providerAccountId, "Synthetic"),
-                ConnectedAccountAccess.MailRead);
+                MailAccountAccess.Read);
             return grant.ProviderRow ?? throw new InvalidOperationException("The saved test grant has no provider row.");
         }).GetAwaiter().GetResult();
 
@@ -83,6 +84,13 @@ public sealed class ProviderAccountTestHost : IAsyncDisposable
     }
 
     public ValueTask DisposeAsync() => _host.DisposeAsync();
+
+    private sealed class EnabledProviders : IUserProviders
+    {
+        public Task<IReadOnlyList<IntegrationProviderChoice>> ListAsync(CancellationToken ct) => throw new NotSupportedException();
+        public Task<bool> IsEnabledAsync(string providerId, CancellationToken ct) => Task.FromResult(true);
+        public Task SetEnabledAsync(string providerId, bool enabled, CancellationToken ct) => throw new NotSupportedException();
+    }
 
     private static async Task<AccountGrant> ReadSavedAsync(ITayOsUser user, string providerId, ConnectedAccountSave saved,
         CancellationToken ct)
@@ -152,7 +160,7 @@ public sealed class ProviderAccountTestHost : IAsyncDisposable
         public HttpClient Http => client;
         public bool IsCurrentClient => true;
         public bool Allows(Type feature) => services.GetRequiredService<IOptions<ConnectedAccountScopeOptions>>().Value.Requests
-            .Any(request => request.Provider == grant.Provider && Access.HasFlag(request.Access) && request.Features.Contains(feature));
+            .Any(request => request.Provider == grant.Provider && Access.Contains(request.Access) && request.Features.Contains(feature));
         public TRow? ProviderRow<TRow>() where TRow : class =>
             grant.ProviderRow is { } row && row.GetType() == typeof(TRow) ? (TRow)row : null;
     }

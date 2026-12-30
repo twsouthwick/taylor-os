@@ -8,9 +8,9 @@ public interface IPaneFailures
     bool IsSavedDataUnavailable(Exception exception);
 }
 
-public sealed record AccountAccessArea(ConnectedAccountAccess Access, IReadOnlyList<string> Scopes)
+public sealed record AccountAccessArea(AccountAccessDefinition Definition, IReadOnlyList<string> Scopes, bool IncludesWriteAccess = false)
 {
-    public string? Label { get; init; }
+    public string Id => Definition.Id;
 }
 public sealed record AccountProvider(string Label, string ConnectAction, IReadOnlyList<AccountAccessArea> Areas,
     IReadOnlyList<string> SignInScopes, string? PermissionsUrl = null)
@@ -31,38 +31,41 @@ public sealed record PaneAccount(string Alias, string DisplayName, string Provid
 
     /// <summary>The saved credential was rejected, or the account's latest job asked the owner to reconnect it.</summary>
     public bool NeedsReconnect { get; init; }
+    public AccountKeyCredential? KeyCredential { get; init; }
+    public bool UsesUnencryptedHttp { get; init; }
     public bool SavedSignInUnreadable { get; init; }
     public string? CalendarSyncWarning { get; init; }
+    public IReadOnlyList<AccountAccessArea>? PreviousAccessAreas { get; init; }
 }
 
 public static class AccountAccessText
 {
-    private const ConnectedAccountAccess TasksAccess = ConnectedAccountAccess.TasksRead | ConnectedAccountAccess.TasksWrite;
-
-    public static string Label(ConnectedAccountAccess access) => access switch
+    public static string Summary(ConnectedAccountAccess access, IReadOnlyList<AccountAccessArea>? areas)
     {
-        ConnectedAccountAccess.MailRead => "Read mail",
-        ConnectedAccountAccess.MailWrite => "Move mail",
-        ConnectedAccountAccess.CalendarRead => "Read calendar",
-        ConnectedAccountAccess.CalendarWrite => "Change calendar",
-        ConnectedAccountAccess.TasksRead => "Read tasks",
-        ConnectedAccountAccess.TasksWrite => "Change tasks",
-        _ => throw new ArgumentOutOfRangeException(nameof(access))
-    };
+        if (areas is null)
+            return "Access details unavailable";
+        var labels = Choices(areas).Select(choice =>
+        {
+            var (read, write) = choice;
+            if (read.WriteId is null)
+                return access.Contains(read.Id) ? read.Label : null;
+            var granted = write is not null && access.Contains(write.Id) ? write.SummaryLabel ?? write.Label
+                : access.Contains(read.Id) ? read.SummaryLabel ?? "read" : "none";
+            return $"{read.GroupLabel ?? read.Label}: {granted}";
+        }).OfType<string>().ToArray();
+        return labels.Length == 0 ? "No access" : string.Join(" · ", labels);
+    }
 
-    public static string Summary(ConnectedAccountAccess access, IReadOnlyList<AccountAccessArea>? areas = null) =>
-        $"Mail: {access.Describe(ConnectedAccountAccess.MailRead, ConnectedAccountAccess.MailWrite, "read and move")} · "
-        + $"Calendar: {access.Describe(ConnectedAccountAccess.CalendarRead, ConnectedAccountAccess.CalendarWrite, "read and change")}"
-        + ((access & TasksAccess) != 0 || areas?.Any(area => (area.Access & TasksAccess) != 0) == true
-            ? $" · Tasks: {access.Describe(ConnectedAccountAccess.TasksRead, ConnectedAccountAccess.TasksWrite, "read and change")}"
-            : "")
-        + string.Concat(AdditionalLabels(access, areas).Select(label => $" · {label}"));
+    internal static IEnumerable<(AccountAccessDefinition Read, AccountAccessDefinition? Write)> Choices(IReadOnlyList<AccountAccessArea> areas)
+    {
+        var writes = areas.Select(area => area.Definition.WriteId).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        return areas.Where(area => !writes.Contains(area.Id))
+            .Select(area => (area.Definition, areas.FirstOrDefault(write => write.Id == area.Definition.WriteId)?.Definition));
+    }
 
-    private static IEnumerable<string> AdditionalLabels(ConnectedAccountAccess access, IReadOnlyList<AccountAccessArea>? areas) =>
-        (areas ?? []).Where(area => access.HasFlag(area.Access)).Select(area => area.Label).OfType<string>();
-
-    private static string Describe(this ConnectedAccountAccess access, ConnectedAccountAccess read, ConnectedAccountAccess write, string writeLabel) =>
-        access.HasFlag(write) ? writeLabel : access.HasFlag(read) ? "read" : "none";
+    internal static ConnectedAccountAccess SuggestedRead(IReadOnlyList<AccountAccessArea> areas, ConnectedAccountAccess requested) =>
+        new(areas.Where(area => requested.Contains(area.Id) && !area.IncludesWriteAccess
+            && areas.All(candidate => candidate.Definition.WriteId != area.Id)).Select(area => area.Id));
 }
 
 public interface IAccountsPaneSource

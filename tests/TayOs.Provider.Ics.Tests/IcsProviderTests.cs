@@ -256,7 +256,7 @@ public sealed class IcsProviderTests
         });
 
         // Act
-        var profile = await provider.VerifyAsync(client, ConnectedAccountAccess.CalendarRead, default);
+        var profile = await provider.VerifyAsync(client, CalendarAccountAccess.Read, default);
 
         // Assert
         Assert.NotNull(profile);
@@ -274,7 +274,7 @@ public sealed class IcsProviderTests
         using var client = Client(_ => throw new InvalidOperationException("Unsupported access must not fetch."));
 
         // Act
-        var profile = await provider.VerifyAsync(client, ConnectedAccountAccess.CalendarWrite, default);
+        var profile = await provider.VerifyAsync(client, CalendarAccountAccess.Write, default);
 
         // Assert
         Assert.Null(profile);
@@ -297,7 +297,7 @@ public sealed class IcsProviderTests
     }
 
     [Fact]
-    public async Task APlainHttpLinkIsRejected()
+    public async Task APlainHttpLinkIsPassedToTheHostForDestinationValidation()
     {
         // Arrange
         await using var host = CreateHost();
@@ -305,10 +305,10 @@ public sealed class IcsProviderTests
             host.Services.GetRequiredKeyedService<IAccountProvider>("ics"));
 
         // Act
-        var credential = provider.Validate(new Dictionary<string, string> { ["link"] = "http://example.test/cal.ics" });
+        var credential = provider.Validate(new Dictionary<string, string> { ["link"] = "http://calendar.lan/cal.ics" });
 
         // Assert
-        Assert.Null(credential);
+        Assert.Equal("http://calendar.lan/cal.ics", credential?.Address.AbsoluteUri);
     }
 
     private static ProviderAccountTestHost CreateHost() => new(tayOs =>
@@ -320,7 +320,7 @@ public sealed class IcsProviderTests
     private static Task<IConnectedAccount> BindAsync(ProviderAccountTestHost host, HttpClient client,
         bool ownRow = true, bool allowed = true) =>
         host.BindCredentialAsync("ics", new("school", "My school"), new(new(Link)), client,
-            allowed ? ConnectedAccountAccess.CalendarRead : ConnectedAccountAccess.None, ownRow);
+            allowed ? CalendarAccountAccess.Read : ConnectedAccountAccess.None, ownRow);
 
     private static HttpClient Client(Func<HttpRequestMessage, HttpResponseMessage> send) =>
         new(new ScriptedHttpHandler(send)) { BaseAddress = new(Link) };

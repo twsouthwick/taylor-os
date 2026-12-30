@@ -144,7 +144,9 @@ public sealed class TasksTab : ControlPane
         if ((CurrentStatus(source) != TaskSourceStatus.Fresh || IsRefreshing(source)) && !IsWriting(source.Source))
             yield return new PaneStateControl("task-list-status", PaneRegion.Top, PaneStateKind.Notice,
                 $"{group.Status} {group.Freshness}".TrimEnd());
-        if (!source.HasWriteGrant)
+        if (source.IsReadOnlySource)
+            yield return new PaneStateControl("task-write-access", PaneRegion.Top, PaneStateKind.Notice, "Read-only source");
+        else if (!source.HasWriteGrant)
             yield return new PaneStateControl("task-write-access", PaneRegion.Top, PaneStateKind.Notice,
                 "This account has read-only Tasks access.",
                 source.CanChangeAccess ? ChangeAccessLink(source.Source.AccountAlias) : null);
@@ -268,7 +270,10 @@ public sealed class TasksTab : ControlPane
                 Kind = PaneActionKind.Refresh, Busy = refreshing, Disabled = IsWriting(source.Source),
                 AccessibleLabel = $"Refresh tasks for {source.DisplayName}"
             };
-        return new(alias, source.DisplayName, text, freshness, VisibleLists(source), action);
+        var lists = VisibleLists(source);
+        if (source.IsReadOnlySource && lists.Count == 0)
+            text = $"Read-only source. {text}";
+        return new(alias, source.DisplayName, text, freshness, lists, action);
     }
 
     private PaneButton AccountsLink(string text) =>
@@ -277,7 +282,7 @@ public sealed class TasksTab : ControlPane
     private PaneButton ChangeAccessLink(string alias) => AccountsLink("Change access in Accounts") with
     {
         Href = Routes.Href(AccountSetupLinks.Account(alias)) is { } account
-            ? $"{account}?accounts=change&account={Uri.EscapeDataString(alias)}&addAccess={(int)ConnectedAccountAccess.TasksWrite}"
+            ? $"{account}?accounts=change&account={Uri.EscapeDataString(alias)}&addAccess={TasksAccountAccess.WriteId}"
             : null
     };
 

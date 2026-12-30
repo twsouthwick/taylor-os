@@ -16,7 +16,7 @@ internal sealed class MailRetention(ISystemDbContextFactory contexts, IConnected
         await db.CleanupPlans.IgnoreQueryFilters().Where(p => p.CreatedAtUtc <= planCutoff).ExecuteDeleteAsync(ct);
 
         // Sync purges bodies as messages leave; this also covers a grant that lost mail read or was disconnected.
-        var readable = accounts.Query(db).Where(a => (a.Access & ConnectedAccountAccess.MailRead) != 0);
+        var readable = accounts.Query(db).Where(a => ConnectedAccountState.HasAccess(a.AccessIds, MailAccountAccess.ReadId));
         var inbox = db.InboxMessages.IgnoreQueryFilters();
         var folders = db.MailFolderMessages.IgnoreQueryFilters();
         var sent = db.SentMailMessages.IgnoreQueryFilters();

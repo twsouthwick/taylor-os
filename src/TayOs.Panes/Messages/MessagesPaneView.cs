@@ -27,7 +27,7 @@ public sealed class MessagesPaneView : ControlPaneView<MessagesTab>, IPaneView
         static (user, ct) => user.ReadAccountsAsync(ct));
     public PaneDestination? SetupDestination => AccountSetupLinks.AccountsDestination;
     public IReadOnlyList<PaneDetailRoute> DetailRoutes => Routes;
-    public AccountSetupIntent AccountSetup => new(ConnectedAccountAccess.MailRead,
+    public AccountSetupIntent AccountSetup => new(MailAccountAccess.Read,
         "Read-only mail access lets Taylor OS show recent conversations from your synced Inbox.", "Open Messages");
 
     /// <summary>The Messages pane with one conversation selected.</summary>

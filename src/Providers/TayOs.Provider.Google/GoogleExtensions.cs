@@ -31,16 +31,16 @@ public static class GoogleExtensions
                         typeof(IMessageBodyFeature), typeof(IRawMessageFeature), typeof(IMessageLinkFeature), typeof(IMailMoveFeature),
                         typeof(ICalendarReadFeature), typeof(ITaskReadFeature), typeof(ITaskWriteFeature)],
                     GoogleAccountProvider.Metadata)
-                .AddAccountScopes(ConnectedAccountProviders.Google, ConnectedAccountAccess.MailRead,
+                .AddAccountScopes(ConnectedAccountProviders.Google, MailAccountAccess.ReadId,
                     [GoogleAccountProvider.MailReadScope], typeof(IInboxChangesFeature), typeof(IMailFoldersFeature), typeof(IConversationFeature),
                     typeof(IMessageBodyFeature),                     typeof(IRawMessageFeature), typeof(IMessageLinkFeature))
-                .AddAccountScopes(ConnectedAccountProviders.Google, ConnectedAccountAccess.MailWrite,
+                .AddAccountScopes(ConnectedAccountProviders.Google, MailAccountAccess.WriteId,
                     [GoogleAccountProvider.MailCleanupScope], typeof(IMailMoveFeature))
-                .AddAccountScopes(ConnectedAccountProviders.Google, ConnectedAccountAccess.CalendarRead,
+                .AddAccountScopes(ConnectedAccountProviders.Google, CalendarAccountAccess.ReadId,
                     [GoogleAccountProvider.CalendarReadScope], typeof(ICalendarReadFeature))
-                .AddAccountScopes(ConnectedAccountProviders.Google, ConnectedAccountAccess.TasksRead,
+                .AddAccountScopes(ConnectedAccountProviders.Google, TasksAccountAccess.ReadId,
                     [GoogleTasks.ReadScope], typeof(ITaskReadFeature))
-                .AddAccountScopes(ConnectedAccountProviders.Google, ConnectedAccountAccess.TasksWrite,
+                .AddAccountScopes(ConnectedAccountProviders.Google, TasksAccountAccess.WriteId,
                     [GoogleTasks.WriteScope], typeof(ITaskWriteFeature))
                 .AddFeatureProvider<IAccountFeatureContext, GoogleAccountFeatures>()
                 .AddProviderHttpClient(CalendarClientName)

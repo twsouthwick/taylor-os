@@ -29,7 +29,7 @@ internal sealed class TasksPaperContributor : ITodayPaperContributor
             return new([], [new(PaperSourceState.Disabled, "Tasks are disabled. Connect an account with Tasks access.")]);
 
         var notices = new List<PaperSourceNotice>();
-        if (user.Features.Get<IConnectedAccountAccessGaps>() is { } accessGaps && (await accessGaps.ReadMissingAsync(ConnectedAccountAccess.TasksRead, ct)).Count > 0)
+        if (user.Features.Get<IConnectedAccountAccessGaps>() is { } accessGaps && (await accessGaps.ReadMissingAsync(TasksAccountAccess.Read, ct)).Count > 0)
             notices.Add(new(PaperSourceState.Missing, "Tasks access is missing for some accounts."));
 
         var readable = sources.Where(source => source.LastGoodAt is not null &&

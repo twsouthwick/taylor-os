@@ -60,6 +60,7 @@ a currently granted feature.
    `context.Services`; read provider fields such as the provider account ID from the row.
 4. Every feature the provider binds needs a scope request: the grant scope policy wraps the
    ordinary links and removes any covered feature the grant doesn't allow when `next()` returns.
+   Map stable IDs registered by the area owner with `AddAccountAccessArea`; don't grant unregistered IDs.
 5. Test by running the chain over a fake `IAccountFeatureContext` whose `ProviderRow<TRow>()` returns a
    row of the provider's type, as `GoogleTestServices` and `MicrosoftTestServices` do in their
    provider test projects. Cover the wrong row type and disallowed grant.
@@ -74,10 +75,14 @@ a currently granted feature.
   the selected access with a successful read through the host-supplied client. Return only a
   stable, non-secret account identity and a safe default display name. Never include the
   address, payload or secret in diagnostics.
+- Use `ICredentialAccountExchange` to turn submitted secrets into a storable credential and
+  `ICredentialAccountTokenSource` to turn a saved key into short-lived authorization. Report saved
+  key expiry on `ServerAccountCredential.ExpiresAtUtc`; override `CheckAsync` for safe refusals or
+  warnings that require confirmation.
 - Match `context.ProviderRow<TRow>()` before binding. Capture `context.Http`, which is already
-  authenticated and origin-bound; do not read `context.Tokens`. The host handles public HTTPS
-  checks, bounded reads, and revision-fenced credential rejection. Never put an address with a
-  secret path or query, or any other credential, on a feature contract or in outputs.
+  authenticated and origin-bound; do not read `context.Tokens`. The host handles destination
+  checks, owner-confirmed private IP pins, bounded reads, and revision-fenced credential rejection.
+  Never put an address with a secret path or query, or any other credential, on a feature contract or in outputs.
 
 ## Override an account feature
 
