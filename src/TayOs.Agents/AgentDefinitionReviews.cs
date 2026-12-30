@@ -225,7 +225,7 @@ internal static class AgentDefinitionReviewer
 }
 
 /// <summary>Queues and reads the owner's definition reviews. Each review is one owner-scoped job.</summary>
-internal sealed class AgentDefinitionReviews(ITayOsUser user, IAgentOrchestratorService jobs, IJobStateStore jobStates,
+internal sealed class AgentDefinitionReviews(ITayOsUser user, Func<IJobStateStore> jobStateStore,
     AgentRunToolBindings tools, AgentSourceChoices choices)
 {
     public async Task<PrivateAgentReview> RequestAsync(PrivateAgentDraft draft, bool approved, CancellationToken ct)
@@ -268,7 +268,7 @@ internal sealed class AgentDefinitionReviews(ITayOsUser user, IAgentOrchestrator
         {
             throw Invalid("This draft can't be reviewed. Check its name, instructions and tools.");
         }
-        var progress = await jobs.QueueAsync(new TabWorkRequest(input.ReviewId.ToString("N"), "agents", "Review agent definition",
+        var progress = await user.Jobs.QueueAsync(new TabWorkRequest(input.ReviewId.ToString("N"), "agents", "Review agent definition",
             Detail: JsonSerializer.Serialize(input), Kind: AgentJobKinds.ReviewDefinition), ct);
         return new(Guid.Parse(progress.Id), draft, progress);
     }
@@ -276,20 +276,20 @@ internal sealed class AgentDefinitionReviews(ITayOsUser user, IAgentOrchestrator
     public async Task<PrivateAgentReview?> ReadAsync(Guid id, CancellationToken ct)
     {
         // Progress is read first, so a review that finished in between is read with its saved result.
-        if (await jobs.GetByIdAsync(id.ToString(), ct) is not { } progress)
+        if (await user.Jobs.GetByIdAsync(id.ToString(), ct) is not { } progress)
         {
             return null;
         }
         JobState? job;
         await using (var db = await user.Data.CreateDbContextAsync(ct))
         {
-            job = await jobStates.Query(db).SingleOrDefaultAsync(job => job.Id == id && job.Kind == AgentJobKinds.ReviewDefinition, ct);
+            job = await jobStateStore().Query(db).SingleOrDefaultAsync(job => job.Id == id && job.Kind == AgentJobKinds.ReviewDefinition, ct);
         }
         if (job is null)
         {
             return null;
         }
-        var input = jobStates.TryReadInput(job, out var json) ? AgentDefinitionReviewJobHandler.ReadInput(json) : null;
+        var input = jobStateStore().TryReadInput(job, out var json) ? AgentDefinitionReviewJobHandler.ReadInput(json) : null;
         if (input is null)
         {
             return new(id, new(null, null, "", "", []), progress) { Error = "This review can't be read. Request a new review." };
@@ -301,7 +301,7 @@ internal sealed class AgentDefinitionReviews(ITayOsUser user, IAgentOrchestrator
                 AgentReviewResult? result = null;
                 try
                 {
-                    if (jobStates.TryReadResult(job, out var saved))
+                    if (jobStateStore().TryReadResult(job, out var saved))
                     {
                         result = saved?.GetSection<AgentReviewResult>(AgentDefinitionReviewer.Section);
                     }
