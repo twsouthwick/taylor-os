@@ -611,7 +611,7 @@ public sealed class TodaySetupBrowserTests
         builder.Services.AddAuthorizationBuilder().AddPolicy(OwnerIdentity.Policy, policy => policy.RequireAuthenticatedUser());
         builder.Services.AddAntiforgery();
         builder.TayOs.AddTodayAccountSource<IInboxChangesFeature>().AddTodaySourceRequirement<FixtureWeatherSource>();
-        builder.Services.AddPaneNotifications()
+        builder.Services.AddPaneNotifications().AddBrowserLocalePreferences()
             .AddPaneView<TodayPaneView>().AddPaneView<CustomPagePaneView>().AddPaneView<OnboardingPaneView>().AddPaneView<WeatherPaneView>()
             .AddPaneView<NewsPaneView>()
             .AddPaneView<TayOs.Components.Panes.Settings.ConnectionsPaneView>().AddSettingsSection<AccountsSection>().AddSettingsSection<WeatherPlacesSection>()

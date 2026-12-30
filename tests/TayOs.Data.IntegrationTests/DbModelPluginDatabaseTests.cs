@@ -103,4 +103,60 @@ public sealed class DbModelPluginDatabaseTests(PostgresFixture postgres)
             Assert.Equal("bob's note", Assert.Single(await bobDb.TestPluginNotes.ToListAsync()).Text);
         }
     }
+
+    [PostgresFact]
+    public async Task ARowLockedForUpdateIsTheOwnersAndBlocksOtherWritersUntilItsSaved()
+    {
+        // Arrange
+        await using var testDatabase = await postgres.CreateEmptyAsync();
+        var dbFactory = testDatabase.CreateContextFactory([new TestPlugin()]);
+        var builder = Host.CreateApplicationBuilder();
+        builder.Services.AddLogging().AddSingleton(dbFactory).AddPostgresDatabaseMigrator();
+        builder.TayOs.AddDbModelPlugin<TestPlugin>();
+        builder.Services.AddPostgresPluginMigrations<PluginMigrationsDbContext<TestPlugin>>(
+            TestPlugin.PluginName, typeof(TestPluginDesignFactory).Assembly.FullName);
+        await using (var provider = builder.Services.BuildServiceProvider())
+        {
+            await provider.GetServices<IHostedService>().OfType<DatabaseMigrator>().Single().StartingAsync(default);
+        }
+        var (alice, bob) = (Guid.NewGuid(), Guid.NewGuid());
+        var contexts = new OwnerContexts(dbFactory);
+        foreach (var owner in new[] { alice, bob })
+        {
+            await using var seed = await contexts.CreateDbContextAsync(owner);
+            seed.Owners.Add(new OwnerRecord { Id = owner, CreatedAtUtc = CreatedAt });
+            seed.AccountConnections.Add(new AccountConnection { Alias = "personal", CreatedAtUtc = CreatedAt });
+            await seed.SaveChangesAsync();
+        }
+        var noteId = Guid.NewGuid();
+        await using (var seed = await contexts.For(alice).CreateDbContextAsync())
+        {
+            seed.TestPluginNotes.Add(new TestPluginNote { Id = noteId, ConnectionAlias = "personal", Text = "alice's note" });
+            await seed.SaveChangesAsync();
+        }
+        await using var db = await contexts.For(alice).CreateDbContextAsync();
+        await using var tx = await db.Database.BeginTransactionAsync();
+
+        // Act
+        var locked = await db.RowLocks.FindForUpdateAsync<TestPluginNote, Guid>(db, noteId, default);
+
+        // Assert
+        var note = Assert.IsType<TestPluginNote>(locked);
+        Assert.Equal("alice's note", note.Text);
+        await using (var other = await contexts.For(bob).CreateDbContextAsync())
+        await using (var otherTx = await other.Database.BeginTransactionAsync())
+        {
+            Assert.Null(await other.RowLocks.FindForUpdateAsync<TestPluginNote, Guid>(other, noteId, default));
+            var error = await Assert.ThrowsAsync<PostgresException>(() => other.Database.ExecuteSqlAsync($"""
+                SELECT "Id" FROM test_plugin.test_plugin_notes WHERE "OwnerId" = {alice} AND "Id" = {noteId}
+                FOR UPDATE NOWAIT
+                """));
+            Assert.Equal(PostgresErrorCodes.LockNotAvailable, error.SqlState);
+        }
+        note.Text = "changed under lock";
+        Assert.Equal(1, await db.SaveChangesAsync());
+        await tx.CommitAsync();
+        await using var after = await contexts.CreateDbContextAsync(alice);
+        Assert.Equal("changed under lock", (await after.TestPluginNotes.SingleAsync()).Text);
+    }
 }

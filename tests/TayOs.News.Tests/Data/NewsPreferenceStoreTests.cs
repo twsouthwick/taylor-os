@@ -1,6 +1,4 @@
-using Microsoft.Extensions.Time.Testing;
 using TayOs.Models;
-using TayOs.Services;
 using TayOs.Services.News;
 using TayOs.Tests.Infrastructure;
 using Xunit;
@@ -11,41 +9,42 @@ namespace TayOs.Data.IntegrationTests;
 public sealed class NewsPreferenceStoreTests(PostgresFixture postgres)
 {
     [PostgresFact]
-    public async Task PreferencesAreNormalizedOwnerScopedCappedAndReset()
+    public async Task PreferencesAreNormalizedCappedAndResetForTheirOwnerOnly()
     {
-        await using var database = await postgres.CreateNewsMigratedAsync();
-        var factory = database.CreateNewsContextFactory();
-        var users = new AppUserStore(factory, new FakeTimeProvider());
-        var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
-        var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
-        NewsPreferenceStore store(Guid owner) => new(new OwnerContexts(factory).User(owner).Data, new FakeTimeProvider());
-
-        Assert.True(await store(alice).SetAsync(NewsPreferenceKind.Topic, " Climate  Policy ", NewsPreferenceWeight.Boost, default));
-        Assert.True(await store(alice).SetAsync(NewsPreferenceKind.Source, "https://www.Example.test/world", NewsPreferenceWeight.Boost, default));
-        Assert.True(await store(alice).SetAsync(NewsPreferenceKind.Source, "example.test", NewsPreferenceWeight.Mute, default));
-        Assert.True(await store(bob).SetAsync(NewsPreferenceKind.Topic, "sports", NewsPreferenceWeight.Mute, default));
-        await Assert.ThrowsAsync<ArgumentException>(() =>
-            store(alice).SetAsync(NewsPreferenceKind.Source, "not a host", NewsPreferenceWeight.Mute, default));
-
-        Assert.Equal(
-        [
-            new NewsPreference(NewsPreferenceKind.Topic, "climate policy", NewsPreferenceWeight.Boost),
-            new NewsPreference(NewsPreferenceKind.Source, "example.test", NewsPreferenceWeight.Mute),
-        ], await store(alice).ListAsync(default));
-        Assert.Equal([new NewsPreference(NewsPreferenceKind.Topic, "sports", NewsPreferenceWeight.Mute)],
-            await store(bob).ListAsync(default));
-
-        for (var index = 2; index < NewsPreferences.MaxPreferences; index++)
+        // Arrange
+        await using var host = await NewsPostgresHost.CreateAsync(postgres);
+        var alice = await host.OpenAsync("alice");
+        var bob = await host.OpenAsync("bob");
+        var preferences = alice.News.Preferences;
+        Assert.True(await bob.News.Preferences.SetAsync(NewsPreferenceKind.Topic, "sports", NewsPreferenceWeight.Mute, default));
+        for (var index = 0; index < NewsPreferences.MaxPreferences - 2; index++)
         {
-            Assert.True(await store(alice).SetAsync(NewsPreferenceKind.Topic, $"topic {index}", NewsPreferenceWeight.Boost, default));
+            Assert.True(await preferences.SetAsync(NewsPreferenceKind.Topic, $"topic {index}", NewsPreferenceWeight.Boost, default));
         }
-        Assert.False(await store(alice).SetAsync(NewsPreferenceKind.Topic, "one too many", NewsPreferenceWeight.Boost, default));
-        Assert.True(await store(alice).SetAsync(NewsPreferenceKind.Topic, "climate policy", NewsPreferenceWeight.Mute, default));
-        Assert.True(await store(alice).SetAsync(NewsPreferenceKind.Topic, "climate policy", null, default));
-        Assert.Equal(NewsPreferences.MaxPreferences - 1, (await store(alice).ListAsync(default)).Count);
 
-        Assert.Equal(NewsPreferences.MaxPreferences - 1, await store(alice).ResetAsync(default));
-        Assert.Empty(await store(alice).ListAsync(default));
-        Assert.Single(await store(bob).ListAsync(default));
+        // Act
+        var normalized = await preferences.SetAsync(NewsPreferenceKind.Topic, " Climate  Policy ", NewsPreferenceWeight.Boost, default);
+        var source = await preferences.SetAsync(NewsPreferenceKind.Source, "https://www.Example.test/world", NewsPreferenceWeight.Boost, default);
+        var sameSource = await preferences.SetAsync(NewsPreferenceKind.Source, "example.test", NewsPreferenceWeight.Mute, default);
+        var notAHost = await Record.ExceptionAsync(() =>
+            preferences.SetAsync(NewsPreferenceKind.Source, "not a host", NewsPreferenceWeight.Mute, default));
+        var overCap = await preferences.SetAsync(NewsPreferenceKind.Topic, "one too many", NewsPreferenceWeight.Boost, default);
+        var changed = await preferences.SetAsync(NewsPreferenceKind.Topic, "topic 0", NewsPreferenceWeight.Mute, default);
+        var cleared = await preferences.SetAsync(NewsPreferenceKind.Topic, "topic 1", null, default);
+        var saved = await preferences.ListAsync(default);
+        await preferences.ResetAsync(default);
+
+        // Assert
+        Assert.Equal((true, true, true, false, true, true), (normalized, source, sameSource, overCap, changed, cleared));
+        Assert.IsAssignableFrom<ArgumentException>(notAHost);
+        Assert.Equal(NewsPreferences.MaxPreferences - 1, saved.Count);
+        Assert.Contains(new NewsPreference(NewsPreferenceKind.Topic, "climate policy", NewsPreferenceWeight.Boost), saved);
+        Assert.Equal(new NewsPreference(NewsPreferenceKind.Source, "example.test", NewsPreferenceWeight.Mute),
+            Assert.Single(saved, preference => preference.Kind == NewsPreferenceKind.Source));
+        Assert.Contains(new NewsPreference(NewsPreferenceKind.Topic, "topic 0", NewsPreferenceWeight.Mute), saved);
+        Assert.DoesNotContain(saved, preference => preference.Value is "topic 1" or "one too many");
+        Assert.Empty(await preferences.ListAsync(default));
+        Assert.Equal([new NewsPreference(NewsPreferenceKind.Topic, "sports", NewsPreferenceWeight.Mute)],
+            await bob.News.Preferences.ListAsync(default));
     }
 }

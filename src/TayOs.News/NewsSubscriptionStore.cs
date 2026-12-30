@@ -4,7 +4,6 @@ namespace TayOs.News;
 internal sealed class NewsSubscriptionStore(IUserData contexts, IOwnerChangePublisher? changes = null,
     IEnumerable<IDbFeedStateCleanup>? feedState = null) : INewsFeedStore
 {
-    internal sealed record ModelArticleInput(string Key, string Text, string Label);
     internal sealed record ModelFeedExcerpt(string Key, string Title, string? Excerpt, DateTimeOffset Timestamp, string? Url);
 
     public Task<IReadOnlyList<NewsSubscriptionView>> ListAsync(IReadOnlyCollection<Guid> localIds, CancellationToken ct)
@@ -60,30 +59,6 @@ internal sealed class NewsSubscriptionStore(IUserData contexts, IOwnerChangePubl
         NewsLocalFeeds.ActiveWebSubscriptions(db).AsNoTracking().Where(feed => !feed.FeedSignInRequired
             && !db.Set<NewsCredential>().Any(credential => credential.SubscriptionId == feed.Id
                 && credential.Use == NewsCredentialUse.Feed && credential.Status == NewsCredentialStatus.Connected));
-
-    // Call at model dispatch, not at queue time: consent is not carried in the job payload.
-    internal Task<ModelArticleInput?> ReadModelInputAsync(Guid subscription, string key, CancellationToken ct) =>
-        WithDatabaseAsync(ct, async db =>
-        {
-            var source = await db.NewsEntries
-                .Where(entry => entry.SubscriptionId == subscription && entry.Key == key && !entry.FromPrivateFeed
-                    && !db.Set<NewsSubscription>().Any(feed => feed.Id == subscription && feed.FeedUrl.StartsWith(NewsLocalFeeds.Prefix)))
-                .Select(entry => new
-                {
-                    entry.Excerpt,
-                    Text = entry.ArticleCredentialOrigin == null
-                        || db.Set<NewsCredential>().Any(row => row.SubscriptionId == subscription
-                            && row.Use == NewsCredentialUse.Article && row.Origin == entry.ArticleCredentialOrigin
-                            && row.Status == NewsCredentialStatus.Connected && row.AllowRemoteArticleText)
-                        ? entry.ArticleText : null
-                }).SingleOrDefaultAsync(ct);
-            return source switch
-            {
-                { Text: { } text } => new ModelArticleInput(key, text, "Full article"),
-                { Excerpt: { } excerpt } => new ModelArticleInput(key, excerpt, "Feed excerpt only"),
-                _ => null
-            };
-        });
 
     private Task<T> WithDatabaseAsync<T>(CancellationToken ct, Func<TayOsDbContextBase, Task<T>> operation) =>
         PersistenceAccessException.TranslateAsync(async () =>

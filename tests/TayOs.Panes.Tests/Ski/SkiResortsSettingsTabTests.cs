@@ -121,16 +121,23 @@ public sealed class SkiResortsSettingsTabTests
     [Fact]
     public async Task AtTheCapTheTabExplainsTheLimitAndHidesSearch()
     {
+        // Arrange
         var inputs = new SkiInputsFake();
         for (var index = 1; index <= ISkiResorts.MaxResorts; index++)
             inputs.Saved.Add(new(index, $"Resort {index}", 47, -121, null, null));
         await using var context = CreateContext(inputs);
+        context.StubPaneShell();
 
+        // Act
         var tab = context.Render<SkiResortsSettingsTab>();
 
-        Assert.Contains("Saved resorts (12 of 12)", tab.Markup);
-        Assert.Contains("You've saved 12 ski resorts, the most you can keep.", tab.Find("[data-state=ski-limit]").TextContent);
-        Assert.Empty(tab.FindAll("#ski-query"));
+        // Assert
+        var controls = tab.PaneControls();
+        var saved = Assert.Single(controls.OfType<PaneListControl>(), control => control.Id == "ski-saved-resorts");
+        Assert.Equal(ISkiResorts.MaxResorts, saved.Rows.Count);
+        Assert.Contains("You've saved 12 ski resorts, the most you can keep.",
+            Assert.Single(controls.OfType<PaneStateControl>(), control => control.Id == "ski-limit").Text);
+        Assert.DoesNotContain(controls, control => control.Id == "ski-search");
     }
 
     [Fact]
@@ -164,15 +171,21 @@ public sealed class SkiResortsSettingsTabTests
     [Fact]
     public async Task ASearchFailureIsReportedWithoutLosingTheQuery()
     {
+        // Arrange
         var inputs = new SkiInputsFake { SearchFailure = new SkiPlaceSearchUnavailableException() };
         await using var context = CreateContext(inputs);
+        context.StubPaneShell("ski-search");
+        context.ComponentFactories.AddStub<SkiResortSearch>();
         var tab = context.Render<SkiResortsSettingsTab>();
+        await tab.InvokeAsync(() => tab.ControlModel<SkiResortSearch, SkiSearchControl>().QueryChanged.InvokeAsync("Skykomish"));
 
-        await tab.Find("#ski-query").InputAsync("Skykomish");
-        await tab.Find("form").SubmitAsync();
+        // Act
+        await tab.InvokeAsync(() => tab.ControlModel<SkiResortSearch, SkiSearchControl>().Submit.InvokeAsync());
 
-        Assert.Contains("Place search is temporarily unavailable", tab.Find("[data-state=ski-search-error]").TextContent);
-        Assert.Equal("Skykomish", tab.Find("#ski-query").GetAttribute("value"));
+        // Assert
+        Assert.Contains("Place search is temporarily unavailable",
+            Assert.Single(tab.PaneControls().OfType<PaneStateControl>(), control => control.Id == "ski-search-error").Text);
+        Assert.Equal("Skykomish", tab.ControlModel<SkiResortSearch, SkiSearchControl>().Query);
     }
 
     private static BunitContext CreateContext(SkiInputsFake inputs)

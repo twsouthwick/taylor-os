@@ -1,4 +1,5 @@
 using Bunit;
+using Bunit.TestDoubles;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Rendering;
 using Microsoft.AspNetCore.Http.Features;
@@ -254,35 +255,49 @@ public sealed class SkiTabTests
     }
 
     [Theory]
-    [InlineData(SkiElevationUnit.Metres, "Elevation 1,241 m")]
-    [InlineData(SkiElevationUnit.Feet, "Elevation 4,072 ft")]
-    public async Task ElevationFollowsTheOwnersUnits(SkiElevationUnit unit, string expected)
+    [InlineData(null, true, SkiElevationUnit.Feet)]
+    [InlineData(null, false, SkiElevationUnit.Metres)]
+    [InlineData(null, null, SkiElevationUnit.Metres)]
+    [InlineData(SkiElevationUnit.Metres, true, SkiElevationUnit.Metres)]
+    [InlineData(SkiElevationUnit.Feet, false, SkiElevationUnit.Feet)]
+    public async Task SkiUsesTheOwnersElevationUnitsBeforeTheBrowserDefault(SkiElevationUnit? choice, bool? customaryUnits,
+        SkiElevationUnit expected)
     {
-        var inputs = new SkiInputsFake { Unit = unit };
+        // Arrange
+        var inputs = new SkiInputsFake { Unit = choice, CustomaryUnits = customaryUnits };
         inputs.Resorts.Add(Resort(1, "Stevens Pass", 1241, null));
         await using var context = CreateContext(inputs);
+        context.StubPaneShell("ski-resort-1");
+        context.ComponentFactories.AddStub<SkiResortCard>();
 
+        // Act
         var tab = context.Render<SkiTab>();
 
-        Assert.Equal(expected, tab.Find(".ski-resort__elevation").TextContent.Trim());
+        // Assert
+        tab.WaitForAssertion(() => Assert.Equal(expected, tab.ControlModel<SkiResortCard, SkiResortCardControl>().Unit));
     }
 
     [Fact]
-    public async Task AFeatureRegionRendersOnlyOnResortsThatHaveItsFeature()
+    public async Task SkiAttachesAFeatureRegionOnlyToResortsThatHaveItsFeature()
     {
+        // Arrange
         var inputs = new SkiInputsFake();
         var stevens = Resort(1, "Stevens Pass", null, null);
         stevens.Features.Set(new SnowFeature(42));
         inputs.Resorts.AddRange([stevens, Resort(2, "Crystal Mountain", null, null)]);
-        await using var context = CreateContext(inputs, new SkiResortCardRegion<SnowFeature, SnowRegion>("snow"));
+        var snow = new SkiResortCardRegion<SnowFeature, SnowRegion>("snow");
+        await using var context = CreateContext(inputs, snow);
+        context.StubPaneShell("ski-resort-1", "ski-resort-2");
+        context.ComponentFactories.AddStub<SkiResortCard>();
 
+        // Act
         var tab = context.Render<SkiTab>();
 
-        var cards = tab.FindAll(".ski-resort");
-        var region = Assert.Single(cards[0].QuerySelectorAll(".ski-resort__region"));
-        Assert.Equal("snow", region.GetAttribute("data-region"));
-        Assert.Equal("42 cm of new snow at Stevens Pass", region.TextContent.Trim());
-        Assert.Empty(cards[1].QuerySelectorAll(".ski-resort__region"));
+        // Assert
+        var cards = tab.FindComponents<Stub<SkiResortCard>>().Select(card => card.Instance.Parameters.Get(component => component.Model)).ToArray();
+        Assert.Equal([1L, 2L], cards.Select(card => card.Resort.Id));
+        Assert.Same(snow, Assert.Single(cards[0].Regions));
+        Assert.Empty(cards[1].Regions);
     }
 
     [Theory]
@@ -363,16 +378,21 @@ public sealed class SkiTabTests
     [Fact]
     public async Task TheCardsReloadWhenTheOwnersResortsChange()
     {
+        // Arrange
         var inputs = new SkiInputsFake();
         await using var context = CreateContext(inputs);
+        context.StubPaneShell("ski-resort-1");
+        context.ComponentFactories.AddStub<SkiResortCard>();
         var changes = context.Services.GetRequiredService<FakeOwnerChanges>();
         var tab = context.Render<SkiTab>();
-        Assert.NotNull(tab.Find("[data-state=ski-empty]"));
-
         inputs.Resorts.Add(Resort(1, "Stevens Pass", null, null));
+
+        // Act
         await tab.InvokeAsync(() => changes.Publish(OwnerId, ISkiResorts.Resort(1)));
 
-        tab.WaitForAssertion(() => Assert.Equal("Stevens Pass", tab.Find(".ski-resort h3").TextContent.Trim()));
+        // Assert
+        tab.WaitForAssertion(() => Assert.Equal("Stevens Pass", tab.ControlModel<SkiResortCard, SkiResortCardControl>().Resort.Name));
+        Assert.DoesNotContain(tab.PaneControls(), control => control.Id == "ski-empty");
     }
 
     [Theory]
@@ -531,6 +551,7 @@ public sealed class SkiTabTests
         var failures = Substitute.For<IPaneFailures>();
         var changes = new FakeOwnerChanges(OwnerId);
         context.Services.AddLogging().AddSingleton<ISkiPaneInputs>(inputs)
+            .AddSingleton<IBrowserLocalePreferences>(new FakeBrowserLocalePreferences(inputs.CustomaryUnits))
             .AddSingleton(failures)
             .AddSingleton<TimeProvider>(new FakeTimeProvider(Today))
             .AddSingleton(new PaneRoutes([new SkiPaneView(), new TayOs.Components.Panes.Settings.ConnectionsPaneView()]))
@@ -617,6 +638,7 @@ public sealed class SkiTabTests
     {
         public List<ISkiResort> Resorts { get; } = [];
         public SkiElevationUnit? Unit { get; init; }
+        public bool? CustomaryUnits { get; init; }
 
         public Task<IReadOnlyList<ISkiResort>> ListAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<ISkiResort>>([.. Resorts]);
         public Task<SkiElevationUnit?> ReadUnitAsync(CancellationToken ct) => Task.FromResult(Unit);
