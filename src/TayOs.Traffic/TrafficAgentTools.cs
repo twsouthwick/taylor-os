@@ -24,7 +24,7 @@ internal sealed class TrafficCameraScope(ITayOsUser user, IReadOnlyList<ITraffic
 {
     public override string ToolLabel => "Traffic camera";
     public override string ScopeLabel => "Saved traffic camera";
-    public override string Missing => "Save a camera in Settings under Traffic cameras, then choose it here.";
+    public override string Missing => "Save a camera in Connections under Traffic cameras, then choose it here.";
 
     public override async Task<IReadOnlyList<AgentToolScopeOption>> ListAsync(CancellationToken ct)
     {

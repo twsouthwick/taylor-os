@@ -143,7 +143,7 @@ public sealed class HomeTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task FirstSavedSourceHidesGetStartedAndLeavesItForTodayOrSettings(bool todayAvailable)
+    public async Task FirstSavedSourceHidesGetStartedAndLeavesItForTodayOrConnections(bool todayAvailable)
     {
         await using var ui = new BunitContext();
         var owner = Guid.NewGuid();
@@ -162,14 +162,14 @@ public sealed class HomeTests
             [new OwnerPaneView("today", "Today", visibility: TodayVisibility(() => Task.FromResult(today))),
                 new OnboardingPaneView([section]),
                 new OwnerPaneView("reader", "Reader", visibility: new(UserFeatureRequirement.Never)),
-                new OwnerPaneView("settings", "Settings", PaneGroup.Manage)], user);
+                new OwnerPaneView("connections", "Connections", PaneGroup.Manage)], user);
         var providers = Substitute.For<IUserProviders>();
         providers.ListAsync(Arg.Any<CancellationToken>()).Returns([]);
         user.Features.Set(providers);
         user.Features.Set<IUserChanges>(new OwnerUserChanges(owner, changes));
         var navigation = ui.Services.GetRequiredService<NavigationManager>();
         const string getStarted = "#pane-list a[href='./get-started']";
-        var expected = todayAvailable ? "today" : "settings";
+        var expected = todayAvailable ? "today" : "connections";
 
         var home = ui.Render<Home>();
         home.WaitForAssertion(() => Assert.Single(home.FindComponents<OnboardingTab>()));
@@ -187,7 +187,7 @@ public sealed class HomeTests
         Assert.Equal(expected, home.FindComponent<OwnerPane>().Instance.Id);
         await home.InvokeAsync(() => navigation.NavigateTo("./reader"));
         home.WaitForAssertion(() => Assert.Equal(todayAvailable
-                ? [("Back to Today", "./today")] : new (string, string?)[] { ("Settings", "./settings") },
+                ? [("Back to Today", "./today")] : new (string, string?)[] { ("Connections", "./connections") },
             home.FindAll("section.pane-unavailable a").Select(link => (link.TextContent, link.GetAttribute("href")))));
 
         configured = null;
@@ -196,22 +196,22 @@ public sealed class HomeTests
         home.WaitForAssertion(() => Assert.Equal(expected, home.FindComponent<OwnerPane>().Instance.Id));
         Assert.Empty(home.FindAll(getStarted));
 
-        await FollowAsync(ui, home, "#pane-list a[href='./settings']");
+        await FollowAsync(ui, home, "#pane-list a[href='./connections']");
         configured = false;
         today = false;
         changes.Publish(owner, ChangeTopic.Account("fixture"));
         home.WaitForAssertion(() => Assert.Single(home.FindAll(getStarted)));
-        Assert.Equal("settings", home.FindComponent<OwnerPane>().Instance.Id);
+        Assert.Equal("connections", home.FindComponent<OwnerPane>().Instance.Id);
 
         configured = true;
         changes.Publish(owner, ChangeTopic.Account("fixture"));
         home.WaitForAssertion(() => Assert.Empty(home.FindAll(getStarted)));
-        Assert.Equal("settings", home.FindComponent<OwnerPane>().Instance.Id);
-        Assert.EndsWith("/settings", navigation.Uri);
+        Assert.Equal("connections", home.FindComponent<OwnerPane>().Instance.Id);
+        Assert.EndsWith("/connections", navigation.Uri);
 
         // A stale Get started URL that fell back keeps its link working once Get started returns.
         await home.InvokeAsync(() => navigation.NavigateTo("./get-started"));
-        Assert.Equal("settings", home.FindComponent<OwnerPane>().Instance.Id);
+        Assert.Equal("connections", home.FindComponent<OwnerPane>().Instance.Id);
         configured = false;
         changes.Publish(owner, ChangeTopic.Account("fixture"));
         home.WaitForAssertion(() => Assert.Single(home.FindAll(getStarted)));

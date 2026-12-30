@@ -87,8 +87,8 @@ public sealed class TasksTabTests
         Assert.Equal("0", tab.Find("[aria-label='Empty account'] .pane-rail-item__count").TextContent);
         Assert.Contains("Tasks are unavailable.", tab.Find("[aria-label='Failed account'] [role=status]").TextContent);
         Assert.Contains("Reconnect this account", tab.Find("[aria-label='Reconnect account'] [role=status]").TextContent);
-        Assert.Equal("./settings/connections/accounts", tab.Find("[aria-label='Reconnect account'] a").GetAttribute("href"));
-        Assert.Equal("./settings/connections/accounts/add?intent=tasks&returnTo=tasks", tab.Find("[data-state=task-access-missing] a").GetAttribute("href"));
+        Assert.Equal("./connections/accounts", tab.Find("[aria-label='Reconnect account'] a").GetAttribute("href"));
+        Assert.Equal("./connections/accounts/add?intent=tasks&returnTo=tasks", tab.Find("[data-state=task-access-missing] a").GetAttribute("href"));
 
         tab.Find("[aria-label='Stale account'] li button").Click();
         Assert.Contains("Refresh failed", tab.Find("[data-state=task-list-status]").TextContent);
@@ -208,7 +208,7 @@ public sealed class TasksTabTests
         var queued = CaptureWrites();
 
         Assert.DoesNotContain(tab.FindAll("button"), button => button.TextContent.Trim() is "New task" or "Edit" or "Complete" or "Reopen");
-        Assert.Equal("./settings/connections/accounts/work?accounts=change&account=work&addAccess=32", tab.Find("[data-state=task-write-access] a").GetAttribute("href"));
+        Assert.Equal("./connections/accounts/work?accounts=change&account=work&addAccess=32", tab.Find("[data-state=task-write-access] a").GetAttribute("href"));
         Assert.DoesNotContain("Work", tab.Find("[data-state=task-write-access]").TextContent);
         inputs.Data = new([source], []);
         await tab.InvokeAsync(() => changes.Publish(_owner, TaskChangeTopics.Sources("work")));
@@ -344,7 +344,7 @@ public sealed class TasksTabTests
         ui.Services.AddSingleton(Substitute.For<IPaneFailures>());
         ui.Services.AddSingleton<TimeProvider>(new FakeTimeProvider(Now));
         ui.Services.AddSingleton(new AccountPaneProviders(new Dictionary<string, AccountProvider>()));
-        ui.Services.AddSettingsSection<TayOs.Components.Panes.Settings.ConnectionsSection>().AddSettingsSection<AccountsSection>().AddPaneView<SettingsPaneView>();
+        ui.Services.AddPaneView<TayOs.Components.Panes.Settings.ConnectionsPaneView>().AddSettingsSection<AccountsSection>().AddPaneView<SettingsPaneView>();
         ui.JSInterop.SetupModule("./_content/TayOs.Panes/tasks.js").Setup<string>("getTimeZone").SetResult("America/Los_Angeles");
         ui.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js").Setup<bool>("openDetail", _ => true).SetResult(false);
         return ui;

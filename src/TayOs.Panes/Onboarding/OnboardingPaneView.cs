@@ -22,5 +22,5 @@ public sealed class OnboardingPaneView : ControlPaneView<OnboardingTab>, IPaneVi
     public PaneVisibility Visibility { get; }
 
     // Where the root path and stale Get started links go once it's hidden and the default pane isn't available.
-    public PaneDestination SetupDestination => new(SettingsPaneView.PaneId);
+    public PaneDestination SetupDestination => ConnectionRoutes.List;
 }

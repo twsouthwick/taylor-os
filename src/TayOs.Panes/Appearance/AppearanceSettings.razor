@@ -1,5 +1,4 @@
 @namespace TayOs.Components.Panes.Appearance
-@using Microsoft.AspNetCore.Components.Forms
 @using Microsoft.AspNetCore.Components.Web
 @inherits PaneControlComponent<AppearanceModel>
 
@@ -18,7 +17,3 @@
         </label>
     }
 </div>
-<form method="post" action="auth/sign-out">
-    <AntiforgeryToken />
-    <button type="submit">Sign out</button>
-</form>

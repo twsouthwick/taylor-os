@@ -19,7 +19,7 @@ body {
     }
 
     body:has(> .app-shell .dashboard-shell) {
-        grid-template-rows: minmax(0, 1fr) auto auto;
+        grid-template-rows: minmax(0, 1fr) auto;
         block-size: 100dvh;
     }
 

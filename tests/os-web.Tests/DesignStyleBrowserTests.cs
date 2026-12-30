@@ -347,18 +347,12 @@ public sealed class DesignStyleBrowserTests
         var page = await OpenAsync(browser, origin, Alice, viewport);
         Assert.Contains("data-design=\"taylor\"", await (await page.GotoAsync(settings))!.TextAsync());
         await ReadyAsync(page);
-        var index = page.GetByRole(AriaRole.Navigation, new() { Name = "Settings sections" });
-        var appearanceLink = index.GetByRole(AriaRole.Link, new() { Name = "Appearance", Exact = true });
-        var otherSummary = index.GetByText(OtherSection.SectionSummary, new() { Exact = true });
+        // Settings is one page: the account, then each preference section, with no section index.
+        await Expect(page.GetByRole(AriaRole.Navigation, new() { Name = "Settings sections" })).ToHaveCountAsync(0);
+        await Expect(page.GetByRole(AriaRole.Region, new() { Name = "Account" })).ToBeVisibleAsync();
+        await Expect(page.GetByText("Other settings", new() { Exact = true })).ToBeVisibleAsync();
+        Assert.Equal(width, await page.EvaluateAsync<int>("document.documentElement.scrollWidth"));
         var design = page.GetByLabel("Design");
-        await Expect(design).ToHaveCountAsync(0);
-        await AssertSingleLineAsync(otherSummary);
-        Assert.True(await index.EvaluateAsync<bool>("""
-            index => index.scrollWidth <= index.clientWidth &&
-                index.getBoundingClientRect().width <= index.closest('.tab-panel').clientWidth + 1
-            """));
-        await appearanceLink.ClickAsync();
-        await Expect(page).ToHaveURLAsync(appearance);
         await Expect(design).ToHaveValueAsync("taylor");
 
         await design.SelectOptionAsync(style);
@@ -367,32 +361,11 @@ public sealed class DesignStyleBrowserTests
         Assert.Null(await page.EvaluateAsync<string?>("localStorage.getItem('taylor-os.design')"));
         await Expect(design).ToHaveCSSAsync("border-top-left-radius", fieldRadius);
 
-        var back = page.Locator("main").GetByRole(AriaRole.Link, new() { Name = "Settings", Exact = true });
-        if (width <= 896)
-        {
-            await Expect(appearanceLink).ToHaveCountAsync(0);
-            await Expect(back).ToBeVisibleAsync();
-            await page.Locator("main.tab-panel").EvaluateAsync("panel => { panel.tabIndex = -1; panel.focus(); }");
-            await page.Keyboard.PressAsync("Tab");
-            await Expect(back).ToBeFocusedAsync();
-            await page.Keyboard.PressAsync("Enter");
-            await Expect(page).ToHaveURLAsync(settings);
-            await Expect(design).ToHaveCountAsync(0);
-        }
-        else
-        {
-            await Expect(back).ToHaveCountAsync(0);
-            await Expect(appearanceLink).ToHaveAttributeAsync("aria-current", "page");
-            await AssertSingleLineAsync(otherSummary);
-            var sidebar = (await index.BoundingBoxAsync())!;
-            var section = (await page.GetByRole(AriaRole.Region, new() { Name = "Appearance" }).BoundingBoxAsync())!;
-            Assert.True(sidebar.X + sidebar.Width < section.X);
-        }
-
-        // Interactive navigation keeps the style the server rendered.
-        await index.GetByRole(AriaRole.Link, new() { Name = "Other" }).ClickAsync();
-        await Expect(page).ToHaveURLAsync(new Uri(origin, "/settings/other").AbsoluteUri);
+        // An old section link opens the same page and keeps the style the server rendered.
+        await page.GotoAsync(appearance);
+        await ReadyAsync(page);
         await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
+        await Expect(design).ToHaveValueAsync(style);
 
         Assert.Contains($"data-design=\"{style}\"", await (await page.ReloadAsync())!.TextAsync());
         await ReadyAsync(page);
@@ -590,9 +563,6 @@ public sealed class DesignStyleBrowserTests
     // The first circuit in a cold test host can take longer to connect than Playwright's default wait.
     private static Task ReadyAsync(IPage page) =>
         Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync(new() { Timeout = 30_000 });
-
-    private static async Task AssertSingleLineAsync(ILocator summary) =>
-        Assert.True(await summary.EvaluateAsync<bool>("summary => summary.clientHeight <= parseFloat(getComputedStyle(summary).lineHeight) + 1"));
 
     private static async Task<IPage> OpenAsync(IBrowser browser, Uri origin, Guid owner, ViewportSize viewport, string? preseed = null)
     {

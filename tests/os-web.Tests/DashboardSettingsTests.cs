@@ -49,14 +49,14 @@ public sealed class DashboardSettingsTests
     }
 
     [Fact]
-    public void AppearanceHasThemeAndSignOutInTheSharedShell()
+    public void AppearanceHasThemeInTheSharedShellAndLeavesSignOutToTheAccount()
     {
         using var ui = CreateDashboardContext();
         var settings = ui.Render<AppearanceSettingsTab>(parameters => parameters
             .Add(tab => tab.Title, "Appearance").Add(tab => tab.Context, new([], null, default, default)));
 
         Assert.Single(settings.FindAll("theme-picker"));
-        Assert.Equal("Sign out", settings.Find("form[method='post'][action='auth/sign-out'] button[type='submit']").TextContent);
+        Assert.Empty(settings.FindAll("form"));
     }
 
     [Fact]
@@ -181,7 +181,7 @@ public sealed class DashboardSettingsTests
     }
 
     [Fact]
-    public void SettingsIndexAndSectionDetailsUseTheSameDashboardPane()
+    public void SettingsShowsEveryPreferenceSectionOnOnePageAndKeepsTheirRoutes()
     {
         using var ui = new BunitContext();
         ui.AddDashboardShell();
@@ -195,16 +195,11 @@ public sealed class DashboardSettingsTests
         var navigation = ui.Services.GetRequiredService<NavigationManager>();
         navigation.NavigateTo("settings");
         var shell = ui.Render<DashboardShell>(parameters => parameters.Add(component => component.Tabs, tabs));
-        Assert.Equal(["Second", "First"], shell.FindAll("nav[aria-label='Settings sections'] a").Select(link => link.TextContent.Trim()));
-        Assert.Empty(shell.FindAll("[aria-label='Main content']"));
+        Assert.Equal(["Account", "Second", "First"], shell.FindAll(".settings-group").Select(group => group.QuerySelector("h2")!.TextContent));
+        Assert.Empty(shell.FindAll("nav[aria-label='Settings sections']"));
 
         navigation.NavigateTo("settings/first/edit");
-        Assert.Equal("First", shell.Find(".settings-sections [aria-current=page]").TextContent.Trim());
-        Assert.Equal("Selected detail: edit", shell.Find("[aria-label='Main content']").TextContent);
-
-        navigation.NavigateTo("settings/second");
-        Assert.Equal("Selected detail: none", shell.Find("[aria-label='Main content']").TextContent);
-        Assert.Equal("Second", shell.Find(".settings-sections [aria-current=page]").TextContent.Trim());
+        Assert.Contains("Selected detail: edit", shell.FindAll("[aria-label='Main content']").Select(content => content.TextContent));
     }
 
     private static BunitContext CreateDashboardContext()

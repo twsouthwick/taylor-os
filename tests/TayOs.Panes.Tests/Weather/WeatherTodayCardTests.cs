@@ -124,7 +124,7 @@ public sealed class WeatherTodayCardTests
         var card = Render(context);
 
         Assert.Contains("No default place is set", card.Find("[data-state=weather-today-no-default]").TextContent);
-        Assert.Equal("Choose a default place", card.Find("a[href='./settings/connections/weather']").TextContent.Trim());
+        Assert.Equal("Choose a default place", card.Find("a[href='./connections/weather']").TextContent.Trim());
         Assert.Empty(inputs.Reads);
         Assert.Empty(card.FindAll(".weather-today__place"));
         Assert.Empty(card.FindAll(".weather-hourly"));
@@ -323,7 +323,7 @@ public sealed class WeatherTodayCardTests
         context.Services.AddLogging().AddSingleton<IWeatherPaneInputs>(inputs)
             .AddSingleton<TimeProvider>(clock ?? new(WeatherFakes.Now)).AddSingleton(Substitute.For<IPaneFailures>())
             .AddSingleton<IOwnerChanges>(changes ?? new FakeOwnerChanges(OwnerId))
-            .AddSingleton(new PaneRoutes([new WeatherPaneView(), new SettingsPaneView([new TayOs.Components.Panes.Settings.ConnectionsSection(), new WeatherPlacesSection()])]));
+            .AddSingleton(new PaneRoutes([new WeatherPaneView(), new TayOs.Components.Panes.Settings.ConnectionsPaneView(), new SettingsPaneView([new WeatherPlacesSection()])]));
         context.AddCurrentUser();
         return context;
     }

@@ -1,62 +1,68 @@
 @namespace TayOs.Components.Panes.Settings
+@using System.Security.Claims
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.AspNetCore.Components.Forms
 @inherits PaneComponent
-@inject PaneRoutes Routes
 
-@{
-    var routed = SettingsSections.Routed(Sections).ToArray();
-    var selected = routed.FirstOrDefault(section => section.Id == Navigation?.Current.Section);
-    // A selected connection takes the whole Settings width, so its detail can sit beside the list; the breadcrumb leads back.
-    var focused = selected?.Id == ConnectionRoutes.SectionId
-        && (Navigation?.Current == ConnectionRoutes.Chooser || ConnectionRoutes.Read(Navigation?.Current) is not null);
-}
-
-<div class="settings-layout @(selected is null ? null : "settings-layout--section") @(focused ? "settings-layout--focused" : null)">
-    <nav class="settings-sections" aria-label="Settings sections">
-        @if (selected is null)
+<div class="settings-page">
+    <section class="settings-group" aria-labelledby="settings-account-heading">
+        <h2 id="settings-account-heading">Account</h2>
+        @if (_signedIn)
         {
-            <h2>Settings</h2>
+            <dl class="settings-facts">
+                <div>
+                    <dt>Signed in as</dt>
+                    <dd data-state="settings-account-name">@(_name ?? "Your Taylor OS account")</dd>
+                </div>
+            </dl>
+            <form method="post" action="auth/sign-out">
+                <AntiforgeryToken />
+                <button type="submit">Sign out</button>
+            </form>
         }
-        <ul role="list">
-            @foreach (var section in routed)
-            {
-                var titleId = $"settings-section-title-{section.Id}";
-                var summary = section.Summary;
-                var summaryId = string.IsNullOrWhiteSpace(summary) ? null : $"settings-section-summary-{section.Id}";
-                <li @key="section.Id">
-                    <a href="@Routes.Href(SettingsPaneView.Destination(section.Id))"
-                       aria-labelledby="@titleId" aria-describedby="@summaryId"
-                       aria-current="@(section.Id == selected?.Id ? "page" : null)">
-                        <span class="settings-section-icon" aria-hidden="true">@section.Icon</span>
-                        <span class="settings-section-copy">
-                            <span id="@titleId" class="settings-section-title">@section.Title</span>
-                            @if (summaryId is not null)
-                            {
-                                <span id="@summaryId" class="settings-section-summary" title="@summary">@summary</span>
-                            }
-                        </span>
-                    </a>
-                </li>
-            }
-        </ul>
-    </nav>
-    @if (selected is not null)
+        else
+        {
+            <p data-state="settings-account-unavailable">No account is signed in.</p>
+        }
+    </section>
+
+    @foreach (var section in SettingsSections.Routed(Sections))
     {
-        <div class="settings-page" @key="selected.Id">
-            <a class="settings-back" href="@Routes.LandingHref(SettingsPaneView.PaneId)"><span aria-hidden="true">‹</span> Settings</a>
-            @if (focused)
-            {
-                <nav class="settings-breadcrumb" aria-label="Breadcrumb">
-                    <ol role="list">
-                        <li><a href="@Routes.LandingHref(SettingsPaneView.PaneId)">Settings</a></li>
-                        <li><span aria-hidden="true">›</span> <a href="@Routes.Href(ConnectionRoutes.List)">@selected.Title</a></li>
-                    </ol>
-                </nav>
-            }
-            @selected.Content(Context)
-        </div>
+        <section @key="section.Id" class="settings-group" id="settings-@section.Id">
+            @section.Content(Context)
+        </section>
+    }
+
+    @if (Revision?.Commit is { } commit)
+    {
+        <section class="settings-group" aria-labelledby="settings-about-heading">
+            <h2 id="settings-about-heading">About</h2>
+            <dl class="settings-facts">
+                <div>
+                    <dt>Git revision</dt>
+                    <dd><code>@commit</code></dd>
+                </div>
+            </dl>
+        </section>
     }
 </div>
 
 @code {
     [Parameter, EditorRequired] public IReadOnlyList<ISettingsSection> Sections { get; set; } = [];
+
+    [CascadingParameter] private Task<AuthenticationState>? AuthenticationState { get; set; }
+
+    [Inject] private IServiceProvider Services { get; set; } = default!;
+
+    private DeploymentRevision? Revision => Services.GetService(typeof(DeploymentRevision)) as DeploymentRevision;
+
+    private bool _signedIn;
+    private string? _name;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var user = AuthenticationState is null ? null : (await AuthenticationState).User;
+        _signedIn = user?.Identity?.IsAuthenticated == true;
+        _name = user?.Identity?.Name is { } name && !string.IsNullOrWhiteSpace(name) ? name : null;
+    }
 }

@@ -17,10 +17,10 @@
         else
         {
             <p data-state="today-setup-unavailable">No sources can be set up on this Taylor OS server yet.</p>
-            @if (Routes.LandingHref(SettingsPaneView.PaneId) is { } href)
+            @if (Routes.LandingHref(ConnectionRoutes.PaneId) is { } href)
             {
                 <div class="today-setup__actions">
-                    <PaneControlButton Button="@(new("Open Settings", default) { Href = href, SameTab = true })" />
+                    <PaneControlButton Button="@(new("Open Connections", default) { Href = href, SameTab = true })" />
                 </div>
             }
         }

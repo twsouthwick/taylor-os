@@ -38,8 +38,9 @@ generates it. For a non-isolated run, find `Parameters:authelia-password` with
 `dotnet user-secrets list --project src/TayOs.AppHost` (this also prints other AppHost secrets).
 To replace the default account, configure `Authelia:Users` entries with `Username`,
 `DisplayName`, and `Email`. These local accounts share the `authelia-password` parameter.
-The sign-in name in the dashboard masthead opens the Settings index. Under Appearance you can change
-the browser-local theme and your account's design style, or sign out. The dashboard's Manage panes stay in the dashboard.
+The sign-in name in the dashboard masthead opens Settings, which shows your account with Sign out, Appearance
+(the browser-local theme and your account's design style) and the build's Git revision. Connections and Pages are
+their own entries in the dashboard's Manage group.
 The Redis container is used only by this AppHost; see
 [Shared cache](../../src/os-web/Data/README.md#shared-cache) for what may be cached.
 
@@ -67,13 +68,13 @@ hardcoding URLs or connection strings in the app.
 ## Configure optional integrations
 
 Server configuration makes an integration available; it does not grant permission to run for a user.
-Each owner opts in under **Settings → Connections**, in the group that uses the service. Existing
+Each owner opts in under **Connections**, in the group that uses the service. Existing
 connections, feeds and places do not imply consent. GitHub Copilot and embeddings are separate choices
 under **AI and assistance**.
 
 ### Try Tasks, Mail, and Calendar without connecting an account
 
-In Development (including local Aspire), open **Settings → Connections → Development samples → Test provider** and turn on
+In Development (including local Aspire), open **Connections → Development samples → Test provider** and turn on
 **Sample Tasks**, **Sample Mail**, or **Sample Calendar** independently. In the corresponding
 pane, refresh **Test provider (sample account)**. Tasks includes open and completed examples with
 date-only and timed deadlines. Mail includes a populated Inbox with synthetic message details.
@@ -87,7 +88,7 @@ Development, even if the database was previously used in Development.
 
 ### Try Weather without a live forecast service
 
-In Development, turn on **Sample Weather** in **Settings → Connections → Development samples → Test provider**.
+In Development, turn on **Sample Weather** in **Connections → Development samples → Test provider**.
 Open **Weather** and choose **Sample Weather Place**. It shows synthetic current conditions and
 hourly and daily forecasts in your preferred units, located in Seattle with times in Pacific time. No live provider configuration or calls are
 needed. Radar and alerts are not covered. The read-only sample is not a saved place or a default.
@@ -95,7 +96,7 @@ Turning Sample Weather off hides it without changing your real places or prefere
 
 ### Try News without an external feed
 
-In Development, turn on **Sample News** in **Settings → Connections → Development samples → Test provider**.
+In Development, turn on **Sample News** in **Connections → Development samples → Test provider**.
 **Sample News (Test provider)** appears alongside your other News sources. In **News**, select
 **Refresh** to load three fictional stories and select any story to read its local excerpt.
 Sample stories have no external links, are not sent to AI summaries, and require no URL, login,
@@ -118,19 +119,19 @@ usual configuration, grant, approval, and revision checks.
 
 A provider that needs a shared, host-level API key registers with `AddKeyedIntegrationProvider` instead. It
 reads the key once from `Providers:<id>:ApiKey` and registers a `ProviderHostKey` keyed by the provider ID. The
-AppHost forwards each configured `<id>-api-key` parameter as that setting, as a secret. Without a key, Settings ›
+AppHost forwards each configured `<id>-api-key` parameter as that setting, as a secret. Without a key,
 Connections lists the provider as not configured and `RequireEnabledAsync` fails for every owner, so it makes no
 requests. There are no per-owner keys.
 
 - **TripCheck:** Set the AppHost secret `Parameters:tripcheck-api-key` to a subscription key from
   the [ODOT TripCheck Data portal](https://apiportal.odot.state.or.us/product#product=tripcheck-api-data).
-  Owners then opt in under **Settings → Connections** before browsing or saving cameras with
+  Owners then opt in under **Connections** before browsing or saving cameras with
   **Add connection → Choose traffic cameras**.
 - **Connected accounts:** Development Authelia signs you into Taylor OS; it does not grant mailbox
   or calendar access. To try those integrations locally, configure the Microsoft or Google OAuth
   parameters in the [connected-account setup](../../src/os-web/Data/README.md#connected-outlook-and-gmail-accounts).
   Register the exact callback origin shown by the `os-web` endpoint and connect an account in
-  **Settings → Connections**. A randomized port changes that callback, so use a stable local endpoint for
+  **Connections**. A randomized port changes that callback, so use a stable local endpoint for
   repeated OAuth testing. Use fake providers for automated tests.
 - **Copilot SDK:** `TayOs.AI`'s `CopilotAgentFactory` adapts the SDK for job handlers, which call it through `IChatClient`.
   The AppHost prefers the `Parameters:copilot-github-token` secret, then `COPILOT_GITHUB_TOKEN`,

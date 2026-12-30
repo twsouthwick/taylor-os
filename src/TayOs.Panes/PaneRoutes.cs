@@ -143,7 +143,11 @@ public sealed record PaneUnavailable(string Title, string? SetupHref, string? Se
     public string? Icon { get; init; }
 }
 
-/// <summary>A legacy path prefix that only matches incoming links; generated links use the canonical route.</summary>
+/// <summary>
+/// A legacy path prefix that only matches incoming links; generated links use the canonical route. <paramref name="Segment"/>
+/// can be several segments, such as <c>settings/connections</c>, so a pane can keep links from a path inside another pane's;
+/// such a prefix matches before the single segment it starts with.
+/// </summary>
 public sealed record PaneRouteAlias(string Segment, string? Section = null, IReadOnlyList<PaneDetailRoute>? DetailRoutes = null);
 
 /// <summary>Matches and generates app-relative URLs from the registered panes.</summary>
@@ -151,6 +155,7 @@ public sealed class PaneRoutes
 {
     private readonly Dictionary<string, IPaneView> _byId;
     private readonly Dictionary<string, RouteEntry> _bySegment = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<(string[] Prefix, RouteEntry Entry)> _byPrefix = [];
     private readonly IPaneView? _default;
     private readonly IPaneView? _setup;
 
@@ -167,8 +172,17 @@ public sealed class PaneRoutes
         {
             AddRoute(pane.RouteSegment, new(pane.Id, pane.HasRootRoute, null, pane.DetailRoutes));
             foreach (var alias in pane.RouteAliases)
-                AddRoute(alias.Segment, new(pane.Id, true, alias.Section, alias.DetailRoutes ?? []));
+            {
+                RouteEntry entry = new(pane.Id, true, alias.Section, alias.DetailRoutes ?? []);
+                if (alias.Segment.Contains('/'))
+                    AddPrefixRoute(alias.Segment.Split('/'), entry);
+                else
+                    AddRoute(alias.Segment, entry);
+            }
         }
+
+        // The longest prefix matches first.
+        _byPrefix.Sort((left, right) => right.Prefix.Length.CompareTo(left.Prefix.Length));
     }
 
     private void AddRoute(string segment, RouteEntry entry)
@@ -176,7 +190,23 @@ public sealed class PaneRoutes
         if (!IsSafeSegment(segment))
             throw new InvalidOperationException($"Invalid route segment '{segment}' for pane '{entry.PaneId}'.");
         _bySegment.Add(segment, entry);
+        ValidateDetails(segment, entry);
+    }
 
+    private void AddPrefixRoute(string[] prefix, RouteEntry entry)
+    {
+        var path = string.Join('/', prefix);
+        if (!prefix.All(IsSafeSegment))
+            throw new InvalidOperationException($"Invalid route prefix '{path}' for pane '{entry.PaneId}'.");
+        if (_byPrefix.Any(existing => existing.Prefix.Length == prefix.Length
+            && existing.Prefix.Zip(prefix).All(pair => SameSegment(pair.First, pair.Second))))
+            throw new InvalidOperationException($"Duplicate route prefix '{path}' for pane '{entry.PaneId}'.");
+        _byPrefix.Add((prefix, entry));
+        ValidateDetails(path, entry);
+    }
+
+    private static void ValidateDetails(string segment, RouteEntry entry)
+    {
         var details = entry.Details;
         for (var i = 0; i < details.Count; i++)
             for (var j = 0; j < i; j++)
@@ -205,7 +235,12 @@ public sealed class PaneRoutes
             };
 
         var segments = path.Split('/');
-        if (segments.Any(segment => !IsSafeSegment(segment)) || !_bySegment.TryGetValue(segments[0], out var entry))
+        if (segments.Any(segment => !IsSafeSegment(segment)))
+            return null;
+        foreach (var (prefix, prefixed) in _byPrefix)
+            if (segments.Length >= prefix.Length && prefix.Select((literal, i) => SameSegment(literal, segments[i])).All(same => same))
+                return Bind(prefixed, segments.AsSpan(prefix.Length));
+        if (!_bySegment.TryGetValue(segments[0], out var entry))
             return null;
 
         var destination = new PaneDestination(entry.PaneId, entry.Section);
@@ -225,6 +260,17 @@ public sealed class PaneRoutes
         return null;
     }
 
+    private static PaneDestination? Bind(RouteEntry entry, ReadOnlySpan<string?> rest)
+    {
+        var destination = new PaneDestination(entry.PaneId, entry.Section);
+        if (rest.Length == 0)
+            return entry.HasRoot ? destination : null;
+        foreach (var detail in entry.Details)
+            if (Bind(detail, rest, destination) is { } bound)
+                return bound;
+        return null;
+    }
+
     /// <summary>The default pane's ID, such as for a link back to it.</summary>
     public string? DefaultPaneId => _default?.Id;
     public string? DefaultPaneTitle => _default?.Title;
@@ -241,7 +287,9 @@ public sealed class PaneRoutes
         if (!_byId.TryGetValue(paneId, out var pane))
             return null;
         if (pane.SetupDestination is { } setup)
-            return new(pane.Title, Href(setup), $"Set up {pane.Title} in Settings") { Icon = pane.Icon };
+            return new(pane.Title, Href(setup),
+                _byId.TryGetValue(setup.PaneId, out var where) ? $"Set up {pane.Title} in {where.Title}" : $"Set up {pane.Title}")
+            { Icon = pane.Icon };
         if (_setup is null || !setupLandingHidden)
             return new(pane.Title, _setup is null ? null : Href(_setup.LandingDestination), _setup?.Title) { Icon = pane.Icon };
         return !defaultPaneConfirmed && _setup.SetupDestination is { } fallback && _byId.TryGetValue(fallback.PaneId, out var target)
@@ -287,6 +335,11 @@ public sealed class PaneRoutes
                     || SameSegment(part, route.Segments[i].Literal)).All(matches => matches)))
                 throw new InvalidOperationException($"Pane '{entry.PaneId}' overlaps reserved path '/{string.Join('/', parts.Select(part => part ?? "*"))}'.");
         }
+
+        // A legacy prefix only keeps old links; any reserved path sharing its leading segments is a conflict.
+        foreach (var (legacy, entry) in _byPrefix)
+            if (parts.Count > 0 && legacy.Zip(parts).All(pair => pair.Second is null || SameSegment(pair.First, pair.Second)))
+                throw new InvalidOperationException($"Pane '{entry.PaneId}' overlaps reserved path '/{string.Join('/', parts.Select(part => part ?? "*"))}'.");
     }
 
     internal static bool IsSafeSegment(string? segment) =>

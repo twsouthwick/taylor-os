@@ -157,7 +157,7 @@ public sealed class SkiResortsSettingsTabTests
 
         var off = tab.Find("[data-state=ski-search-off]");
         Assert.Contains("Check Open-Meteo", off.TextContent);
-        Assert.Equal("./settings/connections", off.QuerySelector("a")!.GetAttribute("href"));
+        Assert.Equal("./connections", off.QuerySelector("a")!.GetAttribute("href"));
         Assert.Empty(tab.FindAll("#ski-query"));
     }
 
@@ -183,7 +183,7 @@ public sealed class SkiResortsSettingsTabTests
         failures.IsTransient(Arg.Any<Exception>()).Returns(call => call.Arg<Exception>() is TimeoutException);
         context.Services.AddLogging().AddSingleton<ISkiSettingsInputs>(inputs)
             .AddSingleton(failures)
-            .AddSingleton(new PaneRoutes([new SettingsPaneView([new TayOs.Components.Panes.Settings.ConnectionsSection(), new SkiResortsSection()])]))
+            .AddSingleton(new PaneRoutes([new TayOs.Components.Panes.Settings.ConnectionsPaneView(), new SettingsPaneView([new SkiResortsSection()])]))
             .AddSingleton<IOwnerChanges>(new FakeOwnerChanges(OwnerId));
         context.AddCurrentUser(OwnerId);
         return context;

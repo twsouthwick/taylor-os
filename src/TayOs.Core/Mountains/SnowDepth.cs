@@ -40,7 +40,7 @@ public sealed class SnowDepthUnavailableException() : Exception("Snow depth is t
 /// </summary>
 public interface ISnowDepthSetup
 {
-    /// <summary>The service ID used by Settings › Connections.</summary>
+    /// <summary>The service ID used by Connections.</summary>
     string ProviderId { get; }
 
     /// <summary>The provider's display name.</summary>

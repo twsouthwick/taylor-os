@@ -95,7 +95,7 @@ registers through `builder.TayOs.AddX()`. `TayOs.Plugins` gives it:
   `ETag` and `Last-Modified` revalidation with a 60-second reuse cap, failure memory, signature sniffing and a
   per-provider host allowlist and route prefix, fetched through `PublicImageCache.CreateHandler()`.
   `TayOs.Provider.Wsdot` and `TayOs.Provider.DriveBC` serve traffic camera snapshots this way.
-  DriveBC is a keyless source that owners enable in Settings → Connections → Traffic cameras. Its daily
+  DriveBC is a keyless source that owners enable in Connections → Traffic cameras. Its daily
   catalog is shared across owners and keeps the last successful response if refresh fails. Contains
   information licensed under the [Open Government Licence – British Columbia](https://www2.gov.bc.ca/gov/content/data/policy-standards/data-policies/open-data/open-government-licence-bc).
 

@@ -63,7 +63,7 @@ public sealed class WeatherTabTests
 
         Assert.Equal(Maine, Assert.Single(inputs.Places).Location);
         Assert.Empty(inputs.Reads);
-        Assert.NotNull(tab.Find($"a[href='./settings/connections/weather/{Maine.Id}']"));
+        Assert.NotNull(tab.Find($"a[href='./connections/weather/{Maine.Id}']"));
         Assert.NotNull(tab.Find($"a[href='./weather/places/{Maine.Id}']"));
     }
 
@@ -189,7 +189,7 @@ public sealed class WeatherTabTests
         Assert.Contains("Loading forecast", tab.Find("[data-state=weather-loading]").TextContent);
         Assert.DoesNotContain("Temperature unavailable", tab.Markup);
         Assert.Empty(inputs.Reads);
-        Assert.Equal("Manage places", tab.Find("a[href='./settings/connections/weather']").TextContent.Trim());
+        Assert.Equal("Manage places", tab.Find("a[href='./connections/weather']").TextContent.Trim());
 
         inputs.Latest[Oregon.Id] = PlaceReadings.None with { Weather = WeatherFakes.Report() };
         SetJobs(tab, Job("refresh", WorkItemStatus.Completed));
@@ -1250,7 +1250,7 @@ public sealed class WeatherTabTests
         var notice = tab.Find("[data-state=weather-alerts-disabled]");
         Assert.Contains("Add NOAA / National Weather Service in Weather places to get weather alerts and radar.",
             notice.TextContent);
-        Assert.Equal("./settings/connections/weather", notice.QuerySelector("a")!.GetAttribute("href"));
+        Assert.Equal("./connections/weather", notice.QuerySelector("a")!.GetAttribute("href"));
         Assert.DoesNotContain("temporarily unavailable", tab.Markup);
         Assert.DoesNotContain("Try Refresh", tab.Markup);
         Assert.Empty(tab.FindAll("[data-state=weather-radar-disabled], [data-state=weather-refresh-failed]"));
@@ -1515,7 +1515,7 @@ public sealed class WeatherTabTests
             .AddSingleton<TimeProvider>(clock ?? new(Now)).AddSingleton(Substitute.For<IPaneFailures>())
             .AddSingleton(orchestrator ?? Substitute.For<IAgentOrchestratorService>())
             .AddSingleton(new PaneRoutes([new WeatherPaneView(),
-                new SettingsPaneView([new TayOs.Components.Panes.Settings.ConnectionsSection(), new WeatherPlacesSection()])]))
+                new TayOs.Components.Panes.Settings.ConnectionsPaneView(), new SettingsPaneView([new WeatherPlacesSection()])]))
             .AddSingleton<IOwnerChanges>(new FakeOwnerChanges(OwnerId));
         context.AddCurrentUser();
         return context;

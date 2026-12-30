@@ -69,7 +69,7 @@ public sealed class TrafficTab : ControlPane
             yield return new PaneStateControl("traffic-provider-off", PaneRegion.Main, PaneStateKind.Notice,
                 data.Sources.Count switch
                 {
-                    0 => "No traffic camera provider is available. Choose cameras in Settings to see snapshots.",
+                    0 => "No traffic camera provider is available. Choose cameras in Connections to see snapshots.",
                     1 => $"The {data.Sources[0].Name} camera service isn't available on this server.",
                     _ => $"The {TrafficSourceNames.Join([.. data.Sources.Select(source => source.Name)])} camera services aren't available on this server.",
                 },
@@ -82,7 +82,7 @@ public sealed class TrafficTab : ControlPane
         if (data.Cameras.Count == 0)
         {
             yield return new PaneStateControl("traffic-empty", PaneRegion.Main, PaneStateKind.Empty,
-                "No active cameras yet. Save a camera in Settings to see its snapshot here.", SettingsLink());
+                "No active cameras yet. Save a camera in Connections to see its snapshot here.", SettingsLink());
             yield break;
         }
 

@@ -265,7 +265,7 @@ public sealed class PaneViewCompositionTests
 
         Assert.Equal("Weather", shell.Find(".pane-chip-title").TextContent);
         Assert.Equal("☀", shell.Find(".pane-chip-icon").TextContent);
-        Assert.Equal("Set up Weather in Settings", shell.Find(".pane-unavailable a[href='./settings/connections/weather/add']").TextContent);
+        Assert.Equal("Set up Weather in Connections", shell.Find(".pane-unavailable a[href='./connections/weather/add']").TextContent);
     }
 
     [Fact]

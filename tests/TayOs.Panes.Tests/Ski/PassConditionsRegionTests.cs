@@ -40,14 +40,14 @@ public sealed class PassConditionsRegionTests
     {
         await using var ui = new BunitContext();
         var card = Render(ui, new([]) { SetupServiceIds = ["fixture-pass-conditions"] });
-        Assert.Equal("./settings/connections/ski-resorts/~s~fixture-pass-conditions", card.Find("a").GetAttribute("href"));
+        Assert.Equal("./connections/ski-resorts/~s~fixture-pass-conditions", card.Find("a").GetAttribute("href"));
         Assert.Empty(card.FindAll(".pass-list"));
     }
 
     private static IRenderedComponent<PassConditionsRegion> Render(BunitContext ui, PassConditionsReport report)
     {
         ui.Services.AddLogging().AddSingleton(TimeProvider.System).AddSingleton(Substitute.For<IPaneFailures>())
-            .AddSingleton(new PaneRoutes([new SettingsPaneView([new ConnectionsSection()])]));
+            .AddSingleton(new PaneRoutes([new TayOs.Components.Panes.Settings.ConnectionsPaneView()]));
         var feature = Substitute.For<IPassConditionsFeature>();
         feature.ReadAsync(Arg.Any<CancellationToken>()).Returns(report);
         return ui.Render<PassConditionsRegion>(p => p.Add(x => x.Feature, feature)

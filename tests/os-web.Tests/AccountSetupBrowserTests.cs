@@ -65,7 +65,7 @@ public sealed class AccountSetupBrowserTests
         var origin = new Uri(app.Urls.Single());
         await page.Context.ServeSubresourcesAsync(origin);
 
-        await page.GotoAsync(new Uri(origin, "/settings/connections").AbsoluteUri);
+        await page.GotoAsync(new Uri(origin, "/connections").AbsoluteUri);
         await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToBeVisibleAsync();
         await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
         await page.GetByRole(AriaRole.Link, new() { Name = "Add connection", Exact = true }).PressAsync("Enter");
@@ -76,7 +76,7 @@ public sealed class AccountSetupBrowserTests
             await Expect(page.Locator(".pane-layout__detail:popover-open .pane-layout__sheet-title")).ToBeFocusedAsync();
         await chooser.GetByRole(AriaRole.Link, new() { Name = "Connect an account Bring in mail, calendars or tasks." }).PressAsync("Enter");
 
-        await Expect(page).ToHaveURLAsync(new Uri(origin, "/settings/connections/accounts/add?fromChooser=true").AbsoluteUri);
+        await Expect(page).ToHaveURLAsync(new Uri(origin, "/connections/accounts/add?fromChooser=true").AbsoluteUri);
         var unavailable = page.Locator(".connect-account__tile").Filter(new() { HasText = "Fixture personal mail" });
         await Expect(unavailable).ToContainTextAsync("New connections are not configured on this server.");
         await Expect(unavailable.GetByRole(AriaRole.Radio)).ToBeDisabledAsync();
@@ -104,7 +104,7 @@ public sealed class AccountSetupBrowserTests
         await CancelAsync(page, origin, "/get-started#dashboard-heading");
 
         accounts.Accounts = [Saved("first", Other), Saved("second", Source)];
-        await page.GotoAsync(new Uri(origin, "/settings/connections").AbsoluteUri);
+        await page.GotoAsync(new Uri(origin, "/connections").AbsoluteUri);
         await Expect(page.Locator(".pane-sidebar").GetByRole(AriaRole.Link, new() { Name = "Accounts", Exact = true, IncludeHidden = true }))
             .ToHaveCountAsync(0);
         await EnterSetupAsync(page, "Connect an account", width);
@@ -127,7 +127,7 @@ public sealed class AccountSetupBrowserTests
                 return element.getBoundingClientRect().width >= content - 1;
             }
             """));
-        await CancelAsync(page, origin, "/settings/connections#dashboard-heading");
+        await CancelAsync(page, origin, "/connections#dashboard-heading");
 
         await page.GotoAsync(new Uri(origin, "/calendar").AbsoluteUri);
         await EnterSetupAsync(page, "Connect an account", width);
@@ -137,10 +137,10 @@ public sealed class AccountSetupBrowserTests
         await CancelAsync(page, origin, "/calendar#dashboard-heading");
 
         accounts.Providers = [];
-        await page.GotoAsync(new Uri(origin, "/settings/connections/accounts/add").AbsoluteUri);
+        await page.GotoAsync(new Uri(origin, "/connections/accounts/add").AbsoluteUri);
         await Expect(page.Locator("#add-account [role=status]")).ToContainTextAsync("No account providers are configured");
         await Expect(page.Locator("#add-account form")).ToHaveCountAsync(0);
-        await CancelAsync(page, origin, "/settings/connections#dashboard-heading");
+        await CancelAsync(page, origin, "/connections#dashboard-heading");
     }
 
     private static async Task EnterSetupAsync(IPage page, string label, int width)
@@ -183,7 +183,7 @@ public sealed class AccountSetupBrowserTests
         builder.Services.AddAntiforgery();
         builder.Services.AddPaneNotifications()
             .AddPaneView<TodayPaneView>().AddPaneView<OnboardingPaneView>().AddPaneView<FixtureCalendarView>().AddPaneView<SettingsPaneView>()
-            .AddSettingsSection<TayOs.Components.Panes.Settings.ConnectionsSection>().AddSettingsSection<AccountsSection>()
+            .AddPaneView<TayOs.Components.Panes.Settings.ConnectionsPaneView>().AddSettingsSection<AccountsSection>()
             .AddScoped<ConnectionGroups>().AddSingleton<IConnectionGroup, AccountConnectionGroup>();
         var calendars = Substitute.For<ICalendarPaneSource>();
         calendars.ReadAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<CalendarAccount>());

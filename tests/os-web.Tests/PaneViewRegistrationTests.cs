@@ -56,7 +56,8 @@ public sealed class PaneViewRegistrationTests
             descriptor => Assert.Equal(ServiceLifetime.Scoped, descriptor.Lifetime));
         Assert.Equal(
             [typeof(TodayPaneView), typeof(NewspaperPaneView), typeof(CustomPagePaneView), typeof(OnboardingPaneView), typeof(CalendarPaneView), typeof(TasksPaneView), typeof(MailPaneView), typeof(NewsPaneView),
-                typeof(MessagesPaneView), typeof(AgentsPaneView), typeof(QueuePaneView), typeof(SettingsPaneView)],
+                typeof(MessagesPaneView), typeof(AgentsPaneView), typeof(QueuePaneView), typeof(TayOs.Components.Panes.Settings.ConnectionsPaneView),
+                typeof(CustomPagesPaneView), typeof(SettingsPaneView)],
             services
                 .Where(descriptor => descriptor.ServiceType == typeof(IPaneView))
                 .Select(descriptor => descriptor.ImplementationType)
@@ -131,8 +132,8 @@ public sealed class PaneViewRegistrationTests
         await using var scope = app.Services.CreateAsyncScope();
         var sections = scope.ServiceProvider.GetServices<ISettingsSection>().Select(section => section.Id).ToArray();
 
-        Assert.Equal(traffic ? ["connections", "accounts", "weather", "traffic-cameras", "pages", "appearance"]
-            : ["connections", "accounts", "weather", "pages", "appearance"], sections);
+        Assert.Equal(traffic ? ["accounts", "weather", "traffic-cameras", "appearance"]
+            : ["accounts", "weather", "appearance"], sections);
         Assert.Equal(traffic ? ["accounts", "weather", "traffic-cameras", "assistance"] : ["accounts", "weather", "assistance"],
             scope.ServiceProvider.GetRequiredService<ConnectionGroups>().InOrder.Select(group => group.Id));
         var panes = scope.ServiceProvider.GetServices<IPaneView>().Where(pane => pane.Group == PaneGroup.Main).Select(pane => pane.Id);
@@ -175,8 +176,8 @@ public sealed class PaneViewRegistrationTests
         await using var scope = app.Services.CreateAsyncScope();
         var sections = scope.ServiceProvider.GetServices<ISettingsSection>().Select(section => section.Id).ToArray();
 
-        Assert.Equal(mountains ? ["connections", "accounts", "weather", "traffic-cameras", "ski-resorts", "pages", "appearance"]
-            : ["connections", "accounts", "weather", "traffic-cameras", "pages", "appearance"], sections);
+        Assert.Equal(mountains ? ["accounts", "weather", "traffic-cameras", "ski-resorts", "appearance"]
+            : ["accounts", "weather", "traffic-cameras", "appearance"], sections);
         Assert.Equal(mountains ? ["accounts", "weather", "traffic-cameras", "ski-resorts", "assistance"]
             : ["accounts", "weather", "traffic-cameras", "assistance"],
             scope.ServiceProvider.GetRequiredService<ConnectionGroups>().InOrder.Select(group => group.Id));
@@ -318,14 +319,16 @@ public sealed class PaneViewRegistrationTests
         if (mail) expectedTabs.Add(("messages", "Messages"));
         Assert.Equal(expectedTabs, tabs.Where(tab => tab.Group == PaneGroup.Main).Select(tab => (tab.Id, tab.Title)));
         (string, string, string?)[] expectedManage = [("agents", "Agents", null), ("workstreams", "Queue", null),
-            ("settings", "Settings", null)];
+            ("connections", "Connections", null), ("pages", "Pages", null), ("settings", "Settings", null)];
         Assert.Equal(expectedManage,
             tabs.Where(tab => tab.Group == PaneGroup.Manage).Select(tab => (tab.Id, tab.Title, tab.TabGroup)));
         var shell = context.Render<DashboardShell>(parameters => parameters
             .Add(component => component.Tabs, tabs)
             .Add(component => component.ShowActivePane, false));
-        Assert.Equal(expectedTabs.Select(tab => tab.Item2).Concat(["Agents", "Queue", "Settings"]),
+        Assert.Equal(expectedTabs.Select(tab => tab.Item2).Concat(["Agents", "Queue", "Connections", "Pages", "Settings"]),
             shell.FindAll("nav[aria-label='Dashboard navigation'] a").Select(entry => entry.TextContent.Trim()));
+        Assert.Equal("Connections", shell.Find("#pane-list a[href='./connections']").TextContent.Trim());
+        Assert.Equal("Pages", shell.Find("#pane-list a[href='./pages']").TextContent.Trim());
         Assert.Equal("Settings", shell.Find("#pane-list a[href='./settings']").TextContent.Trim());
         Assert.Equal(["Main panes", "Manage"],
             shell.FindAll("#pane-list > [role=group]").Select(group => group.GetAttribute("aria-label")));
@@ -340,10 +343,9 @@ public sealed class PaneViewRegistrationTests
         if (mail) expectedToday.Add(("inbox-digest", PaneRegion.Side));
         Assert.Equal(expectedToday, manager.TodayControls().Select(item => (item.Id, item.Region)));
 
-        List<Type> expectedSetup = [typeof(TayOs.Components.Panes.Settings.ConnectionsSection), typeof(AccountsSection)];
+        List<Type> expectedSetup = [typeof(AccountsSection)];
         if (weather) expectedSetup.Add(typeof(WeatherPlacesSection));
         if (news) expectedSetup.Add(typeof(NewsSourcesSection));
-        expectedSetup.Add(typeof(CustomPagesSection));
         expectedSetup.Add(typeof(AppearanceSection));
         Assert.Equal(expectedSetup, services.Where(descriptor => descriptor.ServiceType == typeof(ISettingsSection))
             .Select(descriptor => descriptor.ImplementationType));
@@ -375,8 +377,8 @@ public sealed class PaneViewRegistrationTests
         await using var app = builder.Build();
         await using var scope = app.Services.CreateAsyncScope();
         var panes = scope.ServiceProvider.GetServices<IPaneView>().Where(pane => pane.Group != PaneGroup.RouteOnly).Select(pane => pane.Id);
-        Assert.Equal(expectedWeather ? ["get-started", "weather", "agents", "workstreams", "settings"]
-            : new[] { "get-started", "agents", "workstreams", "settings" }, panes);
+        Assert.Equal(expectedWeather ? ["get-started", "weather", "agents", "workstreams", "connections", "pages", "settings"]
+            : new[] { "get-started", "agents", "workstreams", "connections", "pages", "settings" }, panes);
         Assert.Equal(["today", "newspaper"], scope.ServiceProvider.GetServices<TayOs.Pages.PageTemplate>()
             .Where(template => template.IsStarter).Select(template => template.Id));
         Assert.Equal(addWeather, scope.ServiceProvider.GetServices<ISettingsSection>().Any(section => section is WeatherPlacesSection));
@@ -405,6 +407,8 @@ public sealed class PaneViewRegistrationTests
             ("messages", typeof(MessagesTab)),
             ("agents", typeof(AgentsTab)),
             ("workstreams", typeof(QueueTab)),
+            ("connections", typeof(TayOs.Components.Panes.Settings.ConnectionsTab)),
+            ("pages", typeof(CustomPagesSettingsTab)),
             ("settings", typeof(TayOs.Components.Panes.Settings.SettingsTab)),
         ];
         foreach (var (id, controller) in expected)
@@ -433,6 +437,26 @@ public sealed class PaneViewRegistrationTests
     }
 
     [Theory]
+    [InlineData("settings/connections", "connections", null, null)]
+    [InlineData("settings/connections/accounts/add", "connections", "accounts", "")]
+    [InlineData("settings/pages", "pages", null, null)]
+    [InlineData("settings/appearance", "settings", null, null)]
+    public void LinksFromBeforeManageMovedOutOfSettingsStillOpen(string path, string pane, string? group, string? item)
+    {
+        using var context = new BunitContext();
+        AddModuleInputs(context.Services, mail: true, calendar: true, news: true, agents: true, tasks: true);
+        context.Services.AddPaneViews();
+        var routes = context.Services.GetRequiredService<PaneRoutes>();
+
+        var destination = routes.Match(path);
+
+        Assert.Equal(pane, destination?.PaneId);
+        Assert.Equal(group, destination?.Account);
+        Assert.Equal(item, destination?.ItemId);
+        Assert.Equal($"./{pane}", routes.LandingHref(pane));
+    }
+
+    [Theory]
     [InlineData("today")]
     [InlineData("newspaper")]
     public void StarterTemplatePathsStillOpenTheirPanes(string path)
@@ -453,6 +477,8 @@ public sealed class PaneViewRegistrationTests
     [Theory]
     [InlineData("queue", "Queue")]
     [InlineData("tasks", "Tasks")]
+    [InlineData("connections", "Connections")]
+    [InlineData("pages", "Pages")]
     [InlineData("settings", "Settings")]
     public async Task CanonicalPathOpensItsPaneEvenWhenItIsNotFirst(string path, string title)
     {

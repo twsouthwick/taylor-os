@@ -1,23 +1,10 @@
-.settings-layout {
+.settings-page {
+    display: grid;
+    gap: var(--space-4);
     min-inline-size: 0;
 }
 
-.settings-layout--section {
-    display: grid;
-    grid-template-columns: clamp(12rem, 28%, 18rem) minmax(0, 1fr);
-    align-items: start;
-    gap: var(--space-4);
-}
-
-.settings-layout--focused {
-    grid-template-columns: minmax(0, 1fr);
-}
-
-.settings-layout--focused > .settings-sections {
-    display: none;
-}
-
-.settings-sections {
+.settings-group {
     min-inline-size: 0;
     padding: var(--panel-padding);
     border: var(--control-border-width) solid var(--line);
@@ -26,99 +13,36 @@
     overflow-wrap: anywhere;
 }
 
-.settings-sections h2 {
+.settings-group > h2 {
     margin-block-end: var(--space-3);
 }
 
-.settings-sections ul {
+.settings-facts {
     display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-1);
-    list-style: none;
-    margin: 0;
-    padding: 0;
+    gap: var(--space-2);
+    margin: 0 0 var(--space-3);
 }
 
-.settings-sections a {
+.settings-facts > div {
     display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    min-block-size: var(--touch-target);
-    padding: var(--space-2) var(--space-3);
-    border-radius: var(--radius-small);
-    color: var(--text);
-    text-decoration: none;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-3);
 }
 
-.settings-sections a:hover {
-    background: var(--state-hover);
+.settings-facts dt {
+    color: var(--text-muted);
 }
 
-.settings-sections a[aria-current] {
-    background: var(--accent-soft);
-    color: var(--accent);
-}
-
-.settings-section-icon {
-    flex: none;
-    inline-size: var(--space-5);
-    text-align: center;
-}
-
-.settings-section-copy {
+.settings-facts dd {
+    margin: 0;
     min-inline-size: 0;
 }
 
-.settings-section-title {
-    display: block;
-    font-weight: var(--subheading-weight);
-}
-
-.settings-section-summary {
-    display: block;
-    color: var(--text-muted);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.settings-back {
-    display: none;
-}
-
-.settings-breadcrumb ol {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2);
-    list-style: none;
-    margin: 0 0 var(--space-2);
-    padding: 0;
-    color: var(--text-muted);
+.settings-facts code {
+    user-select: text;
     overflow-wrap: anywhere;
 }
 
-.settings-breadcrumb [aria-current] {
-    color: var(--text);
-}
-
-@media (max-width: 56rem), (pointer: coarse) {
-    .settings-layout--section {
-        display: block;
-    }
-
-    .settings-layout--section > .settings-sections {
-        display: none;
-    }
-
-    .settings-breadcrumb {
-        display: none;
-    }
-
-    .settings-back {
-        display: inline-flex;
-        align-items: center;
-        gap: var(--space-2);
-        min-block-size: var(--touch-target);
-        margin-block-end: var(--space-2);
-    }
+.settings-facts:last-child {
+    margin-block-end: 0;
 }

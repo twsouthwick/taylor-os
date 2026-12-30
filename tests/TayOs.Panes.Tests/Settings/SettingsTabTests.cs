@@ -10,79 +10,63 @@ namespace TayOs.Panes.Tests.Settings;
 [Trait("Category", "Unit")]
 public sealed class SettingsTabTests
 {
+    private const string Commit = "0123456789abcdef0123456789abcdef01234567";
     private static readonly ISettingsSection[] Sections = [new SecondSection(), new FirstSection()];
 
     [Fact]
-    public void IndexListsSectionsInRegistrationOrderWithTheirOwnIconsAndOptionalSummaries()
+    public void ShowsTheSignedInAccountThenEachPreferenceSectionThenTheRevision()
     {
-        using var ui = CreateContext();
+        using var ui = CreateContext(Commit);
+        ui.AddAuthorization().SetAuthorized("alice@example.com");
+
         var tab = Render(ui, new("settings"));
-        const string Index = "nav[aria-label='Settings sections']";
 
-        Assert.Equal("Settings", tab.Find($"{Index} h2").TextContent);
-        Assert.Equal(["./settings/second", "./settings/first"],
-            tab.FindAll($"{Index} ul > li > a").Select(link => link.GetAttribute("href")));
-        Assert.Equal(["Second", "First"],
-            tab.FindAll($"{Index} a[aria-labelledby]").Select(link => tab.Find($"#{link.GetAttribute("aria-labelledby")}").TextContent));
-        Assert.Equal(["2", "1"], tab.FindAll($"{Index} a [aria-hidden=true]").Select(icon => icon.TextContent));
-        var described = Assert.Single(tab.FindAll($"{Index} a[aria-describedby]"));
-        Assert.Equal("./settings/second", described.GetAttribute("href"));
-        Assert.Equal("Manage your sample data", tab.Find($"#{described.GetAttribute("aria-describedby")}").TextContent);
-        Assert.Empty(tab.FindAll($"{Index} [aria-current], .settings-back, [aria-label='Main content']"));
+        Assert.Equal(["Account", "Second", "First", "About"],
+            tab.FindAll(".settings-group").Select(group => group.QuerySelector("h2")?.TextContent));
+        Assert.Equal("alice@example.com", tab.Find("[data-state=settings-account-name]").TextContent);
+        Assert.Equal("auth/sign-out", tab.Find(".settings-group form").GetAttribute("action"));
+        Assert.Equal(Commit, tab.Find(".settings-group code").TextContent);
+        Assert.Empty(tab.FindAll("nav, a[href*='connections'], a[href*='pages']"));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("0123456")]
+    [InlineData("0123456789abcdef0123456789abcdef0123456z")]
+    public void OmitsTheRevisionWithoutAFullCommitSha(string? revision)
+    {
+        using var ui = CreateContext(revision);
+        ui.AddAuthorization().SetAuthorized("alice@example.com");
+
+        var tab = Render(ui, new("settings"));
+
+        Assert.Empty(tab.FindAll("code"));
+        Assert.DoesNotContain("Git revision", tab.Markup);
     }
 
     [Fact]
-    public void DetailRouteMarksItsSectionAndPlacesTheBackLinkBeforeTheSectionControls()
+    public void SectionShownInConnectionsIsLeftOutAndEachPreferenceKeepsItsRoute()
     {
-        using var ui = CreateContext();
-        var tab = Render(ui, new("settings", "first", ItemId: "edit"));
-
-        var current = Assert.Single(tab.FindAll("nav[aria-label='Settings sections'] a[aria-current=page]"));
-        Assert.Equal("./settings/first", current.GetAttribute("href"));
-        var back = tab.Find(".settings-page > a:first-child");
-        Assert.Equal("./settings", back.GetAttribute("href"));
-        Assert.Equal("‹ Settings", back.TextContent.Trim());
-        Assert.Equal("First", tab.Find(".settings-page h2").TextContent);
-        Assert.Equal("Selected detail: edit", tab.Find("[aria-label='Main content']").TextContent);
-    }
-
-    [Fact]
-    public void SectionShownInConnectionsHasNoIndexEntryOrRoute()
-    {
-        ISettingsSection[] sections = [new ConnectionsFixture(), new FirstSection { Group = "places" }, new SecondSection()];
-        using var ui = CreateContext(sections);
-        var tab = Render(ui, new("settings"), sections);
+        ISettingsSection[] sections = [new FirstSection { Group = "places" }, new SecondSection()];
+        using var ui = CreateContext(null, sections);
+        ui.AddAuthorization();
+        var tab = Render(ui, new("settings", "second"), sections);
         var routes = ui.Services.GetRequiredService<PaneRoutes>();
 
-        Assert.Equal(["./settings/connections", "./settings/second"],
-            tab.FindAll("nav[aria-label='Settings sections'] a").Select(link => link.GetAttribute("href")));
+        Assert.Equal(["Account", "Second"],
+            tab.FindAll(".settings-group").Select(group => group.QuerySelector("h2")?.TextContent));
+        Assert.NotNull(tab.Find("[data-state=settings-account-unavailable]"));
         Assert.Null(routes.Match("settings/first"));
-        Assert.Null(routes.Match("settings/first/edit"));
         Assert.Equal(new PaneDestination("settings", "second"), routes.Match("settings/second"));
+        Assert.Equal("./settings/second", routes.Href(new PaneDestination("settings", "second")));
     }
 
-    [Fact]
-    public void SelectedConnectionTakesTheWholeWidthWithABreadcrumbBackToTheList()
-    {
-        ISettingsSection[] sections = [new ConnectionsFixture(), new SecondSection()];
-        using var ui = CreateContext(sections);
-
-        var list = Render(ui, ConnectionRoutes.List, sections);
-        Assert.DoesNotContain("settings-layout--focused", list.Find(".settings-layout").ClassList);
-        Assert.Empty(list.FindAll("nav[aria-label='Breadcrumb']"));
-
-        var selected = Render(ui, ConnectionRoutes.Item("accounts", "work"), sections);
-        Assert.Contains("settings-layout--focused", selected.Find(".settings-layout").ClassList);
-        var breadcrumb = selected.Find(".settings-page nav[aria-label='Breadcrumb']");
-        Assert.Equal("Settings › Connections", string.Join(" ", breadcrumb.TextContent.Split(default(char[]),
-            StringSplitOptions.RemoveEmptyEntries)));
-        Assert.Equal(["./settings", "./settings/connections"], breadcrumb.QuerySelectorAll("a").Select(link => link.GetAttribute("href")));
-    }
-
-    private static BunitContext CreateContext(ISettingsSection[]? sections = null)
+    private static BunitContext CreateContext(string? revision, ISettingsSection[]? sections = null)
     {
         var ui = new BunitContext();
-        ui.Services.AddSingleton(new PaneRoutes([new SettingsPaneView(sections ?? Sections)]));
+        ui.Services.AddSingleton(new PaneRoutes([new SettingsPaneView(sections ?? Sections)]))
+            .AddSingleton(new DeploymentRevision(revision));
         return ui;
     }
 
@@ -94,14 +78,6 @@ public sealed class SettingsTabTests
                 .Add(component => component.Context, new([], null, default, default))
                 .Add(component => component.Sections, sections ?? Sections)));
 
-    private sealed class ConnectionsFixture : SettingsSectionView<FixtureTab>
-    {
-        public override string Id => ConnectionRoutes.SectionId;
-        public override string Title => "Connections";
-        public override string Icon => "C";
-        public override UserFeatureRequirement ConfiguredWhen => UserFeatureRequirement.Never;
-    }
-
     private sealed class FirstSection : SettingsSectionView<FixtureTab>
     {
         public override string Id => "first";
@@ -109,7 +85,6 @@ public sealed class SettingsTabTests
         public override string Icon => "1";
         public string? Group { get; init; }
         public override string? ConnectionGroup => Group;
-        public override IReadOnlyList<PaneDetailRoute> DetailRoutes => [PaneDetailRoute.ForSection("edit")];
         public override UserFeatureRequirement ConfiguredWhen => UserFeatureRequirement.Never;
     }
 
@@ -118,13 +93,11 @@ public sealed class SettingsTabTests
         public override string Id => "second";
         public override string Title => "Second";
         public override string Icon => "2";
-        public override string Summary => "Manage your sample data";
         public override UserFeatureRequirement ConfiguredWhen => UserFeatureRequirement.Never;
     }
 
     private sealed class FixtureTab : ControlPane
     {
-        protected override IEnumerable<PaneControl> DescribeControls() =>
-            [new PaneTextControl("detail", PaneRegion.Main, $"Selected detail: {Navigation?.Current.ItemId}")];
+        protected override IEnumerable<PaneControl> DescribeControls() => [];
     }
 }
