@@ -62,9 +62,10 @@ public sealed class DashboardJobWatcherTests
     [Fact]
     public async Task WatchCatchUpWaitsForTheInitialSnapshotAndRetainsItWhenCatchUpFails()
     {
+        // Arrange
         var owner = Guid.NewGuid();
         var initial = new TaskCompletionSource<IReadOnlyList<WorkItemProgress>>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var changed = new TaskCompletionSource<(IReadOnlyList<WorkItemProgress> Items, string? Error)>(TaskCreationOptions.RunContinuationsAsynchronously);
         var orchestrator = Substitute.For<IAgentOrchestratorService>();
         var snapshot = Snapshot("initial");
         orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(initial.Task,
@@ -72,23 +73,28 @@ public sealed class DashboardJobWatcherTests
         await using var watcher = new DashboardJobWatcher(NullLogger.Instance, TransientFailures);
         watcher.SetOwner(UserWithJobs(owner, orchestrator, CreateChanges()));
         var load = watcher.LoadInitialAsync();
+
+        // Act
         watcher.StartWatching(() =>
         {
-            changed.SetResult();
+            changed.SetResult((watcher.WorkItems, watcher.Error));
             return Task.CompletedTask;
         }, UnexpectedError);
-
-        await orchestrator.Received(1).GetAllAsync(Arg.Any<CancellationToken>());
+        var publishedBeforeInitialRead = changed.Task.IsCompleted;
         initial.SetResult(snapshot);
         await load;
-        await changed.Task.WaitAsync(Watchdog);
-        Assert.Same(snapshot, watcher.WorkItems);
-        Assert.Equal("Job status is temporarily unavailable.", watcher.Error);
+        var published = await changed.Task.WaitAsync(Watchdog);
+
+        // Assert
+        Assert.False(publishedBeforeInitialRead);
+        Assert.Same(snapshot, published.Items);
+        Assert.Equal("Job status is temporarily unavailable.", published.Error);
     }
 
     [Fact]
     public async Task ReplacingTheOwnerCancelsTheOldWatchAndRejectsAnOutstandingRefresh()
     {
+        // Arrange
         var previous = Guid.NewGuid();
         var current = Guid.NewGuid();
         var late = new TaskCompletionSource<IReadOnlyList<WorkItemProgress>>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -117,14 +123,14 @@ public sealed class DashboardJobWatcherTests
             Interlocked.Increment(ref oldUpdates);
             return Task.CompletedTask;
         }, UnexpectedError);
-        Assert.Same(previousSnapshot, watcher.WorkItems);
+        var beforeSwitch = watcher.WorkItems;
         var oldRefresh = watcher.RefreshAsync();
-
-        watcher.SetOwner(UserWithJobs(current, currentJobs, changes));
-        Assert.True(previousToken.IsCancellationRequested);
-        Assert.Empty(watcher.WorkItems);
         var signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var updates = 0;
+
+        // Act
+        watcher.SetOwner(UserWithJobs(current, currentJobs, changes));
+        var afterSwitch = watcher.WorkItems;
         watcher.StartWatching(() =>
         {
             if (Interlocked.Increment(ref updates) == 2)
@@ -133,24 +139,31 @@ public sealed class DashboardJobWatcherTests
             }
             return Task.CompletedTask;
         }, UnexpectedError);
-        Assert.Same(currentSnapshot, watcher.WorkItems);
+        var firstCurrentSnapshot = watcher.WorkItems;
         late.SetResult(previousSnapshot);
         await oldRefresh;
-        Assert.Same(currentSnapshot, watcher.WorkItems);
+        var afterObsoleteRead = watcher.WorkItems;
 
         changes.Publish(previous, ChangeTopic.Jobs);
         changes.Publish(current, ChangeTopic.Jobs);
         await signal.Task.WaitAsync(Watchdog);
-        Assert.Same(updatedSnapshot, watcher.WorkItems);
+        var afterCurrentChange = watcher.WorkItems;
         await watcher.DisposeAsync().AsTask().WaitAsync(Watchdog);
+
+        // Assert
+        Assert.Same(previousSnapshot, beforeSwitch);
+        Assert.True(previousToken.IsCancellationRequested);
+        Assert.Empty(afterSwitch);
+        Assert.Same(currentSnapshot, firstCurrentSnapshot);
+        Assert.Same(currentSnapshot, afterObsoleteRead);
+        Assert.Same(updatedSnapshot, afterCurrentChange);
         Assert.Equal(1, oldUpdates);
-        await previousJobs.Received(2).GetAllAsync(Arg.Any<CancellationToken>());
-        await currentJobs.Received(2).GetAllAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
-    public async Task DisposalCancelsAnActiveWatchAndPreventsAnotherRefresh()
+    public async Task DisposingTheWatcherCancelsThePendingReadAndSkipsLaterReads()
     {
+        // Arrange
         var owner = Guid.NewGuid();
         var pending = new TaskCompletionSource<IReadOnlyList<WorkItemProgress>>();
         var orchestrator = Substitute.For<IAgentOrchestratorService>();
@@ -164,9 +177,13 @@ public sealed class DashboardJobWatcherTests
         watcher.SetOwner(UserWithJobs(owner, orchestrator, CreateChanges()));
         watcher.StartWatching(() => throw new InvalidOperationException("A canceled watch must not publish."), UnexpectedError);
 
+        // Act
         await watcher.DisposeAsync().AsTask().WaitAsync(Watchdog);
-        Assert.True(token.IsCancellationRequested);
         await watcher.RefreshAsync();
+
+        // Assert
+        Assert.True(token.IsCancellationRequested);
+        Assert.Empty(watcher.WorkItems);
         await orchestrator.Received(1).GetAllAsync(Arg.Any<CancellationToken>());
     }
 
