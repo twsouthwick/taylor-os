@@ -353,7 +353,8 @@ public sealed class DesignStyleBrowserTests
         await using var app = await StartAsync(designs);
         var origin = new Uri(app.Urls.Single());
         var settings = new Uri(origin, "/settings").AbsoluteUri;
-        var manage = new Uri(origin, "/manage").AbsoluteUri;
+        var connections = new Uri(origin, "/connections").AbsoluteUri;
+        var pages = new Uri(origin, "/pages").AbsoluteUri;
         var appearance = new Uri(origin, "/settings/appearance").AbsoluteUri;
         using var playwright = await Playwright.CreateAsync();
         await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
@@ -362,9 +363,7 @@ public sealed class DesignStyleBrowserTests
         var page = await OpenAsync(browser, origin, Alice, viewport);
         Assert.Contains("data-design=\"taylor\"", await (await page.GotoAsync(settings))!.TextAsync());
         await page.WaitForDashboardNavigationReadyAsync();
-        var index = page.GetByRole(AriaRole.Navigation, new() { Name = "Manage sections" });
         var design = page.GetByLabel("Design");
-        await Expect(index).ToHaveCountAsync(0);
         await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Account" })).ToBeVisibleAsync();
         var revision = page.Locator(".settings-revision code");
         await Expect(revision).ToHaveTextAsync(FixtureRevision);
@@ -384,17 +383,22 @@ public sealed class DesignStyleBrowserTests
         var dashboardNav = page.GetByRole(AriaRole.Navigation, new() { Name = "Dashboard navigation" });
         if (width <= 896)
             await page.Locator(".pane-list-toggle").ClickAsync();
-        await dashboardNav.GetByRole(AriaRole.Link, new() { Name = "Manage", Exact = true }).ClickAsync();
-        await Expect(page).ToHaveURLAsync(manage);
+        await Expect(dashboardNav.GetByRole(AriaRole.Link, new() { Name = "Manage", Exact = true })).ToHaveCountAsync(0);
+        await dashboardNav.GetByRole(AriaRole.Link, new() { Name = "Connections", Exact = true }).ClickAsync();
+        await Expect(page).ToHaveURLAsync(connections);
         await Expect(revision).ToHaveCountAsync(0);
-        await Expect(index.GetByRole(AriaRole.Link, new() { Name = "Connections" })).ToBeVisibleAsync();
-        await Expect(index.GetByRole(AriaRole.Link, new() { Name = "Pages" })).ToBeVisibleAsync();
-        await AssertSingleLineAsync(index.GetByText(OtherSection.SectionSummary, new() { Exact = true }));
+        await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Dashboard: Connections", Level = 1 })).ToBeAttachedAsync();
+        await Expect(page.Locator("main").GetByRole(AriaRole.Heading, new() { Name = "Connections", Level = 2 })).ToBeVisibleAsync();
+        Assert.True(await page.EvaluateAsync<bool>("document.documentElement.scrollWidth <= window.innerWidth"));
 
         // Interactive navigation keeps the style the server rendered.
-        await index.GetByRole(AriaRole.Link, new() { Name = "Other" }).ClickAsync();
-        await Expect(page).ToHaveURLAsync(new Uri(origin, "/settings/other").AbsoluteUri);
+        if (width <= 896)
+            await page.Locator(".pane-list-toggle").ClickAsync();
+        await dashboardNav.GetByRole(AriaRole.Link, new() { Name = "Pages", Exact = true }).ClickAsync();
+        await Expect(page).ToHaveURLAsync(pages);
+        await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Dashboard: Pages", Level = 1 })).ToBeAttachedAsync();
         await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
+        Assert.True(await page.EvaluateAsync<bool>("document.documentElement.scrollWidth <= window.innerWidth"));
 
         Assert.Contains($"data-design=\"{style}\"", await (await page.ReloadAsync())!.TextAsync());
         await page.WaitForDashboardNavigationReadyAsync();
@@ -603,9 +607,6 @@ public sealed class DesignStyleBrowserTests
             connected.TrySetResult(route);
         });
 
-    private static async Task AssertSingleLineAsync(ILocator summary) =>
-        Assert.True(await summary.EvaluateAsync<bool>("summary => summary.clientHeight <= parseFloat(getComputedStyle(summary).lineHeight) + 1"));
-
     private static async Task<IPage> OpenAsync(IBrowser browser, Uri origin, Guid owner, ViewportSize viewport, string? preseed = null)
     {
         var context = await browser.NewContextAsync(new() { ViewportSize = viewport });
@@ -630,9 +631,10 @@ public sealed class DesignStyleBrowserTests
         builder.Services.AddAuthentication("fixture").AddScheme<AuthenticationSchemeOptions, FixtureAuthentication>("fixture", _ => { });
         builder.Services.AddAuthorizationBuilder().AddPolicy(OwnerIdentity.Policy, policy => policy.RequireAuthenticatedUser());
         builder.Services.AddAntiforgery();
-        builder.Services.AddPaneNotifications().AddPaneView<SettingsPaneView>().AddPaneView<ManagePaneView>()
+        builder.Services.AddPaneNotifications().AddPaneView<SettingsPaneView>()
             .AddSingleton(new SettingsBuildInfo(FixtureRevision))
-            .AddSettingsSection<ConnectionsSection>().AddSettingsSection<CustomPagesSection>().AddSettingsSection<OtherSection>();
+            .AddPaneView<TayOs.Components.Panes.Settings.ConnectionsPaneView>().AddPaneView<PagesPaneView>()
+            .AddScoped<ConnectionGroups>();
         if (agents is not null)
         {
             builder.Services.AddPaneView<AgentsPaneView>();
@@ -725,21 +727,6 @@ public sealed class DesignStyleBrowserTests
     }
 
     private const string FixtureRevision = "0123456789abcdef0123456789abcdef0123456789ABCDEF0123456789ABCDEF";
-
-    private sealed class OtherSection : SettingsSectionView<OtherTab>
-    {
-        public const string SectionSummary = "Manage example data, preferences and notifications";
-        public override string Id => "other";
-        public override string Title => "Other";
-        public override string Icon => "";
-        public override string Summary => SectionSummary;
-        public override UserFeatureRequirement ConfiguredWhen => UserFeatureRequirement.Never;
-    }
-
-    private sealed class OtherTab : ControlPane
-    {
-        protected override IEnumerable<PaneControl> DescribeControls() => [new PaneTextControl("other", PaneRegion.Main, "Other settings")];
-    }
 
     private sealed class FixtureAuthentication(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
         : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)

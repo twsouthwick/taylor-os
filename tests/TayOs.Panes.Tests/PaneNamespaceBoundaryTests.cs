@@ -35,7 +35,7 @@ public sealed class PaneNamespaceBoundaryTests
     private static readonly IReadOnlySet<string> Panes = new HashSet<string>(StringComparer.Ordinal)
     {
         "Today", "Calendar", "Tasks", "Mail", "News", "Messages", "Workstreams", "Agents", "Accounts", "Weather", "Traffic", "Ski",
-        "Settings", "Manage", "Appearance", "Onboarding",
+        "Settings", "Appearance", "Onboarding",
     };
 
     private static readonly IReadOnlySet<string> FixturePanes = new HashSet<string>(StringComparer.Ordinal) { "Alpha", "Beta" };
@@ -79,14 +79,14 @@ public sealed class PaneNamespaceBoundaryTests
     [InlineData("News", typeof(NewsSourcesSection), typeof(NewsSourcesSettingsTab))]
     [InlineData("Onboarding", typeof(OnboardingPaneView), typeof(OnboardingTab))]
     [InlineData("Settings", typeof(SettingsPaneView), typeof(SettingsTab))]
-    [InlineData("Manage", typeof(ManagePaneView), typeof(TayOs.Components.Panes.Manage.ManageTab))]
+    [InlineData("Settings", typeof(ConnectionsPaneView), typeof(ConnectionsTab))]
     [InlineData("Ski", typeof(SkiPaneView), typeof(SkiTab))]
     [InlineData("Ski", typeof(SkiResortsSection), typeof(SkiResortsSettingsTab))]
     [InlineData("Tasks", typeof(TasksPaneView), typeof(TasksTab))]
     [InlineData("Today", typeof(TodayPaneView), typeof(TodayTab))]
     [InlineData("Today", typeof(NewspaperPaneView), typeof(NewspaperTab))]
     [InlineData("Today", typeof(CustomPagePaneView), typeof(CustomPageTab))]
-    [InlineData("Today", typeof(CustomPagesSection), typeof(CustomPagesSettingsTab))]
+    [InlineData("Today", typeof(PagesPaneView), typeof(CustomPagesSettingsTab))]
     [InlineData("Traffic", typeof(TrafficCamerasSection), typeof(TrafficCamerasSettingsTab))]
     [InlineData("Traffic", typeof(TrafficPaneView), typeof(TrafficTab))]
     [InlineData("Weather", typeof(WeatherPaneView), typeof(WeatherTab))]

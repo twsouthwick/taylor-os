@@ -94,7 +94,7 @@ public sealed class SkiPassConditionsLayoutTests
     {
         await using var ui = new BunitContext();
         ui.Services.AddLogging().AddSingleton(TimeProvider.System).AddSingleton(Substitute.For<IPaneFailures>())
-            .AddSingleton(new PaneRoutes([new ManagePaneView([new ConnectionsSection()])]));
+            .AddSingleton(new PaneRoutes([new TayOs.Components.Panes.Settings.ConnectionsPaneView()]));
         var resort = new FixtureResort();
         var feature = Substitute.For<IPassConditionsFeature>();
         feature.ReadAsync(Arg.Any<CancellationToken>()).Returns(new PassConditionsReport([

@@ -63,7 +63,7 @@ public sealed class SkiNearbyCamerasTests
 
         // Cameras can't be saved from the card; the only action opens the Traffic cameras connection.
         Assert.Empty(region.FindAll("button"));
-        Assert.Equal("./settings/connections/traffic-cameras/add", region.Find(".ski-cameras__settings a").GetAttribute("href"));
+        Assert.Equal("./connections/traffic-cameras/add", region.Find(".ski-cameras__settings a").GetAttribute("href"));
     }
 
     [Fact]
@@ -108,7 +108,7 @@ public sealed class SkiNearbyCamerasTests
 
         Assert.Equal(message, region.Find($"[data-state={state}]").TextContent.Trim());
         Assert.Equal(cameras, region.FindAll(".ski-camera").Count);
-        Assert.Equal("./settings/connections/traffic-cameras/add", region.Find(".ski-cameras__settings a").GetAttribute("href"));
+        Assert.Equal("./connections/traffic-cameras/add", region.Find(".ski-cameras__settings a").GetAttribute("href"));
     }
 
     [Fact]
@@ -120,7 +120,7 @@ public sealed class SkiNearbyCamerasTests
 
         Assert.Equal("Nearby traffic cameras are off.", region.Find("[data-state=ski-cameras-off]").TextContent.Trim());
         var link = region.Find(".ski-cameras__settings a");
-        Assert.Equal(("Turn on nearby cameras", "./settings/connections/traffic-cameras/add"), (link.TextContent, link.GetAttribute("href")));
+        Assert.Equal(("Turn on nearby cameras", "./connections/traffic-cameras/add"), (link.TextContent, link.GetAttribute("href")));
         Assert.Empty(region.FindAll(".ski-camera"));
     }
 
@@ -188,7 +188,7 @@ public sealed class SkiNearbyCamerasTests
         failures.IsTransient(Arg.Any<Exception>()).Returns(call => call.Arg<Exception>() is TimeoutException);
         context.Services.AddLogging().AddSingleton(failures)
             .AddSingleton(clock ?? new FakeTimeProvider(Now))
-            .AddSingleton(new PaneRoutes([new ManagePaneView([new ConnectionsSection()])]));
+            .AddSingleton(new PaneRoutes([new TayOs.Components.Panes.Settings.ConnectionsPaneView()]));
         return context;
     }
 

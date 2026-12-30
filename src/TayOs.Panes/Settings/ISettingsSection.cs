@@ -10,13 +10,12 @@ public interface ISettingsSection
     string Summary => "";
 
     /// <summary>
-    /// The <see cref="IConnectionGroup.Id"/> that shows this section's content in Connections. Such a section has no Manage
-    /// route or index entry of its own; it still supplies its setup actions and onboarding.
+    /// The <see cref="IConnectionGroup.Id"/> that shows this section's content in Connections. The section has no route of
+    /// its own; it supplies its setup actions and onboarding.
     /// </summary>
     string? ConnectionGroup => null;
 
     RenderFragment<PaneViewContext> Content { get; }
-    IReadOnlyList<PaneDetailRoute> DetailRoutes => [];
     UserFeatureRequirement ConfiguredWhen { get; }
     IEnumerable<PaneControl> SetupActions => [];
 }
@@ -27,10 +26,6 @@ public static class SettingsSections
     public static UserFeatureRequirement? AnyConfigured(IEnumerable<ISettingsSection> sections) =>
         sections.Select(section => section.ConfiguredWhen).Aggregate((UserFeatureRequirement?)null,
             (any, next) => any?.Or(next) ?? next);
-
-    /// <summary>Sections with their own Manage route, in registration order.</summary>
-    public static IEnumerable<ISettingsSection> Routed(IEnumerable<ISettingsSection> sections) =>
-        sections.Where(section => section.ConnectionGroup is null);
 }
 
 public abstract class SettingsSectionView<TControl> : ControlPaneView<TControl>, ISettingsSection where TControl : ControlPane
@@ -38,6 +33,5 @@ public abstract class SettingsSectionView<TControl> : ControlPaneView<TControl>,
     public virtual string Summary => "";
     public virtual string? ConnectionGroup => null;
     public abstract UserFeatureRequirement ConfiguredWhen { get; }
-    public virtual IReadOnlyList<PaneDetailRoute> DetailRoutes => [];
     public virtual IEnumerable<PaneControl> SetupActions => [];
 }

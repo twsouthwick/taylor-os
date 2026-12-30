@@ -58,7 +58,7 @@ public sealed class NewsTabTests
         hasList = true;
         Assert.True(await section.ConfiguredWhen.ReadAsync(user, failures, NullLogger.Instance, default));
 
-        var routes = new PaneRoutes([reader, new ManagePaneView([new TayOs.Components.Panes.Settings.ConnectionsSection(), section])]);
+        var routes = new PaneRoutes([reader, new TayOs.Components.Panes.Settings.ConnectionsPaneView()]);
         var setup = Assert.IsType<PaneButtonControl>(Assert.Single(section.SetupActions)).Button;
         Assert.Equal(("Follow a feed", routes.Href(ConnectionRoutes.Add("news")), true),
             (setup.Text, setup.Href, setup.SameTab));
@@ -95,7 +95,7 @@ public sealed class NewsTabTests
         Assert.Contains("Unavailable: The article has not been checked yet.", Text(tab));
         Assert.Empty(tab.FindAll(".pane-detail__actions"));
 
-        Assert.Equal("./settings/connections/news", tab.Find("a[href='./settings/connections/news']").GetAttribute("href"));
+        Assert.Equal("./connections/news", tab.Find("a[href='./connections/news']").GetAttribute("href"));
         Assert.Empty(tab.FindAll(".feed-row, .news-add-form, .news-opml-form, .news-publishers"));
         Assert.DoesNotContain(tab.FindAll(".pane-rail-item"), item => item.TextContent.Contains("Subscriptions"));
         var sources = RenderSettings(context);
@@ -675,7 +675,7 @@ public sealed class NewsTabTests
             tab.Find("[aria-label='Main content'] .pane-state--empty").TextContent));
         Assert.Empty(tab.FindAll("[aria-label=Details] .pane-detail h3"));
 
-        Assert.Equal("Manage news sources", tab.Find("a[href='./settings/connections/news']").TextContent.Trim());
+        Assert.Equal("Manage news sources", tab.Find("a[href='./connections/news']").TextContent.Trim());
     }
 
     [Fact]

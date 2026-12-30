@@ -143,7 +143,7 @@ public sealed class HomeTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task FirstSavedSourceHidesGetStartedAndLeavesItForTodayOrManage(bool todayAvailable)
+    public async Task FirstSavedSourceHidesGetStartedAndLeavesItForTodayOrConnections(bool todayAvailable)
     {
         await using var ui = new BunitContext();
         var owner = Guid.NewGuid();
@@ -162,7 +162,7 @@ public sealed class HomeTests
             [new OwnerPaneView("today", "Today", visibility: TodayVisibility(() => Task.FromResult(today))),
                 new OnboardingPaneView([section]),
                 new OwnerPaneView("reader", "Reader", visibility: new(UserFeatureRequirement.Never)),
-                new OwnerPaneView("manage", "Manage", PaneGroup.Manage),
+                new OwnerPaneView(ConnectionRoutes.PaneId, "Connections", PaneGroup.Manage),
                 new OwnerPaneView("settings", "Settings", PaneGroup.Manage)], user);
         var providers = Substitute.For<IUserProviders>();
         providers.ListAsync(Arg.Any<CancellationToken>()).Returns([]);
@@ -170,7 +170,7 @@ public sealed class HomeTests
         user.Features.Set<IUserChanges>(new OwnerUserChanges(owner, changes));
         var navigation = ui.Services.GetRequiredService<NavigationManager>();
         const string getStarted = "#pane-list a[href='./get-started']";
-        var expected = todayAvailable ? "today" : "manage";
+        var expected = todayAvailable ? "today" : ConnectionRoutes.PaneId;
 
         var home = ui.Render<Home>();
         home.WaitForAssertion(() => Assert.Single(home.FindComponents<OnboardingTab>()));
@@ -188,7 +188,7 @@ public sealed class HomeTests
         Assert.Equal(expected, home.FindComponent<OwnerPane>().Instance.Id);
         await home.InvokeAsync(() => navigation.NavigateTo("./reader"));
         home.WaitForAssertion(() => Assert.Equal(todayAvailable
-                ? [("Back to Today", "./today")] : new (string, string?)[] { ("Manage", "./manage") },
+                ? [("Back to Today", "./today")] : new (string, string?)[] { ("Connections", "./connections") },
             home.FindAll("section.pane-unavailable a").Select(link => (link.TextContent, link.GetAttribute("href")))));
 
         configured = null;
@@ -212,7 +212,7 @@ public sealed class HomeTests
 
         // A stale Get started URL that fell back keeps its link working once Get started returns.
         await home.InvokeAsync(() => navigation.NavigateTo("./get-started"));
-        Assert.Equal("manage", home.FindComponent<OwnerPane>().Instance.Id);
+        Assert.Equal(ConnectionRoutes.PaneId, home.FindComponent<OwnerPane>().Instance.Id);
         configured = false;
         changes.Publish(owner, ChangeTopic.Account("fixture"));
         home.WaitForAssertion(() => Assert.Single(home.FindAll(getStarted)));
@@ -364,7 +364,7 @@ public sealed class HomeTests
         var home = ui.Render<Home>();
 
         Assert.Single(home.FindAll("nav"));
-        Assert.Equal(["Today", "Agents", "Queue", "Settings"],
+        Assert.Equal(["Today", "Agents", "Queue", "Connections", "Pages", "Settings"],
             home.FindAll("#pane-list a").Select(link => link.TextContent.Trim()));
         await FollowAsync(ui, home, "#pane-list [aria-label=Manage] a[href='./agents']");
         Assert.Equal("Dashboard", home.Find("h1").TextContent);
@@ -379,6 +379,14 @@ public sealed class HomeTests
         Assert.Equal("Queue", home.Find("#pane-list [aria-current=true]").TextContent.Trim());
         Assert.Empty(home.FindAll("main [aria-label='Agents sections']"));
         Assert.Equal("workstreams", home.FindComponent<OwnerPane>().Instance.Id);
+
+        await FollowAsync(ui, home, "#pane-list a[href='./connections']");
+        Assert.Equal("Connections", home.Find("#pane-list [aria-current=true]").TextContent.Trim());
+        Assert.Equal(ConnectionRoutes.PaneId, home.FindComponent<OwnerPane>().Instance.Id);
+
+        await FollowAsync(ui, home, "#pane-list a[href='./pages']");
+        Assert.Equal("Pages", home.Find("#pane-list [aria-current=true]").TextContent.Trim());
+        Assert.EndsWith("/pages", navigation.Uri);
 
         await FollowAsync(ui, home, "#pane-list a[href='./today']");
         Assert.Equal("today", home.FindComponent<OwnerPane>().Instance.Id);
@@ -437,7 +445,13 @@ public sealed class HomeTests
     [InlineData("queue", "workstreams", null)]
     [InlineData("settings", "settings", null)]
     [InlineData("settings?accounts=cleanup-enabled", "settings", "cleanup-enabled")]
-    public async Task CanonicalManagementLinksOpenTheirPaneOnTheDashboard(string path, string pane, string? accountsOutcome)
+    [InlineData("connections", "connections", null)]
+    [InlineData("connections/accounts?accounts=removed-google", "connections", "removed-google")]
+    [InlineData("pages", "pages", null)]
+    [InlineData("manage", "connections", null)]
+    [InlineData("settings/connections/accounts/work?accounts=connected", "connections", "connected")]
+    [InlineData("settings/pages", "pages", null)]
+    public async Task ManagementLinksOpenTheirPaneOnTheDashboard(string path, string pane, string? accountsOutcome)
     {
         await using var ui = new BunitContext();
         RegisterManagementTestServices(ui).NavigateTo(path);
@@ -490,6 +504,8 @@ public sealed class HomeTests
             new OwnerPaneView("today", "Today"),
             new AgentsPaneView(),
             new OwnerPaneView("workstreams", "Queue", PaneGroup.Manage),
+            new OwnerPaneView(ConnectionRoutes.PaneId, "Connections", PaneGroup.Manage),
+            new OwnerPaneView(PagesPaneView.PaneId, "Pages", PaneGroup.Manage),
             new OwnerPaneView("settings", "Settings", PaneGroup.Manage)
         ], user);
         return ui.Services.GetRequiredService<NavigationManager>();
@@ -556,7 +572,13 @@ public sealed class HomeTests
         public bool IsSetupLanding => Id == "get-started";
         public PaneVisibility Visibility => visibility ?? PaneVisibility.Always;
         public PaneDestination? SetupDestination => setup;
-        public IReadOnlyList<PaneDetailRoute> DetailRoutes => Id == "workstreams" ? new TasksPaneView().DetailRoutes : [];
+        public IReadOnlyList<PaneDetailRoute> DetailRoutes => Id switch
+        {
+            "workstreams" => new TasksPaneView().DetailRoutes,
+            ConnectionRoutes.PaneId => new TayOs.Components.Panes.Settings.ConnectionsPaneView().DetailRoutes,
+            PagesPaneView.PaneId => new PagesPaneView().DetailRoutes,
+            _ => [],
+        };
     }
 
     private sealed class OwnerPane : ControlPane
