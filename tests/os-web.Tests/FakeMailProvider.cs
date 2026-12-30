@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authentication.OAuth;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
@@ -450,6 +451,7 @@ internal static class TestAccountResolver
         var builder = Host.CreateEmptyApplicationBuilder(null);
         builder.TayOs.AddAccountFeatures().AddAccountBindingClients();
         var services = builder.Services.AddOptions().AddSingleton<ConnectedAccountScopes>().AddSingleton(TimeProvider.System);
+        services.AddSingleton<IDataProtectionProvider, EphemeralDataProtectionProvider>();
         var settings = TestAccountProviders.Settings();
         var kind = settings.Kind(ConnectedAccountProviders.Google)!;
         builder.TayOs.AddTestAccessAreas()
@@ -461,9 +463,11 @@ internal static class TestAccountResolver
         var http = Substitute.For<IHttpClientFactory>();
         http.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient());
         var clients = new AccountBindingClients(settings, Substitute.For<IDelegatedTokenRefresher>(), http,
-            built.GetRequiredService<CredentialAccountHttp>(), TimeProvider.System, NullLogger<ConnectedAccountResolver>.Instance);
+            built.GetRequiredService<CredentialAccountHttp>(), TimeProvider.System, NullLogger<ConnectedAccountResolver>.Instance,
+            built.GetRequiredService<CredentialAccessTokens>());
         var binder = new ConnectedAccountResolver(built.GetServices<AccountProviderDefinition>(),
-            built.GetRequiredService<ConnectedAccountScopes>(), clients, built, built.GetRequiredService<IFeatureChain<IAccountFeatureContext>>());
+            built.GetRequiredService<ConnectedAccountScopes>(), clients, built,
+            built.GetRequiredService<IFeatureChain<IAccountFeatureContext>>(), TimeProvider.System);
         List<IConnectedAccount> bound = [];
         foreach (var grant in await accounts.LoadAllAsync(default))
             bound.Add(await binder.BindAsync(user, grant, Microsoft.Extensions.FileProviders.NullChangeToken.Singleton, default)

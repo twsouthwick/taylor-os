@@ -51,14 +51,17 @@ public sealed class AccountConnectionGroup(AccountPaneProviders providers) : ICo
             ? new(account.Alias, account.DisplayName, false, false, UnreadableAttention)
             : providers.ById.TryGetValue(account.Provider.Id, out var provider)
             ? new(account.Alias, account.DisplayName, provider.CredentialFields is not null,
-                account.Features.Get<AccountCredentialUpdateRequired>() is not null) : null;
+                account.Features.Get<AccountCredentialUpdateRequired>() is not null,
+                Key: account.Features.Get<AccountKeyCredential>()) : null;
 
     internal sealed record AccountRecovery(string Alias, string DisplayName, bool HasCredentialFields, bool RequiresCredentials,
-        ConnectionAttention? Override = null)
+        ConnectionAttention? Override = null, AccountKeyCredential? Key = null)
     {
-        internal ConnectionAttention? Attention(IReadOnlyList<WorkItemProgress> jobs) => Override ?? (HasCredentialFields
-            ? RequiresCredentials ? new("Update credentials", "Update the saved credentials to use this account again.") : null
-            : RequiresCredentials || AccountsTab.LatestJobRequiresReconnect(jobs, Alias)
-                ? new("Reconnect needed", "Sign in again to restore access to this account.") : null);
+        internal ConnectionAttention? Attention(IReadOnlyList<WorkItemProgress> jobs) => Override ?? (Key is not null
+            ? RequiresCredentials || Key.IsExpired ? new("Update key", "Update the saved key to use this account again.") : null
+            : HasCredentialFields
+                ? RequiresCredentials ? new("Update credentials", "Update the saved credentials to use this account again.") : null
+                : RequiresCredentials || AccountsTab.LatestJobRequiresReconnect(jobs, Alias)
+                    ? new("Reconnect needed", "Sign in again to restore access to this account.") : null);
     }
 }

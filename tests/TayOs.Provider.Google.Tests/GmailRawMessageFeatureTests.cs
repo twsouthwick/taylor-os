@@ -13,11 +13,14 @@ public sealed class GmailRawMessageFeatureTests
     [Fact]
     public async Task ReadsTheRawFormatWithOneGet()
     {
+        // Arrange
         var mime = Encoding.ASCII.GetBytes("From: a@example.test\r\nSubject: Hi\r\n\r\nBody\r\n");
         var (feature, transport) = Bind(_ => Json(new { id = "m1", raw = WebEncoders.Base64UrlEncode(mime) }));
 
+        // Act
         var result = await feature.ReadAsync("m1", 1024, _ => Task.CompletedTask, default);
 
+        // Assert
         Assert.Equal(RawMessageStatus.Read, result.Status);
         Assert.Equal(mime, result.Content.ToArray());
         var request = Assert.Single(transport.Requests);
@@ -33,10 +36,13 @@ public sealed class GmailRawMessageFeatureTests
     [InlineData("""{"raw":false,"r\u0061w":"\u002B\/8=","id":"m\u0031","extra":{"raw":null}}""", new byte[] { 0xfb, 0xff })]
     public async Task DecodesRawValuesAtTheByteCap(string response, byte[] expected)
     {
+        // Arrange
         var (feature, _) = Bind(_ => JsonText(response));
 
+        // Act
         var result = await feature.ReadAsync("m1", expected.Length, _ => Task.CompletedTask, default);
 
+        // Assert
         Assert.Equal(RawMessageStatus.Read, result.Status);
         Assert.Equal(expected, result.Content.ToArray());
     }
@@ -47,10 +53,13 @@ public sealed class GmailRawMessageFeatureTests
     [InlineData(64 * 1024 + 4096)]
     public async Task MessagesOverTheCapAreTooLarge(int size)
     {
+        // Arrange
         var (feature, _) = Bind(_ => Json(new { id = "m1", raw = WebEncoders.Base64UrlEncode(new byte[size]) }));
 
+        // Act
         var result = await feature.ReadAsync("m1", 1024, _ => Task.CompletedTask, default);
 
+        // Assert
         Assert.Equal(RawMessageStatus.TooLarge, result.Status);
     }
 
@@ -64,26 +73,52 @@ public sealed class GmailRawMessageFeatureTests
     [InlineData("""{"id":"m1","raw":"\uD800"}""")]
     public async Task InvalidRawResponsesAreTransient(string response)
     {
+        // Arrange
         var (feature, _) = Bind(_ => JsonText(response));
 
+        // Act
         var ex = await Assert.ThrowsAsync<AccountProviderException>(() => feature.ReadAsync("m1", 2, _ => Task.CompletedTask, default));
 
+        // Assert
         Assert.Equal(AccountProviderFailure.Transient, ex.Failure);
     }
 
     [Fact]
-    public async Task MissingMessagesAreNotFoundAndMismatchedOrRejectedReadsFail()
+    public async Task MissingMessagesAreNotFound()
     {
-        var response = () => new HttpResponseMessage(HttpStatusCode.NotFound);
-        var (feature, _) = Bind(_ => response());
-        Assert.Equal(RawMessageStatus.NotFound, (await feature.ReadAsync("m1", 1024, _ => Task.CompletedTask, default)).Status);
+        // Arrange
+        var (feature, _) = Bind(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
 
-        response = () => Json(new { id = "other", raw = "AAAA" });
+        // Act
+        var result = await feature.ReadAsync("m1", 1024, _ => Task.CompletedTask, default);
+
+        // Assert
+        Assert.Equal(RawMessageStatus.NotFound, result.Status);
+    }
+
+    [Fact]
+    public async Task AResponseForAnotherMessageIsTransient()
+    {
+        // Arrange
+        var (feature, _) = Bind(_ => Json(new { id = "other", raw = "AAAA" }));
+
+        // Act
         var ex = await Assert.ThrowsAsync<AccountProviderException>(() => feature.ReadAsync("m1", 1024, _ => Task.CompletedTask, default));
-        Assert.Equal(AccountProviderFailure.Transient, ex.Failure);
 
-        response = () => new HttpResponseMessage(HttpStatusCode.Unauthorized);
-        ex = await Assert.ThrowsAsync<AccountProviderException>(() => feature.ReadAsync("m1", 1024, _ => Task.CompletedTask, default));
+        // Assert
+        Assert.Equal(AccountProviderFailure.Transient, ex.Failure);
+    }
+
+    [Fact]
+    public async Task ARejectedReadRequiresReconnect()
+    {
+        // Arrange
+        var (feature, _) = Bind(_ => new HttpResponseMessage(HttpStatusCode.Unauthorized));
+
+        // Act
+        var ex = await Assert.ThrowsAsync<AccountProviderException>(() => feature.ReadAsync("m1", 1024, _ => Task.CompletedTask, default));
+
+        // Assert
         Assert.Equal(AccountProviderFailure.ReconnectRequired, ex.Failure);
     }
 
@@ -92,18 +127,22 @@ public sealed class GmailRawMessageFeatureTests
     [InlineData(true)]
     public async Task TransportAndBodyReadFailuresAreTransient(bool brokenBody)
     {
+        // Arrange
         var (feature, _) = Bind(_ => brokenBody
             ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new BrokenStream()) }
             : throw new HttpRequestException("connection refused"));
 
+        // Act
         var ex = await Assert.ThrowsAsync<AccountProviderException>(() => feature.ReadAsync("m1", 1024, _ => Task.CompletedTask, default));
 
+        // Assert
         Assert.Equal(AccountProviderFailure.Transient, ex.Failure);
     }
 
     [Fact]
     public async Task CallerCancellationIsNotTranslated()
     {
+        // Arrange
         using var cts = new CancellationTokenSource();
         var (feature, _) = Bind(_ =>
         {
@@ -111,6 +150,7 @@ public sealed class GmailRawMessageFeatureTests
             throw new OperationCanceledException(cts.Token);
         });
 
+        // Act & Assert
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => feature.ReadAsync("m1", 1024, _ => Task.CompletedTask, cts.Token));
     }
 

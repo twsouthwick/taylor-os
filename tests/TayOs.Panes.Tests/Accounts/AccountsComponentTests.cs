@@ -1,6 +1,7 @@
 using Bunit;
 using Microsoft.AspNetCore.Components.Forms;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 using TayOs.Accounts;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Accounts;
@@ -140,6 +141,52 @@ public sealed class AccountsComponentTests
         await remove.ClickAsync(new());
         Assert.Contains("Disconnect Work mail", card.Find("[role=status]").TextContent);
         AccountsTabTests.AssertPost(card, "/fake/remove/work", "Confirm removal");
+    }
+
+    [Theory]
+    [InlineData(3, false, "Key expires in 3 days.")]
+    [InlineData(0, true, "Update your key to use this account again.")]
+    public async Task TheAccountCardExplainsKeyExpiryAndOffersAnUpdate(int days, bool expired, string warning)
+    {
+        // Arrange
+        await using var context = CreateContext();
+        var provider = AccountsTabTests.Outlook with { CredentialFields = [] };
+        var clock = new FakeTimeProvider();
+        var account = new PaneAccount("work", "Calendar", "Server", "/fake/reconnect/work", "/fake/remove/work",
+            CalendarAccountAccess.Read, provider)
+        {
+            KeyCredential = new(clock.GetUtcNow().AddDays(days), clock),
+            CalendarSyncWarning = "The latest calendar refresh did not complete."
+        };
+
+        // Act
+        var card = RenderCard(context, account);
+
+        // Assert
+        var warnings = card.FindAll(".account-card__warning").Select(message => message.TextContent.Trim()).ToArray();
+        Assert.Contains(warning, warnings);
+        Assert.Equal(!expired, warnings.Contains(account.CalendarSyncWarning));
+        Assert.Equal("Update key", card.Find("[data-section=access] .account-section__title").TextContent);
+    }
+
+    [Theory]
+    [InlineData(2, "Key expires in 1 day.")]
+    [InlineData(1, "Update your key to use this account again.")]
+    public async Task AnOpenCardRefreshesWhenTheKeyCountdownChanges(int days, string warning)
+    {
+        // Arrange
+        await using var context = CreateContext();
+        var clock = new FakeTimeProvider();
+        var provider = AccountsTabTests.Outlook with { CredentialFields = [] };
+        var account = new PaneAccount("work", "Calendar", "Server", "/fake/reconnect/work", "/fake/remove/work",
+            CalendarAccountAccess.Read, provider) { KeyCredential = new(clock.GetUtcNow().AddDays(days), clock) };
+        var card = RenderCard(context, account);
+
+        // Act
+        clock.Advance(TimeSpan.FromDays(1));
+
+        // Assert
+        card.WaitForAssertion(() => Assert.Equal(warning, card.Find(".account-card__warning").TextContent.Trim()));
     }
 
     [Fact]

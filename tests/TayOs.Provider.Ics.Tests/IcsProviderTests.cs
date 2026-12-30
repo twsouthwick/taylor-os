@@ -297,7 +297,7 @@ public sealed class IcsProviderTests
     }
 
     [Fact]
-    public async Task APlainHttpLinkIsRejected()
+    public async Task APlainHttpLinkIsPassedToTheHostForDestinationValidation()
     {
         // Arrange
         await using var host = CreateHost();
@@ -305,10 +305,10 @@ public sealed class IcsProviderTests
             host.Services.GetRequiredKeyedService<IAccountProvider>("ics"));
 
         // Act
-        var credential = provider.Validate(new Dictionary<string, string> { ["link"] = "http://example.test/cal.ics" });
+        var credential = provider.Validate(new Dictionary<string, string> { ["link"] = "http://calendar.lan/cal.ics" });
 
         // Assert
-        Assert.Null(credential);
+        Assert.Equal("http://calendar.lan/cal.ics", credential?.Address.AbsoluteUri);
     }
 
     private static ProviderAccountTestHost CreateHost() => new(tayOs =>

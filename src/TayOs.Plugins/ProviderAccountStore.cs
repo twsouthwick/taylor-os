@@ -10,7 +10,10 @@ using TayOs.Plugins;
 
 namespace TayOs.Services;
 
-public sealed record ReconnectTarget(string Id, Guid Revision);
+public sealed record ReconnectTarget(string Id, Guid Revision)
+{
+    public bool CredentialRejected { get; init; }
+}
 
 /// <summary>The outcome of saving a grant, and the saved grant's revision when one was saved.</summary>
 public sealed record ConnectedAccountSave(string Outcome, Guid? Revision = null)
@@ -64,9 +67,13 @@ public sealed class ProviderAccountStore<TRow>(string provider,
     public async Task<ReconnectTarget?> GetReconnectTargetAsync(string id, CancellationToken ct)
     {
         await using var db = await user.Data.CreateDbContextAsync(ct);
-        return await db.Set<TRow>().Where(a => a.Alias == id)
-            .Select(a => new ReconnectTarget(a.Alias, a.Revision))
-            .SingleOrDefaultAsync(ct);
+        var accounts = db.Set<TRow>().Where(a => a.Alias == id);
+        return await (typeof(CredentialAccountRow).IsAssignableFrom(typeof(TRow))
+            ? accounts.Select(a => new ReconnectTarget(a.Alias, a.Revision)
+            {
+                CredentialRejected = EF.Property<bool>(a, nameof(CredentialAccountRow.CredentialRejected))
+            })
+            : accounts.Select(a => new ReconnectTarget(a.Alias, a.Revision))).SingleOrDefaultAsync(ct);
     }
 
     /// <summary>
@@ -95,6 +102,14 @@ public sealed class ProviderAccountStore<TRow>(string provider,
         await using var db = await user.Data.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockOwnerAsync(ct);
+
+        if (secret is ServerAccountCredential credential)
+        {
+            if (!await user.Providers.IsEnabledAsync(provider, ct))
+                return new("provider-disabled");
+            if (credential.ExpiresAtUtc <= time.GetUtcNow())
+                return new("credential-invalid");
+        }
 
         var accounts = db.Set<TRow>().Include(a => a.Connection);
         var account = target is null

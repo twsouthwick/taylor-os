@@ -1,10 +1,15 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
+using AngleSharp.Html.Parser;
 using Bunit;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
+using NSubstitute;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Accounts;
 using TayOs.Data;
@@ -24,6 +29,215 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
     private const string OldSecret = "old-synthetic-secret";
     private const string NewSecret = "new-synthetic-secret";
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [Trait("Category", "Unit")]
+    public async Task OnlyTheOwnerCanConfirmAPrivateConnectionBeforeItExpires(bool differentOwner, bool expired)
+    {
+        // Arrange
+        var owner = Guid.NewGuid();
+        var clock = new FakeTimeProvider();
+        var server = new PrivateWire("200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nverified");
+        var store = Substitute.For<IProviderAccountStore, ICredentialAccountStore>();
+        var credentialStore = (ICredentialAccountStore)store;
+        ServerAccountCredential? saved = null;
+        credentialStore.SaveCredentialAsync(null, Arg.Any<ProviderAccount>(), Arg.Any<ServerAccountCredential>(),
+                CalendarAccountAccess.Read, Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                saved = call.Arg<ServerAccountCredential>();
+                return new ConnectedAccountSave("connected");
+            });
+        await using var host = await ConnectedAccountTestHost.StartAsync(new OwnerStores(), clock, configure: tayOs =>
+        {
+            tayOs.AddCredentialAccountProvider<FakeProvider, CredentialRow>(FakeProvider.ServerKind, FakeProvider.Fields)
+                .AddCredentialAccountAccess(ProviderId, CalendarAccountAccess.ReadId, typeof(CalendarProbe))
+                .UseAccountStores((id, provider) => id == owner && provider == ProviderId ? store : null)
+                .AddAccountBindingClients();
+            tayOs.Builder.Services.AddSingleton(server.Network);
+        }, optIn: false);
+        using var browser = await host.SignInAsync(owner);
+        const string address = "http://calendar.lan:8090/private/embedded-secret";
+        using var prompt = await PostAsync(browser, Connect, address, OldSecret);
+        var page = await prompt.Content.ReadAsStringAsync();
+        Assert.Equal(HttpStatusCode.OK, prompt.StatusCode);
+        Assert.Contains("http://calendar.lan:8090", page);
+        Assert.Contains("192.168.10.15", page);
+        Assert.Contains("without encryption", page);
+        Assert.DoesNotContain("embedded-secret", page);
+        Assert.DoesNotContain(OldSecret, page);
+        Assert.True(prompt.Headers.CacheControl?.NoStore);
+        Assert.Empty(server.Dials);
+        Assert.Null(saved);
+        var fields = new HtmlParser().ParseDocument(page).QuerySelectorAll("form input")
+            .ToDictionary(input => input.GetAttribute("name")!, input => input.GetAttribute("value")!);
+        using var otherBrowser = differentOwner ? await host.SignInAsync(Guid.NewGuid()) : null;
+        if (otherBrowser is not null)
+            fields["__RequestVerificationToken"] = otherBrowser.Session.AntiforgeryToken;
+        if (expired)
+            clock.Advance(TimeSpan.FromMinutes(5));
+        server.Answer = IPAddress.Parse("192.168.10.16");
+
+        // Act
+        using var confirmed = await (otherBrowser ?? browser).SendAsync(HttpMethod.Post, Connect, new FormUrlEncodedContent(fields));
+
+        // Assert
+        if (differentOwner || expired)
+        {
+            Assert.Equal("/connections/accounts?accounts=credential-confirmation-expired", confirmed.Headers.Location?.OriginalString);
+            Assert.Null(saved);
+            Assert.Empty(server.Dials);
+            return;
+        }
+        Assert.Equal("/connections/accounts?accounts=connected", confirmed.Headers.Location?.OriginalString);
+        Assert.Equal(address, saved?.Address.AbsoluteUri);
+        Assert.Equal("192.168.10.15", saved?.ConfirmedAddress);
+        Assert.Equal(1, server.Lookups);
+        Assert.Equal(new IPEndPoint(IPAddress.Parse("192.168.10.15"), 8090), Assert.Single(server.Dials));
+        var request = string.Concat(server.Requests);
+        Assert.Contains("Host: calendar.lan:8090\r\n", request);
+        Assert.Contains($"Authorization: Bearer {OldSecret}\r\n", request);
+    }
+
+    [Theory]
+    [InlineData("https://calendar.lan/", "192.168.20.1", null)]
+    [InlineData("http://calendar.lan/", "8.8.8.8", null)]
+    [InlineData("https://calendar.lan/", "169.254.169.254", null)]
+    [InlineData("https://calendar.lan/", "192.168.10.15", "8.8.8.8")]
+    [Trait("Category", "Unit")]
+    public async Task PrivatePreflightRejectsUnapprovedDestinationsAndPublicHttp(string address, string firstAnswer, string? secondAnswer)
+    {
+        // Arrange
+        IPAddress[] answers = secondAnswer is null ? [IPAddress.Parse(firstAnswer)] : [IPAddress.Parse(firstAnswer), IPAddress.Parse(secondAnswer)];
+        var network = new CredentialPrivateNetwork(new() { Enabled = true, AllowedRanges = ["192.168.10.0/24"] },
+            (_, _) => ValueTask.FromResult(answers));
+        var http = new CredentialAccountHttp(new StubHandlerFactory(), new FakeTimeProvider(), network);
+
+        // Act
+        var exception = await Record.ExceptionAsync(() => http.ResolveAsync(new(new Uri(address)), default).AsTask());
+
+        // Assert
+        Assert.IsType<DestinationBlockedException>(exception);
+    }
+
+    [Theory]
+    [InlineData("https://192.168.10.15/")]
+    [InlineData("http://calendar.lan/")]
+    [Trait("Category", "Unit")]
+    public void PrivateAddressesAndHttpAreNotAcceptedByDefault(string address)
+    {
+        // Arrange
+        var http = new CredentialAccountHttp(new StubHandlerFactory(), new FakeTimeProvider(), new CredentialPrivateNetwork());
+
+        // Act
+        var credential = http.Normalize(new(new Uri(address)));
+
+        // Assert
+        Assert.Null(credential);
+    }
+
+    [Theory]
+    [InlineData("100.64.10.15", false, false, false)]
+    [InlineData("100.64.10.15", true, false, true)]
+    [InlineData("fd12::15", true, false, false)]
+    [InlineData("fd12::15", false, true, true)]
+    [InlineData("100.100.100.200", true, true, false)]
+    [InlineData("fd00:ec2::254", true, true, false)]
+    [Trait("Category", "Unit")]
+    public void OptionalPrivateFamiliesRequireTheirOwnOptInAndStillExcludeMetadata(string address, bool cgnat, bool ula, bool expected)
+    {
+        // Arrange
+        var network = new CredentialPrivateNetwork(new CredentialPrivateNetworkOptions
+            { Enabled = true, AllowCarrierGradeNat = cgnat, AllowIpv6UniqueLocal = ula });
+
+        // Act
+        var allowed = network.Allows(IPAddress.Parse(address));
+
+        // Assert
+        Assert.Equal(expected, allowed);
+    }
+
+    [Theory]
+    [InlineData("100.64.0.0/10")]
+    [InlineData("fc00::/7")]
+    [InlineData("0.0.0.0/0")]
+    [InlineData("192.0.0.0/8")]
+    [Trait("Category", "Unit")]
+    public void AnExplicitRangeCannotEnableAnUnapprovedNetwork(string range)
+    {
+        // Arrange
+        var options = new CredentialPrivateNetworkOptions { Enabled = true, AllowedRanges = [range] };
+
+        // Act
+        var valid = CredentialPrivateNetwork.IsValid(options);
+
+        // Assert
+        Assert.False(valid);
+    }
+
+    [Theory]
+    [InlineData("192.168.10.15", "http://192.168.10.15:8080/")]
+    [InlineData("fd12::15", "http://[fd12::15]:8080/")]
+    [Trait("Category", "Unit")]
+    public async Task PrivateClientsRetainTheConfirmedLiteralAndPort(string ip, string address)
+    {
+        // Arrange
+        var server = new PrivateWire("200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nverified");
+        var http = new CredentialAccountHttp(new StubHandlerFactory(), new FakeTimeProvider(), server.Network);
+        using var client = http.Create(new(new Uri(address)) { ConfirmedAddress = ip });
+
+        // Act
+        using var response = await client.GetAsync("/");
+
+        // Assert
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(new IPEndPoint(IPAddress.Parse(ip), 8080), Assert.Single(server.Dials));
+        Assert.Equal(0, server.Lookups);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task APrivateClientDoesNotFollowEvenASameOriginRedirect()
+    {
+        // Arrange
+        var server = new PrivateWire("302 Found\r\nLocation: /other\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        var http = new CredentialAccountHttp(new StubHandlerFactory(), new FakeTimeProvider(), server.Network);
+        using var client = http.Create(new(new Uri("http://calendar.lan/")) { ConfirmedAddress = "192.168.10.15" });
+
+        // Act
+        var error = await Assert.ThrowsAsync<AccountProviderException>(() => client.GetAsync("/"));
+
+        // Assert
+        Assert.Equal(AccountProviderFailure.Incomplete, error.Failure);
+        Assert.Single(server.Dials);
+        Assert.Equal(0, server.Lookups);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task AKeyExchangedAtAConfirmedPrivateAddressKeepsThatPin()
+    {
+        // Arrange
+        var clock = new FakeTimeProvider();
+        var server = new PrivateWire("200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nverified");
+        var http = new CredentialAccountHttp(new StubHandlerFactory(), clock, server.Network);
+        var credential = new ServerAccountCredential(new Uri("http://calendar.lan:8080/")) { ConfirmedAddress = "192.168.10.15" };
+
+        // Act
+        var verified = await http.VerifyAsync(new ExchangingProvider(clock), credential,
+            new Dictionary<string, string> { ["password"] = OldSecret }, CalendarAccountAccess.Read, default, _ => Task.CompletedTask);
+
+        // Assert
+        Assert.NotNull(verified);
+        Assert.Equal("192.168.10.15", verified.Value.Credential.ConfirmedAddress);
+        Assert.Equal("Bearer verified", verified.Value.Credential.Authorization);
+        Assert.All(server.Dials, dial => Assert.Equal(new IPEndPoint(IPAddress.Parse("192.168.10.15"), 8080), dial));
+        Assert.Equal(3, server.Dials.Count);
+        Assert.Equal(0, server.Lookups);
+    }
+
     [PostgresFact]
     public async Task CredentialPostVerifiesProtectsFiltersRenewsAndDisconnectsInTheOwnerScope()
     {
@@ -31,23 +245,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         var factory = database.CreateContextFactory([new CredentialModel()]);
         var contexts = new OwnerContexts(factory);
         await using (var db = await factory.CreateDbContextAsync())
-        {
-            await db.Database.ExecuteSqlRawAsync("""
-                CREATE SCHEMA synthetic_credentials;
-                CREATE TABLE synthetic_credentials.accounts (
-                    "OwnerId" uuid NOT NULL,
-                    "Alias" varchar(64) NOT NULL,
-                    "ProviderAccountId" varchar(255) COLLATE "C" NOT NULL,
-                    "Revision" uuid NOT NULL,
-                    "ProtectedCredential" bytea NOT NULL,
-                    "CredentialRejected" boolean NOT NULL,
-                    "Access" text[] NOT NULL,
-                    PRIMARY KEY ("OwnerId", "Alias"),
-                    UNIQUE ("OwnerId", "ProviderAccountId"),
-                    FOREIGN KEY ("OwnerId", "Alias") REFERENCES public.account_connections ("OwnerId", "Alias") ON DELETE CASCADE
-                );
-                """);
-        }
+            await CreateCredentialTableAsync(db);
 
         var clock = new FakeTimeProvider();
         var users = new AppUserStore(factory, clock);
@@ -130,6 +328,57 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
 
     [Fact]
     [Trait("Category", "Unit")]
+    public async Task ConfirmingAVerifiedCredentialSavesOnlyTheExchangedKey()
+    {
+        // Arrange
+        var factory = new InMemoryContexts(new CredentialModel());
+        var clock = new FakeTimeProvider();
+        var userId = await new AppUserStore(factory, clock).ResolveAsync("https://login.example.test", "alice", null, default);
+        using var transport = new ResponseTransport(request => request.RequestUri!.AbsolutePath switch
+        {
+            "/token" => new(HttpStatusCode.OK) { Content = new StringContent(NewSecret) },
+            "/access-token" => new(HttpStatusCode.OK) { Content = new StringContent("short-lived-token") },
+            _ => new(request.Headers.Authorization?.Parameter == "short-lived-token" ? HttpStatusCode.OK : HttpStatusCode.Unauthorized)
+        });
+        await using var host = await ConnectedAccountTestHost.StartAsync(new OwnerStores(), clock, configure: tayOs =>
+        {
+            tayOs.AddCredentialAccountProvider<ExchangingProvider, CredentialRow>(FakeProvider.ServerKind, FakeProvider.Fields)
+                .AddCredentialAccountAccess(ProviderId, CalendarAccountAccess.ReadId, typeof(CalendarProbe))
+                .AddFeatureProvider<IAccountFeatureContext, FakeLink>()
+                .AddJobStateStore().AddUserFeatures().AddAccountFeatures().AddAccountBindingClients();
+            tayOs.Builder.Services.AddSingleton<IDbContextFactory<TayOsDbContext>>(factory);
+            tayOs.Builder.Services.AddSingleton<ProtectedJobData>();
+            tayOs.Builder.Services.AddOwnerChanges();
+            tayOs.Builder.Services.AddHttpClient(CredentialAccountHttp.ClientName).ConfigurePrimaryHttpMessageHandler(() => transport);
+        }, optIn: false);
+        using var browser = await host.SignInAsync(userId);
+        await using var user = await host.Services.OpenUserAsync(userId);
+        var store = user.AccountStore(ProviderId);
+        using var warning = await PostAsync(browser, Connect, Address, OldSecret);
+        var html = await warning.Content.ReadAsStringAsync();
+        var page = new HtmlParser().ParseDocument(html);
+        var fields = page.QuerySelectorAll("input").Select(input =>
+            KeyValuePair.Create(input.GetAttribute("name")!, input.GetAttribute("value")!)).ToArray();
+        Assert.Empty(await store.LoadAllAsync(default));
+
+        // Act
+        using var confirmed = await browser.SendAsync(HttpMethod.Post, Connect, new FormUrlEncodedContent(fields));
+
+        // Assert
+        Assert.Equal(HttpStatusCode.OK, warning.StatusCode);
+        Assert.Contains("Check the requested permissions.", html);
+        Assert.DoesNotContain(OldSecret, html);
+        Assert.DoesNotContain(NewSecret, html);
+        Assert.DoesNotContain(Address, html);
+        Assert.Equal("/connections/accounts?accounts=connected", confirmed.Headers.Location?.OriginalString);
+        var grant = Assert.Single(await store.LoadAllAsync(default));
+        Assert.Equal($"Bearer {NewSecret}", grant.Credential?.Authorization);
+        var account = Assert.Single(await user.ReadAccountsAsync(default));
+        Assert.Equal(2, account.Features.Get<AccountKeyCredential>()?.DaysRemaining);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
     public void FormDisplaysProviderFieldsWithoutSavedValues()
     {
         using var bunit = new BunitContext();
@@ -170,7 +419,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
             };
         });
         var factory = new StubHandlerFactory(transport);
-        var http = new CredentialAccountHttp(factory, new FakeTimeProvider());
+        var http = new CredentialAccountHttp(factory, new FakeTimeProvider(), new CredentialPrivateNetwork());
         using var client = http.Create(new(new Uri(Address), $"Bearer {OldSecret}"));
         using var request = new HttpRequestMessage(HttpMethod.Get, Address);
         request.Headers.Host = "other.example.test";
@@ -192,7 +441,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
                 ? new HttpResponseMessage(HttpStatusCode.MovedPermanently) { Headers = { Location = new Uri("/dav/", UriKind.Relative) } }
                 : new HttpResponseMessage(HttpStatusCode.MultiStatus);
         });
-        var http = new CredentialAccountHttp(new StubHandlerFactory(transport), new FakeTimeProvider());
+        var http = new CredentialAccountHttp(new StubHandlerFactory(transport), new FakeTimeProvider(), new CredentialPrivateNetwork());
         using var client = http.Create(new(new Uri(Address), $"Bearer {OldSecret}"));
         using var request = new HttpRequestMessage(new HttpMethod("PROPFIND"), "/.well-known/caldav") { Content = new StringContent("<propfind/>") };
         using var response = await client.SendAsync(request);
@@ -207,7 +456,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
     {
         using var transport = new ResponseTransport(request => new HttpResponseMessage(
             request.RequestUri!.AbsolutePath == "/forbidden" ? HttpStatusCode.Forbidden : HttpStatusCode.OK));
-        var http = new CredentialAccountHttp(new StubHandlerFactory(transport), new FakeTimeProvider());
+        var http = new CredentialAccountHttp(new StubHandlerFactory(transport), new FakeTimeProvider(), new CredentialPrivateNetwork());
         var rejections = 0;
         using var client = http.Create(new(new Uri(Address), $"Bearer {OldSecret}"), _ =>
         {
@@ -229,11 +478,200 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         {
             Content = new StringContent("") { Headers = { ContentLength = CredentialAccountHttp.MaxResponseBytes + 1L } }
         });
-        var http = new CredentialAccountHttp(new StubHandlerFactory(transport), new FakeTimeProvider());
+        var http = new CredentialAccountHttp(new StubHandlerFactory(transport), new FakeTimeProvider(), new CredentialPrivateNetwork());
         using var client = http.Create(new(new Uri(Address)));
         var error = await Assert.ThrowsAsync<AccountProviderException>(
             () => client.GetAsync(Address, HttpCompletionOption.ResponseHeadersRead));
         Assert.Equal(AccountProviderFailure.Transient, error.Failure);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task VerificationUsesTheExchangedTokenRatherThanTheSubmittedPassword()
+    {
+        // Arrange
+        var clock = new FakeTimeProvider();
+        var provider = new ExchangingProvider(clock);
+        using var transport = new ResponseTransport(request => request.RequestUri!.AbsolutePath switch
+        {
+            "/token" => request.Method == HttpMethod.Post && request.Content!.ReadAsStringAsync().GetAwaiter().GetResult() == OldSecret
+                ? new(HttpStatusCode.OK) { Content = new StringContent(NewSecret) }
+                : new(HttpStatusCode.Unauthorized),
+            "/access-token" when request.Headers.Authorization?.Parameter == NewSecret =>
+                new(HttpStatusCode.OK) { Content = new StringContent("short-lived-token") },
+            _ => new(request.Headers.Authorization?.Parameter == "short-lived-token" ? HttpStatusCode.OK : HttpStatusCode.Unauthorized)
+        });
+        var http = new CredentialAccountHttp(new StubHandlerFactory(transport), clock, new CredentialPrivateNetwork());
+
+        // Act
+        var verified = await http.VerifyAsync(provider, new(new Uri(Address)), new Dictionary<string, string> { ["password"] = OldSecret },
+            CalendarAccountAccess.Read, default, _ => Task.CompletedTask);
+
+        // Assert
+        Assert.NotNull(verified);
+        Assert.Equal($"Bearer {NewSecret}", verified.Value.Credential.Authorization);
+        Assert.Equal(clock.GetUtcNow().AddDays(2), verified.Value.Credential.ExpiresAtUtc);
+        Assert.Equal("stable-user-id", Assert.IsType<CredentialVerification.Confirm>(verified.Value.Verification).Profile.Id);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task AnOverprivilegedKeyIsRefusedWithTheProvidersSafeReason()
+    {
+        // Arrange
+        var clock = new FakeTimeProvider();
+        var provider = new ExchangingProvider(clock);
+        using var transport = new ResponseTransport(request => request.RequestUri!.AbsolutePath is "/token" or "/access-token"
+            ? new(HttpStatusCode.OK) { Content = new StringContent(NewSecret) } : new(HttpStatusCode.Forbidden));
+        var http = new CredentialAccountHttp(new StubHandlerFactory(transport), clock, new CredentialPrivateNetwork());
+
+        // Act
+        var verified = await http.VerifyAsync(provider, new(new Uri(Address)), new Dictionary<string, string> { ["password"] = OldSecret },
+            CalendarAccountAccess.Read, default, _ => Task.CompletedTask);
+
+        // Assert
+        Assert.NotNull(verified);
+        Assert.Equal("Create a read-only key.", Assert.IsType<CredentialVerification.Refused>(verified.Value.Verification).Reason);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public void AConfirmationCanOnlyBeUsedOnceByTheInitiatingOwnerSession()
+    {
+        // Arrange
+        using var pending = new CredentialConfirmations(new EphemeralDataProtectionProvider(), new FakeTimeProvider());
+        var binding = new CredentialConfirmations.Binding(Guid.NewGuid(), "original-session", ProviderId, Guid.NewGuid());
+        var verified = new CredentialConfirmations.Verified(new("stable-user-id", "Calendar"), new(new Uri(Address), NewSecret),
+            CalendarAccountAccess.Read, new(binding.Connection!.Value.ToString("N"), Guid.NewGuid()), []);
+        var ticket = Assert.IsType<string>(pending.Issue(binding, verified));
+
+        // Act
+        var wrongOwner = pending.Take(binding with { Owner = Guid.NewGuid() }, ticket);
+        var wrongSession = pending.Take(binding with { Session = "other-session" }, ticket);
+        var confirmed = pending.Take(binding, ticket);
+        var replayed = pending.Take(binding, ticket);
+
+        // Assert
+        Assert.Null(wrongOwner);
+        Assert.Null(wrongSession);
+        Assert.NotNull(confirmed);
+        Assert.Equal(verified.Target, confirmed.Target);
+        Assert.Equal(verified.Access, confirmed.Access);
+        Assert.Equal(verified.Credential, confirmed.Credential);
+        Assert.Null(replayed);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public void AConfirmationCannotBeUsedAtItsExpiry()
+    {
+        // Arrange
+        var clock = new FakeTimeProvider();
+        using var pending = new CredentialConfirmations(new EphemeralDataProtectionProvider(), clock);
+        var binding = new CredentialConfirmations.Binding(Guid.NewGuid(), "original-session", ProviderId, null);
+        var ticket = Assert.IsType<string>(pending.Issue(binding, new(new("stable-user-id", "Calendar"),
+            new(new Uri(Address)), CalendarAccountAccess.Read, null, [])));
+        clock.Advance(TimeSpan.FromMinutes(5));
+
+        // Act
+        var expired = pending.Take(binding, ticket);
+
+        // Assert
+        Assert.Null(expired);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task AccessTokenIsReusedUntilExpiryAndRenewedWithTheSavedKey()
+    {
+        // Arrange
+        var clock = new FakeTimeProvider();
+        var exchanges = 0;
+        List<string?> authorizations = [];
+        using var transport = new ResponseTransport(request =>
+        {
+            authorizations.Add(request.Headers.Authorization?.Parameter);
+            return new(HttpStatusCode.OK) { Content = new StringContent($"token-{++exchanges}") };
+        });
+        var http = new CredentialAccountHttp(new StubHandlerFactory(transport), clock, new CredentialPrivateNetwork());
+        using var tokens = new CredentialAccessTokens(http, new EphemeralDataProtectionProvider(), clock);
+        var source = new ExchangingProvider(clock);
+        var key = new CredentialAccessTokens.Key(Guid.NewGuid(), ProviderId, "alias", Guid.NewGuid());
+        var credential = new ServerAccountCredential(new Uri(Address), $"Bearer {OldSecret}");
+        Task<CredentialRequestAuthorization> ReadAsync() => tokens.GetAsync(key, source, credential, _ => Task.CompletedTask, default);
+
+        // Act
+        var first = await ReadAsync();
+        clock.Advance(TimeSpan.FromHours(23));
+        var reused = await ReadAsync();
+        clock.Advance(TimeSpan.FromHours(1));
+        var renewed = await ReadAsync();
+        tokens.Remove(key, first.Generation);
+        var afterLateRejection = await ReadAsync();
+
+        // Assert
+        Assert.Equal("Bearer token-1", first.Value);
+        Assert.Equal(first, reused);
+        Assert.Equal("Bearer token-2", renewed.Value);
+        Assert.Equal(renewed, afterLateRejection);
+        Assert.Equal([OldSecret, OldSecret], authorizations);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task RejectedShortLivedAuthorizationDoesNotMarkTheSavedKeyRejectedOrReplayTheRequest()
+    {
+        // Arrange
+        var requests = 0;
+        var rejections = 0;
+        List<Guid> invalidations = [];
+        var generation = Guid.NewGuid();
+        using var transport = new ResponseTransport(_ =>
+        {
+            requests++;
+            return new(HttpStatusCode.Unauthorized);
+        });
+        var http = new CredentialAccountHttp(new StubHandlerFactory(transport), new FakeTimeProvider(), new CredentialPrivateNetwork());
+        using var client = http.Create(new(new Uri(Address), $"Bearer {OldSecret}"), _ =>
+        {
+            rejections++;
+            return Task.CompletedTask;
+        }, accessToken: _ => Task.FromResult(new CredentialRequestAuthorization($"Bearer {NewSecret}", generation)),
+            invalidateAccessToken: invalidations.Add);
+
+        // Act
+        var failure = await Assert.ThrowsAsync<AccountProviderException>(() => client.GetAsync(Address));
+
+        // Assert
+        Assert.Equal(AccountProviderFailure.Transient, failure.Failure);
+        Assert.Equal(1, requests);
+        Assert.Equal([generation], invalidations);
+        Assert.Equal(0, rejections);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task AClientAlreadyBoundToAnExpiredCredentialDoesNotSendAnotherRequest()
+    {
+        // Arrange
+        var clock = new FakeTimeProvider();
+        var expiry = clock.GetUtcNow().AddDays(2);
+        var requests = 0;
+        using var transport = new ResponseTransport(_ =>
+        {
+            requests++;
+            return new(HttpStatusCode.OK);
+        });
+        var http = new CredentialAccountHttp(new StubHandlerFactory(transport), clock, new CredentialPrivateNetwork());
+        using var client = http.Create(new(new Uri(Address)) { ExpiresAtUtc = expiry });
+        clock.Advance(TimeSpan.FromDays(2));
+
+        // Act
+        var expired = await Assert.ThrowsAsync<AccountProviderException>(() => client.GetAsync(Address));
+
+        // Assert
+        Assert.Equal(AccountProviderFailure.ReconnectRequired, expired.Failure);
+        Assert.Equal(0, requests);
     }
 
     private static async Task AssertOutcomeAsync(Browser browser, string path, string address, string secret, string outcome,
@@ -252,6 +690,43 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
             .. displayName is not null ? new[] { KeyValuePair.Create("displayName", displayName) } : [],
             .. antiforgery ? new[] { KeyValuePair.Create("__RequestVerificationToken", browser.Session.AntiforgeryToken) } : []
         ]));
+
+    private static Task CreateCredentialTableAsync(DbContext db) => db.Database.ExecuteSqlRawAsync("""
+        CREATE SCHEMA synthetic_credentials;
+        CREATE TABLE synthetic_credentials.accounts (
+            "OwnerId" uuid NOT NULL,
+            "Alias" varchar(64) NOT NULL,
+            "ProviderAccountId" varchar(255) COLLATE "C" NOT NULL,
+            "Revision" uuid NOT NULL,
+            "ProtectedCredential" bytea NOT NULL,
+            "CredentialRejected" boolean NOT NULL,
+            "Access" text[] NOT NULL,
+            PRIMARY KEY ("OwnerId", "Alias"),
+            UNIQUE ("OwnerId", "ProviderAccountId"),
+            FOREIGN KEY ("OwnerId", "Alias") REFERENCES public.account_connections ("OwnerId", "Alias") ON DELETE CASCADE
+        );
+        """);
+
+    private sealed class InMemoryContexts(params IDbModelBuilderPlugin[] plugins) : IDbContextFactory<TayOsDbContext>
+    {
+        private readonly DbContextOptions<TayOsDbContext> _options = new DbContextOptionsBuilder<TayOsDbContext>()
+            .UseInMemoryDatabase($"credential-accounts-{Guid.NewGuid():N}")
+            .ConfigureWarnings(warnings => warnings.Ignore(InMemoryEventId.TransactionIgnoredWarning))
+            .UseModelPlugins(plugins)
+            .Options;
+
+        public TayOsDbContext CreateDbContext() => new(_options, new NoLockOperations());
+    }
+
+    private sealed class NoLockOperations : IPlatformDatabaseOperations
+    {
+        public IJobDatabaseOperations Jobs => throw new NotSupportedException();
+        public IOwnedRowLockStore RowLocks => throw new NotSupportedException();
+        public ICopilotSessionDatabaseOperations CopilotSessions => throw new NotSupportedException();
+        public Task LockOwnerAsync(TayOsDbContext db, CancellationToken ct) => Task.CompletedTask;
+        public bool IsUniqueViolation(DbUpdateException exception, string constraintName) => false;
+        public int StoreDataProtectionKey(TayOsDbContext db, string friendlyName, string xml) => throw new NotSupportedException();
+    }
 
     private sealed class CredentialRow : CredentialAccountRow;
 
@@ -280,6 +755,37 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
                 ? new("stable-user-id", client.BaseAddress!.GetLeftPart(UriPartial.Authority)) : null;
     }
 
+    private sealed class ExchangingProvider(TimeProvider time) : ICredentialAccountExchange, ICredentialAccountTokenSource
+    {
+        public AccountProviderKind Kind => FakeProvider.ServerKind;
+
+        public ServerAccountCredential? Validate(IReadOnlyDictionary<string, string> fields) => new(new Uri(Address));
+
+        public async Task<ServerAccountCredential?> ExchangeAsync(HttpClient client, IReadOnlyDictionary<string, string> fields,
+            CancellationToken ct)
+        {
+            using var body = new StringContent(fields["password"]);
+            using var response = await client.PostAsync("/token", body, ct);
+            response.EnsureSuccessStatusCode();
+            return new(client.BaseAddress!, $"Bearer {await response.Content.ReadAsStringAsync(ct)}");
+        }
+
+        public Task<ProviderAccount?> VerifyAsync(HttpClient client, ConnectedAccountAccess access, CancellationToken ct) =>
+            throw new NotSupportedException();
+
+        public async Task<CredentialVerification?> CheckAsync(HttpClient client, ConnectedAccountAccess access, CancellationToken ct)
+        {
+            using var response = await client.GetAsync(client.BaseAddress!, ct);
+            return response.IsSuccessStatusCode
+                ? new CredentialVerification.Confirm(new("stable-user-id", "Calendar"), "Check the requested permissions.",
+                    time.GetUtcNow().AddDays(2))
+                : new CredentialVerification.Refused("Create a read-only key.");
+        }
+
+        public async Task<CredentialAccessToken> GetAccessTokenAsync(HttpClient client, CancellationToken ct) =>
+            new($"Bearer {await client.GetStringAsync("/access-token", ct)}", time.GetUtcNow().AddDays(1));
+    }
+
     private sealed class FakeLink : IFeatureProvider<IAccountFeatureContext>
     {
         public ValueTask AddFeaturesAsync(IAccountFeatureContext context, Func<ValueTask> next, CancellationToken ct)
@@ -302,15 +808,46 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
 
     private sealed class TasksProbe;
 
-    private sealed class StubHandlerFactory(HttpMessageHandler handler) : IHttpMessageHandlerFactory
+    private sealed class StubHandlerFactory(HttpMessageHandler? handler = null) : IHttpMessageHandlerFactory
     {
-        public HttpMessageHandler CreateHandler(string name) => handler;
+        public HttpMessageHandler CreateHandler(string name) => handler ?? throw new InvalidOperationException("Unexpected public transport.");
     }
 
     private sealed class ResponseTransport(Func<HttpRequestMessage, HttpResponseMessage> response) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
             Task.FromResult(response(request));
+    }
+
+    private sealed class PrivateWire(string response)
+    {
+        private readonly byte[] _response = Encoding.ASCII.GetBytes("HTTP/1.1 " + response);
+        public readonly ConcurrentQueue<IPEndPoint> Dials = new();
+        public readonly ConcurrentQueue<string> Requests = new();
+        public IPAddress Answer { get; set; } = IPAddress.Parse("192.168.10.15");
+        public int Lookups { get; private set; }
+
+        public CredentialPrivateNetwork Network => new(new() { Enabled = true, AllowIpv6UniqueLocal = true }, (_, _) =>
+        {
+            Lookups++;
+            return ValueTask.FromResult(new[] { Answer });
+        }, (endpoint, _) =>
+        {
+            Dials.Enqueue(endpoint);
+            return ValueTask.FromResult<Stream>(new WireStream(_response, Requests));
+        });
+
+        private sealed class WireStream(byte[] response, ConcurrentQueue<string> requests) : MemoryStream(response, writable: false)
+        {
+            public override bool CanSeek => false;
+            public override bool CanWrite => true;
+
+            public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+            {
+                requests.Enqueue(Encoding.ASCII.GetString(buffer.Span));
+                return ValueTask.CompletedTask;
+            }
+        }
     }
 
     private sealed class FakeTransport : HttpMessageHandler

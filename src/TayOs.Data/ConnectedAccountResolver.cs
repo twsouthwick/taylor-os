@@ -17,7 +17,8 @@ internal sealed class ConnectedAccountResolver(
     ConnectedAccountScopes scopes,
     IAccountBindingClients clients,
     IServiceProvider services,
-    IFeatureChain<IAccountFeatureContext> chain) : IConnectedAccountBinder
+    IFeatureChain<IAccountFeatureContext> chain,
+    TimeProvider time) : IConnectedAccountBinder
 {
     public async Task<IConnectedAccount?> BindAsync(ITayOsUser user, AccountGrant grant, IChangeToken changed, CancellationToken ct)
     {
@@ -44,11 +45,15 @@ internal sealed class ConnectedAccountResolver(
                 throw new AccountProviderException(AccountProviderFailure.NotFound);
             if (target.Revision != grant.Revision)
                 throw new AccountProviderException(AccountProviderFailure.ConnectionChanged);
+            if (target.CredentialRejected)
+                throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
         }
 
+        IAccountProvider? provider = null;
         if (grant.LocalProvider is null)
         {
-            if (services.GetKeyedService<IAccountProvider>(grant.Provider) is not { } provider)
+            provider = services.GetKeyedService<IAccountProvider>(grant.Provider);
+            if (provider is null)
                 return null;
             kind = provider.Kind;
         }
@@ -67,12 +72,16 @@ internal sealed class ConnectedAccountResolver(
             else if (grant.Credential is { } credential)
             {
                 var store = user.CredentialAccountStore(grant.Provider);
-                client = clients.CreateCredentialClient(credential,
+                client = clients.CreateCredentialClient(user.Id, grant, credential, provider as ICredentialAccountTokenSource,
                     token => store.MarkCredentialRejectedAsync(grant.ConnectionId, grant.Revision, token), grant.CredentialRejected,
                     CheckConnectionAsync);
                 context = new AccountFeatureContext(account, grant, null, client, scopes, services, false);
-                if (grant.CredentialRejected)
+                if (credential.ExpiresAtUtc is not null || provider is ICredentialAccountProvider { UsesKey: true })
+                    account.Features.Set(new AccountKeyCredential(credential.ExpiresAtUtc, time));
+                if (grant.CredentialRejected || credential.ExpiresAtUtc <= time.GetUtcNow())
                     account.Features.Set(new AccountCredentialUpdateRequired());
+                if (credential.ConfirmedAddress is not null && credential.Address.Scheme == "http")
+                    account.Features.Set(new AccountCredentialUsesHttp());
             }
             else
             {
@@ -109,8 +118,9 @@ internal sealed class ConnectedAccountResolver(
 
 internal interface IAccountBindingClients
 {
-    HttpClient CreateCredentialClient(ServerAccountCredential credential, Func<CancellationToken, Task> rejected,
-        bool needsUpdate, Func<CancellationToken, Task> checkConnection);
+    HttpClient CreateCredentialClient(Guid owner, AccountGrant grant, ServerAccountCredential credential,
+        ICredentialAccountTokenSource? source, Func<CancellationToken, Task> rejected, bool needsUpdate,
+        Func<CancellationToken, Task> checkConnection);
 
     (HttpClient Client, IAccessTokenSource Tokens, bool IsCurrentClient) CreateDelegatedClient(
         IProviderAccountStore store, AccountGrant grant, Func<CancellationToken, Task> checkConnection);
