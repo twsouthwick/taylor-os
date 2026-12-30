@@ -9,13 +9,15 @@ namespace TayOs.Testing.Fakes;
 /// One owner's saved News refresh state and entries, kept with the owner's <see cref="InMemoryNewsFeedStore"/> and
 /// <see cref="InMemoryNewsFetchCredentials"/> as the real store keeps them on the same rows. Saves check the owner,
 /// that the feed is active and that its credential revision still matches, then the lease (<see cref="LeaseHeld"/>).
-/// An entry changes when its fields or its article's status change. Candidates are unread, retryable and new or
-/// changed entries, up to 12; publisher-policy rechecks and article retention aren't modeled. There are no local
+/// An entry changes when its fields or its article's status change. A retryable article is retried an hour
+/// after it's saved, and a rejected sign-in returns its saved articles to the feed excerpt. Candidates are unread,
+/// due-for-retry and new or changed entries, up to 12; publisher-policy rechecks and article retention aren't modeled. There are no local
 /// sources. Keep PostgreSQL tests for the content hash, candidate order and the row and lease locks.
 /// </summary>
 public sealed class InMemoryNewsRefreshStore : INewsRefreshStore
 {
     private const int ArticlesPerFeedRefresh = 12;
+    private const string ExpiredExcerptReason = "The saved credentials for this source stopped working, so News shows the feed excerpt.";
 
     private readonly Guid _ownerId;
     private readonly IOwnerChangePublisher _changes;
@@ -27,7 +29,8 @@ public sealed class InMemoryNewsRefreshStore : INewsRefreshStore
     private readonly Dictionary<(Guid Subscription, string Key), Entry> _entries = [];
     private readonly List<(NewsRefreshFence Fence, Guid Id, NewsRefreshSave Save)> _saves = [];
 
-    private sealed record Entry(FeedItem Item, string FeedTitle, SourceArticle? Article, bool FromPrivateFeed);
+    private sealed record Entry(FeedItem Item, string FeedTitle, SourceArticle? Article, bool FromPrivateFeed,
+        DateTimeOffset? RetryAtUtc = null);
 
     public InMemoryNewsRefreshStore(Guid ownerId, IOwnerChangePublisher changes, InMemoryNewsFeedStore feeds,
         InMemoryNewsFetchCredentials credentials, TimeProvider? time = null)
@@ -120,9 +123,13 @@ public sealed class InMemoryNewsRefreshStore : INewsRefreshStore
         {
             _feeds.RequireSignIn(id);
             _credentials.Expire(id, NewsCredentialUse.Feed, access.FeedOrigin);
+            ResetArticles(id, null);
         }
         if (access?.ExpiredArticleOrigin is { } expired)
+        {
             _credentials.Expire(id, NewsCredentialUse.Article, expired);
+            ResetArticles(id, expired);
+        }
         _changes.Publish(_ownerId, ChangeTopic.News);
         if (access is { FeedSignInRequired: true } or { ExpiredArticleOrigin: not null })
             _changes.Publish(_ownerId, ChangeTopic.FeedSources);
@@ -136,11 +143,12 @@ public sealed class InMemoryNewsRefreshStore : INewsRefreshStore
         if (_feeds.Find(subscription) is not ({ IsPaused: false }, _))
             return Task.FromResult<IReadOnlyCollection<NewsArticleCandidate>>([]);
         var candidates = new Dictionary<string, NewsArticleCandidate>();
+        var now = _time.GetUtcNow();
         lock (_gate)
         {
             foreach (var ((id, key), entry) in _entries)
             {
-                if (id == subscription && entry.Article is null or { Retryable: true } && candidates.Count < ArticlesPerFeedRefresh)
+                if (id == subscription && (entry.Article is null || entry.RetryAtUtc <= now) && candidates.Count < ArticlesPerFeedRefresh)
                     candidates[key] = new(key, entry.Item.Url, entry.Item.Excerpt);
             }
             foreach (var item in items ?? [])
@@ -164,8 +172,9 @@ public sealed class InMemoryNewsRefreshStore : INewsRefreshStore
         {
             if (_entries.TryGetValue((id, item.Key), out var stored) && stored.Item == item && (!privateFeed || stored.FromPrivateFeed))
                 continue;
-            var article = stored is not null && stored.Item.Url == item.Url ? stored.Article : null;
-            _entries[(id, item.Key)] = new(item, feedTitle, article, privateFeed || stored?.FromPrivateFeed == true);
+            var keep = stored is not null && stored.Item.Url == item.Url;
+            _entries[(id, item.Key)] = new(item, feedTitle, keep ? stored!.Article : null, privateFeed || stored?.FromPrivateFeed == true,
+                keep ? stored!.RetryAtUtc : null);
             changed.Add(item.Key);
         }
         foreach (var (key, article) in articles)
@@ -174,10 +183,38 @@ public sealed class InMemoryNewsRefreshStore : INewsRefreshStore
             {
                 if (stored.Article?.Availability != article.Availability || stored.Article?.Reason != article.Reason)
                     changed.Add(key);
-                _entries[(id, key)] = stored with { Article = article };
+                _entries[(id, key)] = stored with
+                {
+                    Article = article, RetryAtUtc = article.Retryable ? _time.GetUtcNow().AddHours(1) : null
+                };
             }
         }
         return changed.Count;
+    }
+
+    // Like the real store, a rejected sign-in returns the affected saved articles to the feed excerpt.
+    private void ResetArticles(Guid id, string? origin)
+    {
+        lock (_gate)
+        {
+            foreach (var ((subscription, key), entry) in _entries.ToArray())
+            {
+                if (subscription != id || (origin is not null && entry.Article?.CredentialOrigin != origin
+                    && entry.Item.Url?.StartsWith(origin + "/", StringComparison.Ordinal) != true))
+                {
+                    continue;
+                }
+                var availability = entry.Item.Excerpt is not null ? ArticleAvailability.FeedExcerptOnly : ArticleAvailability.Unavailable;
+                _entries[(subscription, key)] = entry with
+                {
+                    Article = (entry.Article ?? new(availability, ExpiredExcerptReason, null)) with
+                    {
+                        Availability = availability, Reason = ExpiredExcerptReason, Article = null, Retryable = false
+                    },
+                    RetryAtUtc = null
+                };
+            }
+        }
     }
 
     private IReadOnlyList<NewsDigestEntry> ReadDigest()

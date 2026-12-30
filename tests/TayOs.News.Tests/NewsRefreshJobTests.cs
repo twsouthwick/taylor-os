@@ -273,6 +273,7 @@ public sealed class NewsRefreshJobTests
         var (user, _) = await test.OpenAsync(owner => id = owner.Feeds.Seed(FeedUrl, "Feed"));
         await test.RefreshAsync(user, id);
         var unavailable = Assert.Single(await user.News.Subscriptions.ReadDigestAsync(default));
+        test.Clock.Advance(TimeSpan.FromHours(1));
 
         // Act
         var outcome = await test.RefreshAsync(user, id);
@@ -374,14 +375,14 @@ public sealed class NewsRefreshJobTests
             outcomes.Add(await test.RefreshAsync(user, id));
 
         // Assert
-        // The first article is read with its sign-in; the publisher rejects the second, so the third isn't requested.
+        // The first article is read with its sign-in; the publisher rejects the second, so the third isn't requested and
+        // the first returns to the feed excerpt.
         Assert.Equal(2, articleRequests);
         Assert.All(outcomes, outcome => Assert.Equal(0, outcome.Result.FailedSteps));
         Assert.Equal(NewsCredentialStatus.SignInRequired,
             Assert.Single(await user.News.Credentials.ListAsync(default), view => view.Use == NewsCredentialUse.Article).Status);
         var digest = (await user.News.Subscriptions.ReadDigestAsync(default)).ToDictionary(entry => entry.Title);
-        Assert.Equal((ArticleAvailability.FullArticle, true), (digest["Story 1"].ArticleStatus, digest["Story 1"].FromPrivateFeed));
-        Assert.All([digest["Story 2"], digest["Story 3"]], entry =>
+        Assert.All(digest.Values, entry =>
             Assert.Equal(("Feed excerpt only", ExpiredExcerptReason, true), (entry.StatusLabel, entry.ArticleReason, entry.FromPrivateFeed)));
         foreach (var token in new[] { feedToken, articleToken })
         {

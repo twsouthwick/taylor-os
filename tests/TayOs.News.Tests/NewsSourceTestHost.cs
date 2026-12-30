@@ -33,6 +33,9 @@ internal sealed class NewsSourceTestHost : IAsyncDisposable
     {
     }
 
+    /// <summary>The host's clock; advance it to pass retry deadlines.</summary>
+    public SteppingTimeProvider Clock { get; } = new();
+
     public NewsSourceTestHost(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? respond,
         Action<ITayOsBuilder>? configure = null, bool rss = true)
     {
@@ -40,7 +43,7 @@ internal sealed class NewsSourceTestHost : IAsyncDisposable
         Http = new((request, ct) => request.RequestUri!.AbsolutePath == "/robots.txt"
             ? Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)) : respond(request, ct));
         Host = new TayOsTestHost()
-            .With<TimeProvider>(new SteppingTimeProvider())
+            .With<TimeProvider>(Clock)
             .With<INewsPublisherEntries>(Publishers)
             .With<IUserProviders>(AllProvidersEnabled())
             .With<ITransientFailureDetector>(new TransientFailures());
@@ -83,7 +86,7 @@ internal sealed class NewsSourceTestHost : IAsyncDisposable
         var feeds = new InMemoryNewsFeedStore(id, Host.Changes);
         var credentials = new InMemoryNewsFetchCredentials();
         var stores = new Owner(feeds, new InMemoryNewsOpmlListStore(id, Host.Changes, feeds), credentials,
-            new InMemoryNewsRefreshStore(id, Host.Changes, feeds, credentials));
+            new InMemoryNewsRefreshStore(id, Host.Changes, feeds, credentials, Clock));
         _owners[id] = stores;
         seed?.Invoke(stores);
         var data = new OwnerData(id, Host.Services.GetServices<IDbModelBuilderPlugin>());
@@ -118,14 +121,20 @@ internal sealed class NewsSourceTestHost : IAsyncDisposable
         InMemoryNewsRefreshStore Refresh);
 
     /// <summary>
-    /// Keeps the wall clock but steps the timestamp an hour on each read, so the fetcher's per-origin request spacing
-    /// never waits.
+    /// Starts at the wall clock and moves only when advanced, but steps the timestamp an hour on each read, so the
+    /// fetcher's per-origin request spacing never waits.
     /// </summary>
-    private sealed class SteppingTimeProvider : TimeProvider
+    public sealed class SteppingTimeProvider : TimeProvider
     {
+        private readonly DateTimeOffset _start = System.GetUtcNow();
         private long _timestamp;
+        private long _advancedTicks;
+
+        public override DateTimeOffset GetUtcNow() => _start.AddTicks(Interlocked.Read(ref _advancedTicks));
 
         public override long GetTimestamp() => Interlocked.Add(ref _timestamp, TimestampFrequency * 3600);
+
+        public void Advance(TimeSpan by) => Interlocked.Add(ref _advancedTicks, by.Ticks);
     }
 
     /// <summary>A database failure a retry can fix, as the platform's detector classifies it.</summary>
