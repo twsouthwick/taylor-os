@@ -74,14 +74,11 @@ internal sealed class InboxTriageScheduler(
 
     public async Task<int> EnqueuePendingAsync(CancellationToken ct)
     {
-        IReadOnlyList<(Guid Owner, string Alias)> pending;
+        IReadOnlyList<DueInboxTriage> pending;
         await using (var system = await scopes.CreateSystemScopeAsync())
-        await using (var db = await system.ServiceProvider.GetRequiredService<ISystemDbContextFactory>().CreateDbContextAsync(ct))
         {
             // Only schedule identifiers cross scopes; admission rechecks consent under the owner lock.
-            var platform = system.ServiceProvider.GetRequiredService<MailPlatform>();
-            var candidates = await InboxTriageStore.Due(db, platform).Select(s => new { s.OwnerId, s.MailboxAlias }).ToArrayAsync(ct);
-            pending = candidates.Select(s => (s.OwnerId, s.MailboxAlias)).ToArray();
+            pending = await system.ServiceProvider.GetRequiredService<IInboxTriageScheduleStore>().ReadDueAsync(ct);
         }
 
         var queued = 0;
@@ -100,6 +97,16 @@ internal sealed class InboxTriageScheduler(
             }
         }
         return queued;
+    }
+}
+
+/// <summary>Reads due mailboxes for every owner; resolve it only from a system scope.</summary>
+internal sealed class InboxTriageScheduleStore(ISystemDbContextFactory contexts, MailPlatform platform) : IInboxTriageScheduleStore
+{
+    public async Task<IReadOnlyList<DueInboxTriage>> ReadDueAsync(CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        return await InboxTriageStore.Due(db, platform).Select(s => new DueInboxTriage(s.OwnerId, s.MailboxAlias)).ToArrayAsync(ct);
     }
 }
 
@@ -145,6 +152,7 @@ internal static class InboxSyncRegistration
             }
 
             services.TryAddSingleton<InboxTriageWake>();
+            services.TryAddScoped<IInboxTriageScheduleStore, InboxTriageScheduleStore>();
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobCompletionObserver, InboxTriageWake>(
                 sp => sp.GetRequiredService<InboxTriageWake>()));
             // SyncInbox reads connected Inboxes read-only into local storage. A manual or scheduled sync, or automatic triage,
