@@ -86,5 +86,6 @@ public enum AccountGrantBindingStatus
     GrantMissing,
     RevisionChanged,
     ProviderUnavailable,
-    Bound
+    Bound,
+    ReconnectRequired
 }

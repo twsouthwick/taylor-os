@@ -264,6 +264,53 @@ public sealed class AccountsComponentTests
         Assert.Equal("About connections, permissions and cleanup", tab.Find(".accounts-about summary").TextContent);
     }
 
+    [Fact]
+    public async Task AnUnreadableOAuthAccountOffersReconnectWithItsPreviousAccessAndKeepsRemoval()
+    {
+        // Arrange
+        await using var context = CreateContext();
+        var account = new PaneAccount("work", "Work mail", "Outlook", "/fake/reconnect/work", "/fake/remove/work",
+            ConnectedAccountAccess.MailRead | ConnectedAccountAccess.MailWrite, AccountsTabTests.Outlook)
+            { SavedSignInUnreadable = true };
+
+        // Act
+        var card = RenderCard(context, account);
+
+        // Assert
+        Assert.Contains("Needs reconnect", card.Find("[role=status]").TextContent);
+        Assert.Contains("can't read this account's saved sign-in", card.Find("[role=status]").TextContent);
+        AccountsTabTests.AssertPost(card, "/fake/reconnect/work", "Reconnect");
+        Assert.Equal(["1", "4"], card.FindAll("input[name='access']").Select(input => input.GetAttribute("value")));
+        Assert.NotNull(card.Find("button[aria-label='Remove account Work mail']"));
+        Assert.Empty(card.FindAll(".account-section"));
+    }
+
+    [Fact]
+    public async Task AnUnreadableServerAccountAsksForFullCredentialsInTheExistingReconnectForm()
+    {
+        // Arrange
+        await using var context = CreateContext();
+        var provider = new AccountProvider("Server", "/fake/connect", [new(ConnectedAccountAccess.CalendarRead, [])], [])
+        {
+            CredentialFields = [new("address", "Address", AccountCredentialFieldKind.Address), new("secret", "Password", AccountCredentialFieldKind.Secret)]
+        };
+        var account = new PaneAccount("work", "Work calendar", "Server", "/fake/credentials/reconnect/work", "/fake/remove/work",
+            ConnectedAccountAccess.CalendarRead, provider) { SavedSignInUnreadable = true };
+
+        // Act
+        var card = RenderCard(context, account);
+
+        // Assert
+        Assert.Equal("Reconnect", card.Find(".account-section__title").TextContent);
+        AccountsTabTests.AssertPost(card, "/fake/credentials/reconnect/work", "Verify and update");
+        Assert.All(card.FindAll("input[name^='credential.']"), input =>
+        {
+            Assert.True(input.HasAttribute("required"));
+            Assert.Null(input.GetAttribute("value"));
+        });
+        Assert.Equal(2, card.FindAll("input[name^='credential.']").Count);
+    }
+
     private static IRenderedComponent<AccountCard> RenderCard(BunitContext context, PaneAccount account) =>
         context.Render<AccountCard>(parameters => parameters.Add(c => c.Account, account)
             .Add(c => c.Calendars, new CalendarAccount("work", "Work mail", new(default, default,

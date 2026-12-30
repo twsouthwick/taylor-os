@@ -443,6 +443,21 @@ Useful signals:
 Don't raise log levels for `Microsoft.AspNetCore.Hosting.Diagnostics` or HTTP client logging in
 production; both can record URLs with codes or tokens.
 
+In Production, EF Core's SQL command category (`Microsoft.EntityFrameworkCore.Database.Command`)
+logs only warnings and errors, so failed commands still appear but routine successful SQL doesn't.
+Other application logs keep the `Information` default. To trace SQL temporarily, add this to the
+`taylor-os` environment in a Compose override, then run `docker compose up -d taylor-os`:
+
+```yaml
+services:
+  taylor-os:
+    environment:
+      Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command: Information
+```
+
+Command text is logged without parameter values. Leave sensitive-data logging off. When you're done,
+remove the setting and run `docker compose up -d taylor-os` again to restore the default.
+
 ## Network access
 
 Inbound, only the reverse proxy is reachable. In this stack Caddy publishes ports 80 and 443; the
