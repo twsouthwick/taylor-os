@@ -84,7 +84,7 @@ public sealed class MessageDigestTests
         host.Set(Budget, Dinner);
         await host.RunAsync();
         var saved = await host.ReadAsync();
-        host.Set(Budget with { Subject = "Changed budget" }, Dinner);
+        host.Set(Budget with { Subject = "Changed budget" }, Dinner with { Subject = "Changed dinner plans" });
 
         // Act
         var error = await Record.ExceptionAsync(() => host.RunAsync());
