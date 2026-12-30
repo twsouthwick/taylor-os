@@ -169,8 +169,8 @@ alias and lease. `context.Connection` resolves the job's connected account from 
 user's scope with `GetAsync` or `ResolveAsync`. It is null for kinds registered with
 `JobConnection.None`, and its account is null when the connection is missing or its provider is
 unavailable; the handler maps that to its reconnect or failure outcome. Don't inject
-`ITayOsUser` into a handler, or check the owner yourself: the worker resolves
-the handler from the scope of the user it opened for the job's owner, and a host that calls
+`ITayOsUser` into a handler, or check the owner yourself: the worker dispatches through
+`IJobHandlerResolver` from the scope of the user it opened for the job's owner, and a host that calls
 `AddJobs()` without registering the user features fails at startup. `TayOs.Jobs` models the `jobs`
 schema using EF Core; `TayOs.Data.Postgres` owns its PostgreSQL migrations. The worker keeps
 lease maintenance separate, and progress checkpoints and results are fenced by the lease so an
@@ -261,7 +261,8 @@ declarative choices. New typed handlers need no worker, Copilot factory or dashb
 outside the web host, see [`TestAgentTools`](../../tests/TayOs.Testing.Plugin/TestAgentTools.cs).
 
 Implement `IAgentToolHandler<TResource, TArguments, TResult>` and read only `context.Resource`, using
-`context.User` for owner-bound features and stores. DI activates the handler with user-independent
+`context.User` for owner-bound features and stores. The runner dispatches through
+`IAgentToolHandlerResolver` in that same scope. DI activates the handler with user-independent
 dependencies. Agents provides `AgentOwnerResource` as an explicit scope, not a fallback for a
 missing account, calendar or feed. Mail, Calendar and News provide `AgentAccountResource`, `AgentCalendarResource`
 and `AgentFeedResource`, respectively. A scope provider supplies picker labels, missing-source guidance,

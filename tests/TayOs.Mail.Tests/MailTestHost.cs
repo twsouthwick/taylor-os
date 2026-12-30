@@ -174,7 +174,8 @@ internal sealed class MailTestHost : IAsyncDisposable
     {
         Checkpoints.Clear();
         var job = _user.Services.GetServices<JobRegistration>().Single(registration => registration.Kind == kind);
-        return job.RunAsync(_user.Services, payload, new Attempt(this, kind, jobId ?? Guid.NewGuid()), ct);
+        return job.RunAsync(_user.Services.GetRequiredService<IJobHandlerResolver>(),
+            payload, new Attempt(this, kind, jobId ?? Guid.NewGuid()), ct);
     }
 
     /// <summary>The module's hosted services, which the test host never starts on its own.</summary>

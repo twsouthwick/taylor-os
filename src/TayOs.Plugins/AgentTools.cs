@@ -127,15 +127,15 @@ public abstract class AgentToolRegistration
     public string? ImageOptIn { get; }
 
     public abstract bool HasBriefingReader { get; }
-    public abstract Task<JsonElement> ReadAsync(IServiceProvider services, ITayOsUser user, AgentToolResource resource,
+    public abstract Task<JsonElement> ReadAsync(IAgentToolHandlerResolver handlers, ITayOsUser user, AgentToolResource resource,
         JsonElement arguments, CancellationToken ct, TimeZoneInfo? timeZone = null);
 
     /// <summary>Reads with the tool's image opt-in. Only tools with an <see cref="ImageOptIn"/> support it.</summary>
-    public virtual Task<AgentToolReadResult> ReadWithImageAsync(IServiceProvider services, ITayOsUser user,
+    public virtual Task<AgentToolReadResult> ReadWithImageAsync(IAgentToolHandlerResolver handlers, ITayOsUser user,
         AgentToolResource resource, JsonElement arguments, CancellationToken ct, TimeZoneInfo? timeZone = null) =>
         throw new AgentToolContractException("The tool does not return images.");
 
-    public abstract Task<AgentReadItem[]> ReadBriefingAsync(IServiceProvider services, ITayOsUser user,
+    public abstract Task<AgentReadItem[]> ReadBriefingAsync(IAgentToolHandlerResolver handlers, ITayOsUser user,
         AgentToolResource resource, CancellationToken ct, TimeZoneInfo? timeZone = null);
 
     private static JsonElement Schema(Type type) => JsonSerializer.SerializeToElement(
@@ -146,6 +146,22 @@ public sealed class AgentToolContractException(string message) : InvalidOperatio
 
 /// <summary>The selected source became unavailable during retrieval.</summary>
 public sealed class AgentToolAccessException() : InvalidOperationException("The selected source is no longer available.");
+
+/// <summary>Resolves the required handler for a registered tool from the executing owner's scope.</summary>
+public interface IAgentToolHandlerResolver
+{
+    THandler Resolve<THandler, TResource, TArguments, TResult>()
+        where THandler : class, IAgentToolHandler<TResource, TArguments, TResult>
+        where TResource : AgentToolResource;
+}
+
+internal sealed class AgentToolHandlerResolver(IServiceProvider services) : IAgentToolHandlerResolver
+{
+    public THandler Resolve<THandler, TResource, TArguments, TResult>()
+        where THandler : class, IAgentToolHandler<TResource, TArguments, TResult>
+        where TResource : AgentToolResource =>
+        services.GetRequiredService<THandler>();
+}
 
 public static class AgentToolExtensions
 {
@@ -161,6 +177,7 @@ public static class AgentToolExtensions
             where TResult : class
         {
             Check<TResource>(builder, id, description, validateArguments, validateResult);
+            builder.Builder.Services.TryAddScoped<IAgentToolHandlerResolver, AgentToolHandlerResolver>();
             builder.Builder.Services.TryAddScoped<THandler>();
             builder.Builder.Services.TryAddKeyedSingleton<AgentToolRegistration>(id,
                 new Registration<THandler, TResource, TArguments, TResult>(id, description, validateArguments, validateResult,
@@ -185,6 +202,7 @@ public static class AgentToolExtensions
                 throw new ArgumentException("An image tool needs an opt-in label of at most 120 characters.", nameof(imageOptIn));
             }
             Check<TResource>(builder, id, description, validateArguments, validateResult);
+            builder.Builder.Services.TryAddScoped<IAgentToolHandlerResolver, AgentToolHandlerResolver>();
             builder.Builder.Services.TryAddScoped<THandler>();
             builder.Builder.Services.TryAddKeyedSingleton<AgentToolRegistration>(id,
                 new ImageRegistration<THandler, TResource, TArguments, TResult>(id, description, imageOptIn, validateArguments,
@@ -232,18 +250,18 @@ public static class AgentToolExtensions
     {
         public override bool HasBriefingReader => readBriefing is not null;
 
-        public override Task<AgentReadItem[]> ReadBriefingAsync(IServiceProvider services, ITayOsUser user, AgentToolResource resource,
+        public override Task<AgentReadItem[]> ReadBriefingAsync(IAgentToolHandlerResolver handlers, ITayOsUser user, AgentToolResource resource,
             CancellationToken ct, TimeZoneInfo? timeZone = null) => readBriefing is not null
-            ? readBriefing(services.GetRequiredService<THandler>(), Context(user, resource, timeZone), ct)
+            ? readBriefing(handlers.Resolve<THandler, TResource, TArguments, TResult>(), Context(user, resource, timeZone), ct)
             : throw new AgentToolContractException("The tool does not provide briefing excerpts.");
 
-        public override async Task<JsonElement> ReadAsync(IServiceProvider services, ITayOsUser user, AgentToolResource resource,
+        public override async Task<JsonElement> ReadAsync(IAgentToolHandlerResolver handlers, ITayOsUser user, AgentToolResource resource,
             JsonElement arguments, CancellationToken ct, TimeZoneInfo? timeZone = null)
         {
             var context = Context(user, resource, timeZone);
             var input = Arguments(arguments);
             ct.ThrowIfCancellationRequested();
-            return Result(await services.GetRequiredService<THandler>().ReadAsync(context, input, ct));
+            return Result(await handlers.Resolve<THandler, TResource, TArguments, TResult>().ReadAsync(context, input, ct));
         }
 
         private protected TArguments Arguments(JsonElement arguments)
@@ -280,13 +298,13 @@ public static class AgentToolExtensions
         where TArguments : class
         where TResult : class
     {
-        public override async Task<AgentToolReadResult> ReadWithImageAsync(IServiceProvider services, ITayOsUser user,
+        public override async Task<AgentToolReadResult> ReadWithImageAsync(IAgentToolHandlerResolver handlers, ITayOsUser user,
             AgentToolResource resource, JsonElement arguments, CancellationToken ct, TimeZoneInfo? timeZone = null)
         {
             var context = Context(user, resource, timeZone);
             var input = Arguments(arguments);
             ct.ThrowIfCancellationRequested();
-            var reply = await services.GetRequiredService<THandler>().ReadWithImageAsync(context, input, ct)
+            var reply = await handlers.Resolve<THandler, TResource, TArguments, TResult>().ReadWithImageAsync(context, input, ct)
                 ?? throw new AgentToolContractException("The tool returned a result that did not pass validation.");
             if (reply.Image is not null && !AgentToolImage.Valid(reply.Image))
             {

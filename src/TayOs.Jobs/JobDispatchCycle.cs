@@ -89,7 +89,8 @@ internal sealed class JobDispatchCycle(
                 var registration = _handlers[job.Kind];
                 var context = new WorkerJobContext(job, user, registration.Connection, leases, log);
                 context.Log.LogInformation("Started.");
-                var outcome = await registration.RunAsync(services, job.Payload, context, execution.Token);
+                var outcome = await registration.RunAsync(services.GetRequiredService<IJobHandlerResolver>(),
+                    job.Payload, context, execution.Token);
                 result = outcome.Result;
                 status = result.FailedSteps == 0 ? WorkItemStatus.Completed : WorkItemStatus.Failed;
                 message = outcome.Message;

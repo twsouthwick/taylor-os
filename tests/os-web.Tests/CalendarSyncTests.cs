@@ -286,7 +286,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             JobOutcome outcome;
             try
             {
-                outcome = await handler.RunAsync(jobServices, job.Payload,
+                outcome = await handler.RunAsync(jobServices.GetRequiredService<IJobHandlerResolver>(), job.Payload,
                     new WorkerJobContext(job, user, handler.Connection, systemJobs), default);
             }
             catch (JobFailureException ex)

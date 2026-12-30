@@ -5,6 +5,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using TayOs.Data;
+using TayOs.Plugins;
 using TayOs.Services;
 using TayOs.Tests.Infrastructure;
 using Xunit;
@@ -14,6 +15,39 @@ namespace TayOs.Tests;
 [Trait("Category", "Unit")]
 public sealed class ModuleAgentReadToolTests
 {
+    [Fact]
+    public async Task ARegisteredToolReadsThroughTheSuppliedHandlerResolverWithoutAContainer()
+    {
+        // Arrange
+        const string id = "test.echo";
+        var builder = Host.CreateEmptyApplicationBuilder(null);
+        builder.TayOs.AddAgentTool<EchoHandler, AgentOwnerResource, EchoInput, EchoOutput>(
+            id, "Echo a value", input => input.Value.Length > 0, output => output.Value.Length > 0);
+        var registration = Assert.IsAssignableFrom<AgentToolRegistration>(
+            Assert.Single(builder.Services, service => service.ServiceType == typeof(AgentToolRegistration)
+                && Equals(service.ServiceKey, id)).KeyedImplementationInstance);
+        var resolver = Substitute.For<IAgentToolHandlerResolver>();
+        resolver.Resolve<EchoHandler, AgentOwnerResource, EchoInput, EchoOutput>().Returns(new EchoHandler());
+        var user = TestUsers.Features(Guid.NewGuid());
+        var arguments = JsonSerializer.SerializeToElement(new { value = "selected" });
+
+        // Act
+        var result = await registration.ReadAsync(resolver, user, new AgentOwnerResource(), arguments, default);
+
+        // Assert
+        Assert.Equal("selected", result.GetProperty("value").GetString());
+        Assert.Equal(user.Id, result.GetProperty("owner").GetGuid());
+    }
+
+    private sealed record EchoInput(string Value);
+    private sealed record EchoOutput(Guid Owner, string Value);
+
+    private sealed class EchoHandler : IAgentToolHandler<AgentOwnerResource, EchoInput, EchoOutput>
+    {
+        public Task<EchoOutput> ReadAsync(AgentToolContext<AgentOwnerResource> context, EchoInput input, CancellationToken ct) =>
+            Task.FromResult(new EchoOutput(context.User.Id, input.Value));
+    }
+
     [Fact]
     public async Task AccountToolScopesResolveGrantsForTheHandedUserWithoutAmbientRegistration()
     {
@@ -75,7 +109,7 @@ public sealed class ModuleAgentReadToolTests
         user.Features.Set(reads);
         var tool = scope.ServiceProvider.GetRequiredKeyedService<AgentToolRegistration>("tayos.mail");
         Assert.Equal(["limit"], tool.ArgumentSchema.GetProperty("properties").EnumerateObject().Select(property => property.Name));
-        var result = await tool.ReadAsync(scope.ServiceProvider, user, new AgentAccountResource("selected"),
+        var result = await tool.ReadAsync(scope.ServiceProvider.GetRequiredService<IAgentToolHandlerResolver>(), user, new AgentAccountResource("selected"),
             JsonSerializer.SerializeToElement(new { limit = 2 }), default);
         var items = result.GetProperty("untrustedSourceItems").EnumerateArray().ToArray();
         Assert.Equal(["message-1", "message-2"], items.Select(item => item.GetProperty("reference").GetString()));
@@ -109,7 +143,7 @@ public sealed class ModuleAgentReadToolTests
         var tool = scope.ServiceProvider.GetRequiredKeyedService<AgentToolRegistration>("tayos.calendar");
         var user = TestUsers.Features(Guid.NewGuid());
         user.Features.Set(agenda);
-        var result = await tool.ReadAsync(scope.ServiceProvider, user, new AgentCalendarResource("account", "calendar"),
+        var result = await tool.ReadAsync(scope.ServiceProvider.GetRequiredService<IAgentToolHandlerResolver>(), user, new AgentCalendarResource("account", "calendar"),
             JsonSerializer.SerializeToElement(new { }), default);
         Assert.Equal("shifted", Assert.Single(result.GetProperty("untrustedSourceItems").EnumerateArray()).GetProperty("reference").GetString());
     }
@@ -131,22 +165,23 @@ public sealed class ModuleAgentReadToolTests
         using var services = builder.Services.BuildServiceProvider();
         using var scope = services.CreateScope();
         var tool = scope.ServiceProvider.GetRequiredKeyedService<AgentToolRegistration>("tayos.calendar");
+        var handlers = scope.ServiceProvider.GetRequiredService<IAgentToolHandlerResolver>();
         var user = TestUsers.Features(Guid.NewGuid());
         user.Features.Set(agenda);
         var resource = new AgentCalendarResource("account", "calendar");
         const string zone = "America/Los_Angeles";
 
-        var result = await tool.ReadAsync(scope.ServiceProvider, user, resource,
+        var result = await tool.ReadAsync(handlers, user, resource,
             JsonSerializer.SerializeToElement(new { timeZoneId = zone }), default);
         var items = result.GetProperty("untrustedSourceItems").EnumerateArray().ToArray();
         Assert.Equal(["instant", "floating"], items.Select(item => item.GetProperty("reference").GetString()));
         Assert.Equal(morning.AddHours(7), items[1].GetProperty("timestamp").GetDateTimeOffset());
 
-        var briefing = await tool.ReadBriefingAsync(scope.ServiceProvider, user, resource, default,
+        var briefing = await tool.ReadBriefingAsync(handlers, user, resource, default,
             TimeZoneInfo.FindSystemTimeZoneById(zone));
         Assert.Equal(morning.AddHours(7), briefing[1].Excerpt.Timestamp);
 
-        var withoutZone = await tool.ReadBriefingAsync(scope.ServiceProvider, user, resource, default);
+        var withoutZone = await tool.ReadBriefingAsync(handlers, user, resource, default);
         var floating = Assert.Single(withoutZone, item => item.Excerpt.Reference == "floating");
         Assert.Null(floating.Excerpt.Timestamp);
         Assert.Equal("Local time (floating): 2027-03-14 09:00", floating.Excerpt.Excerpt);

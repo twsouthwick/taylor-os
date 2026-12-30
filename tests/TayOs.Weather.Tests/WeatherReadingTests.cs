@@ -200,7 +200,7 @@ public sealed class WeatherReadingTests
         Assert.Equal(JobConnection.None, registration.Connection);
         var payload = registration.CreatePayload(new("id", WeatherRefreshRequest.Source, WeatherRefreshRequest.Title,
             Kind: WeatherJobKinds.RefreshWeather))!;
-        return registration.RunAsync(scope, payload, context, default);
+        return registration.RunAsync(scope.GetRequiredService<IJobHandlerResolver>(), payload, context, default);
     }
 
     private static ServiceProvider Build(FakeProviders providers, FakePlaces places, Publisher? changes = null, FixedClock? clock = null,

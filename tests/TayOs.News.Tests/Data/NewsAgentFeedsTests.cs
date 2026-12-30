@@ -76,7 +76,7 @@ public sealed class NewsAgentFeedsTests(PostgresFixture postgres)
     private static async Task<JsonElement[]> ReadAsync(NewsPostgresHost host, ITayOsUser user, Guid feed, int limit)
     {
         var tool = host.Services.GetRequiredKeyedService<AgentToolRegistration>("tayos.news");
-        var result = await tool.ReadAsync(host.Services, user, new AgentFeedResource(feed),
+        var result = await tool.ReadAsync(host.Services.GetRequiredService<IAgentToolHandlerResolver>(), user, new AgentFeedResource(feed),
             JsonSerializer.SerializeToElement(new { limit }), default);
         return [.. result.GetProperty("untrustedSourceItems").EnumerateArray()];
     }

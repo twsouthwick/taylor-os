@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using TayOs.Data;
 using TayOs.Models;
+using TayOs.Plugins;
 using TayOs.Services;
 using TayOs.Testing.Plugin;
 using TayOs.Tests.Infrastructure;
@@ -24,11 +25,9 @@ public sealed class JobRegistrationTests
     {
         // Arrange
         var genericHandler = explicitHandler ? new UnexpectedHandler() : _handler;
-        using var provider = new ServiceCollection()
-            .AddSingleton(genericHandler)
-            .AddSingleton(new ExplicitHandler(_handler))
-            .AddSingleton(_execution.User)
-            .BuildServiceProvider();
+        var resolver = Substitute.For<IJobHandlerResolver>();
+        resolver.Resolve<DashboardJobPayload, IJobHandler<DashboardJobPayload>>().Returns(genericHandler);
+        resolver.Resolve<DashboardJobPayload, ExplicitHandler>().Returns(new ExplicitHandler(_handler));
         var registration = explicitHandler
             ? JobRegistration.For<DashboardJobPayload, ExplicitHandler>(CalendarJobKinds.SyncCalendar)
             : JobRegistration.For<DashboardJobPayload>(MailJobKinds.BuildCleanupPreview);
@@ -37,7 +36,7 @@ public sealed class JobRegistrationTests
         _handler.RunAsync(Payload, _execution, cancellation.Token).Returns(expected);
 
         // Act
-        var outcome = await registration.RunAsync(provider, JsonSerializer.Serialize(Payload), _execution, cancellation.Token);
+        var outcome = await registration.RunAsync(resolver, JsonSerializer.Serialize(Payload), _execution, cancellation.Token);
 
         // Assert
         Assert.Same(expected, outcome);
@@ -49,25 +48,29 @@ public sealed class JobRegistrationTests
     public async Task InvalidPayloadDoesNotReachTheHandler(string json)
     {
         // Arrange
-        using var provider = new ServiceCollection().AddSingleton<IJobHandler<DashboardJobPayload>, UnexpectedHandler>()
-            .AddSingleton(_execution.User).BuildServiceProvider();
+        var resolver = Substitute.For<IJobHandlerResolver>();
+        resolver.Resolve<DashboardJobPayload, IJobHandler<DashboardJobPayload>>()
+            .Returns(_ => throw new InvalidOperationException("Invalid payloads must not resolve a handler."));
         var registration = JobRegistration.For<DashboardJobPayload>(MailJobKinds.BuildCleanupPreview);
 
         // Act & Assert
-        await Assert.ThrowsAsync<JsonException>(() => registration.RunAsync(provider, json, _execution, default));
+        await Assert.ThrowsAsync<JsonException>(() => registration.RunAsync(resolver, json, _execution, default));
     }
 
     [Fact]
     public async Task AModuleBuildsItsOwnPayloadFromTheRequestAndItsHandlerRunsWithIt()
     {
+        // Arrange
         using var provider = new ServiceCollection().AddTestModuleJob().AddSingleton(_execution.User).BuildServiceProvider();
+        using var scope = provider.CreateScope();
         var registration = Assert.Single(provider.GetServices<JobRegistration>());
         var request = new TabWorkRequest("request", "module", "Module digest", "synthetic", Kind: TestModuleJobHandler.Kind);
-
         var payload = registration.CreatePayload(request)!;
-        using var scope = provider.CreateScope();
-        var outcome = await registration.RunAsync(scope.ServiceProvider, payload, _execution, default);
 
+        // Act
+        var outcome = await registration.RunAsync(scope.ServiceProvider.GetRequiredService<IJobHandlerResolver>(), payload, _execution, default);
+
+        // Assert
         Assert.Equal(new TestModulePayload("module", "Module digest", "Note: synthetic"), JsonSerializer.Deserialize<TestModulePayload>(payload));
         Assert.Equal("Note: synthetic", outcome.Message);
         Assert.Equal((":test-module", JobConnection.None), (registration.Lane, registration.Connection));
@@ -88,6 +91,7 @@ public sealed class JobRegistrationTests
     [Fact]
     public async Task TheRegisteredReaderSuppliesTheTypedInput()
     {
+        // Arrange
         var handler = Substitute.For<IJobHandler<JobPayload<string>>>();
         using var provider = new ServiceCollection().AddSingleton(handler).AddSingleton(_execution.User)
             .AddJob<JobPayload<string>, IJobHandler<JobPayload<string>>>(new("test.module"),
@@ -97,8 +101,31 @@ public sealed class JobRegistrationTests
         var expected = new JobOutcome(new JobResult([], [], 1, 0), "Done.");
         handler.RunAsync(new("module", "Review", null, "selected"), _execution, default).Returns(expected);
 
-        Assert.Same(expected, await registration.RunAsync(provider,
-            """{"Source":"module","Title":"Review","Input":"selected"}""", _execution, default));
+        // Act
+        var outcome = await registration.RunAsync(provider.GetRequiredService<IJobHandlerResolver>(),
+            """{"Source":"module","Title":"Review","Input":"selected"}""", _execution, default);
+
+        // Assert
+        Assert.Same(expected, outcome);
+    }
+
+    [Fact]
+    public async Task AnUnregisteredHandlerStillFailsAsARequiredService()
+    {
+        // Arrange
+        var registry = new ServiceCollection().AddJob<DashboardJobPayload, IJobHandler<DashboardJobPayload>>(TestModuleJobHandler.Kind);
+        using var provider = registry.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var resolver = scope.ServiceProvider.GetRequiredService<IJobHandlerResolver>();
+        var registration = Assert.Single(provider.GetServices<JobRegistration>());
+        var payload = JsonSerializer.Serialize(Payload);
+
+        // Act
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => registration.RunAsync(resolver, payload, _execution, default));
+
+        // Assert
+        Assert.Equal($"No service for type '{typeof(IJobHandler<DashboardJobPayload>)}' has been registered.", failure.Message);
     }
 
     [Theory]

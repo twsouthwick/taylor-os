@@ -330,7 +330,7 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
             await using var user = await OpenAsync(job.OwnerId);
             try
             {
-                var outcome = await registration.RunAsync(Services(user), job.Payload,
+                var outcome = await registration.RunAsync(Services(user).GetRequiredService<IJobHandlerResolver>(), job.Payload,
                     new WorkerJobContext(job, user, registration.Connection, leases), default);
                 Assert.True(await FinishAsync(job, WorkItemStatus.Completed, outcome));
                 return outcome;
@@ -353,7 +353,7 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
             await using var user = await OpenAsync(job.OwnerId);
             try
             {
-                var outcome = await registration.RunAsync(Services(user), job.Payload,
+                var outcome = await registration.RunAsync(Services(user).GetRequiredService<IJobHandlerResolver>(), job.Payload,
                     new WorkerJobContext(job, user, registration.Connection, leases), ct);
                 if (finish)
                     Assert.True(await FinishAsync(job, WorkItemStatus.Completed, outcome));

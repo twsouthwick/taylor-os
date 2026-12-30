@@ -207,7 +207,8 @@ public sealed class CopilotSessionRecordingTests
                 await agent.RunAsync("Synthetic prompt.");
                 return new JobOutcome(Done, "Done.");
             });
-        var registrations = new ServiceCollection().AddScoped(_ => handler).AddSingleton(queue).AddSingleton(claims);
+        var registrations = new ServiceCollection().AddScoped(_ => handler).AddSingleton(queue).AddSingleton(claims)
+            .AddJob<DashboardJobPayload, IJobHandler<DashboardJobPayload>>(job.Kind);
         // The worker opens each job's user through the user features.
         registrations.AddTayOsUserHost().AddLogging().TryAddSingleton(TimeProvider.System);
         registrations.AddTaylorOsExecutionScopes();

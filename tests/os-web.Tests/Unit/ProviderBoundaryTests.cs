@@ -20,6 +20,7 @@ using TayOs.Provider.Ics;
 using TayOs.Jobs;
 using TayOs.Mail;
 using TayOs.Models;
+using TayOs.Plugins;
 using TayOs.News;
 using TayOs.Provider.Rss;
 using TayOs.Provider.Microsoft;
@@ -169,6 +170,9 @@ public sealed partial class ProviderBoundaryTests
         [
             typeof(IJobHandler<>), typeof(IDbModelBuilderPlugin), typeof(IDatabaseMigration), typeof(IAccountProvider),
             typeof(IRetentionPolicy), typeof(IHostedService), typeof(IOwnedEntity), typeof(DbContext), typeof(Migration),
+            // Dispatch resolvers belong to Plugins and Panes, not the host.
+            typeof(IJobHandlerResolver), typeof(IFeatureProviderResolver), typeof(IAgentToolHandlerResolver),
+            typeof(ICardActionHandlerResolver),
         ];
         var host = typeof(DashboardHost).Assembly;
         var violations = host.GetTypes().Where(type => !type.Name.StartsWith('<'))

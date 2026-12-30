@@ -312,16 +312,28 @@ public enum JobReconnect
     DeleteAll,
 }
 
+/// <summary>Resolves the required job handler from the opened owner's scope.</summary>
+public interface IJobHandlerResolver
+{
+    THandler Resolve<TPayload, THandler>() where THandler : IJobHandler<TPayload>;
+}
+
+internal sealed class JobHandlerResolver(IServiceProvider services) : IJobHandlerResolver
+{
+    public THandler Resolve<TPayload, THandler>() where THandler : IJobHandler<TPayload> =>
+        services.GetRequiredService<THandler>();
+}
+
 /// <summary>
 /// How the queue admits and the worker runs one job kind. Register it with
 /// <see cref="TayOsJobBuilderExtensions.AddJob{TPayload, THandler}"/>.
 /// </summary>
 public sealed record JobRegistration
 {
-    private readonly Func<IServiceProvider, string, JobContext, CancellationToken, Task<JobOutcome>> _run;
+    private readonly Func<IJobHandlerResolver, string, JobContext, CancellationToken, Task<JobOutcome>> _run;
 
     private JobRegistration(JobKind kind, Type payloadType,
-        Func<IServiceProvider, string, JobContext, CancellationToken, Task<JobOutcome>> run)
+        Func<IJobHandlerResolver, string, JobContext, CancellationToken, Task<JobOutcome>> run)
     {
         Kind = kind;
         PayloadType = payloadType;
@@ -398,14 +410,13 @@ public sealed record JobRegistration
     public string LaneFor(string? alias) => Lane ?? alias ?? "";
 
     /// <summary>
-    /// Deserializes the payload and runs the handler resolved from <paramref name="services"/>, which must be the scope of
-    /// the user the context carries. The job worker resolves it from the user it opened for the job's owner; the handler
-    /// reads that user only from the context.
+    /// Deserializes the payload and runs the handler. The resolver must belong to the scope of the user the
+    /// context carries; the handler reads that user only from the context.
     /// </summary>
-    public Task<JobOutcome> RunAsync(IServiceProvider services, string payload, JobContext context, CancellationToken ct)
+    public Task<JobOutcome> RunAsync(IJobHandlerResolver handlers, string payload, JobContext context, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(context);
-        return _run(services, payload, context, ct);
+        return _run(handlers, payload, context, ct);
     }
 
     /// <summary>A registration whose handler is resolved as <typeparamref name="THandler"/>.</summary>
@@ -415,11 +426,11 @@ public sealed record JobRegistration
 
     internal static JobRegistration For<TPayload, THandler>(JobKind kind, bool replaySafe, Func<string, TPayload>? readPayload)
         where TPayload : notnull where THandler : IJobHandler<TPayload> =>
-        new(kind, typeof(TPayload), (services, json, context, ct) =>
+        new(kind, typeof(TPayload), (handlers, json, context, ct) =>
         {
             var payload = (readPayload is null ? JsonSerializer.Deserialize<TPayload>(json) : readPayload(json))
                 ?? throw new JsonException($"Missing payload for {kind}.");
-            return services.GetRequiredService<THandler>().RunAsync(payload, context, ct);
+            return handlers.Resolve<TPayload, THandler>().RunAsync(payload, context, ct);
         })
         {
             ReplaySafe = replaySafe
@@ -481,6 +492,7 @@ public static class TayOsJobBuilderExtensions
             Type? requestInputType = null, Func<string, TPayload>? readPayload = null)
             where TPayload : notnull where THandler : class, IJobHandler<TPayload>
         {
+            services.TryAddScoped<IJobHandlerResolver, JobHandlerResolver>();
             if (!typeof(THandler).IsAbstract)
             {
                 services.TryAddScoped<THandler>();

@@ -41,7 +41,7 @@ public sealed class TrafficAgentToolTests
         var traffic = await TrafficAsync(reader);
         var grant = await traffic.Scope().ResolveResourceAsync(traffic.User.Id, "1", default);
 
-        var result = await traffic.Registration.ReadAsync(traffic.Services, traffic.User, grant!.Resource,
+        var result = await traffic.Registration.ReadAsync(traffic.Handlers, traffic.User, grant!.Resource,
             JsonSerializer.SerializeToElement(new { }), default);
 
         Assert.Equal(["cam-summit"], reader.Reads);
@@ -53,15 +53,15 @@ public sealed class TrafficAgentToolTests
         Assert.Equal(Now, result.GetProperty("checkedAt").GetDateTimeOffset());
         Assert.Equal("Images by Example", result.GetProperty("attribution").GetProperty("text").GetString());
         Assert.DoesNotContain("/traffic/cameras/images", result.GetRawText());
-        await Assert.ThrowsAsync<AgentToolContractException>(() => traffic.Registration.ReadAsync(traffic.Services, traffic.User,
+        await Assert.ThrowsAsync<AgentToolContractException>(() => traffic.Registration.ReadAsync(traffic.Handlers, traffic.User,
             grant.Resource, JsonSerializer.SerializeToElement(new { cameraId = "cam-other" }), default));
 
-        var briefing = Assert.Single(await traffic.Registration.ReadBriefingAsync(traffic.Services, traffic.User, grant.Resource, default));
+        var briefing = Assert.Single(await traffic.Registration.ReadBriefingAsync(traffic.Handlers, traffic.User, grant.Resource, default));
         Assert.Equal("https://cameras.example.test/", briefing.Link);
         Assert.DoesNotContain("/traffic/cameras/images", briefing.Excerpt.Excerpt);
 
         reader.Snapshot = TrafficSnapshot.NotListed;
-        Assert.Equal("not-listed", (await traffic.Registration.ReadAsync(traffic.Services, traffic.User, grant.Resource,
+        Assert.Equal("not-listed", (await traffic.Registration.ReadAsync(traffic.Handlers, traffic.User, grant.Resource,
             JsonSerializer.SerializeToElement(new { }), default)).GetProperty("status").GetString());
     }
 
@@ -79,7 +79,7 @@ public sealed class TrafficAgentToolTests
         // A camera saved again gets a new ID, so its earlier approvals don't apply.
         traffic.Cameras.Saved = [traffic.Cameras.Saved[0] with { Id = 4 }, .. traffic.Cameras.Saved.Skip(1)];
         Assert.Null(await scope.ResolveResourceAsync(traffic.User.Id, "1", default));
-        await Assert.ThrowsAsync<AgentToolAccessException>(() => traffic.Registration.ReadAsync(traffic.Services, traffic.User,
+        await Assert.ThrowsAsync<AgentToolAccessException>(() => traffic.Registration.ReadAsync(traffic.Handlers, traffic.User,
             grant.Resource, JsonSerializer.SerializeToElement(new { }), default));
         Assert.NotEqual(grant.Revision, (await scope.ResolveResourceAsync(traffic.User.Id, "4", default))?.Revision);
 
@@ -87,7 +87,7 @@ public sealed class TrafficAgentToolTests
         Assert.Null(await scope.ResolveResourceAsync(traffic.User.Id, "4", default));
         var moved = await AgentResource(traffic, "4", enabled: true);
         reader.Disabled = true;
-        await Assert.ThrowsAsync<AgentToolAccessException>(() => traffic.Registration.ReadAsync(traffic.Services, traffic.User,
+        await Assert.ThrowsAsync<AgentToolAccessException>(() => traffic.Registration.ReadAsync(traffic.Handlers, traffic.User,
             moved, JsonSerializer.SerializeToElement(new { }), default));
         Assert.Empty(reader.Reads);
     }
@@ -102,7 +102,7 @@ public sealed class TrafficAgentToolTests
         var grant = await traffic.Scope().ResolveResourceAsync(traffic.User.Id, "1", default);
 
         Assert.Equal("Let this agent view camera images", traffic.Registration.ImageOptIn);
-        var read = await traffic.Registration.ReadWithImageAsync(traffic.Services, traffic.User, grant!.Resource,
+        var read = await traffic.Registration.ReadWithImageAsync(traffic.Handlers, traffic.User, grant!.Resource,
             JsonSerializer.SerializeToElement(new { }), default);
 
         Assert.Equal(["cam-summit"], reader.Reads);
@@ -117,11 +117,11 @@ public sealed class TrafficAgentToolTests
         Assert.DoesNotContain(FakeImages.Prefix, read.Result.GetRawText());
 
         // Status reads and briefings never touch the image cache.
-        Assert.False((await traffic.Registration.ReadAsync(traffic.Services, traffic.User, grant.Resource,
+        Assert.False((await traffic.Registration.ReadAsync(traffic.Handlers, traffic.User, grant.Resource,
             JsonSerializer.SerializeToElement(new { }), default)).TryGetProperty("image", out _));
-        await traffic.Registration.ReadBriefingAsync(traffic.Services, traffic.User, grant.Resource, default);
+        await traffic.Registration.ReadBriefingAsync(traffic.Handlers, traffic.User, grant.Resource, default);
         Assert.Single(images.Reads);
-        await Assert.ThrowsAsync<AgentToolContractException>(() => traffic.Registration.ReadWithImageAsync(traffic.Services,
+        await Assert.ThrowsAsync<AgentToolContractException>(() => traffic.Registration.ReadWithImageAsync(traffic.Handlers,
             traffic.User, grant.Resource, JsonSerializer.SerializeToElement(new { imageUrl = "https://elsewhere.example.test/a.jpg" }), default));
     }
 
@@ -150,7 +150,7 @@ public sealed class TrafficAgentToolTests
         var traffic = await TrafficAsync(reader, images);
         var grant = await traffic.Scope().ResolveResourceAsync(traffic.User.Id, "1", default);
 
-        var read = await traffic.Registration.ReadWithImageAsync(traffic.Services, traffic.User, grant!.Resource,
+        var read = await traffic.Registration.ReadWithImageAsync(traffic.Handlers, traffic.User, grant!.Resource,
             JsonSerializer.SerializeToElement(new { }), default);
 
         Assert.Null(read.Image);
@@ -174,12 +174,12 @@ public sealed class TrafficAgentToolTests
             if (change == "provider-off") traffic.Providers.Enabled = false;
         };
 
-        await Assert.ThrowsAsync<AgentToolAccessException>(() => traffic.Registration.ReadWithImageAsync(traffic.Services,
+        await Assert.ThrowsAsync<AgentToolAccessException>(() => traffic.Registration.ReadWithImageAsync(traffic.Handlers,
             traffic.User, grant!.Resource, JsonSerializer.SerializeToElement(new { }), default));
         Assert.Single(images.Reads);
 
         reader.Disabled = true;
-        await Assert.ThrowsAsync<AgentToolAccessException>(() => traffic.Registration.ReadWithImageAsync(traffic.Services,
+        await Assert.ThrowsAsync<AgentToolAccessException>(() => traffic.Registration.ReadWithImageAsync(traffic.Handlers,
             traffic.User, grant!.Resource, JsonSerializer.SerializeToElement(new { }), default));
         Assert.Single(images.Reads);
     }
@@ -231,6 +231,7 @@ public sealed class TrafficAgentToolTests
         IReadOnlyList<ChangeTopic> Watched)
     {
         public AgentToolRegistration Registration => Services.GetRequiredKeyedService<AgentToolRegistration>(Tool);
+        public IAgentToolHandlerResolver Handlers => Services.GetRequiredService<IAgentToolHandlerResolver>();
 
         public AgentToolScopeProvider Scope() => User.GetAgentToolScope(Registration.ResourceType)
             ?? throw new InvalidOperationException("The Traffic owner link didn't set the scope.");
