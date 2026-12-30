@@ -10,6 +10,7 @@ public sealed class BoundedContentTests
     [Fact]
     public async Task DeclaredPayloadIsReadDirectlyIntoTheReturnedArray()
     {
+        // Arrange
         var bytes = new byte[160 * 1024];
         Array.Fill(bytes, (byte)0x42);
         bytes[^1] = 0x21;
@@ -17,8 +18,10 @@ public sealed class BoundedContentTests
         using var content = new StreamContent(stream);
         content.Headers.ContentLength = bytes.Length;
 
+        // Act
         var payload = await BoundedContent.ReadAsync(content, bytes.Length, default);
 
+        // Assert
         Assert.Equal(bytes, payload);
         Assert.Same(payload, stream.FirstReadBuffer);
     }
@@ -29,6 +32,7 @@ public sealed class BoundedContentTests
     [InlineData(160 * 1024, 192 * 1024)]
     public async Task UndeclaredPayloadRemainsIntactAfterAnotherRead(int size, int maxBytes)
     {
+        // Arrange
         var bytes = new byte[size];
         Array.Fill(bytes, (byte)0x42);
         bytes[^1] = 0x21;
@@ -38,8 +42,11 @@ public sealed class BoundedContentTests
         otherContent.Headers.ContentLength = null;
 
         var payload = await BoundedContent.ReadAsync(content, maxBytes, default);
+
+        // Act
         var otherPayload = await BoundedContent.ReadAsync(otherContent, maxBytes, default);
 
+        // Assert
         Assert.NotNull(otherPayload);
         Assert.NotSame(payload, otherPayload);
         Assert.Equal(bytes, payload);
@@ -50,9 +57,11 @@ public sealed class BoundedContentTests
     [InlineData(6)]
     public async Task DeclaredLengthMismatchWithinTheLimitFails(int declared)
     {
+        // Arrange
         using var content = new ByteArrayContent(new byte[5]);
         content.Headers.ContentLength = declared;
 
+        // Act & Assert
         await Assert.ThrowsAnyAsync<IOException>(() => BoundedContent.ReadAsync(content, 8, default));
     }
 
@@ -63,11 +72,16 @@ public sealed class BoundedContentTests
     [InlineData(10, 0)]
     public async Task OversizedPayloadReturnsNullAsSoonAsTheLimitIsKnown(int? declared, int bytesRead)
     {
+        // Arrange
         var stream = new RecordingStream(new byte[10]);
         using var content = new StreamContent(stream);
         content.Headers.ContentLength = declared;
 
-        Assert.Null(await BoundedContent.ReadAsync(content, 4, default));
+        // Act
+        var payload = await BoundedContent.ReadAsync(content, 4, default);
+
+        // Assert
+        Assert.Null(payload);
         Assert.Equal(bytesRead, stream.BytesRead);
     }
 
