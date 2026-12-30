@@ -26,6 +26,10 @@ topics and can expire watches without recording a write. The connected-account
 doubles model revision fences and async state queries against an isolated EF
 in-memory store. The in-memory provider does not check relational translation;
 keep PostgreSQL tests for translation, transactions, and constraints.
+For system work such as a schedule, register `InMemoryOwnerScopes` as `IOwnerScopeFactory`
+and resolve its `IScheduledWork` from `host.Services`, then call `RunOnceAsync` for one tick.
+Each owner added to it gets its own `InMemoryJobQueue` behind `user.Jobs`; opening any other owner
+fails as a removed owner. `InMemoryNewsRefreshDueOwners` stands in for the News due-owner query.
 `InMemoryCalendarStore` holds one owner's calendar connections, selections and
 saved previews; tests connect, reconnect or disconnect accounts, complete previews
 and lose leases on it. `InMemorySharedCache` keeps cache entries in process.

@@ -62,6 +62,19 @@ public sealed record NewsSourceCandidateView(string Label, string? Url, string? 
 /// <param name="Url">The address to follow: the candidate, or its permanent-redirect target.</param>
 public sealed record NewsFeedPreview(string Url, string Title, string? SiteUrl, bool AlreadyFollowed);
 
+/// <summary>
+/// Finds the owners whose News is due for a scheduled refresh. It reads across owners, so it runs outside any owner's
+/// scope and returns only owner IDs; the job queue rechecks each owner under that owner's lock.
+/// </summary>
+public interface INewsRefreshDueOwners
+{
+    /// <summary>
+    /// Owners with an active feed that doesn't need sign-in, or a followed OPML list, and no News refresh queued, running
+    /// or finished after <paramref name="dueBefore"/>.
+    /// </summary>
+    Task<IReadOnlyList<Guid>> ListAsync(DateTimeOffset dueBefore, CancellationToken ct);
+}
+
 public interface INewsCredentialSettings
 {
     Task<IReadOnlyList<NewsCredentialView>> ListAsync(CancellationToken ct);

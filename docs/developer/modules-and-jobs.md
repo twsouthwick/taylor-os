@@ -204,6 +204,10 @@ To add a job:
 4. The queue checks that a named connection belongs to the owner. Kinds with extra request rules
    register an `IJobAdmissionPolicy`. A module that schedules its own requests sets
    `TabWorkRequest.ScheduledDueBeforeUtc` to the slot's due time, as the News refresh scheduler does.
+   Put one tick of the schedule behind `IScheduledWork.RunOnceAsync` and register the scheduler as
+   both a hosted service and `IScheduledWork`, so tests run a tick through `TayOsTestHost.Services`
+   without the hosted loop. The News scheduler reads due owners through Core's
+   `INewsRefreshDueOwners`, which tests replace with a fake.
 5. Save module output with `JobResult.WithSection` under a stable module-owned name. Read it with
    `GetSection` in the owning module, including any fallback for older saved results. Other modules
    and panes use the owner's read API rather than decoding the result themselves.

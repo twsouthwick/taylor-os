@@ -11,10 +11,11 @@ internal sealed class NewsRefreshOptions
 
 internal sealed class NewsRefreshScheduler(
     IOwnerScopeFactory scopes,
+    INewsRefreshDueOwners dueOwners,
     IOptions<NewsRefreshOptions> options,
     TimeProvider time,
     ITransientFailureDetector failures,
-    ILogger<NewsRefreshScheduler> logger) : BackgroundService
+    ILogger<NewsRefreshScheduler> logger) : BackgroundService, IScheduledWork
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -30,7 +31,7 @@ internal sealed class NewsRefreshScheduler(
             {
                 try
                 {
-                    await EnqueueDueAsync(stoppingToken);
+                    await RunOnceAsync(stoppingToken);
                 }
                 catch (Exception ex) when (failures.IsTransient(ex) && !stoppingToken.IsCancellationRequested)
                 {
@@ -54,12 +55,12 @@ internal sealed class NewsRefreshScheduler(
             ScheduledDueBeforeUtc = dueBefore
         };
 
-    internal async Task EnqueueDueAsync(CancellationToken ct)
+    /// <summary>Queues a scheduled refresh for each owner whose News is due.</summary>
+    public async Task RunOnceAsync(CancellationToken ct)
     {
-        await using var scope = await scopes.CreateSystemScopeAsync();
         var now = time.GetUtcNow();
         var dueBefore = now - options.Value.Interval;
-        var due = await ListDueOwnersAsync(scope.ServiceProvider, dueBefore, ct);
+        var due = await dueOwners.ListAsync(dueBefore, ct);
 
         var slot = now.UtcTicks / options.Value.Interval.Ticks;
         foreach (var ownerId in due)
@@ -75,14 +76,15 @@ internal sealed class NewsRefreshScheduler(
             }
         }
     }
+}
 
-    /// <summary>
-    /// Owners with an active feed or a followed OPML list and no News refresh queued, running or finished since
-    /// <paramref name="dueBefore"/>. Only owner IDs cross scopes; the queue rechecks eligibility under the owner's lock.
-    /// </summary>
-    private static async Task<IReadOnlyList<Guid>> ListDueOwnersAsync(IServiceProvider system, DateTimeOffset dueBefore,
-        CancellationToken ct)
+/// <summary>Only owner IDs cross scopes; the queue rechecks eligibility under the owner's lock.</summary>
+internal sealed class NewsRefreshDueOwners(IOwnerScopeFactory scopes) : INewsRefreshDueOwners
+{
+    public async Task<IReadOnlyList<Guid>> ListAsync(DateTimeOffset dueBefore, CancellationToken ct)
     {
+        await using var scope = await scopes.CreateSystemScopeAsync();
+        var system = scope.ServiceProvider;
         await using var db = await system.GetRequiredService<ISystemDbContextFactory>().CreateDbContextAsync(ct);
         var jobs = system.GetRequiredService<IJobStateStore>().Query(db);
         var kind = NewsJobKinds.RefreshNews;
@@ -128,7 +130,7 @@ public static class NewsModule
         public ITayOsBuilder AddNews()
         {
             var services = tayOs.Builder.Services;
-            if (services.Any(d => d.ServiceType == typeof(IHostedService) && d.ImplementationType == typeof(NewsRefreshScheduler)))
+            if (services.Any(d => d.ServiceType == typeof(NewsRefreshScheduler)))
             {
                 return tayOs;
             }
@@ -153,7 +155,10 @@ public static class NewsModule
                 connectionNotUsedMessage: "News refresh does not use a mailbox connection.");
             tayOs.AddNewsDigestAgent(NewsLane);
             services.AddNewsSettings();
-            services.AddHostedService<NewsRefreshScheduler>();
+            services.TryAddSingleton<INewsRefreshDueOwners, NewsRefreshDueOwners>();
+            services.AddSingleton<NewsRefreshScheduler>();
+            services.AddHostedService(sp => sp.GetRequiredService<NewsRefreshScheduler>());
+            services.AddSingleton<IScheduledWork>(sp => sp.GetRequiredService<NewsRefreshScheduler>());
             return tayOs;
         }
     }
