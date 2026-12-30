@@ -50,6 +50,10 @@ and expires rejected sign-ins, returning their saved articles to the feed excerp
 article is due again an hour after it's saved, so advance the clock you pass the store. Set `LeaseHeld` to lose the job lease, `NextSaveFailure` to fail one
 save, and read `Saves` for what each attempt saved. Saves ignore conditional-request state, so keep
 validator and content-hash checks in the RSS and PostgreSQL tests.
+`InMemoryUserPageStore` implements `IUserPageStore` keyed by owner: `Seed`, `SeedLayout` and `MarkSeeded` save
+pages, raw layout JSON and the starter marker without running the rules, and `Pages`, `Layout` and `IsSeeded` read
+them back. A write's changes apply together when it returns. `InMemoryDashboardPreferenceStore` does the same for
+`IDashboardPreferenceStore`. Register them before TayOs.Data's `AddUserPages()`.
 `InMemoryCalendarStore` holds one owner's calendar connections, selections and
 saved previews; tests connect, reconnect or disconnect accounts, complete previews
 and lose leases on it. `InMemorySharedCache` keeps cache entries in process.

@@ -30,6 +30,6 @@ public sealed class DataBoundaryTests
                 || name.StartsWith("Aspire", StringComparison.Ordinal)
                 || name.Equals("os-web", StringComparison.OrdinalIgnoreCase));
         Assert.All(testReferences, name => Assert.Contains(name,
-            new[] { "TayOs.Data.Tests", "TayOs.Data", "TayOs.Core", "TayOs.Jobs", "TayOs.Plugins", "TayOs.Testing.Plugin", "TayOs.Testing.Postgres" }));
+            new[] { "TayOs.Data.Tests", "TayOs.Data", "TayOs.Core", "TayOs.Jobs", "TayOs.Plugins", "TayOs.Testing.Plugin", "TayOs.Testing.Postgres", "TayOs.Testing.Fakes" }));
     }
 }
