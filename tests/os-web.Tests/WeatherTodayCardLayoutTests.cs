@@ -162,6 +162,7 @@ public sealed class WeatherTodayCardLayoutTests : IAsyncLifetime
             ui.CascadeUser(owner, new NoChanges()).Features.Set(inputs);
             ui.Services.AddLogging().AddSingleton<TimeProvider>(new FakeTimeProvider(Now.AddMinutes(10)))
                 .AddSingleton(Substitute.For<IPaneFailures>())
+                .AddBrowserLocalePreferences()
                 .AddSingleton(new PaneRoutes([new WeatherPaneView()]));
             var card = ui.Render<WeatherTodayCard>(parameters => parameters
                 .Add(p => p.Context, new PaneViewContext([], null, default, default, OwnerId: owner)));

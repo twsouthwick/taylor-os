@@ -1,6 +1,4 @@
 using System.Globalization;
-using Microsoft.Extensions.Logging;
-using Microsoft.JSInterop;
 
 namespace TayOs.Components.Panes.Ski;
 
@@ -10,19 +8,9 @@ namespace TayOs.Components.Panes.Ski;
 /// </summary>
 internal static class SkiUnits
 {
-    private const string DeviceModule = "./_content/TayOs.Panes/weather/device.js";
     private const double FeetPerMetre = 3.28084;
     private const double CentimetresPerInch = 2.54;
     private const double MetresPerMile = 1609.344;
-
-    // The United States and its territories use feet.
-    private static readonly HashSet<string> FeetRegions = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "US", "AS", "GU", "MP", "PR", "UM", "VI",
-    };
-
-    public static SkiElevationUnit ForRegion(string? region) =>
-        region is not null && FeetRegions.Contains(region) ? SkiElevationUnit.Feet : SkiElevationUnit.Metres;
 
     public static SkiElevationUnit Effective(SkiElevationUnit? choice, SkiElevationUnit? localeDefault) =>
         choice ?? localeDefault ?? SkiElevationUnit.Metres;
@@ -58,18 +46,13 @@ internal static class SkiUnits
         : string.Create(CultureInfo.InvariantCulture, $"{metres / 1000:N1} km");
 
     /// <summary>Reads the browser locale's default unit, or null when the browser can't say.</summary>
-    internal static async Task<SkiElevationUnit?> ReadLocaleDefaultAsync(IJSRuntime js, ILogger logger, CancellationToken ct)
+    internal static async Task<SkiElevationUnit?> ReadLocaleDefaultAsync(IBrowserLocalePreferences locale, CancellationToken ct)
     {
-        try
+        return await locale.UsesUsCustomaryUnitsAsync(ct) switch
         {
-            await using var module = await js.InvokeAsync<IJSObjectReference>("import", ct, DeviceModule);
-            return ForRegion(await module.InvokeAsync<string?>("getRegion", ct));
-        }
-        catch (Exception ex) when (ex is JSException or JSDisconnectedException or InvalidOperationException
-            or OperationCanceledException or TaskCanceledException)
-        {
-            logger.LogDebug("Could not read the browser locale ({FailureType}); ski elevations show in metres.", ex.GetType().Name);
-            return null;
-        }
+            true => SkiElevationUnit.Feet,
+            false => SkiElevationUnit.Metres,
+            null => null,
+        };
     }
 }

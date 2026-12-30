@@ -20,6 +20,7 @@ internal static class SkiPaneInputs
         var module = typeof(MountainsModule).Assembly;
         if (!services.Any(service => service.ServiceType.Assembly == module))
             return services;
+        services.AddBrowserLocalePreferences();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IConnectionGroup, SkiConnections>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISkiResortCardRegion, SnowRegion>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<ISkiResortCardRegion, SkiSnowDepthCardRegion>());
