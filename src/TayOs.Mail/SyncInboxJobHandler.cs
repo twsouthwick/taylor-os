@@ -17,12 +17,12 @@ internal sealed class SyncInboxJobHandler(
 
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken ct)
     {
-        var ownerId = context.User.Id;
         var mail = UserMail.Of(context.User);
-        var (accounts, inbox) = (mail.Accounts, mail.InboxStore);
+        var (accounts, inbox) = (mail.Accounts, mail.InboxSyncStore);
         var alias = context.Job.ConnectionAlias ?? throw new InvalidOperationException("Inbox sync requires a connection.");
         // Until the grant is read, failures are bound only to the lease; afterwards also to the grant revision.
-        var fence = new InboxWriteFence(null, context.Job.Lease);
+        var lease = context.Job.Lease;
+        var fence = new InboxWriteFence(null, lease.OwnerId, lease.JobId, lease.Token);
         try
         {
             var grant = await accounts.GetGrantAsync(alias, ct)
@@ -39,7 +39,7 @@ internal sealed class SyncInboxJobHandler(
             }
             var changes = account?.Inbox ?? throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
 
-            var (consent, snapshot) = await mail.TriageStore.SyncConsentAsync(alias, grant.Revision, ct);
+            var (consent, snapshot) = await inbox.SyncConsentAsync(alias, grant.Revision, ct);
             var cursor = snapshot ? null : await inbox.GetCursorAsync(alias, ct);
             InboxSyncBatch batch;
             try

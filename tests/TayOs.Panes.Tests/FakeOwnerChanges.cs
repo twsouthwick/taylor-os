@@ -37,6 +37,13 @@ internal sealed class FakeOwnerChanges(Guid currentUser) : IOwnerChanges
     {
         var fired = _pending.Where(pending => pending.Owner == ownerId
             && (pending.Topic == topic || topic.Alias is not null && pending.Topic == topic with { Alias = null })).ToArray();
+        Fire(fired);
+    }
+
+    public void Poll() => Fire(_pending.ToArray());
+
+    private void Fire((Guid Owner, ChangeTopic Topic, Token Token)[] fired)
+    {
         foreach (var pending in fired)
         {
             _pending.Remove(pending);

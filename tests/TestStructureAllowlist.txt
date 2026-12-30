@@ -214,7 +214,6 @@ os-web.Tests/InboxSyncScenarioTests.cs
 os-web.Tests/InboxTriageDatabaseTests.cs
 os-web.Tests/MailFolderSyncScenarioTests.cs
 os-web.Tests/MailModuleTests.cs
-os-web.Tests/MailTabTests.cs
 os-web.Tests/MessageBodySyncScenarioTests.cs
 os-web.Tests/MessageDigestTests.cs
 os-web.Tests/MessageEmbeddingScenarioTests.cs
