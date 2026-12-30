@@ -415,7 +415,7 @@ public sealed class ConnectionsTabTests
     [InlineData("settings/connections/accounts/~QURE", "accounts", "ADD", false)]
     public void ConnectionRoutesRoundTripThroughPaneRoutes(string path, string? group, string? item, bool add)
     {
-        var routes = new PaneRoutes([new SettingsPaneView([new ConnectionsSection()])]);
+        var routes = new PaneRoutes([new ManagePaneView([new ConnectionsSection()])]);
         var destination = group is null ? add ? ConnectionRoutes.Chooser : ConnectionRoutes.List
             : add ? ConnectionRoutes.Add(group)
             : item is null ? ConnectionRoutes.Group(group)
@@ -429,7 +429,7 @@ public sealed class ConnectionsTabTests
     [Fact]
     public void AnEncodedAccountAliasRoundTripsAndTheOldSettingsRoutesAreGone()
     {
-        var routes = new PaneRoutes([new SettingsPaneView([new ConnectionsSection()])]);
+        var routes = new PaneRoutes([new ManagePaneView([new ConnectionsSection()])]);
         var alias = ConnectionRoutes.Item("accounts", "a b/ü");
 
         var href = routes.Href(alias)!;
@@ -458,7 +458,7 @@ public sealed class ConnectionsTabTests
         var failures = Substitute.For<IPaneFailures>();
         failures.IsTransient(Arg.Any<Exception>()).Returns(call => call.Arg<Exception>() is TimeoutException);
         ui.Services.AddLogging()
-            .AddSingleton(new PaneRoutes([new SettingsPaneView(sections)]))
+            .AddSingleton(new PaneRoutes([new ManagePaneView(sections)]))
             .AddSingleton<IEnumerable<ISettingsSection>>(sections)
             .AddSingleton(failures)
             .AddSingleton(host)

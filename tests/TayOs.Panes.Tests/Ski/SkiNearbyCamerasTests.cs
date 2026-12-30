@@ -188,7 +188,7 @@ public sealed class SkiNearbyCamerasTests
         failures.IsTransient(Arg.Any<Exception>()).Returns(call => call.Arg<Exception>() is TimeoutException);
         context.Services.AddLogging().AddSingleton(failures)
             .AddSingleton(clock ?? new FakeTimeProvider(Now))
-            .AddSingleton(new PaneRoutes([new SettingsPaneView([new ConnectionsSection()])]));
+            .AddSingleton(new PaneRoutes([new ManagePaneView([new ConnectionsSection()])]));
         return context;
     }
 

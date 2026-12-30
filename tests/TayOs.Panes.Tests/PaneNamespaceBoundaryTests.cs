@@ -35,7 +35,7 @@ public sealed class PaneNamespaceBoundaryTests
     private static readonly IReadOnlySet<string> Panes = new HashSet<string>(StringComparer.Ordinal)
     {
         "Today", "Calendar", "Tasks", "Mail", "News", "Messages", "Workstreams", "Agents", "Accounts", "Weather", "Traffic", "Ski",
-        "Settings", "Appearance", "Onboarding",
+        "Settings", "Manage", "Appearance", "Onboarding",
     };
 
     private static readonly IReadOnlySet<string> FixturePanes = new HashSet<string>(StringComparer.Ordinal) { "Alpha", "Beta" };
@@ -79,6 +79,7 @@ public sealed class PaneNamespaceBoundaryTests
     [InlineData("News", typeof(NewsSourcesSection), typeof(NewsSourcesSettingsTab))]
     [InlineData("Onboarding", typeof(OnboardingPaneView), typeof(OnboardingTab))]
     [InlineData("Settings", typeof(SettingsPaneView), typeof(SettingsTab))]
+    [InlineData("Manage", typeof(ManagePaneView), typeof(TayOs.Components.Panes.Manage.ManageTab))]
     [InlineData("Ski", typeof(SkiPaneView), typeof(SkiTab))]
     [InlineData("Ski", typeof(SkiResortsSection), typeof(SkiResortsSettingsTab))]
     [InlineData("Tasks", typeof(TasksPaneView), typeof(TasksTab))]

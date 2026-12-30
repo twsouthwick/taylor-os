@@ -171,7 +171,7 @@ public sealed partial class TodayTabTests
         tab.WaitForAssertion(() => Assert.Contains($"You deleted your {(newspaper ? "Newspaper" : "Today")} page.",
             tab.Find("[data-state=page-deleted]").TextContent));
         Assert.Empty(tab.FindAll(".page-layout"));
-        Assert.Contains("Open Settings › Pages", tab.Find("[data-state=page-deleted] button").TextContent);
+        Assert.Contains("Open Manage › Pages", tab.Find("[data-state=page-deleted] button").TextContent);
     }
 
     [Theory]

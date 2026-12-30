@@ -1,0 +1,62 @@
+@namespace TayOs.Components.Panes.Manage
+@inherits PaneComponent
+@inject PaneRoutes Routes
+
+@{
+    var routed = SettingsSections.Routed(Sections).ToArray();
+    var selected = routed.FirstOrDefault(section => section.Id == Navigation?.Current.Section);
+    // A selected connection takes the whole pane width, so its detail can sit beside the list; the breadcrumb leads back.
+    var focused = selected?.Id == ConnectionRoutes.SectionId
+        && (Navigation?.Current == ConnectionRoutes.Chooser || ConnectionRoutes.Read(Navigation?.Current) is not null);
+}
+
+<div class="settings-layout @(selected is null ? null : "settings-layout--section") @(focused ? "settings-layout--focused" : null)">
+    <nav class="settings-sections" aria-label="Manage sections">
+        @if (selected is null)
+        {
+            <h2>Manage</h2>
+        }
+        <ul role="list">
+            @foreach (var section in routed)
+            {
+                var titleId = $"settings-section-title-{section.Id}";
+                var summary = section.Summary;
+                var summaryId = string.IsNullOrWhiteSpace(summary) ? null : $"settings-section-summary-{section.Id}";
+                <li @key="section.Id">
+                    <a href="@Routes.Href(ManagePaneView.Destination(section.Id))"
+                       aria-labelledby="@titleId" aria-describedby="@summaryId"
+                       aria-current="@(section.Id == selected?.Id ? "page" : null)">
+                        <span class="settings-section-icon" aria-hidden="true">@section.Icon</span>
+                        <span class="settings-section-copy">
+                            <span id="@titleId" class="settings-section-title">@section.Title</span>
+                            @if (summaryId is not null)
+                            {
+                                <span id="@summaryId" class="settings-section-summary" title="@summary">@summary</span>
+                            }
+                        </span>
+                    </a>
+                </li>
+            }
+        </ul>
+    </nav>
+    @if (selected is not null)
+    {
+        <div class="settings-page" @key="selected.Id">
+            <a class="settings-back" href="@Routes.LandingHref(ManagePaneView.PaneId)"><span aria-hidden="true">‹</span> Manage</a>
+            @if (focused)
+            {
+                <nav class="settings-breadcrumb" aria-label="Breadcrumb">
+                    <ol role="list">
+                        <li><a href="@Routes.LandingHref(ManagePaneView.PaneId)">Manage</a></li>
+                        <li><span aria-hidden="true">›</span> <a href="@Routes.Href(ConnectionRoutes.List)">@selected.Title</a></li>
+                    </ol>
+                </nav>
+            }
+            @selected.Content(Context)
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<ISettingsSection> Sections { get; set; } = [];
+}

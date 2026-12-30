@@ -71,7 +71,7 @@ public sealed class AccountSetupBrowserTests
         await page.GetByRole(AriaRole.Link, new() { Name = "Add connection", Exact = true }).PressAsync("Enter");
         var chooser = page.GetByRole(AriaRole.Region, new() { Name = "What do you want to bring in?" });
         await Expect(chooser).ToBeVisibleAsync();
-        await Expect(page.GetByRole(AriaRole.Navigation, new() { Name = "Settings sections" })).ToBeHiddenAsync();
+        await Expect(page.GetByRole(AriaRole.Navigation, new() { Name = "Manage sections" })).ToBeHiddenAsync();
         if (width < 1280)
             await Expect(page.Locator(".pane-layout__detail:popover-open .pane-layout__sheet-title")).ToBeFocusedAsync();
         await chooser.GetByRole(AriaRole.Link, new() { Name = "Connect an account Bring in mail, calendars or tasks." }).PressAsync("Enter");
@@ -104,6 +104,12 @@ public sealed class AccountSetupBrowserTests
         await CancelAsync(page, origin, "/get-started#dashboard-heading");
 
         accounts.Accounts = [Saved("first", Other), Saved("second", Source)];
+        var callback = new Uri(origin, "/settings/connections/accounts?accounts=connected").AbsoluteUri;
+        await page.GotoAsync(callback);
+        await Expect(page).ToHaveURLAsync(callback);
+        await Expect(page.GetByText("Account connected. Data appears after the first sync.")).ToBeVisibleAsync();
+        await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Dashboard: Manage", Level = 1 })).ToBeAttachedAsync();
+
         await page.GotoAsync(new Uri(origin, "/settings/connections").AbsoluteUri);
         await Expect(page.Locator(".pane-sidebar").GetByRole(AriaRole.Link, new() { Name = "Accounts", Exact = true, IncludeHidden = true }))
             .ToHaveCountAsync(0);
@@ -182,7 +188,7 @@ public sealed class AccountSetupBrowserTests
         builder.Services.AddAuthorizationBuilder().AddPolicy(OwnerIdentity.Policy, policy => policy.RequireAuthenticatedUser());
         builder.Services.AddAntiforgery();
         builder.Services.AddPaneNotifications()
-            .AddPaneView<TodayPaneView>().AddPaneView<OnboardingPaneView>().AddPaneView<FixtureCalendarView>().AddPaneView<SettingsPaneView>()
+            .AddPaneView<TodayPaneView>().AddPaneView<OnboardingPaneView>().AddPaneView<FixtureCalendarView>().AddPaneView<ManagePaneView>()
             .AddSettingsSection<TayOs.Components.Panes.Settings.ConnectionsSection>().AddSettingsSection<AccountsSection>()
             .AddScoped<ConnectionGroups>().AddSingleton<IConnectionGroup, AccountConnectionGroup>();
         var calendars = Substitute.For<ICalendarPaneSource>();

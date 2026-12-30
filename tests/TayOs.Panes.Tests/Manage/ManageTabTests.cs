@@ -2,13 +2,13 @@ using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Components.Panes;
-using TayOs.Components.Panes.Settings;
+using TayOs.Components.Panes.Manage;
 using Xunit;
 
-namespace TayOs.Panes.Tests.Settings;
+namespace TayOs.Panes.Tests.Manage;
 
 [Trait("Category", "Unit")]
-public sealed class SettingsTabTests
+public sealed class ManageTabTests
 {
     private static readonly ISettingsSection[] Sections = [new SecondSection(), new FirstSection()];
 
@@ -16,10 +16,10 @@ public sealed class SettingsTabTests
     public void IndexListsSectionsInRegistrationOrderWithTheirOwnIconsAndOptionalSummaries()
     {
         using var ui = CreateContext();
-        var tab = Render(ui, new("settings"));
-        const string Index = "nav[aria-label='Settings sections']";
+        var tab = Render(ui, new("manage"));
+        const string Index = "nav[aria-label='Manage sections']";
 
-        Assert.Equal("Settings", tab.Find($"{Index} h2").TextContent);
+        Assert.Equal("Manage", tab.Find($"{Index} h2").TextContent);
         Assert.Equal(["./settings/second", "./settings/first"],
             tab.FindAll($"{Index} ul > li > a").Select(link => link.GetAttribute("href")));
         Assert.Equal(["Second", "First"],
@@ -35,13 +35,13 @@ public sealed class SettingsTabTests
     public void DetailRouteMarksItsSectionAndPlacesTheBackLinkBeforeTheSectionControls()
     {
         using var ui = CreateContext();
-        var tab = Render(ui, new("settings", "first", ItemId: "edit"));
+        var tab = Render(ui, new("manage", "first", ItemId: "edit"));
 
-        var current = Assert.Single(tab.FindAll("nav[aria-label='Settings sections'] a[aria-current=page]"));
+        var current = Assert.Single(tab.FindAll("nav[aria-label='Manage sections'] a[aria-current=page]"));
         Assert.Equal("./settings/first", current.GetAttribute("href"));
         var back = tab.Find(".settings-page > a:first-child");
-        Assert.Equal("./settings", back.GetAttribute("href"));
-        Assert.Equal("‹ Settings", back.TextContent.Trim());
+        Assert.Equal("./manage", back.GetAttribute("href"));
+        Assert.Equal("‹ Manage", back.TextContent.Trim());
         Assert.Equal("First", tab.Find(".settings-page h2").TextContent);
         Assert.Equal("Selected detail: edit", tab.Find("[aria-label='Main content']").TextContent);
     }
@@ -51,14 +51,14 @@ public sealed class SettingsTabTests
     {
         ISettingsSection[] sections = [new ConnectionsFixture(), new FirstSection { Group = "places" }, new SecondSection()];
         using var ui = CreateContext(sections);
-        var tab = Render(ui, new("settings"), sections);
+        var tab = Render(ui, new("manage"), sections);
         var routes = ui.Services.GetRequiredService<PaneRoutes>();
 
         Assert.Equal(["./settings/connections", "./settings/second"],
-            tab.FindAll("nav[aria-label='Settings sections'] a").Select(link => link.GetAttribute("href")));
+            tab.FindAll("nav[aria-label='Manage sections'] a").Select(link => link.GetAttribute("href")));
         Assert.Null(routes.Match("settings/first"));
         Assert.Null(routes.Match("settings/first/edit"));
-        Assert.Equal(new PaneDestination("settings", "second"), routes.Match("settings/second"));
+        Assert.Equal(new PaneDestination("manage", "second"), routes.Match("settings/second"));
     }
 
     [Fact]
@@ -74,15 +74,15 @@ public sealed class SettingsTabTests
         var selected = Render(ui, ConnectionRoutes.Item("accounts", "work"), sections);
         Assert.Contains("settings-layout--focused", selected.Find(".settings-layout").ClassList);
         var breadcrumb = selected.Find(".settings-page nav[aria-label='Breadcrumb']");
-        Assert.Equal("Settings › Connections", string.Join(" ", breadcrumb.TextContent.Split(default(char[]),
+        Assert.Equal("Manage › Connections", string.Join(" ", breadcrumb.TextContent.Split(default(char[]),
             StringSplitOptions.RemoveEmptyEntries)));
-        Assert.Equal(["./settings", "./settings/connections"], breadcrumb.QuerySelectorAll("a").Select(link => link.GetAttribute("href")));
+        Assert.Equal(["./manage", "./settings/connections"], breadcrumb.QuerySelectorAll("a").Select(link => link.GetAttribute("href")));
     }
 
     private static BunitContext CreateContext(ISettingsSection[]? sections = null)
     {
         var ui = new BunitContext();
-        ui.Services.AddSingleton(new PaneRoutes([new SettingsPaneView(sections ?? Sections)]));
+        ui.Services.AddSingleton(new PaneRoutes([new ManagePaneView(sections ?? Sections)]));
         return ui;
     }
 
@@ -90,7 +90,7 @@ public sealed class SettingsTabTests
         ISettingsSection[]? sections = null) =>
         ui.Render<CascadingValue<PaneNavigation>>(parameters => parameters
             .Add(cascade => cascade.Value, new(destination, default))
-            .AddChildContent<SettingsTab>(tab => tab
+            .AddChildContent<ManageTab>(tab => tab
                 .Add(component => component.Context, new([], null, default, default))
                 .Add(component => component.Sections, sections ?? Sections)));
 

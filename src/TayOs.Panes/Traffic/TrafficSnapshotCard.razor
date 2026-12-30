@@ -28,11 +28,11 @@
     }
     else if (camera.SourceName is null)
     {
-        <p class="traffic-camera__missing" data-state="traffic-snapshot-no-source">This camera's source is no longer available. Remove it in Settings.</p>
+        <p class="traffic-camera__missing" data-state="traffic-snapshot-no-source">This camera's source is no longer available. Remove it in Manage.</p>
     }
     else if (snapshot.State == TrafficSnapshotState.NotListed)
     {
-        <p class="traffic-camera__missing" data-state="traffic-snapshot-not-listed">No longer listed by @camera.SourceName. Remove it in Settings.</p>
+        <p class="traffic-camera__missing" data-state="traffic-snapshot-not-listed">No longer listed by @camera.SourceName. Remove it in Manage.</p>
     }
     else
     {
