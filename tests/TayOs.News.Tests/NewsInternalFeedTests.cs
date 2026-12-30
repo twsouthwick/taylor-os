@@ -128,7 +128,7 @@ public sealed class NewsInternalFeedTests
             tayOs => Configure(tayOs, Guid.NewGuid(), address), realTransport: true);
 
         // Act
-        var error = Record.Exception(() => test.Host.Services.GetRequiredService<IStartupValidator>().Validate());
+        var error = await Record.ExceptionAsync(() => test.Host.Services.GetRequiredService<IAsyncStartupValidator>().ValidateAsync(default));
 
         // Assert
         Assert.Contains("News:InternalFeeds requires", Assert.IsType<OptionsValidationException>(error).Message);
