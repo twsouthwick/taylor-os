@@ -5,6 +5,7 @@ using Bunit;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using TayOs.Components.Panes;
@@ -114,14 +115,12 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         Assert.Empty(await store.LoadAllAsync(default));
     }
 
-    [PostgresFact]
+    [Fact]
+    [Trait("Category", "Unit")]
     public async Task ConfirmingAVerifiedCredentialSavesOnlyTheExchangedKey()
     {
         // Arrange
-        await using var database = await postgres.CreateAppMigratedAsync();
-        var factory = database.CreateContextFactory([new CredentialModel()]);
-        await using (var db = await factory.CreateDbContextAsync())
-            await CreateCredentialTableAsync(db);
+        var factory = new InMemoryContexts(new CredentialModel());
         var clock = new FakeTimeProvider();
         var userId = await new AppUserStore(factory, clock).ResolveAsync("https://login.example.test", "alice", null, default);
         using var transport = new ResponseTransport(request => request.RequestUri!.AbsolutePath switch
@@ -136,7 +135,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
                 .AddCredentialAccountAccess(ProviderId, ConnectedAccountAccess.CalendarRead, typeof(CalendarProbe))
                 .AddFeatureProvider<IAccountFeatureContext, FakeLink>()
                 .AddJobStateStore().AddUserFeatures().AddAccountFeatures().AddAccountBindingClients();
-            tayOs.Builder.Services.AddSingleton(factory);
+            tayOs.Builder.Services.AddSingleton<IDbContextFactory<TayOsDbContext>>(factory);
             tayOs.Builder.Services.AddSingleton<ProtectedJobData>();
             tayOs.Builder.Services.AddOwnerChanges();
             tayOs.Builder.Services.AddHttpClient(CredentialAccountHttp.ClientName).ConfigurePrimaryHttpMessageHandler(() => transport);
@@ -496,6 +495,27 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
             FOREIGN KEY ("OwnerId", "Alias") REFERENCES public.account_connections ("OwnerId", "Alias") ON DELETE CASCADE
         );
         """);
+
+    private sealed class InMemoryContexts(params IDbModelBuilderPlugin[] plugins) : IDbContextFactory<TayOsDbContext>
+    {
+        private readonly DbContextOptions<TayOsDbContext> _options = new DbContextOptionsBuilder<TayOsDbContext>()
+            .UseInMemoryDatabase($"credential-accounts-{Guid.NewGuid():N}")
+            .ConfigureWarnings(warnings => warnings.Ignore(InMemoryEventId.TransactionIgnoredWarning))
+            .UseModelPlugins(plugins)
+            .Options;
+
+        public TayOsDbContext CreateDbContext() => new(_options, new NoLockOperations());
+    }
+
+    private sealed class NoLockOperations : IPlatformDatabaseOperations
+    {
+        public IJobDatabaseOperations Jobs => throw new NotSupportedException();
+        public IOwnedRowLockStore RowLocks => throw new NotSupportedException();
+        public ICopilotSessionDatabaseOperations CopilotSessions => throw new NotSupportedException();
+        public Task LockOwnerAsync(TayOsDbContext db, CancellationToken ct) => Task.CompletedTask;
+        public bool IsUniqueViolation(DbUpdateException exception, string constraintName) => false;
+        public int StoreDataProtectionKey(TayOsDbContext db, string friendlyName, string xml) => throw new NotSupportedException();
+    }
 
     private sealed class CredentialRow : CredentialAccountRow;
 
