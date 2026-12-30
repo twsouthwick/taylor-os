@@ -226,6 +226,30 @@ public sealed class TayOsUserFeaturesTests
     }
 
     [Fact]
+    public async Task FencedBindingIgnoresStaleKeyedEntriesEvenBeforeInvalidation()
+    {
+        var builder = NewAccountBuilder();
+        var grant = Grant("a", "home");
+        var store = AddAccountStore(builder, "home", grant);
+        AddAccountBinder(builder);
+        using var host = builder.Build();
+        await using var user = await host.Services.OpenUserAsync(Guid.NewGuid());
+        var cached = Assert.IsAssignableFrom<IConnectedAccount>(user.Account(grant.ConnectionId));
+
+        var changed = grant with { Revision = Guid.NewGuid() };
+        store.GetGrantAsync(grant.ConnectionId, Arg.Any<CancellationToken>()).Returns(changed);
+        Assert.Equal((null, AccountGrantBindingStatus.RevisionChanged),
+            await user.BindAccountAsync(grant.ConnectionId, grant.Revision, default));
+        Assert.Equal(AccountGrantBindingStatus.Bound,
+            (await user.BindAccountAsync(grant.ConnectionId, changed.Revision, default)).Status);
+
+        store.GetGrantAsync(grant.ConnectionId, Arg.Any<CancellationToken>()).Returns((AccountGrant?)null);
+        Assert.Equal((null, AccountGrantBindingStatus.GrantMissing),
+            await user.BindAccountAsync(grant.ConnectionId, changed.Revision, default));
+        Assert.Same(cached, user.Account(grant.ConnectionId));
+    }
+
+    [Fact]
     public async Task AccountChangesReplaceOnlyTheInvalidatedEntryAndReconcileConnections()
     {
         var owner = Guid.NewGuid();
@@ -410,7 +434,7 @@ public sealed class TayOsUserFeaturesTests
     private static HostApplicationBuilder NewAccountBuilder()
     {
         var builder = NewBuilder();
-        builder.TayOs.AddUserFeatures().AddConnectedAccountResolver();
+        builder.TayOs.AddUserFeatures().AddAccountFeatures().AddAccountBindingClients();
         return builder;
     }
 

@@ -216,8 +216,8 @@ See [dashboard jobs](../../src/os-web/Data/README.md#dashboard-jobs) for the que
 Agent runs live in `TayOs.Agents`, registered with `builder.TayOs.AddAgents()`. The dashboard reaches them only through the
 Core contracts in `TayOs.Services.Agents`; a module's entry point starts its agent workflow through
 `IAgentWorkflowEntryPoints` (the News digest's host adapter does). Mail, Calendar and News register their own read tools and
-scope providers. The runner checks the selected source through its provider; Mail and Calendar fence against the host's
-`IConnectedAccountRevisions`, Calendar also checks the inclusion revision, and News checks the public feed's access revision.
+scope providers. The runner checks the selected source through its provider; Mail and Calendar fence against the user's
+stored account grants, Calendar also checks the inclusion revision, and News checks the public feed's access revision.
 Without one of those modules, its optional tools appear unavailable and runs can start with the other sources.
 
 The module's scoped `AgentRunService.StartAsync` accepts an explicitly authorized start with a caller-stable

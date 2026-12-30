@@ -83,9 +83,9 @@ public sealed class AgentModuleCompositionTests(PostgresFixture postgres)
             }, NullChangeToken.Singleton),
             new ConnectedAccount("unreadable", kind, "Unshared", new FeatureCollection(), NullChangeToken.Singleton)
         ];
-        var grants = Substitute.For<IConnectedAccountRevisions>();
-        grants.ReadAsync<IInboxChangesFeature>(Arg.Any<ITayOsUser>(), "inbox", Arg.Any<CancellationToken>()).Returns(Guid.NewGuid());
-        grants.ReadAsync<ICalendarReadFeature>(Arg.Any<ITayOsUser>(), "calendar", Arg.Any<CancellationToken>()).Returns(Guid.NewGuid());
+        var grants = Substitute.For<IUserAccountGrants>();
+        grants.ReadRevisionAsync<IInboxChangesFeature>("inbox", Arg.Any<CancellationToken>()).Returns(Guid.NewGuid());
+        grants.ReadRevisionAsync<ICalendarReadFeature>("calendar", Arg.Any<CancellationToken>()).Returns(Guid.NewGuid());
         var chat = new RecordingChat();
 
         var builder = Host.CreateEmptyApplicationBuilder(null);
@@ -202,7 +202,7 @@ public sealed class AgentModuleCompositionTests(PostgresFixture postgres)
         }
     }
 
-    private sealed class SyntheticSources(IConnectedAccount[] accounts, ICalendarAgenda agenda, IChatClient chat)
+    private sealed class SyntheticSources(IConnectedAccount[] accounts, ICalendarAgenda agenda, IChatClient chat, IUserAccountGrants grants)
         : IFeatureProvider<IUserFeatureContext>
     {
         public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
@@ -210,6 +210,7 @@ public sealed class AgentModuleCompositionTests(PostgresFixture postgres)
             foreach (var account in accounts)
                 context.Host.Features.AddKeyed(account.Alias, account);
             context.Host.Features.Set(chat);
+            context.Host.Features.Set(grants);
             if (context.Host.Features.Get<ICalendarAgenda>() is not null)
                 context.Host.Features.Set(agenda);
             return next();

@@ -413,7 +413,7 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
             services.AddTaylorOsExecutionScopes();
             services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
             services.AddJobSystemStore();
-            builder.TayOs.AddConnectedAccountResolver().UseFakeAccountLinks(optIn: false);
+            builder.TayOs.AddAccountFeatures().AddAccountBindingClients().UseFakeAccountLinks(optIn: false);
             services.AddSingleton<ConnectedAccountScopes>();
             services.AddSingleton(new ConnectedAccountSettings(builder.TayOs.AccountProviders, _ => null));
             services.AddKeyedScoped<IAccountProvider>(Provider.Kind.Id, (_, _) => ProviderUnavailable ? null! : Provider);

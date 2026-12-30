@@ -39,7 +39,7 @@
 **Host infrastructure, not provider authoring:** Host creators use
 [`IFeatureChain<TContext>.AddFeaturesAsync(context, ct)`](../../src/TayOs.Plugins/FeatureChain.cs) before
 handing out the host. `AddFeaturePolicy<TContext, TProvider>()` in the same file is for host-owned
-invariants such as the [account grant filter](../../src/os-web/Services/ConnectedAccountResolver.cs).
+invariants such as the [account grant filter](../../src/TayOs.Data/ConnectedAccountResolver.cs).
 
 ### Ordering and lifetime
 

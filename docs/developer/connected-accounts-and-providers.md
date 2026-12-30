@@ -80,10 +80,12 @@ reconnect their accounts.
 
 `account.Access` describes the granted access for display, not authorization.
 Jobs that fence their work on a revision use
-`IConnectedAccountRevisions.BindAsync(alias, revision, ct)` instead of the scope's entry. It reads
+`user.BindAccountAsync(alias, revision, ct)` instead of the scope's keyed entry. It reads
 the matching stored grant, then passes it to `IConnectedAccountBinder` without another grant query.
 It reports a changed revision separately from a missing grant or unavailable provider. The scope and
-job paths both use the same account chain and its scope filter.
+job paths both use the same platform account chain and its scope filter. For admission checks,
+`user.ReadAccountRevisionAsync<TFeature>(alias, ct)` returns the current stored revision only if
+the account binds the required feature.
 
 Read a feature with
 `account.Inbox`, `account.Conversations`, `account.MessageLink`, `account.Calendar`,

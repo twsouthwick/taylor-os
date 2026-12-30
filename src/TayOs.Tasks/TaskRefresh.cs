@@ -8,8 +8,7 @@ using TayOs.Services;
 
 namespace TayOs.Tasks;
 
-internal sealed class TaskRefresh(IConnectedAccountRevisions revisions,
-    IJobStateStore jobs, TimeProvider clock, IOwnerChangePublisher changes) : IJobHandler<DashboardJobPayload>
+internal sealed class TaskRefresh(IJobStateStore jobs, TimeProvider clock, IOwnerChangePublisher changes) : IJobHandler<DashboardJobPayload>
 {
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken ct)
     {
@@ -17,7 +16,7 @@ internal sealed class TaskRefresh(IConnectedAccountRevisions revisions,
         var connection = context.Connection ?? throw ConnectionChanged();
         var alias = connection.Alias;
         var (source, generation) = await BeginReadAsync(store, context, alias, ct);
-        var (account, binding) = await revisions.BindAsync(context.User, alias, source.Revision, ct);
+        var (account, binding) = await context.User.BindAccountAsync(alias, source.Revision, ct);
         if (binding == AccountGrantBindingStatus.GrantMissing)
             throw Unavailable();
         if (binding == AccountGrantBindingStatus.RevisionChanged)
@@ -139,7 +138,7 @@ internal sealed class TaskRefresh(IConnectedAccountRevisions revisions,
         new("tasks_unavailable", "The Tasks source is unavailable.");
 }
 
-internal sealed class TaskRefreshAdmission(IConnectedAccountState accounts, IConnectedAccountRevisions revisions, IJobStateStore jobs)
+internal sealed class TaskRefreshAdmission(IConnectedAccountState accounts, IJobStateStore jobs)
     : IJobAdmissionPolicy, IJobRetryPolicy
 {
     public JobKind Kind => TaskJobKinds.Refresh;
@@ -147,7 +146,7 @@ internal sealed class TaskRefreshAdmission(IConnectedAccountState accounts, ICon
     public async Task<JobAdmissionDecision> AdmitAsync(ITayOsUser user, TabWorkRequest request, TayOsDbContextBase db, CancellationToken ct)
     {
         if (request.ConnectionAlias is not { } alias || await TaskStore.AccountAsync(accounts, db, alias, ct) is not { } state ||
-            (await revisions.BindAsync(user, alias, state.Revision, ct)).Account?.Features.Get<ITaskReadFeature>() is null)
+            (await user.BindAccountAsync(alias, state.Revision, ct)).Account?.Features.Get<ITaskReadFeature>() is null)
             throw new InvalidOperationException("Select an owned account with Tasks read access.");
         return new(alias);
     }

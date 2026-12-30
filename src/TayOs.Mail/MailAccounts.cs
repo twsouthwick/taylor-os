@@ -15,8 +15,7 @@ internal sealed record MailGrant
 /// Reads the current owner's connection state for mail work, and resolves the account's bound features. A feature is
 /// bound for the grant current when it's resolved; writes stay fenced on the revision read here.
 /// </summary>
-internal sealed class MailAccounts(ITayOsUser user, MailPlatform platform,
-    IConnectedAccountRevisions revisions)
+internal sealed class MailAccounts(ITayOsUser user, MailPlatform platform)
 {
     public async Task<MailGrant?> GetGrantAsync(string alias, CancellationToken ct)
     {
@@ -31,10 +30,10 @@ internal sealed class MailAccounts(ITayOsUser user, MailPlatform platform,
         (await BindGrantAsync(grant, ct)).Account;
 
     public async Task<IConnectedAccount?> BindAsync(string alias, Guid revision, CancellationToken ct) =>
-        (await revisions.BindAsync(user, alias, revision, ct)).Account;
+        (await user.BindAccountAsync(alias, revision, ct)).Account;
 
     public Task<(IConnectedAccount? Account, AccountGrantBindingStatus Status)> BindGrantAsync(MailGrant grant, CancellationToken ct) =>
-        revisions.BindAsync(user, grant.Alias, grant.Revision, ct);
+        user.BindAccountAsync(grant.Alias, grant.Revision, ct);
 
     /// <summary>Makes content cached with the connection's earlier grant unreachable.</summary>
     public async Task InvalidateCacheAsync(string alias, CancellationToken ct)

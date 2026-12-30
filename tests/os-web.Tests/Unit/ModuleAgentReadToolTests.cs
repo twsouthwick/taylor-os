@@ -21,9 +21,10 @@ public sealed class ModuleAgentReadToolTests
         var mailRevision = Guid.NewGuid();
         var calendarRevision = Guid.NewGuid();
         var selectionRevision = Guid.NewGuid();
-        var revisions = Substitute.For<IConnectedAccountRevisions>();
-        revisions.ReadAsync<IInboxChangesFeature>(user, "inbox", Arg.Any<CancellationToken>()).Returns(mailRevision);
-        revisions.ReadAsync<ICalendarReadFeature>(user, "calendar", Arg.Any<CancellationToken>()).Returns(calendarRevision);
+        var grants = Substitute.For<IUserAccountGrants>();
+        grants.ReadRevisionAsync<IInboxChangesFeature>("inbox", Arg.Any<CancellationToken>()).Returns(mailRevision);
+        grants.ReadRevisionAsync<ICalendarReadFeature>("calendar", Arg.Any<CancellationToken>()).Returns(calendarRevision);
+        user.Features.Set(grants);
         var agenda = Substitute.For<ICalendarAgenda>();
         agenda.ReadIncludedCalendarAsync("calendar", "primary", Arg.Any<CancellationToken>())
             .Returns(new CalendarReadSelection(new("primary", "Selected", []), selectionRevision));
@@ -37,7 +38,6 @@ public sealed class ModuleAgentReadToolTests
         builder.Services.AddSingleton(Substitute.For<IOwnerChangePublisher>());
         builder.Services.AddSingleton(Substitute.For<IJobStateStore>());
         builder.Services.AddSingleton(Substitute.For<IConnectedAccountState>());
-        builder.Services.AddSingleton(revisions);
         using var services = builder.Services.BuildServiceProvider();
         using var scope = services.CreateScope();
         Assert.Null(scope.ServiceProvider.GetService<ITayOsUser>());

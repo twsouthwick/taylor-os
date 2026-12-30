@@ -1,3 +1,5 @@
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
 namespace TayOs.Services;
 
 /// <summary>
@@ -42,5 +44,47 @@ internal sealed class DelegatedAccessTokens(IProviderAccountStore accounts, Conn
         }
         grant = saved ?? grant with { Tokens = refreshed };
         return refreshed.AccessToken;
+    }
+}
+
+internal sealed class AccountBindingClients(ConnectedAccountSettings settings, IDelegatedTokenRefresher tokenRefresher,
+    IHttpClientFactory http, CredentialAccountHttp credentials, TimeProvider time, ILogger<ConnectedAccountResolver> logger) : IAccountBindingClients
+{
+    internal const string HttpClientName = "TaylorOS.InboxSync";
+
+    public HttpClient CreateCredentialClient(ServerAccountCredential credential, Func<CancellationToken, Task> rejected,
+        bool needsUpdate, Func<CancellationToken, Task> checkConnection) =>
+        credentials.Create(credential, rejected, needsUpdate, checkConnection);
+
+    public (HttpClient Client, IAccessTokenSource Tokens, bool IsCurrentClient) CreateDelegatedClient(
+        IProviderAccountStore store, AccountGrant grant, Func<CancellationToken, Task> checkConnection)
+    {
+        var client = http.CreateClient(HttpClientName);
+        var tokens = new DelegatedAccessTokens(store, settings, tokenRefresher, time, logger, grant, client, checkConnection);
+        return (client, tokens, settings.Find(grant.Provider)?.Provider.ClientId == grant.Tokens.ClientId);
+    }
+}
+
+internal static class AccountBindingClientsExtensions
+{
+    extension(ITayOsBuilder tayOs)
+    {
+        internal ITayOsBuilder AddAccountBindingClients()
+        {
+            var services = tayOs.Builder.Services;
+            services.TryAddSingleton<IDelegatedTokenRefresher, DelegatedTokenRefresher>();
+            services.TryAddScoped<IAccountBindingClients, AccountBindingClients>();
+            services.TryAddSingleton<CredentialAccountHttp>();
+            services.AddHttpClient(CredentialAccountHttp.ClientName)
+                .ConfigurePrimaryHttpMessageHandler(CredentialAccountHttp.CreateTransport)
+                .RemoveAllLoggers();
+            services.AddHttpClient(AccountBindingClients.HttpClientName, client =>
+                {
+                    client.Timeout = TimeSpan.FromSeconds(30);
+                    client.MaxResponseContentBufferSize = 16 * 1024 * 1024;
+                })
+                .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+            return tayOs;
+        }
     }
 }
