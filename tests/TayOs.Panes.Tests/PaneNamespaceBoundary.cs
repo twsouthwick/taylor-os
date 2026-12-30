@@ -224,7 +224,23 @@ public static class PaneNamespaceBoundary
         yield return type;
     }
 
-    // String constants a type declares or loads: const and static field values, attribute arguments and ldstr operands in
+    public static string? ReadStringConstant(FieldInfo field)
+    {
+        if (!field.IsLiteral || field.FieldType != typeof(string))
+            return null;
+
+        try
+        {
+            return (string?)field.GetRawConstantValue();
+        }
+        catch (NotSupportedException)
+        {
+            // Coverage instrumentation can leave a literal field without a readable constant value.
+            return null;
+        }
+    }
+
+    // String constants a type declares or loads: const field values, attribute arguments and ldstr operands in
     // its own method bodies. Nested and compiler-generated types report their own literals.
     public static IEnumerable<PaneLiteral> StringLiteralsOf(Type type)
     {
@@ -238,7 +254,7 @@ public static class PaneNamespaceBoundary
             yield return literal;
         foreach (var field in type.GetFields(Declared))
         {
-            if (field.IsLiteral && field.GetRawConstantValue() is string value)
+            if (ReadStringConstant(field) is { } value)
                 yield return new(value, $"{name}.{field.Name}");
             foreach (var literal in FromAttributes(field.CustomAttributes, $"{name}.{field.Name}"))
                 yield return literal;

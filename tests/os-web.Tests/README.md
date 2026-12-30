@@ -86,6 +86,17 @@ dotnet test tests/TayOs.Data.Tests/TayOs.Data.Tests.csproj
 dotnet test tests/TayOs.Panes.Tests/TayOs.Panes.Tests.csproj
 ```
 
+Run the same unit suite with the built-in collector using
+`dotnet test taylor-os.slnx --filter 'Category!=Integration' --collect 'Code Coverage'`.
+For file fixtures copied to the test output, set their `TargetPath` to the relative item path so
+MSBuild preserves the `Fixtures/` directory through symlinks. Resolve fixtures from
+`AppContext.BaseDirectory`, not from the working directory or the source checkout.
+
+On Linux, if the checkout is reached through a symlink such as `/home`, run `cd -P .` from
+the repository root and use the relative solution path above. Passing an absolute symlinked
+solution path can fail in the Razor source generator before tests run
+([#957](https://github.com/twsouthwick/taylor-os/issues/957)).
+
 To run just one pane's tests, add a namespace filter such as
 `--filter 'FullyQualifiedName~TayOs.Panes.Tests.Calendar'`. To run just the boundary checks,
 use `--filter 'FullyQualifiedName~PaneNamespaceBoundaryTests'` in the same project.
