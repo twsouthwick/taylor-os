@@ -381,6 +381,30 @@ public sealed class CustomPagesSettingsTabTests
         Assert.Equal("list", harness.Tab.Find(".pane-layout__grid").GetAttribute("data-view"));
     }
 
+    [Fact]
+    public async Task OnANarrowPaneAnUnavailableListCanBeRetriedFromTheOpenPage()
+    {
+        // Arrange
+        var pages = new PagesFake(Page("a", "Alpha")) { ListFailure = new TimeoutException() };
+        await using var context = CreateContext(pages);
+        var module = context.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js");
+        module.Setup<bool>("openDetail", _ => true).SetResult(true);
+        module.Setup<bool>("hasSelection", _ => true).SetResult(true);
+        module.SetupVoid("focusDetail", _ => true).SetVoidResult();
+        module.SetupVoid("restoreList", _ => true).SetVoidResult();
+        var harness = Harness.Render(context, PagesPaneView.Page("a"));
+        Assert.Contains("temporarily unavailable", harness.Tab.Find(".pane-layout__detail [data-state=pages-unavailable]").TextContent);
+        Assert.Equal("detail", harness.Tab.Find(".pane-layout__grid").GetAttribute("data-view"));
+        pages.ListFailure = null;
+
+        // Act
+        await Button(harness.Tab, "Try again").ClickAsync(new());
+
+        // Assert
+        Assert.Equal("detail", harness.Tab.Find(".pane-layout__grid").GetAttribute("data-view"));
+        Assert.Equal("Alpha", harness.Tab.Find(".pane-layout__detail .custom-page-head h3").TextContent);
+    }
+
     [Theory]
     [InlineData("pages", null, null)]
     [InlineData("pages/new", "new", null)]
@@ -458,8 +482,11 @@ public sealed class CustomPagesSettingsTabTests
         public List<CustomPage> Pages { get; } = [.. pages];
         public Exception? Failure { get; set; }
 
-        public Task<IReadOnlyList<CustomPage>> ListAsync(CancellationToken ct) =>
-            Task.FromResult<IReadOnlyList<CustomPage>>([.. Pages.Select((page, i) => page with { Order = i })]);
+        public Exception? ListFailure { get; set; }
+
+        public Task<IReadOnlyList<CustomPage>> ListAsync(CancellationToken ct) => ListFailure is { } failure
+            ? Task.FromException<IReadOnlyList<CustomPage>>(failure)
+            : Task.FromResult<IReadOnlyList<CustomPage>>([.. Pages.Select((page, i) => page with { Order = i })]);
 
         public Task<CustomPage?> GetAsync(string pageId, CancellationToken ct) => Task.FromResult(Pages.FirstOrDefault(page => page.Id == pageId));
 

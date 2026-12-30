@@ -126,15 +126,17 @@ public sealed class CustomPagesSettingsTab : ControlPane
         if (_notice is { } notice)
             yield return new PaneStateControl("pages-notice", messages, PaneStateKind.Notice, notice, _noticeAction);
 
+        // With a page or the new page form open, the state goes in the detail, which is all a narrow pane shows.
+        var state = DetailOpen ? PaneRegion.Detail : PaneRegion.Main;
         if (_loadFailed)
         {
-            yield return new PaneStateControl("pages-unavailable", PaneRegion.Main, PaneStateKind.Error,
+            yield return new PaneStateControl("pages-unavailable", state, PaneStateKind.Error,
                 "Your pages are temporarily unavailable.", new("Try again", Handle(LoadAsync)));
             yield break;
         }
         if (_pages is not { } pages)
         {
-            yield return new PaneStateControl("pages-loading", PaneRegion.Main, PaneStateKind.Loading, "Loading your pages…");
+            yield return new PaneStateControl("pages-loading", state, PaneStateKind.Loading, "Loading your pages…");
             yield break;
         }
 
@@ -318,9 +320,13 @@ public sealed class CustomPagesSettingsTab : ControlPane
         {
             var list = await pages.ListAsync(Lifetime);
             if (Lifetime.IsCancellationRequested || version != _loadVersion) return;
+            var recovered = _loadFailed || _pages is null;
             _pages = list;
             _loadFailed = false;
             SyncDraft();
+            // A narrow pane that opened the selection while the list was unavailable shows it once the list loads.
+            if (recovered && DetailOpen)
+                ShowDetail();
         }
         catch (OperationCanceledException) when (Lifetime.IsCancellationRequested) { }
         catch (Exception ex) when (IsStoreFailure(ex))
