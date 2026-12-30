@@ -4,7 +4,7 @@ using TayOs.Services;
 
 namespace TayOs.Calendar;
 
-internal sealed class CalendarAgenda(CalendarStore store, CalendarAgendaCache cache, TimeProvider clock,
+internal sealed class CalendarAgenda(ICalendarStore store, CalendarAgendaCache cache, TimeProvider clock,
     ITayOsUser user, IOwnerChangePublisher changes, IEnumerable<AccountProviderDefinition> providers) : ICalendarAgenda
 {
     public async Task<IReadOnlySet<string>> ReadUnsuccessfulSyncsAsync(CancellationToken ct) =>
@@ -18,20 +18,20 @@ internal sealed class CalendarAgenda(CalendarStore store, CalendarAgendaCache ca
     internal Task<CalendarAccount[]> ReadForPaperAsync(CancellationToken ct) =>
         ReadAsync(providers.Select(provider => provider.Kind.Id).ToArray(), ct);
 
-    private async Task<CalendarAccount[]> ReadAsync(string[]? providerIds, CancellationToken ct)
+    private async Task<CalendarAccount[]> ReadAsync(IReadOnlyCollection<string>? providerIds, CancellationToken ct)
     {
-        var settings = await store.ReadAsync(providerIds, ct);
-        var accounts = new CalendarAccount[settings.Length];
-        for (var i = 0; i < settings.Length; i++)
+        var settings = await store.ReadSettingsAsync(providerIds, ct);
+        var accounts = new CalendarAccount[settings.Count];
+        for (var i = 0; i < settings.Count; i++)
         {
-            var (account, excluded, syncedAt) = settings[i];
-            var snapshot = await cache.ReadAsync(account.Alias, account.CacheGeneration, ct);
+            var (connection, displayName, _, excluded, _, syncedAt) = settings[i];
+            var snapshot = await cache.ReadAsync(connection.Alias, connection.Generation, ct);
             var now = clock.GetUtcNow();
             var due = syncedAt is { } synced && (snapshot is null || now - synced >= CalendarAgendaCache.RefreshInterval);
-            accounts[i] = new(account.Alias, account.DisplayName, snapshot, excluded, syncedAt)
+            accounts[i] = new(connection.Alias, displayName, snapshot, [.. excluded], syncedAt)
             {
-                RefreshKey = due ? CalendarAgendaCache.RefreshKey(account.Alias, account.CacheGeneration, now) : null,
-                SupportsChanges = (await user.ReadAccountAsync(account.Alias, ct))?.Features.Get<ICalendarWriteFeature>() is not null
+                RefreshKey = due ? CalendarAgendaCache.RefreshKey(connection.Alias, connection.Generation, now) : null,
+                SupportsChanges = (await user.ReadAccountAsync(connection.Alias, ct))?.Features.Get<ICalendarWriteFeature>() is not null
             };
         }
         return accounts;
@@ -39,14 +39,14 @@ internal sealed class CalendarAgenda(CalendarStore store, CalendarAgendaCache ca
 
     public async Task<CalendarReadSelection?> ReadIncludedCalendarAsync(string alias, string calendarId, CancellationToken ct)
     {
-        var settings = await store.ReadAsync(alias, ct);
+        var settings = await store.ReadSettingsAsync(alias, ct);
         if (settings is null || settings.Excluded.Contains(calendarId))
         {
             return null;
         }
-        var snapshot = await cache.ReadAsync(alias, settings.Account.CacheGeneration, ct);
+        var snapshot = await cache.ReadAsync(alias, settings.Connection.Generation, ct);
         return snapshot?.Calendars.SingleOrDefault(calendar => calendar.Id == calendarId) is { } calendar
-            ? new(calendar, CalendarStore.ReadSelectionRevisions(settings.AgentSelectionRevisions).GetValueOrDefault(calendarId))
+            ? new(calendar, settings.SelectionRevisions.GetValueOrDefault(calendarId))
             : null;
     }
 

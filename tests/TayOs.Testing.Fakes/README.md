@@ -33,5 +33,8 @@ For system work such as a schedule, register `InMemoryOwnerScopes` as `IOwnerSco
 and resolve its `IScheduledWork` from `host.Services`, then call `RunOnceAsync` for one tick.
 Each owner added to it gets its own `InMemoryJobQueue` behind `user.Jobs`; opening any other owner
 fails as a removed owner. `InMemoryNewsRefreshDueOwners` stands in for the News due-owner query.
+`InMemoryCalendarStore` holds one owner's calendar connections, selections and
+saved previews; tests connect, reconnect or disconnect accounts, complete previews
+and lose leases on it. `InMemorySharedCache` keeps cache entries in process.
 Use `ScriptedHttpHandler` for HTTP request snapshots and queued responses, and
 `ScriptedChatClient` to script non-streaming replies without contacting Copilot.
