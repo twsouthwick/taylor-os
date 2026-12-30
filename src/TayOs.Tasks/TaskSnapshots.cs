@@ -4,7 +4,7 @@ using TayOs.Services;
 
 namespace TayOs.Tasks;
 
-internal sealed class TaskSnapshots(TaskStore store, IConnectedAccountRevisions revisions) : ITaskSnapshots
+internal sealed class TaskSnapshots(TaskStore store) : ITaskSnapshots
 {
     public async Task<IReadOnlyList<TaskSourceSnapshot>> ReadAsync(CancellationToken ct)
     {
@@ -27,7 +27,7 @@ internal sealed class TaskSnapshots(TaskStore store, IConnectedAccountRevisions 
             AccountGrantBindingStatus status;
             try
             {
-                (account, status) = await revisions.BindAsync(user, state.Alias, state.Revision, ct);
+                (account, status) = await user.BindAccountAsync(state.Alias, state.Revision, ct);
             }
             catch (ProviderDisabledException)
             {

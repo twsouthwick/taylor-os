@@ -211,7 +211,7 @@ public sealed partial class ProviderBoundaryTests
             // Sign-in, owner sessions and the current user.
             "OidcSignIn.cs", "OwnerSessions.cs", "OwnerCircuitFilter.cs", "CircuitCurrentUser.cs", "HttpCurrentUser.cs", "TayOsUserFeatures.cs",
             // Connected-account OAuth and delegated tokens.
-            "ConnectedAccountOAuth.cs", "ConnectedAccountResolver.cs", "ConnectedAccountScopes.cs", "ConnectedAccountSettings.cs",
+            "ConnectedAccountOAuth.cs", "ConnectedAccountSettings.cs",
             "ConnectedAccountAccessGaps.cs", "DelegatedAccessTokens.cs", "DelegatedTokenRefresher.cs",
             // Shared cache, outbound HTTP policy, origins and composition.
             "SharedCache.cs", "ProviderHttpPolicy.cs", "DashboardOrigins.cs", "PlatformRegistration.cs",

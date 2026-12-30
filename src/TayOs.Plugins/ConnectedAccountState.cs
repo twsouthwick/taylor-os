@@ -50,18 +50,35 @@ public interface ILocalAccountSource
     Task<IReadOnlyList<AccountGrant>> ReadAsync(ITayOsUser user, string? alias, CancellationToken ct);
 }
 
-/// <summary>Reads the current owner's delegated grant revisions, so a module can fence its reads on them.</summary>
-public interface IConnectedAccountRevisions
+/// <summary>The opened user's stored account grants for revision-fenced work.</summary>
+public interface IUserAccountGrants
 {
     /// <summary>
     /// The revision of the grant for <paramref name="alias"/>, or null when the account is missing, doesn't bind as that
     /// alias or doesn't bind <typeparamref name="TFeature"/>.
     /// </summary>
-    Task<Guid?> ReadAsync<TFeature>(ITayOsUser user, string alias, CancellationToken ct) where TFeature : class;
+    Task<Guid?> ReadRevisionAsync<TFeature>(string alias, CancellationToken ct) where TFeature : class;
 
     /// <summary>Binds the stored grant only if it matches the revision the caller is fencing its work on.</summary>
-    Task<(IConnectedAccount? Account, AccountGrantBindingStatus Status)> BindAsync(ITayOsUser user, string alias, Guid revision,
+    Task<(IConnectedAccount? Account, AccountGrantBindingStatus Status)> BindAsync(string alias, Guid revision,
         CancellationToken ct);
+}
+
+public static class UserAccountGrantExtensions
+{
+    extension(ITayOsUser user)
+    {
+        public Task<Guid?> ReadAccountRevisionAsync<TFeature>(string alias, CancellationToken ct) where TFeature : class =>
+            user.Features.Get<IUserAccountGrants>() is { } grants
+                ? grants.ReadRevisionAsync<TFeature>(alias, ct)
+                : Task.FromResult<Guid?>(null);
+
+        public Task<(IConnectedAccount? Account, AccountGrantBindingStatus Status)> BindAccountAsync(
+            string alias, Guid revision, CancellationToken ct) =>
+            user.Features.Get<IUserAccountGrants>() is { } grants
+                ? grants.BindAsync(alias, revision, ct)
+                : Task.FromResult<(IConnectedAccount?, AccountGrantBindingStatus)>((null, AccountGrantBindingStatus.GrantMissing));
+    }
 }
 
 public enum AccountGrantBindingStatus

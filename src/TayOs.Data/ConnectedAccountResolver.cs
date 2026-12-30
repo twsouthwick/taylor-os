@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Primitives;
+using TayOs.Accounts;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Plugins;
@@ -11,22 +13,15 @@ namespace TayOs.Services;
 /// Binds the current user's connected account from an already-read grant, through the account feature chain.
 /// </summary>
 internal sealed class ConnectedAccountResolver(
-    ConnectedAccountSettings settings,
+    IEnumerable<AccountProviderDefinition> providers,
     ConnectedAccountScopes scopes,
-    IDelegatedTokenRefresher tokenRefresher,
-    IHttpClientFactory http,
+    IAccountBindingClients clients,
     IServiceProvider services,
-    IFeatureChain<IAccountFeatureContext> chain,
-    TimeProvider time,
-    ILogger<ConnectedAccountResolver> logger) : IConnectedAccountBinder
+    IFeatureChain<IAccountFeatureContext> chain) : IConnectedAccountBinder
 {
-    /// <summary>The client a bound account's features use to call the provider.</summary>
-    internal const string HttpClientName = "TaylorOS.InboxSync";
-    internal const long MaxResponseBytes = 16 * 1024 * 1024;
-
     public async Task<IConnectedAccount?> BindAsync(ITayOsUser user, AccountGrant grant, IChangeToken changed, CancellationToken ct)
     {
-        if ((grant.LocalProvider ?? settings.Kind(grant.Provider)) is not { } kind)
+        if ((grant.LocalProvider ?? providers.SingleOrDefault(provider => provider.Kind.Id == grant.Provider)?.Kind) is not { } kind)
             return null;
 
         var policy = user.Providers;
@@ -66,7 +61,7 @@ internal sealed class ConnectedAccountResolver(
             else if (grant.Credential is { } credential)
             {
                 var store = user.CredentialAccountStore(grant.Provider);
-                client = services.GetRequiredService<CredentialAccountHttp>().Create(credential,
+                client = clients.CreateCredentialClient(credential,
                     token => store.MarkCredentialRejectedAsync(grant.ConnectionId, grant.Revision, token), grant.CredentialRejected,
                     CheckConnectionAsync);
                 context = new AccountFeatureContext(account, grant, null, client, scopes, services, false);
@@ -75,10 +70,9 @@ internal sealed class ConnectedAccountResolver(
             }
             else
             {
-                client = http.CreateClient(HttpClientName);
-                var tokens = new DelegatedAccessTokens(user.AccountStore(grant.Provider), settings, tokenRefresher, time, logger, grant, client,
-                    CheckConnectionAsync);
-                var isCurrentClient = settings.Find(grant.Provider)?.Provider.ClientId == grant.Tokens.ClientId;
+                var (delegatedClient, tokens, isCurrentClient) =
+                    clients.CreateDelegatedClient(user.AccountStore(grant.Provider), grant, CheckConnectionAsync);
+                client = delegatedClient;
                 context = new AccountFeatureContext(account, grant, tokens, client, scopes, services, isCurrentClient);
             }
             if (client is not null)
@@ -101,6 +95,15 @@ internal sealed class ConnectedAccountResolver(
             return ValueTask.CompletedTask;
         }
     }
+}
+
+internal interface IAccountBindingClients
+{
+    HttpClient CreateCredentialClient(ServerAccountCredential credential, Func<CancellationToken, Task> rejected,
+        bool needsUpdate, Func<CancellationToken, Task> checkConnection);
+
+    (HttpClient Client, IAccessTokenSource Tokens, bool IsCurrentClient) CreateDelegatedClient(
+        IProviderAccountStore store, AccountGrant grant, Func<CancellationToken, Task> checkConnection);
 }
 
 /// <summary>The context one account's feature chain runs with. Only the chain sees it.</summary>
@@ -165,45 +168,31 @@ internal static class ConnectedAccountResolverExtensions
     extension(ITayOsBuilder tayOs)
     {
         /// <summary>
-        /// Registers account binding, its own links of the account feature chain and the token refresher it uses, for the
+        /// Registers account binding and its own links of the account feature chain, for the
         /// user feature and for jobs that already have a grant.
         /// </summary>
-        public ITayOsBuilder AddConnectedAccountResolver()
+        internal ITayOsBuilder AddAccountFeatures()
         {
             var services = tayOs.Builder.Services;
             tayOs.AddFeaturePolicy<IAccountFeatureContext, AccountGrantScopeFilter>();
             tayOs.AddFeatureProvider<IAccountFeatureContext, AccountGrantRequirements>();
             tayOs.AddFeatureProvider<IUserFeatureContext, UserAccountLink>();
-            services.TryAddSingleton<IDelegatedTokenRefresher, DelegatedTokenRefresher>();
-            services.TryAddScoped<ConnectedAccountResolver>();
-            services.TryAddScoped<IConnectedAccountBinder>(provider => provider.GetRequiredService<ConnectedAccountResolver>());
-            services.TryAddScoped<IConnectedAccountRevisions, ConnectedAccountRevisions>();
-            services.TryAddSingleton<CredentialAccountHttp>();
-            services.AddHttpClient(CredentialAccountHttp.ClientName)
-                .ConfigurePrimaryHttpMessageHandler(CredentialAccountHttp.CreateTransport)
-                .RemoveAllLoggers();
-            services.AddHttpClient(ConnectedAccountResolver.HttpClientName, client =>
-                {
-                    client.Timeout = TimeSpan.FromSeconds(30);
-                    client.MaxResponseContentBufferSize = ConnectedAccountResolver.MaxResponseBytes;
-                })
-                .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+            services.TryAddScoped<IConnectedAccountBinder, ConnectedAccountResolver>();
             return tayOs;
         }
     }
 }
 
-internal sealed class ConnectedAccountRevisions(IEnumerable<AccountProviderDefinition> providers, IConnectedAccountBinder binder,
-    IEnumerable<ILocalAccountSource>? local = null)
-    : IConnectedAccountRevisions
+internal sealed class UserAccountGrants(ITayOsUser user, AccountConnections connections, IServiceProvider services)
+    : IUserAccountGrants
 {
-    public async Task<Guid?> ReadAsync<TFeature>(ITayOsUser user, string alias, CancellationToken ct) where TFeature : class
+    public async Task<Guid?> ReadRevisionAsync<TFeature>(string alias, CancellationToken ct) where TFeature : class
     {
         IConnectedAccount? account;
         Guid? revision;
         try
         {
-            (account, _, revision) = await ResolveAsync(user, alias, null, ct);
+            (account, _, revision) = await ResolveAsync(alias, null, ct);
         }
         catch (ProviderDisabledException)
         {
@@ -222,19 +211,18 @@ internal sealed class ConnectedAccountRevisions(IEnumerable<AccountProviderDefin
         }
     }
 
-    public async Task<(IConnectedAccount? Account, AccountGrantBindingStatus Status)> BindAsync(ITayOsUser user, string alias,
+    public async Task<(IConnectedAccount? Account, AccountGrantBindingStatus Status)> BindAsync(string alias,
         Guid revision, CancellationToken ct)
     {
-        var (account, status, _) = await ResolveAsync(user, alias, revision, ct);
+        var (account, status, _) = await ResolveAsync(alias, revision, ct);
         return (account, status);
     }
 
     internal async Task<(IConnectedAccount? Account, AccountGrantBindingStatus Status, Guid? Revision)> ResolveAsync(
-        ITayOsUser user, string alias, Guid? expectedRevision, CancellationToken ct)
+        string alias, Guid? expectedRevision, CancellationToken ct)
     {
-        var accounts = new AccountConnections(user, providers, local);
         var changed = user.Changes.Watch(ChangeTopic.Account(alias));
-        if (await accounts.GetGrantAsync(alias, ct) is not { } grant || grant.ConnectionId != alias
+        if (await connections.GetGrantAsync(alias, ct) is not { } grant || grant.ConnectionId != alias
             || grant.Revision == Guid.Empty)
         {
             return (null, AccountGrantBindingStatus.GrantMissing, null);
@@ -244,7 +232,7 @@ internal sealed class ConnectedAccountRevisions(IEnumerable<AccountProviderDefin
             return (null, AccountGrantBindingStatus.RevisionChanged, null);
         }
 
-        var account = await binder.BindAsync(user, grant, changed, ct);
+        var account = await services.GetRequiredService<IConnectedAccountBinder>().BindAsync(user, grant, changed, ct);
         return account switch
         {
             null => (null, AccountGrantBindingStatus.ProviderUnavailable, grant.Revision),

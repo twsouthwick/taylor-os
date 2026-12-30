@@ -174,7 +174,7 @@ internal sealed class ConnectedAccountTestHost(WebApplication app, ConnectedAcco
         IEnumerable<string>? expectedScopes = null)
     {
         using var result = await browser.PostAsync(path, access: access ?? SupportedAccess);
-        return ReadChallenge(result, expectedScopes ?? Scopes.Requested(Registration, access ?? SupportedAccess));
+        return ReadChallenge(result, expectedScopes ?? Scopes.Requested(Registration.Provider, access ?? SupportedAccess));
     }
 
     public Challenge ReadChallenge(HttpResponseMessage result, IEnumerable<string> expectedScopes)

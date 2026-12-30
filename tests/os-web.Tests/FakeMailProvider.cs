@@ -448,18 +448,20 @@ internal static class TestAccountResolver
     public static async Task<IConnectedAccount[]> BindAllAsync(IProviderAccountStore accounts)
     {
         var builder = Host.CreateEmptyApplicationBuilder(null);
-        builder.TayOs.AddConnectedAccountResolver();
-        var services = builder.Services.AddOptions().AddSingleton<ConnectedAccountScopes>();
+        builder.TayOs.AddAccountFeatures().AddAccountBindingClients();
+        var services = builder.Services.AddOptions().AddSingleton<ConnectedAccountScopes>().AddSingleton(TimeProvider.System);
         var settings = TestAccountProviders.Settings();
         var kind = settings.Kind(ConnectedAccountProviders.Google)!;
+        services.AddSingleton(new AccountProviderDefinition(kind, _ => AccountProviderConfiguration.NotConfigured(kind)));
         services.AddKeyedSingleton<IAccountProvider>(kind.Id, new TestAccountProvider(kind));
         var user = TestAccountStores.User(Guid.NewGuid(), new Dictionary<string, IProviderAccountStore> { [kind.Id] = accounts });
         await using var built = services.BuildServiceProvider();
         var http = Substitute.For<IHttpClientFactory>();
         http.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient());
-        var binder = new ConnectedAccountResolver(settings, built.GetRequiredService<ConnectedAccountScopes>(),
-            Substitute.For<IDelegatedTokenRefresher>(), http, built, built.GetRequiredService<IFeatureChain<IAccountFeatureContext>>(),
-            TimeProvider.System, NullLogger<ConnectedAccountResolver>.Instance);
+        var clients = new AccountBindingClients(settings, Substitute.For<IDelegatedTokenRefresher>(), http,
+            built.GetRequiredService<CredentialAccountHttp>(), TimeProvider.System, NullLogger<ConnectedAccountResolver>.Instance);
+        var binder = new ConnectedAccountResolver(built.GetServices<AccountProviderDefinition>(),
+            built.GetRequiredService<ConnectedAccountScopes>(), clients, built, built.GetRequiredService<IFeatureChain<IAccountFeatureContext>>());
         List<IConnectedAccount> bound = [];
         foreach (var grant in await accounts.LoadAllAsync(default))
             bound.Add(await binder.BindAsync(user, grant, Microsoft.Extensions.FileProviders.NullChangeToken.Singleton, default)

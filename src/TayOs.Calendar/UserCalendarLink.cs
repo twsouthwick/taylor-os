@@ -17,8 +17,7 @@ internal sealed class UserCalendarLink : IFeatureProvider<IUserFeatureContext>
             ActivatorUtilities.CreateInstance<CalendarChangePlans>(services, store),
             ActivatorUtilities.CreateInstance<CalendarChangeSafety>(services, store)));
         user.Features.Set<ICalendarAgenda>(ActivatorUtilities.CreateInstance<CalendarAgenda>(services, store, cache, user));
-        // The legacy revision service resolves the scoped user, which isn't published until the chain returns.
-        user.Features.Set<ICalendarAgentScope>(new CalendarAgentScope(user, services.GetRequiredService<IConnectedAccountRevisions>));
+        user.Features.Set<ICalendarAgentScope>(new CalendarAgentScope(user));
         user.SetAgentToolScope<AgentCalendarResource>(() => new CalendarAgentToolScope(user.Id, user.CalendarAgentScope));
         return next();
     }

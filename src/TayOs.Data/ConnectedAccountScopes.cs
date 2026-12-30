@@ -1,5 +1,7 @@
 using System.Text.Json;
 using Microsoft.Extensions.Options;
+using TayOs.Accounts;
+using TayOs.Plugins;
 
 namespace TayOs.Services;
 
@@ -31,9 +33,9 @@ internal sealed class ConnectedAccountScopes(IOptions<ConnectedAccountScopeOptio
         _requests.Where(request => request.Provider == provider).SelectMany(request => request.Features)
             .Where(feature => !Allows(provider, access, feature)).ToHashSet();
 
-    public string[] Requested(ConnectedAccountRegistration registration, ConnectedAccountAccess selected) =>
-        [.. registration.Provider.SignInScopes
-            .Concat(Areas(registration.ProviderId).Where(area => selected.HasFlag(area.Access)).SelectMany(area => area.Scopes))
+    public string[] Requested(AccountProviderRegistration registration, ConnectedAccountAccess selected) =>
+        [.. registration.SignInScopes
+            .Concat(Areas(registration.Kind.Id).Where(area => selected.HasFlag(area.Access)).SelectMany(area => area.Scopes))
             .Distinct(StringComparer.Ordinal)];
 
     public ConnectedAccountAccess Granted(JsonElement response, string provider, ConnectedAccountAccess selected)
