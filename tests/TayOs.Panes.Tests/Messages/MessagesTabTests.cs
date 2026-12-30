@@ -220,6 +220,47 @@ public sealed class MessagesTabTests
         new("Personal", [new("mail.home.dinner", "", "Alex proposes dinner.", false, Now.AddHours(-3))])
     ]);
 
+    [Theory]
+    [InlineData("Digest")]
+    [InlineData("Action items")]
+    public async Task AChatConversationRendersItsDigestSummaryAndAction(string view)
+    {
+        // Arrange
+        const string key = "chat.release.checklist";
+        const string subject = "Release checklist";
+        var chat = new MessageSourceKind("Test chat");
+        var activity = Now.AddHours(-1);
+        var source = new FakeSource(new(
+            [new("release", "Release room", chat, MessageConnectionState.Connected, Now.AddMinutes(-3))],
+            [new(key, "release", chat, subject, 1, 1, activity, true)]));
+        var digest = new PaneMessageDigest(Now,
+            [new("Release", [new(key, subject, "A checklist is requested.", true, activity)])])
+        {
+            ActionItems = [new("checklist", key, subject, "Post the checklist", PaneActionAssignee.Me, new DateOnly(2026, 12, 18), activity)]
+        };
+        await using var context = CreateContext(source, new FakeDigest(digest));
+        var tab = Render(context);
+
+        // Act
+        await Navigate(tab, view);
+
+        // Assert
+        Assert.Contains("Release room (Test chat)", tab.Find(".messages-freshness").TextContent);
+        if (view == "Digest")
+        {
+            Assert.Equal("Release", tab.Find(".digest-topic h4").TextContent);
+            Assert.Equal("A checklist is requested.", tab.Find(".digest-summary").TextContent);
+            Assert.Equal(subject, tab.Find("button.digest-thread__open").TextContent);
+        }
+        else
+        {
+            var item = tab.Find(".action-item");
+            Assert.Equal("Post the checklist", item.QuerySelector(".action-text")?.TextContent);
+            Assert.Equal("2026-12-18", item.QuerySelector("time")?.GetAttribute("datetime"));
+            Assert.Equal(subject, item.QuerySelector("button.action-thread")?.TextContent);
+        }
+    }
+
     [Fact]
     public async Task TheSavedDigestIsLabeledAsGeneratedAndOpensEachSyncedThread()
     {

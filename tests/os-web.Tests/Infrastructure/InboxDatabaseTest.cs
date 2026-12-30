@@ -9,6 +9,7 @@ using Microsoft.Extensions.Hosting;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Testing.Fakes;
 using TayOs.Tests.Fakes;
 using Xunit;
 

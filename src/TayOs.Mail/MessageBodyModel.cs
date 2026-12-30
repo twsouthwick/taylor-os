@@ -5,8 +5,6 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
 namespace TayOs.Mail;
 
-internal enum MessageBodyStatus { Saved, Failed, NotFound }
-
 /// <summary>
 /// The saved plain-text body of one synced message, per owner, mailbox and provider message ID, apart from the folders or
 /// labels the message is in. It exists only while the message is in the Inbox, a watched folder or Sent, and is removed with

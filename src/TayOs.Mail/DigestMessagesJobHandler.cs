@@ -28,7 +28,8 @@ internal sealed class DigestMessagesJobHandler(TimeProvider time) : IJobHandler<
         }
 
         var (digest, message) = result;
-        await store.SaveAsync(context.Job.Lease, digest, cancellationToken);
+        var lease = context.Job.Lease;
+        await store.SaveAsync(new(lease.OwnerId, lease.JobId, lease.Token), digest, cancellationToken);
 
         var summary = new TabSummary($"{context.Job.Id}-digest", payload.Title, message, Source: payload.Source);
         return new JobOutcome(new JobResult([summary], [], 1, 0), message);

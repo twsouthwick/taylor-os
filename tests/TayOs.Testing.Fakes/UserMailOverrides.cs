@@ -1,13 +1,15 @@
 using Microsoft.Extensions.DependencyInjection;
+using TayOs.Mail;
+using TayOs.Plugins;
 using TayOs.Services;
 
-namespace TayOs.Tests.Fakes;
+namespace TayOs.Testing.Fakes;
 
 /// <summary>
 /// Test replacements for a user's Mail read APIs, by owner. A decorator link registered with <see cref="Register"/> applies
 /// them after the Mail owner link adds the user's stores; with none registered, the user keeps the real ones.
 /// </summary>
-internal sealed class UserMailOverrides
+public sealed class UserMailOverrides
 {
     public Func<Guid, IMailContentSource>? Content { get; init; }
     public Func<Guid, IMailClassificationStore>? Classifications { get; init; }

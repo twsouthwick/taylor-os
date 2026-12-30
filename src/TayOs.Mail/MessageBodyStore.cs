@@ -2,22 +2,13 @@ using Microsoft.AspNetCore.DataProtection;
 
 namespace TayOs.Mail;
 
-/// <summary>One body read for <see cref="MessageBodyStore.SaveAsync"/>. <paramref name="Text"/> is set only when it was read.</summary>
-internal sealed record MessageBodyRead(string MessageId, MessageBodyStatus Status, string? Text = null);
-
-/// <summary>A body read stopped because its write fence no longer holds.</summary>
-internal sealed class MessageBodyFenceException(InboxWriteResult result) : Exception("The body read is no longer authorized.")
-{
-    public InboxWriteResult Result { get; } = result;
-}
-
 /// <summary>
 /// Saves synced messages' plain-text bodies. A body is saved only while its message is in the Inbox, a watched folder or Sent,
 /// under the same grant and job lease fence as sync, so a stale read can't recreate a purged body. Bodies of messages that left
 /// every synced folder are purged in the transaction that removed them. Nothing here contacts or writes to a provider.
 /// </summary>
 internal sealed class MessageBodyStore(ITayOsUser user, TimeProvider time, ProtectedCache cache, MailPlatform platform,
-    IOwnerChangePublisher ownerChanges)
+    IOwnerChangePublisher ownerChanges) : IMessageBodyStore
 {
     internal const string BodyField = "body";
     internal const int MaxAttempts = 3;
@@ -50,21 +41,17 @@ internal sealed class MessageBodyStore(ITayOsUser user, TimeProvider time, Prote
             .Select(m => m.ProviderMessageId).Distinct(StringComparer.Ordinal).Take(max)];
     }
 
-    /// <summary>Throws <see cref="MessageBodyFenceException"/> unless <paramref name="fence"/> still holds.</summary>
-    public async Task CheckAsync(string alias, InboxWriteFence fence, CancellationToken ct)
+    public async Task<InboxWriteResult> CheckAsync(string alias, InboxWriteFence fence, CancellationToken ct)
     {
         if (!InboxStore.IsOwnedBy(fence, user.Id))
         {
-            throw new MessageBodyFenceException(InboxWriteResult.LeaseLost);
+            return InboxWriteResult.LeaseLost;
         }
         await using var db = await user.Data.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var fenced = await InboxStore.CheckFenceAsync(db, platform, alias, fence, ct);
         await transaction.CommitAsync(ct);
-        if (fenced != InboxWriteResult.Saved)
-        {
-            throw new MessageBodyFenceException(fenced);
-        }
+        return fenced;
     }
 
     /// <summary>
