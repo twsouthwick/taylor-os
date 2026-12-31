@@ -82,7 +82,11 @@ public sealed class AgentModuleCompositionTests(PostgresFixture postgres)
                 [typeof(IMessageLinkFeature)] = messageLinks,
                 [typeof(AccountAccess)] = new AccountAccess(MailAccountAccess.Read)
             }, NullChangeToken.Singleton),
-            new ConnectedAccount("unreadable", kind, "Unshared", new FeatureCollection(), NullChangeToken.Singleton)
+            new ConnectedAccount("unreadable", kind, "Unshared", new FeatureCollection(), NullChangeToken.Singleton),
+            new ConnectedAccount("calendar", kind, "Synthetic account", new FeatureCollection
+            {
+                [typeof(AccountAccess)] = new AccountAccess(CalendarAccountAccess.Read)
+            }, NullChangeToken.Singleton)
         ];
         var grants = Substitute.For<IUserAccountGrants>();
         grants.ReadRevisionAsync<IInboxChangesFeature>("inbox", Arg.Any<CancellationToken>()).Returns(Guid.NewGuid());

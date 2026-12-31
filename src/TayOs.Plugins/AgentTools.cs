@@ -9,9 +9,29 @@ using TayOs.Services;
 namespace TayOs.Plugins;
 
 public abstract record AgentToolResource;
+
+/// <summary>A resource read from one connected account, so the host can apply that account's data-use policy.</summary>
+public interface IAccountSourceResource
+{
+    string AccountAlias { get; }
+}
+
+/// <summary>
+/// A tool result whose items a module can mark sensitive. The host calls <see cref="WithoutSensitiveItems"/> before the
+/// result is validated, recorded or sent to the model.
+/// </summary>
+public interface IModelSafeResult<out TResult>
+{
+    TResult WithoutSensitiveItems();
+}
+
 public sealed record AgentOwnerResource : AgentToolResource;
-public sealed record AgentAccountResource(string Alias) : AgentToolResource;
-public sealed record AgentCalendarResource(string AccountAlias, string CalendarId) : AgentToolResource;
+public sealed record AgentAccountResource(string Alias) : AgentToolResource, IAccountSourceResource
+{
+    string IAccountSourceResource.AccountAlias => Alias;
+}
+
+public sealed record AgentCalendarResource(string AccountAlias, string CalendarId) : AgentToolResource, IAccountSourceResource;
 public sealed record AgentFeedResource(Guid FeedId) : AgentToolResource;
 
 /// <summary>The handed user and exact resource authorized by the host, never deserialized from model arguments.</summary>
@@ -252,8 +272,16 @@ public static class AgentToolExtensions
 
         public override Task<AgentReadItem[]> ReadBriefingAsync(IAgentToolHandlerResolver handlers, ITayOsUser user, AgentToolResource resource,
             CancellationToken ct, TimeZoneInfo? timeZone = null) => readBriefing is not null
-            ? readBriefing(handlers.Resolve<THandler, TResource, TArguments, TResult>(), Context(user, resource, timeZone), ct)
+            ? WithoutSensitiveItems(readBriefing(handlers.Resolve<THandler, TResource, TArguments, TResult>(),
+                Context(user, resource, timeZone), ct))
             : throw new AgentToolContractException("The tool does not provide briefing excerpts.");
+
+        // Null results and items stay, so the session still rejects them as invalid.
+        private static async Task<AgentReadItem[]> WithoutSensitiveItems(Task<AgentReadItem[]> read)
+        {
+            var items = await read;
+            return items is null ? items! : [.. items.Where(item => item is not { Sensitive: true })];
+        }
 
         public override async Task<JsonElement> ReadAsync(IAgentToolHandlerResolver handlers, ITayOsUser user, AgentToolResource resource,
             JsonElement arguments, CancellationToken ct, TimeZoneInfo? timeZone = null)
@@ -279,9 +307,14 @@ public static class AgentToolExtensions
                 : throw new AgentToolContractException("The tool arguments are not valid.");
         }
 
-        private protected JsonElement Result(TResult? result) => result is not null && validateResult(result)
-            ? JsonSerializer.SerializeToElement(result, Json)
-            : throw new AgentToolContractException("The tool returned a result that did not pass validation.");
+        private protected JsonElement Result(TResult? result)
+        {
+            if (result is IModelSafeResult<TResult> safe)
+                result = safe.WithoutSensitiveItems();
+            return result is not null && validateResult(result)
+                ? JsonSerializer.SerializeToElement(result, Json)
+                : throw new AgentToolContractException("The tool returned a result that did not pass validation.");
+        }
 
         private protected static AgentToolContext<TResource> Context(ITayOsUser user, AgentToolResource resource, TimeZoneInfo? timeZone) =>
             resource is TResource exact && user.Id != Guid.Empty ? new(user, exact) { TimeZone = timeZone }
