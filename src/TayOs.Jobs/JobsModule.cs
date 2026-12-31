@@ -34,6 +34,7 @@ public static class JobsModule
             services.TryAddSingleton(TimeProvider.System);
             services.TryAddSingleton<JobSignals>();
             services.TryAddSingleton<ProtectedJobData>();
+            services.TryAddSingleton<AccountSyncStore>();
             services.TryAddScoped<IJobHandler<DashboardJobPayload>, SyntheticDashboardJobHandler>();
             builder.AddJob<DashboardJobPayload, IJobHandler<DashboardJobPayload>>(JobKind.AnalyzeDashboard, replaySafe: true,
                 connection: JobConnection.Optional);

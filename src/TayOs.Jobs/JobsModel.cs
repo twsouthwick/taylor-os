@@ -12,6 +12,7 @@ internal sealed class JobsModel : IDbModelBuilderPlugin
     {
         modelBuilder.ApplyConfiguration(new JobConfiguration());
         modelBuilder.ApplyConfiguration(new JobRequestAliasConfiguration());
+        modelBuilder.ApplyConfiguration(new AccountSyncStateConfiguration());
         var owner = PlatformTables.ReferenceEntityName(modelBuilder, PlatformTables.Owners);
         modelBuilder.Entity<Job>().HasOne(owner, null).WithMany()
             .HasForeignKey(nameof(Job.OwnerId)).OnDelete(DeleteBehavior.Cascade);
