@@ -37,10 +37,9 @@ internal sealed class ImmichPhotoMemories(HttpClient client) : IPhotoMemoriesFea
         return Read(document.RootElement);
     }
 
-    public Uri? WebLink(string photoKey) =>
-        client.BaseAddress is { Scheme: "https" } server && Guid.TryParseExact(photoKey, "D", out var asset)
-            ? new Uri(server, $"photos/{asset:D}")
-            : null;
+    public Uri? WebLink(string photoKey) => ImmichLinks.Photo(client, photoKey);
+
+    public Uri? AlbumLink(string albumId) => ImmichLinks.Album(client, albumId);
 
     private static PhotoMemory[] Read(JsonElement root)
     {

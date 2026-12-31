@@ -11,6 +11,7 @@ using TayOs.Components.Panes.Home;
 using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Media;
 using TayOs.Components.Panes.Messages;
+using TayOs.Components.Panes.Photos;
 using TayOs.Components.Panes.News;
 using TayOs.Components.Panes.Tasks;
 using TayOs.Components.Panes.Today;
@@ -71,6 +72,7 @@ internal static class TestCurrentUserExtensions
         Add<ITasksPaneInputs>();
         Add<IHomePaneInputs>();
         Add<IMediaPaneInputs>();
+        Add<IPhotosPaneInputs>();
         Add<TayOs.Images.IAccountImageLinks>();
         Add<IMailboxSelection>();
         Add<IMailPaneInbox>();
