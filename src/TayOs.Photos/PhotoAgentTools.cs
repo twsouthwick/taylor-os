@@ -36,7 +36,8 @@ internal sealed class ReadAgentPhotos(TimeProvider clock)
 {
     internal const string ToolId = "tayos.photos";
     private static readonly TimeSpan ReadDeadline = TimeSpan.FromSeconds(10);
-    private static readonly Regex UrlPattern = new(@"//|\b(?:mailto|data|tel):|\b[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b",
+    private static readonly Regex UrlPattern = new(
+        @"\]\(|(?:^|[\s(\[<])\.{0,2}/|\b[a-z][a-z0-9+.-]*:\S|\b[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     public async Task<PhotoToolResult> ReadAsync(AgentToolContext<AgentAccountResource<IPhotoLibraryFeature>> context,
@@ -137,8 +138,11 @@ internal sealed class ReadAgentPhotos(TimeProvider clock)
         }
     }
 
-    internal static string SafeTitle(string? title) =>
-        PhotoText.Clean(title, int.MaxValue) is { } clean && !UrlPattern.IsMatch(clean)
-            ? PhotoText.Clean(clean, PhotoToolResult.MaxTitleLength) ?? "Untitled album"
-            : "Untitled album";
+    internal static string SafeTitle(string? title)
+    {
+        if (PhotoText.Clean(title, int.MaxValue) is { } clean && !UrlPattern.IsMatch(clean)
+            && PhotoText.Clean(clean, PhotoToolResult.MaxTitleLength) is { } bounded && !UrlPattern.IsMatch(bounded))
+            return bounded;
+        return "Untitled album";
+    }
 }

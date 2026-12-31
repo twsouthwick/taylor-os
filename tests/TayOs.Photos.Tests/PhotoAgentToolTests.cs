@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using TayOs.Accounts;
 using TayOs.Plugins;
 using TayOs.Services;
+using TayOs.Testing.Fakes;
 using Xunit;
 
 namespace TayOs.Photos.Tests;
@@ -54,17 +55,36 @@ public sealed class PhotoAgentToolTests
         // Arrange
         await using var host = PhotosTestHost.Create();
         var owner = await host.OpenAsync(Alias);
-        host.Server.Albums.Add(new("private-album", new string('A', 210) + " [open](ht\rtps://immich.local/albums/private)", 3));
+        host.Server.Albums.AddRange([
+            new("late-url", new string('A', 210) + " ht\rtps://immich.local/albums/private", 3),
+            new("relative-url", "[Open](albums/private-id)", 2),
+            new("custom-scheme", "immich:/albums/private-id", 1),
+            new("after-truncation", new string('A', 156) + "a.ab1", 0)
+        ]);
         var tool = Resolve(owner);
         var source = await SelectAsync(owner, tool);
 
         // Act
-        var title = preRead
-            ? Assert.Single(await BriefingAsync(owner, tool, source)).Excerpt.Title
-            : Assert.Single(Items(await ReadAsync(owner, tool, source, new { }))).GetProperty("title").GetString();
+        var titles = preRead
+            ? (await BriefingAsync(owner, tool, source)).Select(item => item.Excerpt.Title).ToArray()
+            : Items(await ReadAsync(owner, tool, source, new { })).Select(item => item.GetProperty("title").GetString()).ToArray();
 
         // Assert
-        Assert.Equal("Untitled album", title);
+        Assert.Equal(4, titles.Length);
+        Assert.All(titles, title => Assert.Equal("Untitled album", title));
+    }
+
+    [Fact]
+    public async Task AddingPhotosTwiceRegistersOneTool()
+    {
+        // Arrange
+        await using var host = new TayOsTestHost();
+
+        // Act
+        var services = host.Configure(builder => builder.AddPhotos().AddPhotos()).Services;
+
+        // Assert
+        Assert.Single(services.GetKeyedServices<AgentToolRegistration>("tayos.photos"));
     }
 
     [Fact]
