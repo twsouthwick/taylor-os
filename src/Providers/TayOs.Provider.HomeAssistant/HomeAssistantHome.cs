@@ -70,16 +70,15 @@ internal sealed class HomeAssistantStates(HttpClient client) : IHomeEntityCatalo
 
     public async Task<HomeEntityReading> ReadAsync(string entityId, CancellationToken ct)
     {
-        if (await ReadEntityAsync(entityId, ct) is not { State: { } state } entity)
+        if (await ReadEntityAsync(entityId, ct) is not { } entity)
             return HomeEntityReading.Unavailable;
         var info = Describe(entityId, null, entity.Attributes?.DeviceClass);
         if (info.Sensitivity == HomeEntitySensitivity.Presence)
-            return new(Presence(info.Domain, state));
-        if (state is "unavailable" or "unknown" || state.Length == 0)
-            return HomeEntityReading.Unavailable;
-        return info.Sensitivity == HomeEntitySensitivity.Camera
-            ? new(HomeReadingKind.Value, state, null, entity.LastChanged)
-            : new(HomeReadingKind.Value, state, entity.Attributes?.Unit, entity.LastChanged);
+            return new(Presence(info.Domain, entity.State ?? "")) { Sensitivity = info.Sensitivity };
+        if (entity.State is not { Length: > 0 } state || state is "unavailable" or "unknown")
+            return info.IsSensitive ? HomeEntityReading.Unavailable with { Sensitivity = info.Sensitivity } : HomeEntityReading.Unavailable;
+        var unit = info.Sensitivity == HomeEntitySensitivity.Camera ? null : entity.Attributes?.Unit;
+        return new(HomeReadingKind.Value, state, unit, entity.LastChanged) { Sensitivity = info.Sensitivity };
     }
 
     /// <summary>Maps a presence entity's state to Home, Away or Unavailable, so zone names and counts are never returned.</summary>

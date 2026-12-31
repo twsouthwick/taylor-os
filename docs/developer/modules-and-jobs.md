@@ -326,6 +326,13 @@ The handlers read only the bound place or camera through the user's provider-neu
 reader whose provider ID matches the camera's source. The snapshot tool never returns image URLs and doesn't describe
 road conditions itself. None of these tools is added to existing agents or Daily Briefing.
 
+`tayos.home.states` uses the shared account scope to read live states only for saved, non-sensitive Home devices.
+It accepts `limit` (1–10, default 5) and an optional literal `query` against saved IDs, names and areas. It returns
+untrusted names, areas, states and last-change times from the selected account. `omitted` counts saved matches
+left unchecked by the limit; it doesn't count devices excluded as sensitive. The pre-read callback uses the same read
+at the default limit and notes when the sample is incomplete. Selecting this source does not enable device control
+or add it to Daily Briefing.
+
 ### Data-use policy and sensitive items
 
 A provider declares whether its accounts' data may reach the model with
@@ -349,6 +356,14 @@ An account whose provider declares nothing is `AccountDataUse.Unrestricted`.
   curation expires with the earliest-expiring story Copilot saw. Readers of the saved edition hide expired stories and
   show an expired curation's edition as uncurated. `/today/paper` and the Today edition block keep one `TimeProvider`
   timer for the edition's `NextExpiresAt`, reread when it fires and dispose it with the component.
+- A module whose account data doesn't cascade from the connection, or that must honor the maximum cache age, registers
+  an `IAccountDataRetention` with `tayOs.AddAccountDataRetention<T>()`. `Owners` lists, on a system context, the owners
+  that may hold its data. `PurgeAsync` removes the user's data that `user.ReadCacheCutoffAsync(alias, now, ct)` says to
+  remove: everything when the account no longer resolves, and anything read before the maximum cache age. The
+  platform runs every retention for the owner through `IAccountDisconnectObserver` once an account removal commits.
+  This is best effort, and a failure logs only its exception type. The hourly retention sweep runs each retention for
+  every owner it lists and is the guaranteed path. Today scrubs saved editions, Home deletes stale readings, Tasks
+  deletes stale lists, and Calendar caps its cached agenda's lifetime at the maximum cache age.
 
 ### Image results
 

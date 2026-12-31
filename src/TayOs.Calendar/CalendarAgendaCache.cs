@@ -21,10 +21,12 @@ internal sealed class CalendarAgendaCache(Guid owner, ISharedCache cache)
 
     private const string Identifier = "outlook-calendar-window";
 
-    public ValueTask SaveAsync(string alias, long generation, CalendarSnapshot snapshot, CancellationToken ct)
+    /// <summary>Saves the agenda for <see cref="TimeToLive"/>, or for the account's shorter maximum cache age.</summary>
+    public ValueTask SaveAsync(string alias, long generation, CalendarSnapshot snapshot, TimeSpan? maxCacheAge, CancellationToken ct)
     {
         var (scope, identifier) = CacheAddress(alias, generation);
-        return cache.SetAsync(CacheFeature.Agenda, scope, identifier, snapshot, TimeToLive, ct);
+        var lifetime = maxCacheAge is { } age && age < TimeToLive ? age : TimeToLive;
+        return cache.SetAsync(CacheFeature.Agenda, scope, identifier, snapshot, lifetime, ct);
     }
 
     public ValueTask<CalendarSnapshot?> ReadAsync(string alias, long generation, CancellationToken ct)

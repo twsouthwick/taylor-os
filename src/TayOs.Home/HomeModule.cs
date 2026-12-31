@@ -26,11 +26,13 @@ public static class HomeModule
                     SelectedByDefault = false
                 })
                 .AddDbModelPlugin<HomeModel>()
+                .AddAccountDataRetention<HomeRetention>()
                 .AddJob<DashboardJobPayload, HomeRefresh>(HomeJobKinds.Refresh, replaySafe: true,
                     coalescing: JobCoalescing.SameKindAndConnection, connection: JobConnection.Required,
                     createPayload: _ => new("Home", "Refresh home devices", null), recordCopilotSessions: false)
                 .AddAccountSync<IHomeStateReader>(HomeJobKinds.Refresh, RefreshInterval, "Home", ScheduledTitle)
-                .AddFeatureProvider<IUserFeatureContext, HomeUserLink>();
+                .AddFeatureProvider<IUserFeatureContext, HomeUserLink>()
+                .AddHomeAgentTools();
             var services = tayOs.Builder.Services;
             services.TryAddSingleton<Func<ITayOsUser, IHomeEntityStore>>(provider =>
                 user => ActivatorUtilities.CreateInstance<HomeEntityStore>(provider, user));

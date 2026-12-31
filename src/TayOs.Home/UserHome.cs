@@ -17,6 +17,8 @@ internal sealed class HomeUserLink : IFeatureProvider<IUserFeatureContext>
         // An override can supply a test store; the default receives the opened owner explicitly, never from DI.
         var store = services.GetService<IHomeEntityStore>() ?? services.GetRequiredService<Func<ITayOsUser, IHomeEntityStore>>()(user);
         user.Features.Set<IUserHome>(new UserHome(user, store, services.GetRequiredService<IOwnerChangePublisher>()));
+        user.SetAccountAgentToolScope<IHomeStateReader>("Home status", "Home account",
+            "Grant Read home status on an account in Connections.");
         return next();
     }
 }
