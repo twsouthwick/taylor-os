@@ -43,7 +43,12 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, IEn
         var edition = await source.ReadAsync(context.User, zone ?? TimeZoneInfo.Utc,
             zone is null ? "The device time zone was not recognized. Times are shown in UTC." : null, ct);
         var owners = contributors.ToDictionary(owner => owner.Section.Id, StringComparer.Ordinal);
+        var dataUse = await TodayPaperDataUse.ReadAsync(context.User,
+            edition.Sections.SelectMany(section => section.Content.Items), ct);
         var candidates = Candidates(edition, owners);
+        // Only stories whose source may reach the model without a per-run selection become candidates.
+        foreach (var id in candidates.Where(pair => !dataUse.CanSend(pair.Value.Value.Story)).Select(pair => pair.Key).ToArray())
+            candidates.Remove(id);
         if (candidates.Count == 0)
         {
             var retained = edition.Sections.Where(section => section.Descriptor.KeepAll).ToArray();
@@ -53,9 +58,9 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, IEn
 
             await RecheckSourcesAsync(retained.SelectMany(section =>
                 section.Content.Items.Select(story => (owners[section.Descriptor.Id], story))), ct);
-            return Save(new(edition.PreparedAt, edition.Zone.Id, edition.ZoneNotice, edition.Sections.Select(section =>
+            return Save(dataUse.Seal(new(edition.PreparedAt, edition.Zone.Id, edition.ZoneNotice, edition.Sections.Select(section =>
                 section.Descriptor.KeepAll ? section : section with { Content = section.Content with { Items = [] } }).ToArray(),
-                null, null, edition.Masthead), "Saved the edition without using Copilot.");
+                null, null, edition.Masthead)), "Saved the edition without using Copilot.");
         }
 
         var candidateAccess = candidates.Values.Select(candidate => (candidate.Owner, candidate.Value.Story)).ToArray();
@@ -88,7 +93,13 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, IEn
             var story = candidate.Story;
             if (pick.FullText)
             {
-                story = await owner.EnrichAsync(context.User, story, ct);
+                // The enriched copy keeps the source account, and enrichment can only add sensitivity.
+                var enriched = await owner.EnrichAsync(context.User, story, ct);
+                story = enriched with
+                {
+                    Sensitive = story.Sensitive || enriched.Sensitive,
+                    SourceAccount = story.SourceAccount
+                };
                 nominated++;
             }
 
@@ -110,10 +121,14 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, IEn
             Content = section.Content with { Items = selected[section.Descriptor.Id] },
         }).ToArray();
         var snapshot = new TodayPaperSnapshot(edition.PreparedAt, edition.Zone.Id, edition.ZoneNotice, sections, lead,
-            new(clock.GetUtcNow(), selection.Standfirst, selection.Layout), edition.Masthead);
+            new(clock.GetUtcNow(), selection.Standfirst, selection.Layout)
+            {
+                // The model saw every candidate, so its standfirst expires with the first of their sources.
+                ExpiresAt = candidates.Values.Select(candidate => dataUse.Saved(candidate.Value.Story, edition.PreparedAt).ExpiresAt).Min()
+            }, edition.Masthead);
         context.Log.LogInformation("Curated {Selected} of {Candidates} saved stories with {FullText} full-text stories.",
             selection.Stories.Count, candidates.Count, nominated);
-        return Save(snapshot, $"Curated {selection.Stories.Count} of {candidates.Count} saved stories.");
+        return Save(dataUse.Seal(snapshot), $"Curated {selection.Stories.Count} of {candidates.Count} saved stories.");
     }
 
     private static JobOutcome Save(TodayPaperSnapshot snapshot, string message) =>
@@ -213,7 +228,7 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, IEn
     private sealed record ProposedStory(string? Id, int? Priority, bool? FullText);
 }
 
-internal sealed class TodayPaperCurations(ILogger<TodayPaperCurations> logger) : ITodayPaperCurations
+internal sealed class TodayPaperCurations(ILogger<TodayPaperCurations> logger, TimeProvider clock) : ITodayPaperCurations
 {
     public async Task<TodayPaperCurationState> ReadAsync(ITayOsUser user, CancellationToken ct)
     {
@@ -228,7 +243,7 @@ internal sealed class TodayPaperCurations(ILogger<TodayPaperCurations> logger) :
             try
             {
                 if (jobs.TryReadResult(completed, out var result))
-                    edition = TodayPaperSnapshot.ReadEdition(result);
+                    edition = TodayPaperSnapshot.ReadEdition(result)?.WithoutExpired(clock.GetUtcNow());
             }
             catch (JsonException ex)
             {
@@ -257,6 +272,7 @@ internal static class TodayPaperCurationRegistration
     {
         internal ITayOsBuilder AddTodayPaperCuration()
         {
+            builder.Builder.Services.TryAddSingleton(TimeProvider.System);
             builder.Builder.Services.TryAddSingleton<ITodayPaperCurations, TodayPaperCurations>();
             return builder.AddJob<TodayPaperCurationPayload, TodayPaperCurationJobHandler>(TodayPaperJobKinds.CurateTodayPaper,
                 replaySafe: true, lane: ":today-paper", coalescing: JobCoalescing.SameKind, connection: JobConnection.None,

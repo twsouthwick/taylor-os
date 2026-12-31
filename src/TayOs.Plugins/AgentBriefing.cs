@@ -16,6 +16,9 @@ public sealed record AgentExcerpt(string Reference, string Title, DateTimeOffset
 /// <summary>A bounded excerpt for the model and a separate citation link for the host.</summary>
 public sealed record AgentReadItem(AgentExcerpt Excerpt, string? Link = null)
 {
+    /// <summary>Marks an item that must never reach the model, such as presence or health detail. The host drops it.</summary>
+    public bool Sensitive { get; init; }
+
     public SourceAttribution Source(string category)
     {
         var source = new SourceAttribution($"{category}: {Excerpt.Title}", Link);

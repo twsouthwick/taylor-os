@@ -72,6 +72,31 @@ public sealed class AgentReadToolTests
         Assert.Empty((await user.Agents.PrivateAgents.LoadAsync(default)).Agents);
     }
 
+    [Theory]
+    [InlineData(ModelUse.Never, false)]
+    [InlineData(ModelUse.OnlyWhenSelected, true)]
+    public async Task AModuleScopeCanOnlyApproveAnAccountWhoseDataMayReachTheModel(ModelUse model, bool approved)
+    {
+        // Arrange
+        var owner = Guid.NewGuid();
+        var selected = new AgentAccountResource("a");
+        var sources = new TestSources(owner, selected) { DataUse = { ["a"] = new AccountDataUse(model) } };
+        var test = new AgentUnitHost { Sources = sources, BuiltIns = [ToolAgent(TestAgentTools.Mail)] };
+        var chat = new ScriptedChatClient("Synthetic result.");
+        await using var host = test.Build();
+        var (user, jobs) = await test.OpenAsync(host, chat, owner);
+
+        // Act
+        var start = await user.Agents.BuiltIn.StartAsync("plugin.built-in", "1",
+            new Dictionary<string, string> { [TestAgentTools.Mail] = TestSources.Value(selected) }, true, default);
+
+        // Assert
+        Assert.Equal(approved, start.RunId is not null);
+        Assert.Equal(approved, start.Error is null);
+        Assert.Equal(approved, jobs.Queued.Any());
+        Assert.Empty(chat.Runs);
+    }
+
     [Fact]
     public async Task AListedSourceIsRecheckedBeforeARunReadsIt()
     {

@@ -178,7 +178,10 @@ public abstract class TodayPagePane : PageLayoutPane
             Features.Mail ? RequireUserFeature<ITodayPaneInbox>() : null,
             Failures, Clock, Logger, User);
         if (Services.GetService<ITodayPaperSource>() is { } source && Services.GetService<ITodayPaperCurations>() is { } curations)
+        {
             _paper = new(source, curations, Failures, Clock, Logger);
+            _paper.Expired = () => _ = InvokeAsync(EditionExpiredAsync);
+        }
         if (Features.Calendar)
             Watch([CalendarChangeTopics.Calendar(), ChangeTopic.Account()], ReloadCalendarsAsync);
         if (Features.Mail)
@@ -392,6 +395,29 @@ public abstract class TodayPagePane : PageLayoutPane
         return paper.RefreshAsync(user, zone, _deviceZoneNotice, Lifetime);
     }
 
+    // A story in the shown edition passed its source's maximum cache age, so the curation is reread without it.
+    private async Task EditionExpiredAsync()
+    {
+        if (_paper is not { } paper || User is not { } user || Lifetime.IsCancellationRequested)
+            return;
+        if (!IsPageBlockSelected(TodayBlockInfo.Edition) || _deviceZone is not { } zone)
+        {
+            paper.MarkStale();
+            return;
+        }
+        try
+        {
+            await paper.RefreshAsync(user, zone, _deviceZoneNotice, Lifetime);
+        }
+        catch (Exception exception) when (!Lifetime.IsCancellationRequested)
+        {
+            await DispatchExceptionAsync(exception);
+            return;
+        }
+        if (!Lifetime.IsCancellationRequested)
+            StateHasChanged();
+    }
+
     private protected IEnumerable<PaneControl> DescribeBlocks(IReadOnlyList<WorkItemProgress> work, TodayJobSummary jobs)
     {
         var now = State.Now;
@@ -528,5 +554,9 @@ public abstract class TodayPagePane : PageLayoutPane
     private Task RefreshInboxAsync(PaneInboxMailbox mailbox) =>
         State.QueueRefreshAsync(MailJobKinds.SyncInbox, mailbox.Alias, $"Refresh Inbox: {mailbox.DisplayName}", JobsChangedAsync);
 
-    protected override void DisposeControls() => _ = State?.DisposeAsync().AsTask();
+    protected override void DisposeControls()
+    {
+        _paper?.Dispose();
+        _ = State?.DisposeAsync().AsTask();
+    }
 }

@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Models;
 using TayOs.Plugins;
@@ -10,9 +11,10 @@ namespace TayOs.Services;
 /// with <see cref="AccountSyncExtensions.AddAccountSync{TFeature}(ITayOsBuilder, JobKind, TimeSpan, string, string)"/>.
 /// </summary>
 /// <remarks>
-/// An account is skipped while a job of the kind is queued or running on it, when one was queued within the interval, and
-/// when the latest one asked the owner to reconnect, until they do. Register the kind's job with
-/// <see cref="JobCoalescing.SameKindAndConnection"/>, so a manual refresh and the scheduler's are the same job.
+/// An account is skipped while a job of the kind is queued or running on it, when one was queued within the interval,
+/// during a provider-requested pause, and when the latest one asked the owner to reconnect, until they do. Keep the
+/// default connection lane and register the job with <see cref="JobCoalescing.SameKindAndConnection"/>, so syncs on the
+/// same account run one at a time and manual and scheduled refreshes coalesce.
 /// </remarks>
 public sealed record AccountSyncSchedule(JobKind Kind, Type Feature, TimeSpan Interval)
 {
@@ -59,4 +61,18 @@ public static class AccountSyncExtensions
             return services;
         }
     }
+}
+
+/// <summary>One job attempt's sync state, bound to its account, kind and grant revision.</summary>
+public interface IAccountSyncRun
+{
+    /// <summary>The last applied cursor for this kind and grant. Do not put it in job input, output or logs.</summary>
+    [JsonIgnore]
+    string? Cursor { get; }
+
+    /// <summary>Records timing feedback with a short deadline, even if the attempt was cancelled after polling.</summary>
+    Task ReportHintsAsync(AccountSyncHints hints);
+
+    /// <summary>Records a replacement cursor only after the corresponding provider data has been durably applied.</summary>
+    Task AdvanceCursorAsync(string cursor, CancellationToken ct);
 }

@@ -120,7 +120,10 @@ internal sealed class MailPaperContributor(ITransientFailureDetector transient, 
             var (link, summaries) = byMailbox[message.MailboxAlias];
             var facts = new PaperCorrespondenceFacts(message.MailboxAlias, mailboxes[message.MailboxAlias].DisplayName,
                 message.MessageId, message.ContentVersion, message.Sender, message.Subject, message.ReceivedAtUtc, link?.WebLink(message.MessageId));
-            return (PaperStory)new PaperCorrespondence(facts, summaries.GetValueOrDefault((message.MessageId, message.ContentVersion))?.Summary);
+            return (PaperStory)new PaperCorrespondence(facts, summaries.GetValueOrDefault((message.MessageId, message.ContentVersion))?.Summary)
+            {
+                SourceAccount = message.MailboxAlias
+            };
         }).ToArray(), notes);
     }
 

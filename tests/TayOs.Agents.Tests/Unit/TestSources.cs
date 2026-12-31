@@ -18,6 +18,12 @@ internal sealed class TestSources(Guid owner, params AgentToolResource[] resourc
     public List<(Guid Owner, AgentToolResource Resource)> Resolutions { get; } = [];
     public List<(Guid Owner, AgentToolResource Resource)> Reads { get; } = [];
 
+    /// <summary>The data-use policy of each account source's connected account; others are unrestricted.</summary>
+    public Dictionary<string, AccountDataUse> DataUse { get; } = [];
+
+    /// <summary>The aliases of the account sources, which the owner's user binds as connected accounts.</summary>
+    public IEnumerable<string> AccountAliases => resources.OfType<IAccountSourceResource>().Select(source => source.AccountAlias).Distinct();
+
     /// <summary>The text each read returns.</summary>
     public string Excerpt { get; set; } = "Synthetic excerpt.";
 

@@ -70,6 +70,7 @@ else
     private bool _queueing;
     private IDisposable? _watch;
     private IDisposable? _scheduleWatch;
+    private ITimer? _expiry;
     private TodayPaperScheduleSettings? _schedule;
     private bool _scheduleLoaded;
     private bool _savingSchedule;
@@ -192,6 +193,7 @@ else
                 _edition = await Source.ReadAsync(Owner, edition.Zone, edition.ZoneNotice, ct);
             _state = await Curations.ReadAsync(Owner, ct);
             _readError = null;
+            ScheduleExpiry(_state.Completed?.NextExpiresAt);
         }
         catch (Exception ex) when (IsUnavailable(ex) && !ct.IsCancellationRequested)
         {
@@ -203,6 +205,19 @@ else
             return;
         }
         StateHasChanged();
+    }
+
+    // One timer rereads the curation when its next story expires, so an open page stops showing it.
+    private void ScheduleExpiry(DateTimeOffset? at)
+    {
+        _expiry?.Dispose();
+        _expiry = null;
+        if (_lifetime.IsCancellationRequested || at is not { } expires)
+            return;
+        var due = expires - Clock.GetUtcNow();
+        _expiry = Clock.CreateTimer(
+            static state => _ = ((TodayPaperPage)state!).InvokeAsync(((TodayPaperPage)state!).ReadCurationAsync), this,
+            due > TimeSpan.Zero ? due : TimeSpan.Zero, Timeout.InfiniteTimeSpan);
     }
 
     private async Task ReadScheduleAsync()
@@ -303,6 +318,7 @@ else
     {
         _watch?.Dispose();
         _scheduleWatch?.Dispose();
+        _expiry?.Dispose();
         _lifetime.Cancel();
         _lifetime.Dispose();
     }

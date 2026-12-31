@@ -44,3 +44,17 @@ internal sealed class JobRequestAliasConfiguration : IEntityTypeConfiguration<Jo
         entity.HasOne<Job>().WithMany().HasForeignKey(a => a.JobId).OnDelete(DeleteBehavior.Cascade);
     }
 }
+
+internal sealed class AccountSyncStateConfiguration : IEntityTypeConfiguration<AccountSyncState>
+{
+    public void Configure(EntityTypeBuilder<AccountSyncState> entity)
+    {
+        entity.ToTable("account_sync_state", "jobs");
+        entity.HasKey(state => new { state.OwnerId, state.ConnectionAlias, state.Kind });
+        entity.Property(state => state.ConnectionAlias).HasMaxLength(64);
+        entity.Property(state => state.Kind)
+            .HasConversion(kind => kind.Name, name => new JobKind(name)).HasMaxLength(JobKind.MaxLength);
+        entity.HasOne<AccountConnection>().WithMany()
+            .HasForeignKey(state => new { state.OwnerId, state.ConnectionAlias }).OnDelete(DeleteBehavior.Cascade);
+    }
+}
