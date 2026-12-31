@@ -92,8 +92,10 @@ profile's **Security** tab, find **Long-lived access tokens**, select **Create t
 the token. In Taylor OS, go to **Connections → Connect an account → Home Assistant**, enter the
 server's base URL and the token, and select the read access you want to grant. Nothing is selected
 for you. Each household member connects separately. With calendar read access, the Home Assistant
-calendars you choose in Accounts appear in Calendar and Today as a read-only source. A server without
-calendars shows none found. Reading to-do lists and home status is not available yet.
+calendars you choose in Accounts appear in Calendar and Today. With task read access, its to-do lists
+appear in Tasks and Today as a read-only source; complete or edit items in Home Assistant. A server
+without calendars or to-do lists shows none found. While any to-do list is offline, Tasks keeps the
+last refreshed lists. Reading home status is not available yet.
 
 Use public HTTPS, or an operator-allowed LAN address (for example `http://homeassistant.local:8123`)
 with [private credential accounts](deploy/OPERATIONS.md#private-credential-accounts) enabled. Review
