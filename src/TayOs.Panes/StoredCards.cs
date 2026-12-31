@@ -1,3 +1,4 @@
+using System.Text.Json;
 using TayOs.Cards;
 
 namespace TayOs.Components.Panes;
@@ -20,16 +21,22 @@ public sealed class StoredCards
         _current.Clear();
     }
 
-    public Card? Read(string? json)
+    /// <summary>
+    /// Reads a saved card. Its account image slots show their images only when <paramref name="images"/> were saved with
+    /// exactly this JSON; otherwise they show their alt text.
+    /// </summary>
+    public Card? Read(string? json, CardImages? images = null)
     {
         if (string.IsNullOrWhiteSpace(json))
             return null;
-        if (_current.TryGetValue(json, out var card))
+        // Two items can save the same JSON with different images, so the images are part of the key.
+        var key = images is null ? json : json + "\n" + JsonSerializer.Serialize(images);
+        if (_current.TryGetValue(key, out var card))
             return card;
 
-        if (!_previous.TryGetValue(json, out card))
-            card = CardParser.Parse(json) is CardParseResult.Success { Card: var parsed } ? parsed : null;
-        _current[json] = card;
+        if (!_previous.TryGetValue(key, out card))
+            card = CardParser.Parse(json, images) is CardParseResult.Success { Card: var parsed } ? parsed : null;
+        _current[key] = card;
         return card;
     }
 }
