@@ -26,6 +26,7 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
     [PostgresFact]
     public async Task ScheduledRefreshReadsEveryTasksReadAccountAndSharesTheManualRefreshJob()
     {
+        // Arrange
         await using var host = await TasksHost.CreateAsync(postgres);
         await using var alice = await host.OpenAsync("alice");
         await using var bob = await host.OpenAsync("bob");
@@ -34,32 +35,43 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
         await host.ConnectAsync(alice, "Mail only", MailAccountAccess.Read | CalendarAccountAccess.Read);
         var manual = await alice.Jobs.QueueAsync(
             new(Guid.NewGuid().ToString("N"), "Tasks", "Refresh", Kind: TaskJobKinds.Refresh, ConnectionAlias: personal));
-
-        await host.EnqueueScheduledAsync();
-        Assert.Equal(Guid.Parse(manual.Id), Assert.Single(await alice.JobQueue.ListAsync(default)).Id);
-        var scheduled = Assert.Single(await bob.JobQueue.ListAsync(default));
-        Assert.Equal((TaskJobKinds.Refresh, other), (scheduled.Kind, scheduled.ConnectionAlias));
         var writes = host.Provider.Writes.Count;
 
-        await host.RunRefreshAsync(await host.ClaimAsync(manual));
-        await host.RunRefreshAsync(await host.ClaimAsync(scheduled.Id));
-
-        Assert.Equal(TaskSourceStatus.Fresh, (await SourceAsync(alice, personal)).Status);
-        Assert.Equal("Other owner: Primary", Item(await SourceAsync(bob, other)).Fields.Title);
-        Assert.Equal(writes, host.Provider.Writes.Count);
+        // Act
         await host.EnqueueScheduledAsync();
-        Assert.Single(await alice.JobQueue.ListAsync(default));
-        Assert.Single(await bob.JobQueue.ListAsync(default));
+        var aliceJobs = await alice.JobQueue.ListAsync(default);
+        var bobJobs = await bob.JobQueue.ListAsync(default);
+        await host.RunRefreshAsync(await host.ClaimAsync(manual));
+        await host.RunRefreshAsync(await host.ClaimAsync(bobJobs.First().Id));
+        var aliceSources = await alice.Tasks.Snapshots.ReadAsync(default);
+        var bobSources = await bob.Tasks.Snapshots.ReadAsync(default);
+        var writesAfterRefresh = host.Provider.Writes.Count;
+        await host.EnqueueScheduledAsync();
+        var aliceJobsAfterRefresh = await alice.JobQueue.ListAsync(default);
+        var bobJobsAfterRefresh = await bob.JobQueue.ListAsync(default);
+
+        // Assert
+        Assert.Equal(Guid.Parse(manual.Id), Assert.Single(aliceJobs).Id);
+        var scheduled = Assert.Single(bobJobs);
+        Assert.Equal((TaskJobKinds.Refresh, other), (scheduled.Kind, scheduled.ConnectionAlias));
+        Assert.Equal(TaskSourceStatus.Fresh, Source(aliceSources, personal).Status);
+        Assert.Equal("Other owner: Primary", Item(Source(bobSources, other)).Fields.Title);
+        Assert.Equal(writes, writesAfterRefresh);
+        Assert.Single(aliceJobsAfterRefresh);
+        Assert.Single(bobJobsAfterRefresh);
     }
 
     [PostgresFact]
     public async Task AnOverlappingRefreshWaitsForTheWriteEvenIfSavingItsReceiptFails()
     {
+        // Arrange
         await using var host = await TasksHost.CreateAsync(postgres);
         await using var owner = await host.OpenAsync("alice");
         var alias = await host.ConnectAsync(owner, "Personal", Write);
         await host.RefreshAsync(owner, alias);
-        var snapshot = await SourceAsync(owner, alias);
+        var initialSources = await owner.Tasks.Snapshots.ReadAsync(default);
+        var snapshot = initialSources.First(source => source.Source.AccountAlias == alias);
+        var list = snapshot.Lists.First(entry => entry.List.Key.ListId == Primary).Items.First().Key.List;
         var refresh = await host.ClaimRefreshAsync(owner, alias);
         var enteredSend = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseSend = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -71,8 +83,10 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
             await releaseSend.Task.WaitAsync(timeout);
             host.Faults.Arm(sql => sql.Contains("UPDATE tasks.sources", StringComparison.Ordinal));
         };
+
+        // Act
         var write = owner.Tasks.Mutations
-            .CreateAsync(snapshot.Source, Item(snapshot).Key.List, new("One write", null, null), default);
+            .CreateAsync(snapshot.Source, list, new("One write", null, null), default);
         await enteredSend.Task.WaitAsync(timeout);
         host.Provider.AfterList = (_, _) =>
         {
@@ -95,11 +109,16 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
         {
             releaseSend.TrySetResult();
         }
-        Assert.True(await write is TaskOutcomeUnconfirmed);
+        var writeOutcome = await write;
         await read;
+        var sources = await owner.Tasks.Snapshots.ReadAsync(default);
+
+        // Assert
+        _ = Item(Source(initialSources, alias));
+        Assert.True(writeOutcome is TaskOutcomeUnconfirmed);
         Assert.True(locked);
         Assert.Equal(1, host.Provider.Creates);
-        Assert.Equal(TaskSourceStatus.Fresh, (await SourceAsync(owner, alias)).Status);
+        Assert.Equal(TaskSourceStatus.Fresh, Source(sources, alias).Status);
     }
 
     [PostgresFact]
@@ -111,25 +130,29 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
         await using var bob = await host.OpenAsync("bob");
         var alias = await host.ConnectAsync(owner, "Personal", Write);
         await host.RefreshAsync(owner, alias);
-        var source = await SourceAsync(owner, alias);
-        var create = new TaskWriteRequest(source.Source, Item(source).Key.List, TaskWriteAction.Create,
+        var initialSources = await owner.Tasks.Snapshots.ReadAsync(default);
+        var source = initialSources.First(source => source.Source.AccountAlias == alias);
+        var list = source.Lists.First(entry => entry.List.Key.ListId == Primary).Items.First().Key.List;
+        var create = new TaskWriteRequest(source.Source, list, TaskWriteAction.Create,
             new("Sensitive test title", "Synthetic notes", null));
-        var otherOwner = await Record.ExceptionAsync(() => host.QueueWriteAsync(bob, create));
         host.Provider.WriteFailure = new HttpRequestException("private write failure");
+
+        // Act
+        var otherOwner = await Record.ExceptionAsync(() => host.QueueWriteAsync(bob, create));
         var queued = await host.QueueWriteAsync(owner, create);
         var job = await host.ClaimAsync(queued);
         var failure = await Record.ExceptionAsync(() => host.RunWriteAsync(job));
-
-        // Act
         var retry = await owner.Jobs.RetryAsync(queued.Id);
+        var sources = await owner.Tasks.Snapshots.ReadAsync(default);
 
         // Assert
+        _ = Item(Source(initialSources, alias));
         Assert.IsType<InvalidOperationException>(otherOwner);
         Assert.False(queued.ReplaySafe);
         Assert.DoesNotContain(create.Draft!.Title, job.Payload);
         Assert.Equal(TaskJobKinds.WriteUnconfirmed, Assert.IsType<JobFailedException>(failure).ErrorCode);
         Assert.Null(retry);
-        Assert.Equal(TaskSourceStatus.OutcomeUnconfirmed, (await SourceAsync(owner, alias)).Status);
+        Assert.Equal(TaskSourceStatus.OutcomeUnconfirmed, Source(sources, alias).Status);
         Assert.Equal(1, host.Provider.Creates);
     }
 
@@ -150,14 +173,17 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
 
         // Act
         await host.RunRetentionSweepAsync();
+        var sources = await owner.Tasks.Snapshots.ReadAsync(default);
+        var currentGeneration = await host.ReadGenerationAsync(owner, old);
 
         // Assert
-        var purged = await SourceAsync(owner, old);
+        var purged = Source(sources, old);
         Assert.Equal((TaskSourceStatus.NotRefreshed, null), (purged.Status, purged.LastGoodAt));
         Assert.Empty(purged.Lists);
-        Assert.NotEqual(generation, await host.ReadGenerationAsync(owner, old));
-        Assert.Equal(TaskSourceStatus.Fresh, (await SourceAsync(owner, recent)).Status);
-        Assert.Equal("Recent: Primary", Item(await SourceAsync(owner, recent)).Fields.Title);
+        Assert.NotEqual(generation, currentGeneration);
+        var retained = Source(sources, recent);
+        Assert.Equal(TaskSourceStatus.Fresh, retained.Status);
+        Assert.Equal("Recent: Primary", Item(retained).Fields.Title);
     }
 
     [PostgresFact]
@@ -175,20 +201,21 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
         var kept = await host.ConnectAsync(owner, "Kept", Read);
         held.Removed = gone;
         held.Aliases.AddRange([gone, kept]);
-        var removed = await owner.AccountConnections().RemoveAsync(gone, default);
 
         // Act
+        var removed = await owner.AccountConnections().RemoveAsync(gone, default);
         await host.RunRetentionSweepAsync();
+        var remaining = await owner.AccountConnections().LoadAllAsync(default);
 
         // Assert
         Assert.Equal(host.Provider.Kind.Id, removed);
-        Assert.Equal(kept, Assert.Single(await owner.AccountConnections().LoadAllAsync(default)).ConnectionId);
+        Assert.Equal(kept, Assert.Single(remaining).ConnectionId);
         Assert.Equal([false], held.ConnectionSeenByImmediatePurge);
         Assert.Equal([kept], held.Aliases);
     }
 
-    private static async Task<TaskSourceSnapshot> SourceAsync(ITayOsUser owner, string alias) =>
-        Assert.Single(await owner.Tasks.Snapshots.ReadAsync(default), source => source.Source.AccountAlias == alias);
+    private static TaskSourceSnapshot Source(IEnumerable<TaskSourceSnapshot> sources, string alias) =>
+        Assert.Single(sources, source => source.Source.AccountAlias == alias);
 
     // Account connections and the orchestrator still read the user from its scope until they move onto the user.
     private static IServiceProvider Services(ITayOsUser user) => ((IServiceScope)user).ServiceProvider;

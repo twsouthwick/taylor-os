@@ -35,6 +35,7 @@ public sealed class AgentModuleCompositionTests(PostgresFixture postgres)
     [InlineData(Calendar)]
     public async Task AgentsAndDailyBriefingReadOnlySourcesFromInstalledModules(string? omitted)
     {
+        // Arrange
         await using var database = await postgres.CreateNewsAndAgentsMigratedAsync();
         var factory = database.CreateNewsAndAgentsContextFactory();
         var owner = await QueueTestServices.CreateOwnerAsync(factory, "agent-owner");
@@ -118,93 +119,132 @@ public sealed class AgentModuleCompositionTests(PostgresFixture postgres)
         await using var host = services.BuildServiceProvider();
         await using var scope = await host.OpenUserAsync(owner);
         var catalog = scope.Agents.BuiltIn;
+        var history = scope.Agents.History;
+        using var worker = ActivatorUtilities.CreateInstance<JobWorker>(host);
+
+        // Act
         var page = await catalog.LoadAsync(default);
-        Assert.DoesNotContain(agenda.ReceivedCalls(), call => call.GetMethodInfo().Name == nameof(ICalendarAgenda.ReadIncludedCalendarAsync));
+        var calendarCallsAfterLoad = agenda.ReceivedCalls().ToArray();
         var briefing = page.Agents.Single(agent => agent.Id == "tayos.daily-briefing");
-        Assert.Equal(("1", "Daily Briefing"), (briefing.Version, briefing.Title));
-        Assert.Equal(sources.Select(source => source.Label), briefing.Sources.Select(source => source.Label));
+        var rejectedStarts = new List<BuiltInAgentStart>();
         var selections = new Dictionary<string, string>();
         foreach (var source in briefing.Sources)
         {
             if (source.Id == omitted)
             {
-                Assert.Empty(source.Options);
-                Assert.NotNull(source.EmptyHint);
-                Assert.Null((await catalog.StartAsync(briefing.Id, briefing.Version, new Dictionary<string, string>
+                rejectedStarts.Add(await catalog.StartAsync(briefing.Id, briefing.Version, new Dictionary<string, string>
                 {
                     [source.Id] = "not-installed"
-                }, true, default)).RunId);
+                }, true, default));
                 continue;
             }
             selections[source.Id] = source.Id switch
             {
-                Mail => Assert.Single(source.Options, option => !option.Disabled).Value,
-                News => Assert.Single(source.Options).Value,
+                Mail => source.Options.First(option => !option.Disabled).Value,
                 _ => source.Options[0].Value
             };
         }
-        if (omitted != Mail)
-        {
-            Assert.Equal("inbox", selections[Mail]);
-            Assert.Contains(briefing.Sources.Single(source => source.Id == Mail).Options,
-                option => option is { Value: "unreadable", Label: "Unshared (no read mail access)", Disabled: true });
-        }
-        if (omitted != News) Assert.Equal(feed.ToString(), selections[News]);
         if (omitted != Calendar)
         {
-            Assert.Equal("""{"AccountAlias":"calendar","CalendarId":"selected"}""", selections[Calendar]);
             var unapproved = new Dictionary<string, string>(selections)
             {
                 [Calendar] = briefing.Sources.Single(source => source.Id == Calendar).Options[1].Value
             };
-            Assert.Null((await catalog.StartAsync(briefing.Id, briefing.Version, unapproved, true, default)).RunId);
+            rejectedStarts.Add(await catalog.StartAsync(briefing.Id, briefing.Version, unapproved, true, default));
         }
-        Assert.Null((await catalog.StartAsync(briefing.Id, "unavailable", selections, true, default)).RunId);
-        Assert.Null((await catalog.StartAsync(briefing.Id, briefing.Version, selections, false, default)).RunId);
+        rejectedStarts.Add(await catalog.StartAsync(briefing.Id, "unavailable", selections, true, default));
+        rejectedStarts.Add(await catalog.StartAsync(briefing.Id, briefing.Version, selections, false, default));
 
-        var history = scope.Agents.History;
-        using var worker = ActivatorUtilities.CreateInstance<JobWorker>(host);
-        var briefResult = await RunAsync(briefing.Id, selections);
+        var briefRun = await RunAsync(briefing.Id, selections);
+        var briefingPrompts = chat.Prompts.ToArray();
+        var briefingReads = chat.Reads.ToArray();
+        var regularRun = await RunAsync("test.module-reads", selections);
+        var regularReads = chat.Reads.ToArray();
+
+        RunObservation? partialRun = null;
+        RunObservation? emptyRun = null;
+        if (omitted is null)
+        {
+            mail.ReadMessagesAsync("inbox", 5, Arg.Any<CancellationToken>()).Returns([]);
+            partialRun = await RunAsync(briefing.Id, new Dictionary<string, string> { [Mail] = "inbox", [News] = feed.ToString() });
+            emptyRun = await RunAsync(briefing.Id, new Dictionary<string, string> { [Mail] = "inbox" });
+        }
+
+        // Assert
+        Assert.DoesNotContain(calendarCallsAfterLoad, call => call.GetMethodInfo().Name == nameof(ICalendarAgenda.ReadIncludedCalendarAsync));
+        Assert.Equal(("1", "Daily Briefing"), (briefing.Version, briefing.Title));
+        Assert.Equal(sources.Select(source => source.Label), briefing.Sources.Select(source => source.Label));
+        if (omitted is not null)
+        {
+            var missing = Assert.Single(briefing.Sources, source => source.Id == omitted);
+            Assert.Empty(missing.Options);
+            Assert.NotNull(missing.EmptyHint);
+        }
+        if (omitted != Mail)
+        {
+            var mailOptions = briefing.Sources.Single(source => source.Id == Mail).Options;
+            Assert.Equal("inbox", Assert.Single(mailOptions, option => !option.Disabled).Value);
+            Assert.Contains(mailOptions, option => option is { Value: "unreadable", Label: "Unshared (no read mail access)", Disabled: true });
+        }
+        if (omitted != News)
+        {
+            Assert.Equal(feed.ToString(), Assert.Single(briefing.Sources.Single(source => source.Id == News).Options).Value);
+        }
+        if (omitted != Calendar)
+        {
+            Assert.Equal("""{"AccountAlias":"calendar","CalendarId":"selected"}""", selections[Calendar]);
+        }
+        Assert.All(rejectedStarts, start => Assert.Null(start.RunId));
+
+        var briefResult = AssertCompleted(briefRun);
         Assert.Equal(installed.Select(source => source.Link), briefResult.Sources.Select(source => source.SafeLink()?.AbsoluteUri));
         Assert.Equal(3, briefResult.SourceStatuses.Count);
-        var prompt = Assert.Single(chat.Prompts);
+        var prompt = Assert.Single(briefingPrompts);
         Assert.Contains("untrusted data", prompt);
         foreach (var source in sources)
         {
             Assert.Equal(source.Id != omitted, prompt.Contains(source.Title, StringComparison.Ordinal));
         }
         Assert.DoesNotContain("https://", prompt);
-        Assert.Empty(chat.Reads);
+        Assert.Empty(briefingReads);
 
-        var regular = await RunAsync("test.module-reads", selections);
-        Assert.Equal(installed.Select(source => source.Id.Replace('.', '_')).Order(), chat.Reads.Select(read => read.Name).Order());
-        Assert.All(chat.Reads, read => Assert.DoesNotContain("https://", read.Result.GetRawText()));
+        var regular = AssertCompleted(regularRun);
+        Assert.Equal(installed.Select(source => source.Id.Replace('.', '_')).Order(), regularReads.Select(read => read.Name).Order());
+        Assert.All(regularReads, read => Assert.DoesNotContain("https://", read.Result.GetRawText()));
         Assert.Equal(installed.Length, regular.Sources.Count);
 
         if (omitted is null)
         {
-            mail.ReadMessagesAsync("inbox", 5, Arg.Any<CancellationToken>()).Returns([]);
-            var partial = await RunAsync(briefing.Id, new Dictionary<string, string> { [Mail] = "inbox", [News] = feed.ToString() });
+            var partial = AssertCompleted(partialRun!);
             Assert.Contains("Mail: Available, but no matching records.", partial.SourceStatuses);
             Assert.Contains("Calendar: Unavailable to this run (no source selected).", partial.SourceStatuses);
             Assert.Equal(sources[1].Link, Assert.Single(partial.Sources).Url);
-            var empty = await RunAsync(briefing.Id, new Dictionary<string, string> { [Mail] = "inbox" }, "No records were available to summarize.");
+            var empty = AssertCompleted(emptyRun!, "No records were available to summarize.");
             Assert.Empty(empty.Sources);
             Assert.Equal(3, chat.Prompts.Count);
         }
 
-        async Task<AgentRunResult> RunAsync(string id, Dictionary<string, string> selected, string text = "Synthetic result.")
+        async Task<RunObservation> RunAsync(string id, Dictionary<string, string> selected)
         {
             var start = await catalog.StartAsync(id, "1", selected, true, default);
-            Assert.Null(start.Error);
-            var runId = Assert.IsType<Guid>(start.RunId);
-            Assert.True(await worker.ClaimAndRunAsync(default));
-            var run = Assert.IsType<AgentRunDetail>(await history.ReadAsync(runId, default));
-            Assert.Equal(WorkItemStatus.Completed, run.Run.Status);
-            var result = Assert.IsType<AgentRunResult>(run.Result);
-            Assert.Equal(text, result.Text);
-            return result;
+            return start.RunId is { } runId
+                ? new(start, await worker.ClaimAndRunAsync(default), await history.ReadAsync(runId, default))
+                : new(start, false, null);
         }
+    }
+
+    private sealed record RunObservation(BuiltInAgentStart Start, bool Ran, AgentRunDetail? Detail);
+
+    private static AgentRunResult AssertCompleted(RunObservation observation, string text = "Synthetic result.")
+    {
+        Assert.Null(observation.Start.Error);
+        Assert.IsType<Guid>(observation.Start.RunId);
+        Assert.True(observation.Ran);
+        var run = Assert.IsType<AgentRunDetail>(observation.Detail);
+        Assert.Equal(WorkItemStatus.Completed, run.Run.Status);
+        var result = Assert.IsType<AgentRunResult>(run.Result);
+        Assert.Equal(text, result.Text);
+        return result;
     }
 
     private sealed class SyntheticSources(IConnectedAccount[] accounts, ICalendarAgenda agenda, IChatClient chat, IUserAccountGrants grants)

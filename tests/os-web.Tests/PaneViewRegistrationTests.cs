@@ -50,13 +50,17 @@ public sealed class PaneViewRegistrationTests
     [Fact]
     public void RegisteringPaneViewsRepeatedlyDoesNotDuplicateServicesOrPanes()
     {
+        // Arrange
         var services = new ServiceCollection();
         AddModuleInputs(services, mail: true, calendar: true, news: true, agents: true, tasks: true);
         AddJob(services, HomeJobKinds.Refresh);
 
         services.AddPaneViews();
+
+        // Act
         services.AddPaneViews();
 
+        // Assert
         Assert.Single(services, descriptor => descriptor.ServiceType == typeof(PaneViewManager));
         Assert.All(
             services.Where(descriptor => descriptor.ServiceType == typeof(IPaneView)),
@@ -77,11 +81,15 @@ public sealed class PaneViewRegistrationTests
     [Fact]
     public void PreservesHostOverridesWhenRegisteringPaneInputs()
     {
+        // Arrange
         var clock = new FakeTimeProvider();
         var services = new ServiceCollection()
-            .AddSingleton<TimeProvider>(clock)
-            .AddPaneViews();
+            .AddSingleton<TimeProvider>(clock);
 
+        // Act
+        services.AddPaneViews();
+
+        // Assert
         Assert.Same(clock, Assert.Single(services, descriptor => descriptor.ServiceType == typeof(TimeProvider)).ImplementationInstance);
     }
 
@@ -108,6 +116,8 @@ public sealed class PaneViewRegistrationTests
         // Act
         await alice.AddLinkedFeaturesAsync(services);
         await bob.AddLinkedFeaturesAsync(services);
+        var aliceCalendar = alice.Features.Get<ICalendarPaneSource>();
+        var decoratedAccounts = aliceCalendar is null ? null : await aliceCalendar.ReadAsync(default);
 
         // Assert
         Assert.Contains(services.GetServices<IPaneView>(), pane => pane.Id == "weather");
@@ -115,8 +125,8 @@ public sealed class PaneViewRegistrationTests
         Assert.NotNull(alice.Features.Get<IAccountsPaneSource>());
         Assert.NotNull(bob.Features.Get<IAccountsPaneSource>());
         Assert.NotSame(alice.Features.Get<IAccountsPaneSource>(), bob.Features.Get<IAccountsPaneSource>());
-        var pane = Assert.IsAssignableFrom<ICalendarPaneSource>(alice.Features.Get<ICalendarPaneSource>());
-        Assert.Equal(accounts, await pane.ReadAsync(default));
+        Assert.IsAssignableFrom<ICalendarPaneSource>(aliceCalendar);
+        Assert.Equal(accounts, decoratedAccounts);
         Assert.Null(bob.Features.Get<ICalendarPaneSource>());
     }
 
@@ -145,9 +155,10 @@ public sealed class PaneViewRegistrationTests
         // Act
         builder.Services.AddPaneViews();
 
-        // Assert
         using var provider = builder.Services.BuildServiceProvider();
         using var scope = provider.CreateScope();
+
+        // Assert
         var sections = scope.ServiceProvider.GetServices<ISettingsSection>().Select(section => section.Id).ToArray();
         Assert.Equal(traffic ? ["accounts", "weather", "traffic-cameras"]
             : ["accounts", "weather"], sections);
@@ -164,14 +175,17 @@ public sealed class PaneViewRegistrationTests
     [Fact]
     public async Task TrafficInputsAttachOnlyToUsersWithSavedCameras()
     {
+        // Arrange
         using var services = new ServiceCollection().BuildServiceProvider();
         var without = TestUsers.Features(Guid.NewGuid());
         var with = TestUsers.Features(Guid.NewGuid());
         with.Features.Set(Substitute.For<ITrafficCameras>());
 
+        // Act
         await new TrafficPaneInputs.Link().BindAsync(without, services);
         await new TrafficPaneInputs.Link().BindAsync(with, services);
 
+        // Assert
         Assert.Null(without.Features.Get<ITrafficSettingsInputs>());
         Assert.Null(without.Features.Get<ITrafficPaneInputs>());
         Assert.NotNull(with.Features.Get<ITrafficSettingsInputs>());
@@ -192,9 +206,10 @@ public sealed class PaneViewRegistrationTests
         // Act
         builder.Services.AddPaneViews();
 
-        // Assert
         using var provider = builder.Services.BuildServiceProvider();
         using var scope = provider.CreateScope();
+
+        // Assert
         var panes = scope.ServiceProvider.GetServices<IPaneView>().Select(pane => pane.Id).ToArray();
         var afterHome = panes.SkipWhile(id => id != HomeDevicesPaneView.PaneId).Skip(1).FirstOrDefault();
         Assert.Equal(media, afterHome == MediaPaneView.PaneId);
@@ -218,9 +233,10 @@ public sealed class PaneViewRegistrationTests
         // Act
         builder.Services.AddPaneViews();
 
-        // Assert
         using var provider = builder.Services.BuildServiceProvider();
         using var scope = provider.CreateScope();
+
+        // Assert
         var panes = scope.ServiceProvider.GetServices<IPaneView>().Select(pane => pane.Id).ToArray();
         var afterMedia = panes.SkipWhile(id => id != MediaPaneView.PaneId).Skip(1).FirstOrDefault();
         Assert.Equal(photos, afterMedia == PhotosPaneView.PaneId);
@@ -242,9 +258,10 @@ public sealed class PaneViewRegistrationTests
         // Act
         builder.Services.AddPaneViews();
 
-        // Assert
         using var provider = builder.Services.BuildServiceProvider();
         using var scope = provider.CreateScope();
+
+        // Assert
         var sections = scope.ServiceProvider.GetServices<ISettingsSection>().Select(section => section.Id).ToArray();
         Assert.Equal(mountains ? ["accounts", "weather", "traffic-cameras", "ski-resorts"]
             : ["accounts", "weather", "traffic-cameras"], sections);
@@ -276,22 +293,26 @@ public sealed class PaneViewRegistrationTests
         // Act
         builder.Services.AddPaneViews();
 
-        // Assert
         using var provider = builder.Services.BuildServiceProvider();
+
+        // Assert
         Assert.DoesNotContain(provider.GetServices<ISkiResortCardRegion>(), region => region.Id == SkiNearbyCamerasRegion.RegionId);
     }
 
     [Fact]
     public async Task SkiInputsAttachOnlyToUsersWithSkiResorts()
     {
+        // Arrange
         using var services = new ServiceCollection().BuildServiceProvider();
         var without = TestUsers.Features(Guid.NewGuid());
         var with = TestUsers.Features(Guid.NewGuid());
         with.Features.Set(Substitute.For<ISkiResorts>());
 
+        // Act
         await new SkiPaneInputs.Link().BindAsync(without, services);
         await new SkiPaneInputs.Link().BindAsync(with, services);
 
+        // Assert
         Assert.Null(without.Features.Get<ISkiSettingsInputs>());
         Assert.Null(without.Features.Get<ISkiPaneInputs>());
         Assert.NotNull(with.Features.Get<ISkiSettingsInputs>());
@@ -304,6 +325,7 @@ public sealed class PaneViewRegistrationTests
     [InlineData(null, null)]
     public async Task SkiElevationFollowsTheOwnersWeatherUnit(TayOs.Weather.TemperatureUnit? weather, SkiElevationUnit? expected)
     {
+        // Arrange
         using var services = new ServiceCollection().BuildServiceProvider();
         var user = TestUsers.Features(Guid.NewGuid());
         user.Features.Set(Substitute.For<ISkiResorts>());
@@ -314,13 +336,18 @@ public sealed class PaneViewRegistrationTests
         await new SkiPaneInputs.Link().BindAsync(user, services);
         var inputs = user.Features.Get<ISkiPaneInputs>()!;
 
-        Assert.Equal(expected, await inputs.ReadUnitAsync(default));
+        // Act
+        var unit = await inputs.ReadUnitAsync(default);
+
+        // Assert
+        Assert.Equal(expected, unit);
         Assert.Equal([IUserProviders.Changed, WeatherPaneView.PreferencesChanged], inputs.ReloadTopics);
     }
 
     [Fact]
     public async Task SkiSearchWithoutAPlaceSearchProviderIsUnregistered()
     {
+        // Arrange
         using var services = new ServiceCollection().BuildServiceProvider();
         var user = TestUsers.Features(Guid.NewGuid());
         user.Features.Set(Substitute.For<ISkiResorts>());
@@ -328,14 +355,32 @@ public sealed class PaneViewRegistrationTests
         await new SkiPaneInputs.Link().BindAsync(user, services);
         var inputs = user.Features.Get<ISkiSettingsInputs>()!;
 
-        Assert.Equal(SkiPlaceSearchStatus.Unregistered, await inputs.ReadSearchAsync(default));
-        await Assert.ThrowsAsync<SkiPlaceSearchUnavailableException>(() => inputs.SearchAsync("Stevens", default));
+        // Act
+        var status = await inputs.ReadSearchAsync(default);
+
+        // Assert
+        Assert.Equal(SkiPlaceSearchStatus.Unregistered, status);
         Assert.Equal([IUserProviders.Changed], user.Features.Get<ISkiPaneInputs>()!.ReloadTopics);
+    }
+
+    [Fact]
+    public async Task SkiSearchRejectsQueriesWithoutAPlaceSearchProvider()
+    {
+        // Arrange
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var user = TestUsers.Features(Guid.NewGuid());
+        user.Features.Set(Substitute.For<ISkiResorts>());
+        await new SkiPaneInputs.Link().BindAsync(user, services);
+        var inputs = user.Features.Get<ISkiSettingsInputs>()!;
+
+        // Act & Assert
+        await Assert.ThrowsAsync<SkiPlaceSearchUnavailableException>(() => inputs.SearchAsync("Stevens", default));
     }
 
     [Fact]
     public async Task DisabledForecastsKeepWeatherSettingsWithoutRequiringPlaceSearch()
     {
+        // Arrange
         using var services = new ServiceCollection().AddSingleton(new WeatherOptions())
             .AddSingleton(TimeProvider.System)
             .AddSingleton(Substitute.For<IOwnerChangePublisher>())
@@ -343,25 +388,34 @@ public sealed class PaneViewRegistrationTests
             .BuildServiceProvider();
         var user = TestUsers.Features(Guid.NewGuid());
         user.Features.Set(Substitute.For<IWeatherPlaces>());
-
         await new WeatherPaneInputs.Link().BindAsync(user, services);
+        var settings = user.Features.Get<IWeatherSettingsInputs>()!;
 
+        // Act
+        var error = await Record.ExceptionAsync(() => settings.SearchAsync("Portland", default));
+
+        // Assert
         Assert.Null(user.Features.Get<IWeatherPaneInputs>());
-        var settings = Assert.IsAssignableFrom<IWeatherSettingsInputs>(user.Features.Get<IWeatherSettingsInputs>());
-        await Assert.ThrowsAsync<TayOs.Components.Panes.Weather.WeatherUnavailableException>(() => settings.SearchAsync("Portland", default));
+        Assert.IsAssignableFrom<IWeatherSettingsInputs>(settings);
+        Assert.IsType<TayOs.Components.Panes.Weather.WeatherUnavailableException>(error);
     }
 
     [Fact]
     public async Task NewsDigestWithoutAnAgentsFeatureReportsThatTheDigestIsUnavailable()
     {
+        // Arrange
         using var services = new ServiceCollection().BuildServiceProvider();
         var user = TestUsers.Features(Guid.NewGuid());
         user.Features.Set(Substitute.For<IUserNews>());
         await new NewsPaneInputs.Link().BindAsync(user, services);
 
-        var pane = Assert.IsAssignableFrom<INewsDigestRuns>(user.Features.Get<INewsDigestRuns>());
-        var result = await pane.StartAsync(default);
+        var pane = user.Features.Get<INewsDigestRuns>();
 
+        // Act
+        var result = await pane!.StartAsync(default);
+
+        // Assert
+        Assert.IsAssignableFrom<INewsDigestRuns>(pane);
         Assert.Null(result.Job);
         Assert.Contains("isn't available", result.Error);
     }
@@ -374,6 +428,7 @@ public sealed class PaneViewRegistrationTests
     [InlineData(false, false, false, false, false, false)]
     public async Task ComposesTheHostTabsAndTodayCardsForEnabledFeatures(bool mail, bool calendar, bool weather, bool news, bool agents, bool tasks)
     {
+        // Arrange
         await using var context = new BunitContext();
         context.AddDashboardShell();
         AddModuleInputs(context.Services, mail, calendar, news, agents, tasks);
@@ -381,7 +436,6 @@ public sealed class PaneViewRegistrationTests
             context.Services.AddSingleton(new WeatherOptions { Enabled = true });
         var services = context.Services.AddPaneViews();
         var manager = context.Services.GetRequiredService<PaneViewManager>();
-        var tabs = manager.Compose(new([], null, default, default));
 
         // Today and Newspaper reach navigation as the owner's starter pages, not as registered panes.
         List<(string, string)> expectedTabs = [("get-started", "Get started")];
@@ -391,14 +445,30 @@ public sealed class PaneViewRegistrationTests
         if (mail) expectedTabs.Add(("mail", "Mail"));
         if (news) expectedTabs.Add(("news", "News"));
         if (mail) expectedTabs.Add(("messages", "Messages"));
-        Assert.Equal(expectedTabs, tabs.Where(tab => tab.Group == PaneGroup.Main).Select(tab => (tab.Id, tab.Title)));
         (string, string, string?)[] expectedManage = [("agents", "Agents", null), ("workstreams", "Queue", null),
             ("connections", "Connections", null), ("pages", "Pages", null), ("settings", "Settings", null)];
-        Assert.Equal(expectedManage,
-            tabs.Where(tab => tab.Group == PaneGroup.Manage).Select(tab => (tab.Id, tab.Title, tab.TabGroup)));
+        List<(string, PaneRegion)> expectedToday = [];
+        if (weather) expectedToday.Add(("weather-today", PaneRegion.Side));
+        if (tasks) expectedToday.Add(("tasks-today", PaneRegion.Side));
+        if (mail) expectedToday.Add(("inbox-digest", PaneRegion.Side));
+        List<Type> expectedSetup = [typeof(AccountsSection)];
+        if (weather) expectedSetup.Add(typeof(WeatherPlacesSection));
+        if (news) expectedSetup.Add(typeof(NewsSourcesSection));
+        List<string> expectedGroups = ["Accounts"];
+        if (weather) expectedGroups.Add("Weather places");
+        if (news) expectedGroups.Add("News sources");
+        expectedGroups.Add("AI and assistance");
+
+        // Act
+        var tabs = manager.Compose(new([], null, default, default));
         var shell = context.Render<DashboardShell>(parameters => parameters
             .Add(component => component.Tabs, tabs)
             .Add(component => component.ShowActivePane, false));
+
+        // Assert
+        Assert.Equal(expectedTabs, tabs.Where(tab => tab.Group == PaneGroup.Main).Select(tab => (tab.Id, tab.Title)));
+        Assert.Equal(expectedManage,
+            tabs.Where(tab => tab.Group == PaneGroup.Manage).Select(tab => (tab.Id, tab.Title, tab.TabGroup)));
         Assert.Equal(expectedTabs.Select(tab => tab.Item2).Concat(["Agents", "Queue", "Connections", "Pages", "Settings"]),
             shell.FindAll("nav[aria-label='Dashboard navigation'] a").Select(entry => entry.TextContent.Trim()));
         Assert.Equal("Settings", shell.Find("#pane-list a[href='./settings']").TextContent.Trim());
@@ -411,23 +481,9 @@ public sealed class PaneViewRegistrationTests
         Assert.Equal("◷", tabs[0].Icon);
 
         Assert.Equal(news, context.Services.GetRequiredService<TodayPaneFeatures>().News);
-
-        List<(string, PaneRegion)> expectedToday = [];
-        if (weather) expectedToday.Add(("weather-today", PaneRegion.Side));
-        if (tasks) expectedToday.Add(("tasks-today", PaneRegion.Side));
-        if (mail) expectedToday.Add(("inbox-digest", PaneRegion.Side));
         Assert.Equal(expectedToday, manager.TodayControls().Select(item => (item.Id, item.Region)));
-
-        List<Type> expectedSetup = [typeof(AccountsSection)];
-        if (weather) expectedSetup.Add(typeof(WeatherPlacesSection));
-        if (news) expectedSetup.Add(typeof(NewsSourcesSection));
         Assert.Equal(expectedSetup, services.Where(descriptor => descriptor.ServiceType == typeof(ISettingsSection))
             .Select(descriptor => descriptor.ImplementationType));
-
-        List<string> expectedGroups = ["Accounts"];
-        if (weather) expectedGroups.Add("Weather places");
-        if (news) expectedGroups.Add("News sources");
-        expectedGroups.Add("AI and assistance");
         Assert.Equal(expectedGroups, context.Services.GetServices<IConnectionGroup>().Select(group => group.Title));
     }
 
@@ -450,9 +506,10 @@ public sealed class PaneViewRegistrationTests
         builder.Services.AddPaneViews();
         builder.TayOs.AddPaneInputLinks();
 
-        // Assert
         using var provider = builder.Services.BuildServiceProvider();
         using var scope = provider.CreateScope();
+
+        // Assert
         var panes = scope.ServiceProvider.GetServices<IPaneView>().Where(pane => pane.Group != PaneGroup.RouteOnly).Select(pane => pane.Id);
         Assert.Equal(expectedWeather ? ["get-started", "weather", "agents", "workstreams", "connections", "pages", "settings"]
             : new[] { "get-started", "agents", "workstreams", "connections", "pages", "settings" }, panes);
@@ -465,6 +522,7 @@ public sealed class PaneViewRegistrationTests
     [Fact]
     public async Task ComposedPagesRenderTheirRegisteredPanes()
     {
+        // Arrange
         await using var context = new BunitContext();
         AddModuleInputs(context.Services, mail: true, calendar: true, news: true, agents: true, tasks: true);
         context.Services.AddSingleton(new WeatherOptions { Enabled = true }).AddPaneViews();
@@ -491,13 +549,17 @@ public sealed class PaneViewRegistrationTests
         foreach (var (id, controller) in expected)
             context.ComponentFactories.AddStub(type => type == controller, $"<p data-pane='{id}'></p>");
 
+        // Act
         var tabs = context.Services.GetRequiredService<PaneViewManager>().Compose(new([], null, default, default));
-        Assert.Equal(expected.Select(pane => pane.Id), tabs.Select(tab => tab.Id));
-        foreach (var tab in tabs)
+        var renderedPanes = tabs.Select(tab =>
         {
             var page = tab.ControlPage;
-            Assert.Single(context.Render(page.Content(page.Context)).FindAll($"[data-pane='{tab.Id}']"));
-        }
+            return context.Render(page.Content(page.Context)).FindAll($"[data-pane='{tab.Id}']").ToArray();
+        }).ToArray();
+
+        // Assert
+        Assert.Equal(expected.Select(pane => pane.Id), tabs.Select(tab => tab.Id));
+        Assert.All(renderedPanes, pane => Assert.Single(pane));
     }
 
     [Theory]
@@ -507,10 +569,17 @@ public sealed class PaneViewRegistrationTests
     [InlineData("accounts/add")]
     public void RetiredRoutesDoNotMatchEvenWhenTheirModulesAreEnabled(string path)
     {
+        // Arrange
         using var context = new BunitContext();
         AddModuleInputs(context.Services, mail: true, calendar: true, news: true, agents: true, tasks: true);
         context.Services.AddSingleton(new WeatherOptions { Enabled = true }).AddPaneViews();
-        Assert.Null(context.Services.GetRequiredService<PaneRoutes>().Match(path));
+        var routes = context.Services.GetRequiredService<PaneRoutes>();
+
+        // Act
+        var destination = routes.Match(path);
+
+        // Assert
+        Assert.Null(destination);
     }
 
     [Theory]
@@ -518,6 +587,7 @@ public sealed class PaneViewRegistrationTests
     [InlineData("newspaper")]
     public void StarterTemplatePathsStillOpenTheirPanes(string path)
     {
+        // Arrange
         var services = new ServiceCollection();
         AddModuleInputs(services, mail: true, calendar: true, news: true, agents: true, tasks: true);
         services.AddLogging().AddSingleton(new WeatherOptions { Enabled = true }).AddPaneViews();
@@ -525,8 +595,13 @@ public sealed class PaneViewRegistrationTests
         using var scope = provider.CreateScope();
 
         var routes = scope.ServiceProvider.GetRequiredService<PaneRoutes>();
-        Assert.Equal(new PaneDestination(path), routes.Match(path));
-        Assert.Equal($"./{path}", routes.LandingHref(path));
+        // Act
+        var destination = routes.Match(path);
+        var landingHref = routes.LandingHref(path);
+
+        // Assert
+        Assert.Equal(new PaneDestination(path), destination);
+        Assert.Equal($"./{path}", landingHref);
         Assert.Contains(scope.ServiceProvider.GetServices<IPaneView>(),
             pane => pane is IPageTemplateView { Template.IsStarter: true } template && template.Id == path && template.Template.Id == path);
     }
@@ -537,16 +612,20 @@ public sealed class PaneViewRegistrationTests
     [InlineData("settings", "Settings")]
     public async Task CanonicalPathOpensItsPaneEvenWhenItIsNotFirst(string path, string title)
     {
+        // Arrange
         await using var context = new BunitContext();
         context.AddDashboardShell();
         AddTasksModule(context.Services);
         context.Services.AddPaneViews();
         var tabs = context.Services.GetRequiredService<PaneViewManager>().Compose(new([], null, default, default));
         context.Services.GetRequiredService<NavigationManager>().NavigateTo(path);
+
+        // Act
         var shell = context.Render<DashboardShell>(parameters => parameters
             .Add(component => component.Tabs, tabs.Skip(1).Append(tabs[0]).ToArray())
             .Add(component => component.ShowActivePane, false));
 
+        // Assert
         Assert.Equal(title, shell.Find("nav [aria-current=true]").TextContent.Trim());
         Assert.Equal($"./{path}", shell.Find("nav [aria-current=true]").GetAttribute("href"));
     }

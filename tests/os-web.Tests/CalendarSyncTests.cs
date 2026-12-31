@@ -28,6 +28,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
     [PostgresFact]
     public async Task CalendarJobsKeepLastGoodSnapshotAndSettingsOwnedAcrossAccounts()
     {
+        // Arrange
         var builder = Host.CreateApplicationBuilder();
         builder.TayOs.AddCalendar().AddConnectedAccountState().AddSystemDbContextFactory().AddJobs();
         builder.RegisterTestAccountProviders();
@@ -113,16 +114,18 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         fake.SeedCalendars(otherMailbox, new ProviderCalendar("same-calendar-id", "Other personal", [first with { Title = "Other owner" }]));
         fake.SeedCalendars(googleMailbox, new ProviderCalendar("primary", "Google primary", [first with { Title = "Google event" }]));
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(owner, gmailAlias));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(other, graphAlias));
-        // A scheduled refresh and a manual one of the same connection share a job.
         var schedulingTime = TimeProvider.System.GetUtcNow();
         var recent = schedulingTime.AddMinutes(-15);
-        var due = Assert.Single(await systemJobs.ListDueAsync(CalendarJobKinds.SyncCalendar, recent, schedulingTime, default),
-            due => due.OwnerId == owner && due.Alias == graphAlias);
+
+        // Act
+        var noCalendarAccess = await Record.ExceptionAsync(() => QueueAsync(owner, gmailAlias));
+        var wrongOwner = await Record.ExceptionAsync(() => QueueAsync(other, graphAlias));
+        // A scheduled refresh and a manual one of the same connection share a job.
+        var initiallyDue = await systemJobs.ListDueAsync(CalendarJobKinds.SyncCalendar, recent, schedulingTime, default);
+        var due = initiallyDue.First(due => due.OwnerId == owner && due.Alias == graphAlias);
         var scheduled = await orchestrator.QueueAsync(new TabWorkRequest($"account-sync:SyncCalendar:{due.Alias}:0", "Today",
             "Scheduled calendar refresh", Kind: CalendarJobKinds.SyncCalendar, ConnectionAlias: due.Alias));
-        Assert.Equal(scheduled.Id, (await QueueAsync(owner, graphAlias)).Id);
+        var manual = await QueueAsync(owner, graphAlias);
         await RunNextAsync();
         await QueueAsync(owner, secondAlias);
         await RunNextAsync();
@@ -131,19 +134,15 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         // A Gmail connection with calendar access syncs its Google calendars the same way, but can't be changed.
         await QueueAsync(googleOwner, googleAlias);
         await RunNextAsync();
-        var google = Assert.Single(await calendars(googleOwner).ReadAsync(default));
-        Assert.Equal("Google event", Assert.Single(Assert.Single(google.Included!.Calendars).Events).Title);
-        Assert.False(google.SupportsChanges);
-        Assert.True((await ReadCalendarAccountAsync(graphAlias)).SupportsChanges);
-        // Synced connections aren't due again within the interval.
-        Assert.DoesNotContain(await systemJobs.ListDueAsync(CalendarJobKinds.SyncCalendar, recent, schedulingTime, default),
-            due => due.Alias == graphAlias || due.Alias == secondAlias || due.Alias == otherAlias || due.Alias == googleAlias);
-
-        var saved = await ReadCalendarAccountAsync(graphAlias);
-        Assert.Equal(now, saved.SyncedAt);
-        Assert.Equal(first, Assert.Single(Assert.Single(saved.Included!.Calendars).Events));
-        Assert.False(await calendars(other).SetIncludedAsync(graphAlias, "same-calendar-id", false, default));
-        Assert.False(await calendars(owner).SetIncludedAsync(graphAlias, "missing-calendar-id", false, default));
+        var googleAccounts = await calendars(googleOwner).ReadAsync(default);
+        var dueAfterSync = await systemJobs.ListDueAsync(CalendarJobKinds.SyncCalendar, recent, schedulingTime, default);
+        var savedAccounts = await calendars(owner).ReadAsync(default);
+        var changedByOtherOwner = await calendars(other).SetIncludedAsync(graphAlias, "same-calendar-id", false, default);
+        var changedMissing = await calendars(owner).SetIncludedAsync(graphAlias, "missing-calendar-id", false, default);
+        string initialMarkup;
+        string deselectedMarkup;
+        int initialAgendaEvents;
+        bool deselected;
         await using (var ui = new BunitContext())
         {
             ui.Services.AddSingleton(new TodayPaneFeatures(Mail: true, Calendar: true, News: false));
@@ -173,87 +172,119 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             var tab = ui.Render<TodayTab>(parameters =>
                 parameters.Add(component => component.Context, new PaneViewContext([], null, default, default, OwnerId: owner)));
             // The zone shows in the command bar before the calendars finish loading, so wait for the agenda itself.
-            tab.WaitForAssertion(() => Assert.NotEmpty(tab.FindAll(".agenda-event")));
-            Assert.Contains("Time zone: America/Los_Angeles", tab.Markup);
-            Assert.Contains("First", tab.Markup);
-            Assert.Contains("Second account", tab.Markup);
-            Assert.DoesNotContain("Other owner", tab.Markup);
+            tab.WaitForState(() => tab.FindAll(".agenda-event").Count > 0);
+            initialAgendaEvents = tab.FindAll(".agenda-event").Count;
+            initialMarkup = tab.Markup;
             // Deselecting a calendar (in Settings > Accounts) hides it from an open Today without a reload.
-            Assert.True(await tab.InvokeAsync(() => calendars(owner)
-                .SetIncludedAsync(graphAlias, "same-calendar-id", false, default)));
-            tab.WaitForAssertion(() =>
-            {
-                Assert.DoesNotContain("First", tab.Markup);
-                Assert.Contains("Second account", tab.Markup);
-            });
+            deselected = await tab.InvokeAsync(() => calendars(owner).SetIncludedAsync(graphAlias, "same-calendar-id", false, default));
+            tab.WaitForState(() => !tab.Markup.Contains("First", StringComparison.Ordinal)
+                && tab.Markup.Contains("Second account", StringComparison.Ordinal));
+            deselectedMarkup = tab.Markup;
         }
-        Assert.Empty((await ReadCalendarAccountAsync(graphAlias)).Included!.Calendars);
-        Assert.Single((await ReadCalendarAccountAsync(secondAlias)).Included!.Calendars);
-        Assert.Single(Assert.Single(await calendars(other).ReadAsync(default)).Included!.Calendars);
+        var ownerAfterDeselect = await calendars(owner).ReadAsync(default);
+        var otherAfterDeselect = await calendars(other).ReadAsync(default);
 
         clock.Now = now.AddHours(1);
         fake.SetCalendarFailure(mailbox, AccountProviderFailure.Transient);
         await QueueAsync(owner, graphAlias);
-        var failure = await Assert.ThrowsAsync<TransientJobException>(RunNextAsync);
-        Assert.Equal("calendar_unavailable", failure.ErrorCode);
-        var stillSaved = await ReadCalendarAccountAsync(graphAlias);
-        Assert.Equal(now, stillSaved.SyncedAt);
-        Assert.Equal(first, Assert.Single(Assert.Single(stillSaved.Snapshot!.Calendars).Events));
-        Assert.Empty(stillSaved.Included!.Calendars);
-        Assert.Equal("Other owner", Assert.Single(Assert.Single(Assert.Single(await calendars(other).ReadAsync(default))
-            .Snapshot!.Calendars).Events).Title);
+        var failure = await Record.ExceptionAsync(RunNextAsync);
+        var ownerAfterFailure = await calendars(owner).ReadAsync(default);
+        var otherAfterFailure = await calendars(other).ReadAsync(default);
 
         // Reconnecting after the job reads the revision but before it binds must not ask for another reconnect.
         await QueueAsync(owner, graphAlias);
+        string? reconnectDuringSync = null;
         faults.ArmBefore(sql => sql.Contains("FROM microsoft.accounts", StringComparison.Ordinal)
             && sql.Contains("\"ProtectedTokens\"", StringComparison.Ordinal) && sql.Contains("LIMIT 2", StringComparison.Ordinal),
             async () =>
             {
                 var accounts = await connections(owner);
                 var target = await accounts.GetReconnectTargetAsync(ConnectedAccountProviders.Graph, graphAlias, default);
-                Assert.Equal("reconnected", await accounts.SaveAsync(ConnectedAccountProviders.Graph, target, new("outlook", "outlook"),
+                reconnectDuringSync = await accounts.SaveAsync(ConnectedAccountProviders.Graph, target, new("outlook", "outlook"),
                     new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), graphClientId), default,
-                    access: GraphMailAndCalendar));
+                    access: GraphMailAndCalendar);
             });
-        var superseded = await Assert.ThrowsAsync<JobFailedException>(RunNextAsync);
-        Assert.Equal("calendar_connection_changed", superseded.ErrorCode);
-
-        // Reconnecting bumps the cache generation: the old agenda is unreachable, while settings and freshness stay.
-        var reconnected = await ReadCalendarAccountAsync(graphAlias);
-        Assert.Null(reconnected.Snapshot);
-        Assert.Equal(now, reconnected.SyncedAt);
-        Assert.Contains("same-calendar-id", reconnected.Excluded);
-        Assert.NotNull((await ReadCalendarAccountAsync(secondAlias)).Snapshot);
+        var superseded = await Record.ExceptionAsync(RunNextAsync);
+        var afterReconnect = await calendars(owner).ReadAsync(default);
 
         // A revoked grant ends in Reconnect and bumps the generation; reconnecting clears that outcome so Today
         // can refresh the agenda again.
         fake.SetCalendarFailure(secondMailbox, AccountProviderFailure.ReconnectRequired);
         await QueueAsync(owner, secondAlias);
-        var revoked = await Assert.ThrowsAsync<JobReconnectException>(RunNextAsync);
-        Assert.Equal("calendar_reconnect", revoked.ErrorCode);
-        Assert.Null((await ReadCalendarAccountAsync(secondAlias)).Snapshot);
+        var revoked = await Record.ExceptionAsync(RunNextAsync);
+        var afterRevocation = await calendars(owner).ReadAsync(default);
         var secondTarget = await (await connections(owner)).GetReconnectTargetAsync(ConnectedAccountProviders.Graph, secondAlias, default);
-        Assert.Equal("reconnected", await (await connections(owner)).SaveAsync(ConnectedAccountProviders.Graph, secondTarget,
+        var secondReconnect = await (await connections(owner)).SaveAsync(ConnectedAccountProviders.Graph, secondTarget,
             new("second-outlook", "second-outlook"),
             new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), graphClientId), default,
-            access: GraphMailAndCalendar));
+            access: GraphMailAndCalendar);
         var calendarJobs = (await orchestrator.GetAllAsync(default))
             .Where(job => job.Kind == CalendarJobKinds.SyncCalendar && job.ConnectionAlias == secondAlias).ToArray();
-        Assert.DoesNotContain(calendarJobs, job => job.Status == WorkItemStatus.Reconnect);
-        Assert.Contains(calendarJobs, job => job.Status == WorkItemStatus.Failed && job.Message.StartsWith("Reconnected.", StringComparison.Ordinal));
 
         // A reconnect whose grant lacks calendar access keeps mail but drops the account from calendars and refreshes.
         var mailOnlyTarget = await (await connections(owner)).GetReconnectTargetAsync(ConnectedAccountProviders.Graph, secondAlias, default);
-        Assert.Equal("reconnected", await (await connections(owner)).SaveAsync(ConnectedAccountProviders.Graph, mailOnlyTarget,
+        var mailOnlyReconnect = await (await connections(owner)).SaveAsync(ConnectedAccountProviders.Graph, mailOnlyTarget,
             new("second-outlook", "second-outlook"),
-            new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), graphClientId), default));
-        Assert.Equal(MailAccountAccess.Read,
-            Assert.Single(await (await connections(owner)).LoadAllAsync(default), a => a.ConnectionId == secondAlias).Access);
-        Assert.DoesNotContain(await calendars(owner).ReadAsync(default), account => account.Id == secondAlias);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(owner, secondAlias));
+            new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), graphClientId), default);
+        var mailOnlyGrants = await (await connections(owner)).LoadAllAsync(default);
+        var afterMailOnly = await calendars(owner).ReadAsync(default);
+        var canNoLongerQueue = await Record.ExceptionAsync(() => QueueAsync(owner, secondAlias));
 
-        async Task<CalendarAccount> ReadCalendarAccountAsync(string alias) =>
-            Assert.Single(await calendars(owner).ReadAsync(default), account => account.Id == alias);
+        // Assert
+        Assert.IsType<InvalidOperationException>(noCalendarAccess);
+        Assert.IsType<InvalidOperationException>(wrongOwner);
+        Assert.Single(initiallyDue, due => due.OwnerId == owner && due.Alias == graphAlias);
+        Assert.Equal(scheduled.Id, manual.Id);
+        var google = Assert.Single(googleAccounts);
+        Assert.Equal("Google event", Assert.Single(Assert.Single(google.Included!.Calendars).Events).Title);
+        Assert.False(google.SupportsChanges);
+        var saved = Assert.Single(savedAccounts, account => account.Id == graphAlias);
+        Assert.True(saved.SupportsChanges);
+        // Synced connections aren't due again within the interval.
+        Assert.DoesNotContain(dueAfterSync,
+            due => due.Alias == graphAlias || due.Alias == secondAlias || due.Alias == otherAlias || due.Alias == googleAlias);
+        Assert.Equal(now, saved.SyncedAt);
+        Assert.Equal(first, Assert.Single(Assert.Single(saved.Included!.Calendars).Events));
+        Assert.False(changedByOtherOwner);
+        Assert.False(changedMissing);
+        Assert.True(initialAgendaEvents > 0);
+        Assert.Contains("Time zone: America/Los_Angeles", initialMarkup);
+        Assert.Contains("First", initialMarkup);
+        Assert.Contains("Second account", initialMarkup);
+        Assert.DoesNotContain("Other owner", initialMarkup);
+        Assert.True(deselected);
+        Assert.DoesNotContain("First", deselectedMarkup);
+        Assert.Contains("Second account", deselectedMarkup);
+        Assert.Empty(Assert.Single(ownerAfterDeselect, account => account.Id == graphAlias).Included!.Calendars);
+        Assert.Single(Assert.Single(ownerAfterDeselect, account => account.Id == secondAlias).Included!.Calendars);
+        Assert.Single(Assert.Single(otherAfterDeselect).Included!.Calendars);
+
+        Assert.Equal("calendar_unavailable", Assert.IsType<TransientJobException>(failure).ErrorCode);
+        var stillSaved = Assert.Single(ownerAfterFailure, account => account.Id == graphAlias);
+        Assert.Equal(now, stillSaved.SyncedAt);
+        Assert.Equal(first, Assert.Single(Assert.Single(stillSaved.Snapshot!.Calendars).Events));
+        Assert.Empty(stillSaved.Included!.Calendars);
+        Assert.Equal("Other owner", Assert.Single(Assert.Single(Assert.Single(otherAfterFailure).Snapshot!.Calendars).Events).Title);
+
+        Assert.Equal("reconnected", reconnectDuringSync);
+        Assert.Equal("calendar_connection_changed", Assert.IsType<JobFailedException>(superseded).ErrorCode);
+        // Reconnecting makes the old agenda unreachable, while settings and freshness stay.
+        var reconnected = Assert.Single(afterReconnect, account => account.Id == graphAlias);
+        Assert.Null(reconnected.Snapshot);
+        Assert.Equal(now, reconnected.SyncedAt);
+        Assert.Contains("same-calendar-id", reconnected.Excluded);
+        Assert.NotNull(Assert.Single(afterReconnect, account => account.Id == secondAlias).Snapshot);
+
+        Assert.Equal("calendar_reconnect", Assert.IsType<JobReconnectException>(revoked).ErrorCode);
+        Assert.Null(Assert.Single(afterRevocation, account => account.Id == secondAlias).Snapshot);
+        Assert.Equal("reconnected", secondReconnect);
+        Assert.DoesNotContain(calendarJobs, job => job.Status == WorkItemStatus.Reconnect);
+        Assert.Contains(calendarJobs, job => job.Status == WorkItemStatus.Failed && job.Message.StartsWith("Reconnected.", StringComparison.Ordinal));
+        Assert.Equal("reconnected", mailOnlyReconnect);
+        Assert.Equal(MailAccountAccess.Read,
+            Assert.Single(mailOnlyGrants, a => a.ConnectionId == secondAlias).Access);
+        Assert.DoesNotContain(afterMailOnly, account => account.Id == secondAlias);
+        Assert.IsType<InvalidOperationException>(canNoLongerQueue);
 
         async Task<Guid> CreateOwnerAsync()
         {
