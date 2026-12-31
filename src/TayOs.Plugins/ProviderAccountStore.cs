@@ -34,6 +34,18 @@ public interface IProviderAccountStore
     Task<CacheScope?> GetCacheScopeAsync(string connectionId, CancellationToken ct);
     Task<AccountGrant?> GetGrantAsync(string connectionId, CancellationToken ct);
     Task<AccountGrant?> SaveRefreshedTokensAsync(AccountGrant grant, DelegatedTokens tokens, CancellationToken ct);
+
+    /// <summary>Opens an exclusive refresh scope for this owner's connection. Dispose it to release the lock.</summary>
+    Task<IAccountTokenRefreshScope> OpenTokenRefreshAsync(string connectionId, CancellationToken ct) =>
+        throw new NotSupportedException("This account store does not provide token refresh scopes.");
+}
+
+public interface IAccountTokenRefreshScope : IAsyncDisposable
+{
+    Task<AccountGrant?> ReadGrantAsync(CancellationToken ct);
+
+    /// <summary>Conditionally saves the refreshed tokens, completing the scope's transaction.</summary>
+    Task<AccountGrant?> SaveAsync(AccountGrant grant, DelegatedTokens tokens, CancellationToken ct);
 }
 
 public interface ICredentialAccountStore
@@ -252,9 +264,49 @@ public sealed class ProviderAccountStore<TRow>(string provider,
     public async Task<AccountGrant?> GetGrantAsync(string connectionId, CancellationToken ct)
     {
         await using var db = await user.Data.CreateDbContextAsync(ct);
+        return await GetGrantAsync(db, connectionId, ct);
+    }
+
+    private async Task<AccountGrant?> GetGrantAsync(TayOsDbContextBase db, string connectionId, CancellationToken ct)
+    {
         var account = await db.Set<TRow>().AsNoTracking().Include(a => a.Connection)
             .SingleOrDefaultAsync(a => a.Alias == connectionId, ct);
         return account is null ? null : ReadGrant(account);
+    }
+
+    public async Task<IAccountTokenRefreshScope> OpenTokenRefreshAsync(string connectionId, CancellationToken ct)
+    {
+        var db = await user.Data.CreateDbContextAsync(ct);
+        try
+        {
+            await db.Database.BeginTransactionAsync(ct);
+            await db.LockTokenRefreshAsync(connectionId, ct);
+            ct.ThrowIfCancellationRequested();
+            return new TokenRefreshScope(this, db, connectionId);
+        }
+        catch
+        {
+            await db.DisposeAsync();
+            throw;
+        }
+    }
+
+    private sealed class TokenRefreshScope(ProviderAccountStore<TRow> store, TayOsDbContextBase db, string connectionId)
+        : IAccountTokenRefreshScope
+    {
+        public Task<AccountGrant?> ReadGrantAsync(CancellationToken ct) => store.GetGrantAsync(db, connectionId, ct);
+
+        public async Task<AccountGrant?> SaveAsync(AccountGrant grant, DelegatedTokens tokens, CancellationToken ct)
+        {
+            if (grant.ConnectionId != connectionId)
+                throw new ArgumentException("The grant must belong to this refresh scope.", nameof(grant));
+
+            var saved = await store.SaveRefreshedTokensAsync(db, grant, tokens, ct);
+            await db.Database.CommitTransactionAsync(ct);
+            return saved;
+        }
+
+        public ValueTask DisposeAsync() => db.DisposeAsync();
     }
 
     private AccountGrant ReadGrant(TRow account)
@@ -292,13 +344,21 @@ public sealed class ProviderAccountStore<TRow>(string provider,
     /// </summary>
     public async Task<AccountGrant?> SaveRefreshedTokensAsync(AccountGrant grant, DelegatedTokens tokens, CancellationToken ct)
     {
+        await using var db = await user.Data.CreateDbContextAsync(ct);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var saved = await SaveRefreshedTokensAsync(db, grant, tokens, ct);
+        await transaction.CommitAsync(ct);
+        return saved;
+    }
+
+    private async Task<AccountGrant?> SaveRefreshedTokensAsync(
+        TayOsDbContextBase db, AccountGrant grant, DelegatedTokens tokens, CancellationToken ct)
+    {
         if (grant.Provider != provider || grant.IsUnreadable)
         {
             throw new ArgumentException("The grant must be readable and belong to this provider.", nameof(grant));
         }
         var ownerId = user.Id;
-        await using var db = await user.Data.CreateDbContextAsync(ct);
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockOwnerAsync(ct);
         var ciphertext = Protector(TokenPurpose, ownerId, grant.ProviderAccountId).Protect(JsonSerializer.SerializeToUtf8Bytes(tokens));
         var previous = grant.ProtectedTokens;
@@ -306,7 +366,6 @@ public sealed class ProviderAccountStore<TRow>(string provider,
             .Where(a => a.Alias == grant.ConnectionId && a.ProviderAccountId == grant.ProviderAccountId &&
                 a.Revision == grant.Revision && a.ProtectedTokens == previous)
             .ExecuteUpdateAsync(s => s.SetProperty(a => a.ProtectedTokens, ciphertext), ct) == 1;
-        await transaction.CommitAsync(ct);
         return saved ? grant with { Tokens = tokens, ProtectedTokens = ciphertext } : null;
     }
 }

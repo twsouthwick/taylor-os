@@ -1,0 +1,135 @@
+@using Microsoft.Extensions.Logging
+@using TayOs.Models
+@using TayOs.Services
+@inherits PaneControlComponent
+@inject IPaneFailures Failures
+@inject ILogger<MediaTodayCard> Logger
+@inject PaneRoutes PaneRoutes
+
+@* Reads only continue watching, never the per-library lists. Without a Media source or access gap it renders nothing. *@
+@if (RendersNothing)
+{
+    return;
+}
+<section class="media-today" aria-labelledby="media-today-title">
+    <h3 id="media-today-title">
+        @if (CanOpenMedia)
+        {
+            <a href="@PaneRoutes.Href(new(MediaPaneView.PaneId))">Continue watching</a>
+        }
+        else
+        {
+            <text>Continue watching</text>
+        }
+    </h3>
+    @if (_loading)
+    {
+        <TodaySkeleton Label="Loading continue watching" />
+    }
+    else if (_failed || _data is not { } data)
+    {
+        <p data-state="media-today-unavailable">Media is unavailable right now.</p>
+    }
+    else
+    {
+        var notices = Notices(data).ToArray();
+        var items = data.Accounts.SelectMany(account => account.ContinueWatching.Select(item => (account.Alias, Item: item)))
+            .Take(MediaLimits.TodayItems).ToArray();
+        @if (notices.Length > 0)
+        {
+            <ul class="media-today__notices" aria-label="Media account status">
+                @foreach (var notice in notices)
+                {
+                    <li @key="notice.Key" data-state="@notice.State">
+                        @notice.Text
+                        @if (notice.Reconnect)
+                        {
+                            <text> </text><a href="@PaneRoutes.Href(AccountSetupLinks.AccountsDestination)">Open Accounts settings</a>
+                        }
+                    </li>
+                }
+            </ul>
+        }
+        @if (items.Length > 0)
+        {
+            <ul class="media-today__items">
+                @foreach (var (alias, item) in items)
+                {
+                    <li @key="(alias, item.Id)"><MediaTile AccountAlias="@alias" Item="item" /></li>
+                }
+            </ul>
+        }
+        else if (data.Accounts.Count > 0 && data.Accounts.All(account => account.Status == MediaSourceStatus.Fresh))
+        {
+            <p data-state="media-today-nothing">Nothing to continue watching.</p>
+        }
+    }
+</section>
+
+@code {
+    private IMediaPaneInputs Inputs => RequireUserFeature<IMediaPaneInputs>();
+    private readonly CancellationTokenSource _lifetime = new();
+    private MediaPaneData? _data;
+    private bool _loading = true, _failed;
+    private int _loadVersion;
+
+    private bool CanOpenMedia => Context.HiddenPanes?.Contains(MediaPaneView.PaneId) != true;
+
+    private sealed record Notice(string Key, string State, string Text, bool Reconnect = false);
+
+    protected override bool RendersNothing => !_loading && !_failed && _data is { Accounts.Count: 0, MissingAccess.Count: 0 };
+
+    protected override Task OnInitializedAsync()
+    {
+        Watch([ChangeTopic.Account(), IUserProviders.Changed], LoadAsync);
+        return LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        if (Context.OwnerId is null)
+        {
+            _loading = false;
+            return;
+        }
+
+        var version = ++_loadVersion;
+        var ct = _lifetime.Token;
+        try
+        {
+            var data = await Inputs.ReadContinueWatchingAsync(ct);
+            if (ct.IsCancellationRequested || version != _loadVersion) return;
+            (_data, _failed) = (data, false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex) when (Failures.IsTransient(ex) || Failures.IsSavedDataUnavailable(ex))
+        {
+            Logger.LogWarning("Cannot load the Today continue-watching card ({FailureType}).", ex.GetType().Name);
+            if (version == _loadVersion) (_data, _failed) = (null, true);
+        }
+        finally
+        {
+            if (version == _loadVersion) _loading = false;
+        }
+    }
+
+    private static IEnumerable<Notice> Notices(MediaPaneData data)
+    {
+        foreach (var account in data.Accounts)
+        {
+            if (account.Status == MediaSourceStatus.Reconnect)
+                yield return new(account.Alias, "media-today-reconnect", $"{account.DisplayName}: Reconnect this account to see media.", true);
+            else if (account.Status == MediaSourceStatus.Unavailable)
+                yield return new(account.Alias, "media-today-source-unavailable", $"{account.DisplayName}: Media is unavailable.");
+        }
+        foreach (var gap in data.MissingAccess)
+            yield return new($"access-{gap.Alias}", "media-today-no-access", $"{gap.DisplayName} doesn't have Media access.", true);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+        base.Dispose(disposing);
+    }
+}

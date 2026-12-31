@@ -13,6 +13,7 @@ using TayOs.Components.Panes.Accounts;
 using TayOs.Components.Panes.Agents;
 using TayOs.Components.Panes.Calendar;
 using TayOs.Components.Panes.Home;
+using TayOs.Components.Panes.Media;
 using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Messages;
 using TayOs.Components.Panes.News;
@@ -25,6 +26,7 @@ using TayOs.Components.Panes.Weather;
 using TayOs.Services.News;
 using TayOs.Data;
 using TayOs.Home;
+using TayOs.Media;
 using TayOs.Models;
 using TayOs.Mountains;
 using TayOs.Plugins;
@@ -172,6 +174,31 @@ public sealed class PaneViewRegistrationTests
         Assert.Null(without.Features.Get<ITrafficPaneInputs>());
         Assert.NotNull(with.Features.Get<ITrafficSettingsInputs>());
         Assert.Same(with.Features.Get<ITrafficSettingsInputs>(), with.Features.Get<ITrafficPaneInputs>());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheMediaPaneAndTodayCardFollowTheMediaModuleAndComeAfterHome(bool media)
+    {
+        // Arrange
+        var builder = Host.CreateEmptyApplicationBuilder(null);
+        builder.Services.AddLogging();
+        AddJob(builder.Services, HomeJobKinds.Refresh);
+        if (media) builder.TayOs.AddMedia();
+
+        // Act
+        builder.Services.AddPaneViews();
+
+        // Assert
+        using var provider = builder.Services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var panes = scope.ServiceProvider.GetServices<IPaneView>().Select(pane => pane.Id).ToArray();
+        var afterHome = panes.SkipWhile(id => id != HomeDevicesPaneView.PaneId).Skip(1).FirstOrDefault();
+        Assert.Equal(media, afterHome == MediaPaneView.PaneId);
+        Assert.Equal(media ? 1 : 0, panes.Count(id => id == MediaPaneView.PaneId));
+        Assert.Equal(media, scope.ServiceProvider.GetRequiredService<PaneViewManager>().TodayControls()
+            .Any(control => control.Id == "media-today"));
     }
 
     [Theory]

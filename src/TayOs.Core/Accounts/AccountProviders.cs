@@ -238,6 +238,42 @@ public sealed class AccountProviderException(AccountProviderFailure failure) : E
 
     /// <summary>The JSON path of an unreadable token response field, when that's why the request failed.</summary>
     public string? InvalidTokenResponsePath { get; init; }
+
+    /// <summary>An owner-safe detail about the failure, when the provider has one. It never changes <see cref="Exception.Message"/>.</summary>
+    public AccountProviderFailureDetail? Detail { get; init; }
+}
+
+/// <summary>
+/// An owner-safe failure detail. It holds only a validated source ID that the provider also uses as the
+/// source's stored ID. A module shows it only after matching that ID to a source the owner already sees.
+/// </summary>
+public sealed class AccountProviderFailureDetail
+{
+    public const int MaxSourceIdLength = 128;
+
+    private AccountProviderFailureDetail(string sourceId) => SourceId = sourceId;
+
+    /// <summary>The stored ID of the source that no longer exists or has no state.</summary>
+    public string SourceId { get; }
+
+    /// <summary>A source the provider listed has no state. Throws when the ID isn't a plain identifier.</summary>
+    public static AccountProviderFailureDetail MissingSource(string sourceId)
+    {
+        if (string.IsNullOrEmpty(sourceId) || sourceId.Length > MaxSourceIdLength || !sourceId.All(IsIdChar))
+            throw new ArgumentException("A source ID must be 1 to 128 letters, digits, '.', '_', ':' or '-'.", nameof(sourceId));
+        return new(sourceId);
+    }
+
+    /// <summary>The fixed owner text for this detail, naming the source by the name the owner already sees.</summary>
+    public string Describe(string sourceName)
+    {
+        var name = new string([.. sourceName.Select(c => char.IsControl(c) ? ' ' : c)]).Trim();
+        return $"The source \"{name}\" no longer exists or has no state in the provider. Remove or disable it there, then refresh.";
+    }
+
+    public override string ToString() => nameof(MissingSource);
+
+    private static bool IsIdChar(char c) => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or ':' or '-';
 }
 
 public static class AccessTokenSourceExtensions

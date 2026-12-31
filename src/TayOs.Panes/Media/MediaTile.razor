@@ -1,0 +1,29 @@
+@using TayOs.Images
+
+@* Opens the title on the owner's own server. Taylor OS never plays or proxies video. *@
+<a class="media-tile" href="@Item.OpenUrl.AbsoluteUri" target="_blank" rel="noopener noreferrer"
+   aria-label="@($"Open {Item.Title} in your media server")">
+    <span class="media-tile__poster">
+        <AccountImageView Source="Poster" AltText="@Item.Title" Class="media-tile__image" AltClass="media-tile__alt" />
+    </span>
+    <span class="media-tile__title">@Item.Title</span>
+    @if (Item.Subtitle is { } subtitle)
+    {
+        <span class="media-tile__subtitle">@subtitle</span>
+    }
+    @if (Item.Progress is { } progress)
+    {
+        var percent = (int)Math.Round(progress * 100);
+        <span class="media-tile__progress" role="progressbar" aria-label="Watched" aria-valuemin="0" aria-valuemax="100"
+              aria-valuenow="@percent">
+            <span style="width: @(percent)%"></span>
+        </span>
+    }
+</a>
+
+@code {
+    [Parameter, EditorRequired] public string AccountAlias { get; set; } = "";
+    [Parameter, EditorRequired] public MediaItem Item { get; set; } = default!;
+
+    private AccountImageReference? Poster => Item.Poster is { } poster ? new(AccountAlias, poster, Item.Title) : null;
+}

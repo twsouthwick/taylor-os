@@ -74,8 +74,7 @@ public sealed class PageBlockCatalog
     public PageBlockEntry? Find(string blockId) => _byId.GetValueOrDefault(blockId);
 
     /// <summary>
-    /// Adapts a Today card contributor so pages can place its card like any owner block. Contributors already run in the
-    /// signed-in user's scope, so the handed user isn't passed on.
+    /// Adapts a Today card contributor so pages can place its card like any owner block, passing on the handed user.
     /// </summary>
     internal sealed class TodayCardPageBlock(ITodayCardContributor card) : IPageBlock
     {
@@ -84,6 +83,6 @@ public sealed class PageBlockCatalog
         public string FallbackText => card.FallbackText;
         public TodayCardPlacement Placement => card.Placement;
         public int Order => card.Order;
-        public Task<Card?> GetCardAsync(ITayOsUser user, CancellationToken cancellationToken) => card.GetCardAsync(cancellationToken);
+        public Task<Card?> GetCardAsync(ITayOsUser user, CancellationToken cancellationToken) => card.GetCardAsync(user, cancellationToken);
     }
 }

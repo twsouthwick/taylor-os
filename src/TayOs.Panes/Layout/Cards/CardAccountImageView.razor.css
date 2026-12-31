@@ -2,3 +2,5 @@
 .card-account-image--medium { width: 5rem; }
 .card-account-image--large { width: 10rem; }
 .card-account-image--stretch { width: 100%; }
+.card-account-image-link { display: block; border-radius: var(--radius-small); }
+.card-account-image-link:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-ring-offset); }
