@@ -75,7 +75,12 @@ internal sealed class ConnectedAccountResolver(
                 client = clients.CreateCredentialClient(user.Id, grant, credential, provider as ICredentialAccountProvider,
                     token => store.MarkCredentialRejectedAsync(grant.ConnectionId, grant.Revision, token), grant.CredentialRejected,
                     CheckConnectionAsync);
-                context = new AccountFeatureContext(account, grant, null, client, scopes, services, false);
+                var socket = clients.CreateCredentialSocketConnector(grant, credential, provider as ICredentialAccountProvider,
+                    token => store.MarkCredentialRejectedAsync(grant.ConnectionId, grant.Revision, token), grant.CredentialRejected,
+                    CheckConnectionAsync);
+                context = new AccountFeatureContext(account, grant, null, client, scopes, services, false) { Socket = socket };
+                if (socket is IAsyncDisposable ownedSocket)
+                    context.RegisterForDispose(ownedSocket);
                 if (credential.ExpiresAtUtc is not null || provider is ICredentialAccountProvider { UsesKey: true })
                     account.Features.Set(new AccountKeyCredential(credential.ExpiresAtUtc, time));
                 if (grant.CredentialRejected || credential.ExpiresAtUtc <= time.GetUtcNow())
@@ -122,6 +127,11 @@ internal interface IAccountBindingClients
         ICredentialAccountProvider? provider, Func<CancellationToken, Task> rejected, bool needsUpdate,
         Func<CancellationToken, Task> checkConnection);
 
+    /// <summary>Creates the host-owned socket connector for a credential account, or null when it can't have one.</summary>
+    ICredentialSocketConnector? CreateCredentialSocketConnector(AccountGrant grant, ServerAccountCredential credential,
+        ICredentialAccountProvider? provider, Func<CancellationToken, Task> rejected, bool needsUpdate,
+        Func<CancellationToken, Task> checkConnection);
+
     (HttpClient Client, IAccessTokenSource Tokens, bool IsCurrentClient) CreateDelegatedClient(
         IProviderAccountStore store, AccountGrant grant, Func<CancellationToken, Task> checkConnection);
 }
@@ -142,6 +152,9 @@ internal sealed class AccountFeatureContext(IConnectedAccount account, AccountGr
 
     /// <summary>The stored grant, for the host and its tests only; links never see it.</summary>
     internal AccountGrant Grant => grant;
+
+    /// <summary>The credential account's socket connector, which <see cref="CredentialSocketLink"/> exposes to provider links.</summary>
+    internal ICredentialSocketConnector? Socket { get; init; }
 
     // Only the exact row type matches, so a base type or object can't read another provider's row.
     public TRow? ProviderRow<TRow>() where TRow : class =>
@@ -165,6 +178,36 @@ internal sealed class AccountGrantScopeFilter(ConnectedAccountScopes scopes) : I
             {
                 features[feature] = null;
             }
+        }
+    }
+}
+
+/// <summary>
+/// Exposes a credential account's host-owned socket connector to the provider links inside it, then removes it, so only
+/// features those links bind can use it.
+/// </summary>
+internal sealed class CredentialSocketLink : IFeatureProvider<IAccountFeatureContext>
+{
+    internal const int Order = -1000;
+
+    public async ValueTask AddFeaturesAsync(IAccountFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+    {
+        if (context is not AccountFeatureContext { Socket: { } socket })
+        {
+            await next();
+            return;
+        }
+
+        var features = context.Host.Features;
+        features.Set(socket);
+        try
+        {
+            await next();
+        }
+        finally
+        {
+            if (ReferenceEquals(features.Get<ICredentialSocketConnector>(), socket))
+                features.Set<ICredentialSocketConnector>(null);
         }
     }
 }
@@ -196,6 +239,7 @@ internal static class ConnectedAccountResolverExtensions
             var services = tayOs.Builder.Services;
             tayOs.AddFeaturePolicy<IAccountFeatureContext, AccountGrantScopeFilter>();
             tayOs.AddFeatureProvider<IAccountFeatureContext, AccountGrantRequirements>();
+            tayOs.AddFeatureProvider<IAccountFeatureContext, CredentialSocketLink>(CredentialSocketLink.Order);
             tayOs.AddFeatureProvider<IUserFeatureContext, UserAccountLink>();
             services.TryAddScoped<IConnectedAccountBinder, ConnectedAccountResolver>();
             return tayOs;

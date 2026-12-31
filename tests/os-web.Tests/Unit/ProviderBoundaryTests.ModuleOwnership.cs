@@ -35,7 +35,7 @@ public sealed partial class ProviderBoundaryTests
     };
 
     // Account provider IDs, which belong in their providers.
-    private static readonly string[] VendorIds = ["graph", "google"];
+    private static readonly string[] VendorIds = ["graph", "google", "github"];
 
     // The ratchet: today's violations as "#<issue> <source type> -> <target type, constant or vendor ID>", grouped by the sub-issue of #502
     // that removes them. The PR that delivers each issue removes its own lines: the test fails when an entry no longer

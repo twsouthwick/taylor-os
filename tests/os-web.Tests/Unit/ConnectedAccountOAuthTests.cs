@@ -8,6 +8,7 @@ using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using TayOs.Accounts;
 using TayOs.Plugins;
+using TayOs.Provider.GitHub;
 using TayOs.Services;
 using TayOs.Testing.Fakes;
 using TayOs.Tests.Infrastructure;
@@ -583,6 +584,29 @@ public sealed class ConnectedAccountOAuthTests
         Assert.False(scopes.Allows("custom", new(UnregisteredAccess), typeof(IMessageLinkFeature)));
         Assert.Equal(ConnectedAccountAccess.None, scopes.Granted(response.RootElement, "other", extra));
         Assert.Equal(ConnectedAccountAccess.None, scopes.Granted(response.RootElement, "custom", MailAccountAccess.Read));
+    }
+
+    [Theory]
+    [InlineData("read:user,notifications", "github.activity,notifications.read")]
+    [InlineData("notifications, read:user ,repo", "github.activity,notifications.read,github.private-repos")]
+    [InlineData("read:user", "github.activity")]
+    [InlineData("read:user notifications", "")]
+    public void GitHubGrantsOnlyTheAreasWhoseCommaSeparatedScopesWereReturned(string returned, string expected)
+    {
+        // Arrange
+        var builder = Host.CreateApplicationBuilder();
+        builder.TayOs.AddGitHub();
+        using var services = builder.Services.BuildServiceProvider();
+        var scopes = new ConnectedAccountScopes(services.GetRequiredService<IOptions<ConnectedAccountScopeOptions>>());
+        var selected = scopes.Supported("github");
+        using var response = System.Text.Json.JsonDocument.Parse(
+            System.Text.Json.JsonSerializer.Serialize(new { scope = returned }));
+
+        // Act
+        var granted = scopes.Granted(response.RootElement, "github", selected, ',');
+
+        // Assert
+        Assert.Equal(new ConnectedAccountAccess(expected.Split(',', StringSplitOptions.RemoveEmptyEntries)), granted);
     }
 
     [Fact]
