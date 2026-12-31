@@ -3,7 +3,6 @@ using System.Text;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Primitives;
 using Microsoft.Extensions.Time.Testing;
 using TayOs.Plugins;
@@ -24,10 +23,13 @@ public sealed class SnotelSnowDepthTests
     [Fact]
     public async Task AResortGetsItsNearestActiveStationWithItsElevationDistanceAndPage()
     {
+        // Arrange
         await using var test = new Test();
 
+        // Act
         var feature = await test.BindAsync(Crystal(elevation: 1341));
 
+        // Assert
         Assert.NotNull(feature);
         Assert.Equal("Morse Lake", feature.Station.Name);
         Assert.Equal(5400 * 0.3048, feature.Station.Elevation, 3);
@@ -44,10 +46,13 @@ public sealed class SnotelSnowDepthTests
     [InlineData(null, "Morse Lake")]
     public async Task AStationWithin600MetresOfTheResortsElevationIsPreferredWhenOneIsInRange(double? elevation, string expected)
     {
+        // Arrange
         await using var test = new Test();
 
+        // Act
         var feature = await test.BindAsync(Crystal(elevation));
 
+        // Assert
         Assert.Equal(expected, feature?.Station.Name);
     }
 
@@ -56,23 +61,29 @@ public sealed class SnotelSnowDepthTests
     [InlineData(0.2706, false)] // 30.1 km north of the station
     public async Task OnlyResortsWithAStationWithin30KilometresGetTheFeature(double north, bool bound)
     {
+        // Arrange
         var station = """[{"stationTriplet":"1:WA:SNTL","name":"Only","elevation":4000,"latitude":47.0,"longitude":-121.0,"dataTimeZone":-8.0}]""";
         await using var test = new Test { Http = { StationsBody = station } };
 
+        // Act
         var feature = await test.BindAsync(Resort(47.0 + north, -121.0, null));
 
+        // Assert
         Assert.Equal(bound, feature is not null);
     }
 
     [Fact]
     public async Task StationsThatArentValidActiveSnotelStationsAreSkipped()
     {
+        // Arrange
         // The fixture repeats Morse Lake's location as a COOP station and as a SNOTEL station without an elevation.
         var only = Stations.Replace("\"642:WA:SNTL\"", "\"642:WA:COOP\"", StringComparison.Ordinal);
         await using var test = new Test { Http = { StationsBody = only } };
 
+        // Act
         var feature = await test.BindAsync(Crystal(elevation: null));
 
+        // Assert
         Assert.Equal("Cayuse Pass", feature?.Station.Name);
     }
 
@@ -85,43 +96,61 @@ public sealed class SnotelSnowDepthTests
     [InlineData(HttpStatusCode.OK, """[{"stationTriplet":"642:WA:COOP","name":"x","elevation":1,"latitude":46.9,"longitude":-121.4}]""")]
     public async Task AnUnreadableStationListBuildsTheResortWithoutTheFeature(HttpStatusCode status, string body)
     {
+        // Arrange
         await using var test = new Test { Http = { StationsStatus = status, StationsBody = body } };
 
-        Assert.Null(await test.BindAsync(Crystal(1341)));
+        // Act
+        var feature = await test.BindAsync(Crystal(1341));
+
+        // Assert
+        Assert.Null(feature);
     }
 
     [Fact]
     public async Task AStationListLargerThanTheLimitIsNotRead()
     {
+        // Arrange
         await using var test = new Test { Http = { StationsPadding = 8 * 1024 * 1024 } };
 
-        Assert.Null(await test.BindAsync(Crystal(1341)));
+        // Act
+        var feature = await test.BindAsync(Crystal(1341));
+
+        // Assert
+        Assert.Null(feature);
     }
 
-    [Fact]
-    public async Task ResortsInSnotelsAreaOfferToTurnItOnWithoutAnyRequestUntilTheOwnerDoes()
+    [Theory]
+    [InlineData(46.935, -121.474, "USDA NRCS SNOTEL")]
+    [InlineData(50.11, -122.95, null)]
+    public async Task OnlyResortsInSnotelsAreaOfferToTurnItOnWithoutMakingAnyRequest(
+        double latitude, double longitude, string? expectedProvider)
     {
+        // Arrange
         await using var test = new Test();
-        var crystal = Crystal(1341);
-        var whistler = Resort(50.11, -122.95, 1100);
+        var resort = Resort(latitude, longitude, 1341);
         var owner = new TestUser(enabled: false);
 
-        Assert.Null(await test.BindAsync(crystal, owner));
-        Assert.Null(await test.BindAsync(whistler, owner));
+        // Act
+        var feature = await test.BindAsync(resort, owner);
 
-        Assert.Equal("USDA NRCS SNOTEL", crystal.Features.Get<ISnowDepthSetup>()?.ProviderName);
-        Assert.Null(whistler.Features.Get<ISnowDepthSetup>());
+        // Assert
+        Assert.Null(feature);
+        Assert.Equal(expectedProvider, resort.Features.Get<ISnowDepthSetup>()?.ProviderName);
         Assert.Empty(test.Http.Requests);
     }
 
     [Fact]
     public async Task ResortsOutsideSnotelsAreaGetNothingAndMakeNoRequests()
     {
+        // Arrange
         await using var test = new Test();
         var whistler = Resort(50.11, -122.95, 1100);
 
-        Assert.Null(await test.BindAsync(whistler));
+        // Act
+        var feature = await test.BindAsync(whistler);
 
+        // Assert
+        Assert.Null(feature);
         Assert.Null(whistler.Features.Get<ISnowDepthSetup>());
         Assert.Empty(test.Http.Requests);
     }
@@ -129,45 +158,71 @@ public sealed class SnotelSnowDepthTests
     [Fact]
     public async Task TurningTheProviderOffAfterBindingStopsReadsWithoutARequest()
     {
+        // Arrange
         await using var test = new Test();
         var owner = new TestUser();
         var feature = (await test.BindAsync(Crystal(1341), owner))!;
 
         owner.Enabled = false;
 
-        await Assert.ThrowsAsync<ProviderDisabledException>(() => feature.ReadSnowDepthAsync(default));
+        // Act
+        var exception = await Record.ExceptionAsync(() => feature.ReadSnowDepthAsync(default));
+
+        // Assert
+        Assert.IsType<ProviderDisabledException>(exception);
         Assert.Single(test.Http.Requests);
     }
 
-    [Fact]
-    public async Task TheStationListIsRequestedAtMostDailyAcrossOwnersEvenAfterAFailureAndKeepsTheLastGoodCopy()
+    [Theory]
+    [InlineData(false, 0, 1)]
+    [InlineData(false, 23, 1)]
+    [InlineData(false, 25, 2)]
+    [InlineData(true, 23, 2)]
+    [InlineData(true, 25, 3)]
+    public async Task TheStationListIsRequestedAtMostDailyAcrossOwnersEvenAfterAFailure(
+        bool previousRefreshFailed, int hoursSinceLastRequest, int expectedRequests)
     {
+        // Arrange
         await using var test = new Test();
+        await test.BindAsync(Resort(47.745, -121.089, 1500), new TestUser());
+        if (previousRefreshFailed)
+        {
+            test.Clock.Advance(TimeSpan.FromHours(25));
+            test.Http.StationsStatus = HttpStatusCode.ServiceUnavailable;
+            await test.BindAsync(Crystal(1341));
+            test.Http.StationsStatus = HttpStatusCode.OK;
+        }
+        test.Clock.Advance(TimeSpan.FromHours(hoursSinceLastRequest));
 
-        Assert.NotNull(await test.BindAsync(Crystal(1341), new TestUser()));
-        Assert.NotNull(await test.BindAsync(Resort(47.745, -121.089, 1500), new TestUser()));
-        test.Clock.Advance(TimeSpan.FromHours(23));
-        Assert.NotNull(await test.BindAsync(Crystal(1341)));
-        Assert.Equal(1, test.Http.StationRequests);
+        // Act
+        var feature = await test.BindAsync(Crystal(1341), new TestUser());
 
-        test.Clock.Advance(TimeSpan.FromHours(2));
+        // Assert
+        Assert.Equal("Morse Lake", feature?.Station.Name);
+        Assert.Equal(expectedRequests, test.Http.StationRequests);
+    }
+
+    [Fact]
+    public async Task AFailedStationListRefreshKeepsTheLastGoodCopy()
+    {
+        // Arrange
+        await using var test = new Test();
+        await test.BindAsync(Crystal(1341));
+        test.Clock.Advance(TimeSpan.FromHours(25));
         test.Http.StationsStatus = HttpStatusCode.ServiceUnavailable;
-        Assert.Equal("Morse Lake", (await test.BindAsync(Crystal(1341)))?.Station.Name);
-        Assert.Equal(2, test.Http.StationRequests);
 
-        // A failure waits the full day rather than retrying on every resort that's built.
-        test.Clock.Advance(TimeSpan.FromHours(23));
-        Assert.NotNull(await test.BindAsync(Crystal(1341)));
+        // Act
+        var feature = await test.BindAsync(Crystal(1341));
+
+        // Assert
+        Assert.Equal("Morse Lake", feature?.Station.Name);
         Assert.Equal(2, test.Http.StationRequests);
-        test.Clock.Advance(TimeSpan.FromHours(2));
-        test.Http.StationsStatus = HttpStatusCode.OK;
-        Assert.NotNull(await test.BindAsync(Crystal(1341)));
-        Assert.Equal(3, test.Http.StationRequests);
     }
 
     [Fact]
     public async Task ReadersShareOneFetchThatContinuesWhenTheFirstReaderStopsWaiting()
     {
+        // Arrange
         await using var test = new Test();
         var gate = test.Http.Hold();
         using var leaving = new CancellationTokenSource();
@@ -175,10 +230,19 @@ public sealed class SnotelSnowDepthTests
         var first = test.BindAsync(Crystal(1341), new TestUser(), leaving.Token);
         var second = test.BindAsync(Crystal(1341), new TestUser());
         await gate.Requested.Task;
-        await leaving.CancelAsync();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
-        gate.Release.SetResult();
 
+        // Act
+        await leaving.CancelAsync();
+
+        // Assert
+        try
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+        }
+        finally
+        {
+            gate.Release.SetResult();
+        }
         Assert.Equal("Morse Lake", (await second)?.Station.Name);
         Assert.Equal(1, test.Http.StationRequests);
     }
@@ -186,11 +250,14 @@ public sealed class SnotelSnowDepthTests
     [Fact]
     public async Task TheReportHasTheLatestDaysDepthWaterEquivalentAndChangesInMetricUnits()
     {
+        // Arrange
         await using var test = new Test();
         var feature = (await test.BindAsync(Crystal(1341)))!;
 
+        // Act
         var report = await feature.ReadSnowDepthAsync(default);
 
+        // Assert
         Assert.Equal(new DateOnly(2026, 12, 28), report.ObservedOn);
         Assert.Equal(88 * CmPerInch, report.Depth!.Value, 6);
         Assert.Equal(23.8 * 25.4, report.WaterEquivalent!.Value, 6);
@@ -209,11 +276,14 @@ public sealed class SnotelSnowDepthTests
     [InlineData("SNWD", "2026-12-28", "\"qcFlag\": \"V\",", "", true)] // A reading without a flag
     public async Task MissingOrFlaggedLatestValuesAreUnavailableNotZero(string element, string date, string find, string replace, bool depth)
     {
+        // Arrange
         await using var test = new Test { Http = { DataBody = ChangeValue(Data, element, date, find, replace) } };
         var feature = (await test.BindAsync(Crystal(1341)))!;
 
+        // Act
         var report = await feature.ReadSnowDepthAsync(default);
 
+        // Assert
         Assert.Equal(new DateOnly(2026, 12, 28), report.ObservedOn);
         if (depth)
         {
@@ -232,11 +302,14 @@ public sealed class SnotelSnowDepthTests
     [Fact]
     public async Task AChangeIsUnavailableWhenTheEarlierDepthIsMissing()
     {
+        // Arrange
         await using var test = new Test { Http = { DataBody = ChangeValue(Data, "SNWD", "2026-12-27", "\"qcFlag\": \"V\"", "\"qcFlag\": \"S\"") } };
         var feature = (await test.BindAsync(Crystal(1341)))!;
 
+        // Act
         var report = await feature.ReadSnowDepthAsync(default);
 
+        // Assert
         Assert.Null(report.DepthChange24Hours);
         Assert.Equal(12 * CmPerInch, report.DepthChange7Days!.Value, 6);
     }
@@ -246,14 +319,17 @@ public sealed class SnotelSnowDepthTests
     [InlineData("\"elementCode\": \"SNWD\"", "\"elementCode\": \"SNOW\"")]
     public async Task DepthInAnUnexpectedUnitOrElementIsUnavailable(string find, string replace)
     {
+        // Arrange
         // Only the depth element changes; the water equivalent stays readable.
         var water = Data.IndexOf("\"WTEQ\"", StringComparison.Ordinal);
         var body = Data[..water].Replace(find, replace, StringComparison.Ordinal) + Data[water..];
         await using var test = new Test { Http = { DataBody = body } };
         var feature = (await test.BindAsync(Crystal(1341)))!;
 
+        // Act
         var report = await feature.ReadSnowDepthAsync(default);
 
+        // Assert
         Assert.Null(report.Depth);
         Assert.NotNull(report.WaterEquivalent);
     }
@@ -261,50 +337,82 @@ public sealed class SnotelSnowDepthTests
     [Fact]
     public async Task AStationWithoutReadingsHasAnEmptyReport()
     {
+        // Arrange
         await using var test = new Test { Http = { DataBody = """[{"stationTriplet":"642:WA:SNTL","data":[]}]""" } };
         var feature = (await test.BindAsync(Crystal(1341)))!;
 
-        Assert.Equal(new SnowDepthReport(null, null, null, null, null), await feature.ReadSnowDepthAsync(default));
+        // Act
+        var report = await feature.ReadSnowDepthAsync(default);
+
+        // Assert
+        Assert.Equal(new SnowDepthReport(null, null, null, null, null), report);
     }
 
-    [Fact]
-    public async Task StationDataIsReadAtMostHourlyAcrossOwnersAndKeepsTheLastGoodReport()
+    [Theory]
+    [InlineData(false, 0, 1)]
+    [InlineData(false, 59, 1)]
+    [InlineData(false, 61, 2)]
+    [InlineData(true, 59, 2)]
+    [InlineData(true, 61, 3)]
+    public async Task StationDataIsReadAtMostHourlyAcrossOwnersEvenAfterAFailure(
+        bool previousRefreshFailed, int minutesSinceLastRequest, int expectedRequests)
     {
+        // Arrange
         await using var test = new Test();
         var first = (await test.BindAsync(Crystal(1341), new TestUser()))!;
         var second = (await test.BindAsync(Crystal(1341), new TestUser()))!;
+        var original = await first.ReadSnowDepthAsync(default);
+        if (previousRefreshFailed)
+        {
+            test.Clock.Advance(TimeSpan.FromMinutes(61));
+            test.Http.DataStatus = HttpStatusCode.Forbidden;
+            await first.ReadSnowDepthAsync(default);
+            test.Http.DataStatus = HttpStatusCode.OK;
+        }
+        test.Clock.Advance(TimeSpan.FromMinutes(minutesSinceLastRequest));
 
-        var report = await first.ReadSnowDepthAsync(default);
-        Assert.Equal(report, await second.ReadSnowDepthAsync(default));
-        test.Clock.Advance(TimeSpan.FromMinutes(59));
-        Assert.Equal(report, await second.ReadSnowDepthAsync(default));
-        Assert.Equal(1, test.Http.DataRequests);
+        // Act
+        var report = await second.ReadSnowDepthAsync(default);
 
-        test.Clock.Advance(TimeSpan.FromMinutes(2));
+        // Assert
+        Assert.Equal(original, report);
+        Assert.Equal(expectedRequests, test.Http.DataRequests);
+    }
+
+    [Fact]
+    public async Task AFailedStationDataRefreshKeepsTheLastGoodReport()
+    {
+        // Arrange
+        await using var test = new Test();
+        var feature = (await test.BindAsync(Crystal(1341)))!;
+        var original = await feature.ReadSnowDepthAsync(default);
+        test.Clock.Advance(TimeSpan.FromMinutes(61));
         test.Http.DataStatus = HttpStatusCode.Forbidden;
-        Assert.Equal(report, await first.ReadSnowDepthAsync(default));
-        Assert.Equal(2, test.Http.DataRequests);
 
-        // A failure also waits the full hour before the station is requested again.
-        test.Clock.Advance(TimeSpan.FromMinutes(59));
-        Assert.Equal(report, await second.ReadSnowDepthAsync(default));
+        // Act
+        var report = await feature.ReadSnowDepthAsync(default);
+
+        // Assert
+        Assert.Equal(original, report);
         Assert.Equal(2, test.Http.DataRequests);
-        test.Clock.Advance(TimeSpan.FromMinutes(2));
-        await second.ReadSnowDepthAsync(default);
-        Assert.Equal(3, test.Http.DataRequests);
     }
 
     [Fact]
     public async Task AResponseWithoutTheStationKeepsItsLastGoodReport()
     {
+        // Arrange
         await using var test = new Test();
         var feature = (await test.BindAsync(Crystal(1341)))!;
-        var report = await feature.ReadSnowDepthAsync(default);
+        var original = await feature.ReadSnowDepthAsync(default);
 
         test.Clock.Advance(TimeSpan.FromHours(2));
         test.Http.DataBody = Data.Replace("642:WA:SNTL", "1085:WA:SNTL", StringComparison.Ordinal);
 
-        Assert.Equal(report, await feature.ReadSnowDepthAsync(default));
+        // Act
+        var report = await feature.ReadSnowDepthAsync(default);
+
+        // Assert
+        Assert.Equal(original, report);
         Assert.Equal(2, test.Http.DataRequests);
     }
 
@@ -315,9 +423,11 @@ public sealed class SnotelSnowDepthTests
     [InlineData(HttpStatusCode.OK, """[{"stationTriplet":"1085:WA:SNTL","data":[]}]""")]
     public async Task AStationThatHasNeverBeenReadIsUnavailableWhenItsDataCantBeRead(HttpStatusCode status, string body)
     {
+        // Arrange
         await using var test = new Test { Http = { DataStatus = status, DataBody = body } };
         var feature = (await test.BindAsync(Crystal(1341)))!;
 
+        // Act & Assert
         await Assert.ThrowsAsync<SnowDepthUnavailableException>(() => feature.ReadSnowDepthAsync(default));
     }
 
@@ -337,14 +447,14 @@ public sealed class SnotelSnowDepthTests
 
     private sealed class Test : IAsyncDisposable
     {
-        private readonly ServiceProvider _services;
+        private readonly TayOsTestHost _host;
 
         public Test()
         {
-            var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
-            builder.TayOs.AddMountains().AddNrcs();
-            builder.Services.AddLogging().AddSingleton<IHttpClientFactory>(Http).AddSingleton<TimeProvider>(Clock);
-            _services = builder.Services.BuildServiceProvider();
+            _host = new TayOsTestHost()
+                .With<IHttpClientFactory>(Http)
+                .With<TimeProvider>(Clock)
+                .Configure(tayOs => tayOs.AddMountains().AddNrcs());
         }
 
         public FakeAwdb Http { get; } = new();
@@ -352,12 +462,13 @@ public sealed class SnotelSnowDepthTests
 
         public async Task<ISnowDepthFeature?> BindAsync(TestResort resort, TestUser? owner = null, CancellationToken ct = default)
         {
-            var chain = _services.GetRequiredService<IFeatureChain<ISkiResortFeatureContext>>();
-            await chain.AddFeaturesAsync(new Context(resort, _services, owner ?? new TestUser()), ct);
+            var services = _host.Services;
+            var chain = services.GetRequiredService<IFeatureChain<ISkiResortFeatureContext>>();
+            await chain.AddFeaturesAsync(new Context(resort, services, owner ?? new TestUser()), ct);
             return resort.Features.Get<ISnowDepthFeature>();
         }
 
-        public ValueTask DisposeAsync() => _services.DisposeAsync();
+        public ValueTask DisposeAsync() => _host.DisposeAsync();
     }
 
     private sealed class FakeAwdb : IHttpClientFactory

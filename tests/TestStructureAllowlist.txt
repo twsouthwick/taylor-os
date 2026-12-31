@@ -16,9 +16,6 @@ TayOs.AI.Tests/Unit/UserCopilotLinkTests.cs
 TayOs.Agents.Tests/AgentRunTests.Schedules.cs
 TayOs.Agents.Tests/AgentRunTests.Subagents.cs
 TayOs.Agents.Tests/AgentRunTests.cs
-TayOs.Mountains.Tests/SkiResortHostTests.cs
-TayOs.Mountains.Tests/SkiResortRulesTests.cs
-TayOs.Mountains.Tests/SnotelSnowDepthTests.cs
 TayOs.Panes.Tests/Accounts/AccountConnectionsTests.cs
 TayOs.Panes.Tests/Accounts/AccountFoldersTests.cs
 TayOs.Panes.Tests/Accounts/AccountsComponentTests.cs
