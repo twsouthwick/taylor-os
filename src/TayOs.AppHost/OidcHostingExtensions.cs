@@ -19,6 +19,12 @@ internal static class OidcHostingExtensions
             ("client-id", "GOOGLE_CLIENT_ID", false),
             ("client-secret", "GOOGLE_CLIENT_SECRET", true));
 
+    public static IResourceBuilder<OidcClientResource>? AddGitHubClient(
+        this IDistributedApplicationBuilder builder, string name) =>
+        builder.AddOidcClient(name,
+            ("client-id", "GITHUB_CLIENT_ID", false),
+            ("client-secret", "GITHUB_CLIENT_SECRET", true));
+
     public static IResourceBuilder<T> WithReference<T>(
         this IResourceBuilder<T> project, IResourceBuilder<OidcClientResource>? client)
         where T : IResourceWithEnvironment

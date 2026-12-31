@@ -145,7 +145,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
 
         // Assert
         Assert.Equal([
-            "agents", "ai", "caldav", "calendar", "google", "homeassistant", "ics", "immich", "jobs", "mail", "microsoft",
+            "agents", "ai", "caldav", "calendar", "github", "google", "homeassistant", "ics", "immich", "jobs", "mail", "microsoft",
             "mountains", "news", "rss", "tasks", "test_provider", "today", "traffic", "weather"
         ], contributions.Select(migration => migration.Name).Order(StringComparer.Ordinal));
         await using var platformContext = await platform.CreateDbContextAsync();

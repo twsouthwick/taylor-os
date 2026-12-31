@@ -2,6 +2,7 @@ using TayOs.Agents;
 using TayOs.Components;
 using TayOs.Data;
 using TayOs.Provider.CalDav;
+using TayOs.Provider.GitHub;
 using TayOs.Provider.HomeAssistant;
 using TayOs.Home;
 using TayOs.Provider.Google;
@@ -46,6 +47,7 @@ internal static class DashboardHost
             .AddPostgres()
             .AddMicrosoft()
             .AddGoogle()
+            .AddGitHub()
             .AddIcs()
             .AddImmich()
             .AddCalDav()

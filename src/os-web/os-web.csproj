@@ -51,6 +51,7 @@
     <ProjectReference Include="..\TayOs.Data\TayOs.Data.csproj" />
     <ProjectReference Include="..\TayOs.Data.Postgres\TayOs.Data.Postgres.csproj" />
     <ProjectReference Include="..\Providers\TayOs.Provider.CalDav\TayOs.Provider.CalDav.csproj" />
+    <ProjectReference Include="..\Providers\TayOs.Provider.GitHub\TayOs.Provider.GitHub.csproj" />
     <ProjectReference Include="..\Providers\TayOs.Provider.HomeAssistant\TayOs.Provider.HomeAssistant.csproj" />
     <ProjectReference Include="..\Providers\TayOs.Provider.Google\TayOs.Provider.Google.csproj" />
     <ProjectReference Include="..\Providers\TayOs.Provider.Ics\TayOs.Provider.Ics.csproj" />

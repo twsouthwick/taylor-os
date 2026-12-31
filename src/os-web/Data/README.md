@@ -231,6 +231,8 @@ names to check, not their values. Existing connections can still be removed.
 | `GRAPH_CLIENT_SECRET` | `graph-client-secret` | Hosted Entra web application's confidential client secret **value** from the deployment secret manager |
 | `GOOGLE_CLIENT_ID` | `google-client-id` | Google OAuth **Web application** client ID |
 | `GOOGLE_CLIENT_SECRET` | `google-client-secret` | Hosted Google web application's confidential client secret from the deployment secret manager |
+| `GITHUB_CLIENT_ID` | `github-client-id` | GitHub **OAuth app** client ID. GitHub App client IDs (`Iv…`) are rejected because their user tokens can't read notifications. |
+| `GITHUB_CLIENT_SECRET` | `github-client-secret` | GitHub OAuth app client secret from the deployment secret manager |
 
 Register the following exact redirect URIs, replacing `https://dashboard.example` with the
 configured origin. The application rejects a different scheme, host, port or callback path.
@@ -242,6 +244,7 @@ from arbitrary clients. Exclude callback query strings from proxy and ingress lo
 |---|---|
 | Entra (**Web**, not SPA or public client) | `https://dashboard.example/auth/accounts/graph/callback` |
 | Google (**Authorized redirect URIs**) | `https://dashboard.example/auth/accounts/google/callback` |
+| GitHub OAuth app (**Authorization callback URL**) | `https://dashboard.example/auth/accounts/github/callback` |
 
 For local development, `aspire start` serves os-web at the fixed origin `https://localhost:7097`, so redirect URIs
 stay the same across restarts. Set the AppHost's `Web:HttpsPort` configuration to use another port.
@@ -253,9 +256,11 @@ runs, register:
 |---|---|
 | Entra | `https://localhost:7097/auth/accounts/graph/callback` |
 | Google | `https://localhost:7097/auth/accounts/google/callback` |
+| GitHub | `https://localhost:7097/auth/accounts/github/callback` |
 
 Entra ignores the port when matching `localhost` redirect URIs; Google matches the port exactly,
-so update the Google registration if you change `Web:HttpsPort`.
+so update the Google registration if you change `Web:HttpsPort`. A GitHub OAuth app has one
+callback URL, so register a separate OAuth app for local development.
 
 In Entra, match the authority to the registration's supported account types: a tenant GUID for
 that organization's tenant, `organizations` for work/school accounts across tenants,
