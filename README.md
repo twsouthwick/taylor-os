@@ -103,7 +103,7 @@ an image. **Home** groups devices by their Home Assistant area. Give a device a 
 its area; devices with neither appear under **Other**. Home refreshes your chosen devices every five
 minutes, or when you select **Refresh**, and keeps only each device's latest reading. It checks
 areas at most once an hour, and on every **Refresh**. If it can't read the areas, it keeps the last
-ones it found. It shows readings older than 15 minutes as stale, keeps
+ones it found and tries again an hour later. It shows readings older than 15 minutes as stale, keeps
 the last readings when the server can't be reached, and asks you to update the token if Home
 Assistant rejects it. Home only reads: it can't control devices, and your devices' states and
 areas aren't sent to agents, Today or the model.

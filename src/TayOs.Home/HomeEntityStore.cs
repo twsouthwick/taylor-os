@@ -73,6 +73,13 @@ internal sealed class HomeEntityStore(ITayOsUser user, IConnectedAccountState ac
             .ExecuteUpdateAsync(update => update.SetProperty(row => row.Room, room), ct) > 0;
     }
 
+    public async Task RequestAreaCheckAsync(string alias, CancellationToken ct)
+    {
+        await using var db = await OpenAsync(ct);
+        await db.Set<HomeEntityRow>().Where(row => row.AccountAlias == alias)
+            .ExecuteUpdateAsync(update => update.SetProperty(row => row.AreaCheckedAt, (DateTimeOffset?)null), ct);
+    }
+
     public async Task<HomeRecordResult> RecordStatesAsync(string alias, Guid revision, HomeJobFence fence,
         IReadOnlyList<HomeStateRecord> states, CancellationToken ct)
     {
@@ -123,7 +130,7 @@ internal sealed class HomeEntityStore(ITayOsUser user, IConnectedAccountState ac
     }
 
     public async Task<HomeRecordResult> RecordAreasAsync(string alias, Guid revision, HomeJobFence fence,
-        IReadOnlyDictionary<string, string?> areas, DateTimeOffset checkedAt, CancellationToken ct)
+        IReadOnlyDictionary<string, string?>? areas, DateTimeOffset checkedAt, CancellationToken ct)
     {
         await using var db = await OpenAsync(ct, locked: true);
         if (await CheckFenceAsync(db, alias, revision, fence, ct) is var result and not HomeRecordResult.Saved)
@@ -131,10 +138,10 @@ internal sealed class HomeEntityStore(ITayOsUser user, IConnectedAccountState ac
         var rows = await db.Set<HomeEntityRow>().Where(row => row.AccountAlias == alias).ToListAsync(ct);
         foreach (var row in rows)
         {
-            if (!areas.TryGetValue(row.EntityId, out var area))
-                continue;
-            row.Area = area;
-            row.AreaCheckedAt = checkedAt;
+            if (areas is null)
+                row.AreaCheckedAt = checkedAt;
+            else if (areas.TryGetValue(row.EntityId, out var area))
+                (row.Area, row.AreaCheckedAt) = (area, checkedAt);
         }
         await db.SaveChangesAsync(ct);
         await db.Database.CommitTransactionAsync(ct);

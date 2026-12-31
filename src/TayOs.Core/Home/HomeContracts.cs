@@ -139,10 +139,15 @@ public interface IHomeEntityStore
 
     /// <summary>
     /// Saves the area found for each listed entity still on the allowlist, null for none, and marks it checked at
-    /// <paramref name="checkedAt"/>. It's fenced like <see cref="RecordStatesAsync"/>.
+    /// <paramref name="checkedAt"/>. When <paramref name="areas"/> is null the lookup failed: every entity on the account
+    /// keeps its last area and is marked checked, so the next scheduled lookup waits. It's fenced like
+    /// <see cref="RecordStatesAsync"/>.
     /// </summary>
     Task<HomeRecordResult> RecordAreasAsync(string alias, Guid revision, HomeJobFence fence,
-        IReadOnlyDictionary<string, string?> areas, DateTimeOffset checkedAt, CancellationToken ct);
+        IReadOnlyDictionary<string, string?>? areas, DateTimeOffset checkedAt, CancellationToken ct);
+
+    /// <summary>Marks every entity on the account as due an area lookup, so the next refresh looks areas up.</summary>
+    Task RequestAreaCheckAsync(string alias, CancellationToken ct);
 }
 
 /// <summary>The owner couldn't reach their Home Assistant server, or it rejected the saved token.</summary>

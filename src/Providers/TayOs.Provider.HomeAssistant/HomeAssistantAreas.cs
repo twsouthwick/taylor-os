@@ -6,8 +6,8 @@ namespace TayOs.Provider.HomeAssistant;
 
 /// <summary>
 /// Resolves the areas of allowlisted entities from the entity, device and area registries in one short socket session.
-/// It sends only those three list commands. Rows for other entities, devices and areas are skipped while reading, and
-/// only area names for the listed entities are returned.
+/// It sends only those three list commands. Other entities and areas are skipped while reading, device rows are held only
+/// to resolve parent areas, and only area names for the listed entities are returned.
 /// </summary>
 internal sealed class HomeAssistantAreas(ICredentialSocketConnector connector) : IHomeAreaReader
 {
@@ -34,10 +34,18 @@ internal sealed class HomeAssistantAreas(ICredentialSocketConnector connector) :
 
         var devices = entities.Values.Where(entity => entity.Area is null).Select(entity => entity.Device).OfType<string>()
             .ToHashSet(StringComparer.Ordinal);
-        var deviceAreas = new Dictionary<string, string>(StringComparer.Ordinal);
+        // A child device without its own area inherits its parent's. Parents can come later in the list, so each device's
+        // area and parent are held only until the list is read.
+        var registry = new Dictionary<string, (string? Area, string? Parent)>(StringComparer.Ordinal);
         foreach (var row in Rows(await socket.CommandAsync("config/device_registry/list", ct), MaxDevices))
-            if (Text(row, "id") is { } id && devices.Contains(id) && Text(row, "area_id") is { } area)
-                deviceAreas[id] = area;
+            if (Text(row, "id") is { } id)
+                registry[id] = (Text(row, "area_id"), Text(row, "parent_device_id"));
+        var deviceAreas = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var id in devices)
+            if (registry.GetValueOrDefault(id) is var (area, parent)
+                && (area ?? (parent is null ? null : registry.GetValueOrDefault(parent).Area)) is { } resolvedArea)
+                deviceAreas[id] = resolvedArea;
+        registry.Clear();
 
         var resolved = entities.Select(entity => (Entity: entity.Key,
                 Area: entity.Value.Area ?? (entity.Value.Device is { } device ? deviceAreas.GetValueOrDefault(device) : null)))

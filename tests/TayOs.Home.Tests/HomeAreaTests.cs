@@ -45,52 +45,56 @@ public sealed class HomeAreaTests
     }
 
     [Fact]
-    public async Task AScheduledRefreshLooksAreasUpAgainOnlyAfterAnHour()
+    public async Task ARefreshLooksAreasUpAgainOnlyAfterAnHour()
     {
         // Arrange
         await using var host = HomeTestHost.Create();
         var owner = await AddAsync(host, Kitchen);
-        await owner.RefreshAsync("house", scheduled: true);
+        await owner.RefreshAsync("house");
         host.Clock.Advance(TimeSpan.FromMinutes(59));
-        await owner.RefreshAsync("house", scheduled: true);
+        await owner.RefreshAsync("house");
         host.Server.Areas[Kitchen.EntityId] = "Kitchen";
         host.Clock.Advance(TimeSpan.FromMinutes(1));
-
-        // Act
-        await owner.RefreshAsync("house", scheduled: true);
-
-        // Assert
-        Assert.Equal(2, host.Server.AreaLookups.Count);
-        Assert.Equal("Kitchen", Assert.Single(owner.Store.Entities).Area);
-    }
-
-    [Fact]
-    public async Task TheOwnersRefreshAlwaysLooksAreasUp()
-    {
-        // Arrange
-        await using var host = HomeTestHost.Create();
-        var owner = await AddAsync(host, Kitchen);
-        await owner.RefreshAsync("house", scheduled: true);
 
         // Act
         await owner.RefreshAsync("house");
 
         // Assert
         Assert.Equal(2, host.Server.AreaLookups.Count);
+        Assert.Equal("Kitchen", Assert.Single(owner.Store.Entities).Area);
     }
 
-    [Fact]
-    public async Task AScheduledRefreshLooksUpANewlyAddedEntitysArea()
+    [Theory]
+    [InlineData(false, 2)]
+    [InlineData(true, 1)]
+    public async Task TheOwnersRefreshLooksAreasUpEvenWhenItJoinsAQueuedScheduledRefresh(bool scheduled, int lookups)
     {
         // Arrange
         await using var host = HomeTestHost.Create();
         var owner = await AddAsync(host, Kitchen);
-        await owner.RefreshAsync("house", scheduled: true);
+        await owner.RefreshAsync("house");
+        await owner.AdmitAsync("house", scheduled: true);
+        await owner.AdmitAsync("house", scheduled);
+
+        // Act
+        await owner.RefreshAsync("house");
+
+        // Assert
+        Assert.Equal(lookups, host.Server.AreaLookups.Count);
+    }
+
+    [Fact]
+    public async Task ARefreshLooksUpANewlyAddedEntitysArea()
+    {
+        // Arrange
+        await using var host = HomeTestHost.Create();
+        var owner = await AddAsync(host, Kitchen);
+        await owner.RefreshAsync("house");
         host.Server.Entities.Add(Hall);
         await owner.Home.AddAsync("house", Hall.EntityId, false, default);
 
         // Act
-        await owner.RefreshAsync("house", scheduled: true);
+        await owner.RefreshAsync("house");
 
         // Assert
         Assert.Equal(2, host.Server.AreaLookups.Count);
@@ -99,23 +103,27 @@ public sealed class HomeAreaTests
     [Theory]
     [InlineData(AccountProviderFailure.Incomplete)]
     [InlineData(AccountProviderFailure.ReconnectRequired)]
-    public async Task AFailedLookupKeepsTheLastAreasAndTheNewReadingsWithoutFailingTheRefresh(AccountProviderFailure failure)
+    public async Task AFailedLookupKeepsTheLastAreasAndTheNewReadingsAndWaitsAnHourToRetry(AccountProviderFailure failure)
     {
         // Arrange
         await using var host = HomeTestHost.Create();
         var owner = await AddAsync(host, Kitchen);
         host.Server.Areas[Kitchen.EntityId] = "Kitchen";
         await owner.RefreshAsync("house");
+        host.Clock.Advance(HomeLimits.AreaCheckInterval);
         host.Server.AreaFailure = new AccountProviderException(failure);
         host.Server.Readings[Kitchen.EntityId] = new(HomeReadingKind.Value, "23");
+        await owner.RefreshAsync("house");
+        host.Clock.Advance(TimeSpan.FromMinutes(59));
 
         // Act
-        var outcome = await owner.RefreshAsync("house");
+        await owner.RefreshAsync("house");
 
         // Assert
-        Assert.NotNull(outcome);
+        Assert.Equal(2, host.Server.AreaLookups.Count);
         var entity = Assert.Single(owner.Store.Entities);
         Assert.Equal(("Kitchen", "23", HomeSourceStatus.Fresh), (entity.Area, entity.State!.Value, entity.State.Status));
+        Assert.Equal(HomeTestHost.Now + HomeLimits.AreaCheckInterval, entity.AreaCheckedAt);
     }
 
     private static async Task<HomeTestHost.Owner> AddAsync(HomeTestHost host, params HomeEntityInfo[] entities)

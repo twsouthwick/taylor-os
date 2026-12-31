@@ -1,6 +1,8 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
@@ -23,6 +25,7 @@ internal sealed class HomeTestHost : IAsyncDisposable
     private readonly AccountProviderKind _kind = new("fake-home", "Synthetic home");
 
     public FakeTimeProvider Clock { get; } = new(Now);
+    public InMemoryConnectedAccountState AccountStates { get; } = new();
     public FakeHomeServer Server { get; } = new();
     public InMemoryOwnerChanges Changes => _host.Changes;
 
@@ -33,6 +36,7 @@ internal sealed class HomeTestHost : IAsyncDisposable
             .With<TimeProvider>(test.Clock)
             .With<IDataProtectionProvider>(new EphemeralDataProtectionProvider())
             .With<IJobStateStore>(Substitute.For<IJobStateStore>())
+            .With<IConnectedAccountState>(test.AccountStates)
             .Configure(builder => builder.AddHome());
         return test;
     }
@@ -77,24 +81,57 @@ internal sealed class HomeTestHost : IAsyncDisposable
             account.Features.Returns(features);
             grants.Set(alias, revision, account);
             user.Features.SetKeyed<IConnectedAccount>(alias, account);
+            host.AccountStates.Set(new()
+            {
+                OwnerId = user.Id, Alias = alias, DisplayName = alias, Revision = revision, AccessIds = [HomeAccountAccess.ReadId],
+            });
         }
 
         /// <summary>Keeps the grant but leaves its provider unregistered, as removing it from configuration does.</summary>
         public void RemoveProvider(string alias) =>
             grants.Set(alias, store.ReadAccountsAsync(default).Result.Single(account => account.Alias == alias).Revision, null);
 
-        /// <summary>Runs a Home refresh as the owner's job on <paramref name="alias"/>, as the scheduler or the owner queues it.</summary>
-        public async Task<JobOutcome> RefreshAsync(string alias, Guid? jobId = null, bool scheduled = false)
+        /// <summary>Admits a Home refresh request on the owner's queue, as the scheduler or the owner submits it.</summary>
+        public async Task AdmitAsync(string alias, bool scheduled)
+        {
+            var policy = user.Services.GetServices<IJobAdmissionPolicy>().Single(policy => policy.Kind == HomeJobKinds.Refresh);
+            var options = new DbContextOptionsBuilder()
+                .UseInMemoryDatabase($"home-queue-{Guid.NewGuid():N}")
+                .ConfigureWarnings(warnings => warnings.Ignore(InMemoryEventId.TransactionIgnoredWarning))
+                .Options;
+            await using var db = new OwnerContext(options, user.Id);
+            await policy.AdmitAsync(user, new("refresh", "Home", scheduled ? "Scheduled Home refresh" : "Refresh home devices: house",
+                Kind: HomeJobKinds.Refresh, ConnectionAlias: alias), db, default);
+        }
+
+        /// <summary>Runs a Home refresh as the owner's job on <paramref name="alias"/>.</summary>
+        public async Task<JobOutcome> RefreshAsync(string alias, Guid? jobId = null)
         {
             var registration = user.Services.GetServices<JobRegistration>().Single(job => job.Kind == HomeJobKinds.Refresh);
-            var request = new TabWorkRequest("refresh", "Home", scheduled ? "Scheduled Home refresh" : "Refresh home devices: house",
-                Kind: HomeJobKinds.Refresh, ConnectionAlias: alias);
-            var payload = registration.CreatePayload(request)!;
+            var payload = JsonSerializer.Serialize(new DashboardJobPayload("Home", "Refresh home devices", null));
             var id = jobId ?? Guid.NewGuid();
             var attempt = new Attempt(new(id, Guid.NewGuid(), HomeJobKinds.Refresh, 1, alias, new(user.Id, id, Guid.NewGuid())), user,
                 registration.Connection);
             return await registration.RunAsync(user.Services.GetRequiredService<IJobHandlerResolver>(), payload, attempt, default);
         }
+    }
+
+    private sealed class OwnerContext : TayOsDbContextBase
+    {
+        public OwnerContext(DbContextOptions options, Guid owner) : base(options) => BindOwner(owner);
+
+        protected override void ConfigurePlatform(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<OwnerRow>().ToTable(PlatformTables.Owners).HasKey(owner => owner.Id);
+            MapPlatformTables(modelBuilder);
+        }
+
+        public override Task LockOwnerAsync(CancellationToken ct) => Task.CompletedTask;
+    }
+
+    private sealed class OwnerRow
+    {
+        public Guid Id { get; set; }
     }
 
     private sealed class Attempt(JobInfo job, ITayOsUser user, JobConnection connection)

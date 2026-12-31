@@ -57,6 +57,33 @@ public sealed class HomeAssistantAreaTests
     }
 
     [Fact]
+    public async Task AChildDeviceWithoutItsOwnAreaUsesItsParentsArea()
+    {
+        // Arrange
+        var entities = """
+            {"entities":[{"ei":"media_player.left","di":"child-left"},{"ei":"media_player.right","di":"child-right"}]}
+            """;
+        var devices = """
+            [{"id":"child-left","parent_device_id":"speaker","area_id":null},
+             {"id":"child-right","parent_device_id":"speaker","area_id":"porch"},
+             {"id":"speaker","via_device_id":null,"area_id":"kitchen"}]
+            """;
+        var server = new FakeHomeSocket(entities, devices, Areas);
+        await using var host = CreateHost();
+        var reader = await AreaReaderAsync(host, server);
+
+        // Act
+        var areas = await reader.ReadAreasAsync(["media_player.left", "media_player.right"], default);
+
+        // Assert
+        Assert.Equal(new Dictionary<string, string>
+        {
+            ["media_player.left"] = "Kitchen",
+            ["media_player.right"] = "Porch"
+        }, areas);
+    }
+
+    [Fact]
     public async Task ItLogsInThroughTheHostThenSendsOnlyTheThreeRegistryListsAndCloses()
     {
         // Arrange

@@ -58,12 +58,13 @@ internal sealed class HomeRefresh(TimeProvider clock, IOwnerChangePublisher chan
         }
 
         Check(await store.RecordStatesAsync(alias, account.Revision, fence, records, ct));
-        if (bound.Features.Get<IHomeAreaReader>() is { } areas && AreasDue(entities, payload))
+        if (bound.Features.Get<IHomeAreaReader>() is { } areas && AreasDue(entities))
             await RecordAreasAsync(areas);
         changes.Publish(context.User.Id, HomeChangeTopics.Entities(alias));
         return new(new([], [], 1, 0), "Home refreshed.");
 
-        // A failed lookup keeps each entity's last area and never fails the refresh; only the failure type is logged.
+        // A failed lookup keeps each entity's last area, waits an hour like a successful one, and never fails the refresh.
+        // Only the failure type is logged.
         async Task RecordAreasAsync(IHomeAreaReader reader)
         {
             IReadOnlyDictionary<string, string> found;
@@ -75,6 +76,7 @@ internal sealed class HomeRefresh(TimeProvider clock, IOwnerChangePublisher chan
                 (ex is not OperationCanceledException || !ct.IsCancellationRequested))
             {
                 context.Log.LogWarning("Home area lookup failed ({FailureType}).", ex.GetType().Name);
+                Check(await store.RecordAreasAsync(alias, account.Revision, fence, null, clock.GetUtcNow(), ct));
                 return;
             }
             Check(await store.RecordAreasAsync(alias, account.Revision, fence,
@@ -98,13 +100,11 @@ internal sealed class HomeRefresh(TimeProvider clock, IOwnerChangePublisher chan
         }
     }
 
-    /// <summary>The owner's Refresh always looks areas up; a scheduled one does when any area is unchecked or an hour old.</summary>
-    private bool AreasDue(IReadOnlyList<HomeEntity> entities, DashboardJobPayload payload)
+    /// <summary>
+    /// Areas are due when any entity's is unchecked or an hour old. The owner's Refresh clears the check when it's queued.
+    /// </summary>
+    private bool AreasDue(IReadOnlyList<HomeEntity> entities)
     {
-        if (entities.Count == 0)
-            return false;
-        if (payload.Title != HomeModule.ScheduledTitle)
-            return true;
         var now = clock.GetUtcNow();
         return entities.Any(entity => entity.AreaCheckedAt is not { } checkedAt || now - checkedAt >= HomeLimits.AreaCheckInterval);
     }
@@ -145,6 +145,9 @@ internal sealed class HomeRefreshAdmission(IConnectedAccountState accounts, IJob
             || await Readable(accounts, db).SingleOrDefaultAsync(account => account.Alias == alias, ct) is not { } state
             || (await user.BindAccountAsync(alias, state.Revision, ct)).Account?.Features.Get<IHomeStateReader>() is null)
             throw new InvalidOperationException("Select an owned account with Home read access.");
+        // Before the queue folds this request into a queued or running scheduled refresh, so the forced lookup survives.
+        if (request.Title != HomeModule.ScheduledTitle)
+            await UserHome.Of(user).Store.RequestAreaCheckAsync(alias, ct);
         return new(alias);
     }
 
