@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -16,50 +17,115 @@ namespace TayOs.Tests;
 [Trait("Category", "Unit")]
 public sealed class UserCopilotLinkTests
 {
+    private static ChatMessage[] CreateMessages() => [new(ChatRole.User, "Synthetic prompt.")];
+
     [Fact]
-    public async Task TheLinkGivesTheUserItsOwnSessionsAndChatClientWhichCloseWithTheUser()
+    public async Task TheLinkGivesTheUserItsOwnSessionsAndChatClient()
     {
-        var factory = new FakeAgentFactory(new FakeAIAgent("Synthetic reply."));
-        await using var services = new ServiceCollection()
-            .AddSingleton<IAgentFactory>(factory)
-            .AddSingleton(Options.Create(new CopilotOptions()))
-            .AddSingleton(TimeProvider.System)
-            .AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider())
-            .AddSingleton(Substitute.For<IJobStateStore>())
-            .BuildServiceProvider();
-        var lifetime = new FeatureHostLifetime(error => throw error);
+        // Arrange
+        await using var services = Services(new FakeAgentFactory(new FakeAIAgent("Synthetic reply.")));
+        await using var lifetime = new FeatureHostLifetime(error => throw error);
         var user = new User(Guid.NewGuid(), lifetime.CreateFeatures());
-        var choices = Substitute.For<IUserProviders>();
-        user.Features.Set(choices);
+        user.Features.Set(Substitute.For<IUserProviders>());
         var next = false;
 
+        // Act
         await new UserCopilotLink().AddFeaturesAsync(new Context(user, services), () =>
         {
             next = true;
             return ValueTask.CompletedTask;
         }, default);
 
+        // Assert
         Assert.True(next);
+        Assert.NotNull(user.CopilotSessionStore);
         Assert.Same(user.CopilotSessionStore, user.CopilotSessions);
-        var chat = Assert.IsType<CopilotChatClient>(user.Features.Get<IChatClient>());
-        var messages = new[] { new ChatMessage(ChatRole.User, "Synthetic prompt.") };
-        await Assert.ThrowsAsync<ProviderDisabledException>(() => chat.GetResponseAsync(messages));
-        Assert.Empty(factory.Requests);
-        choices.IsEnabledAsync(CopilotChatClient.Provider.Id, Arg.Any<CancellationToken>()).Returns(true);
-        var reply = await chat.GetResponseAsync(messages);
-        Assert.Equal("Synthetic reply.", reply.Text);
-        Assert.Equal(user.Id, Assert.Single(factory.Requests).OwnerId);
-        choices.IsEnabledAsync(CopilotChatClient.Provider.Id, Arg.Any<CancellationToken>()).Returns(false);
-        await Assert.ThrowsAsync<ProviderDisabledException>(() => chat.GetResponseAsync(messages));
-
-        await lifetime.DisposeAsync();
-
-        await Assert.ThrowsAsync<ObjectDisposedException>(() =>
-            chat.GetResponseAsync([new ChatMessage(ChatRole.User, "After the user closed.")]));
-        Assert.Single(factory.Requests);
+        Assert.IsType<CopilotChatClient>(user.Features.Get<IChatClient>());
     }
 
-    private sealed record User(Guid Id, Microsoft.AspNetCore.Http.Features.IFeatureCollection Features) : ITayOsUser
+    [Fact]
+    public async Task AnEnabledChatUsesTheLinkedUserAsItsOwner()
+    {
+        // Arrange
+        var factory = new FakeAgentFactory(new FakeAIAgent("Synthetic reply."));
+        await using var services = Services(factory);
+        await using var lifetime = new FeatureHostLifetime(error => throw error);
+        var choices = Substitute.For<IUserProviders>();
+        choices.IsEnabledAsync(CopilotChatClient.Provider.Id, Arg.Any<CancellationToken>()).Returns(true);
+        var (user, chat) = await LinkAsync(services, lifetime, choices);
+
+        // Act
+        var reply = await chat.GetResponseAsync(CreateMessages());
+
+        // Assert
+        Assert.Equal("Synthetic reply.", reply.Text);
+        Assert.Equal(user.Id, Assert.Single(factory.Requests).OwnerId);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DisabledChatDoesNotCreateAnAgentEvenAfterAnEarlierEnabledRequest(bool previouslyEnabled)
+    {
+        // Arrange
+        var factory = new FakeAgentFactory(new FakeAIAgent("Synthetic reply."));
+        await using var services = Services(factory);
+        await using var lifetime = new FeatureHostLifetime(error => throw error);
+        var choices = Substitute.For<IUserProviders>();
+        var (_, chat) = await LinkAsync(services, lifetime, choices);
+        if (previouslyEnabled)
+        {
+            choices.IsEnabledAsync(CopilotChatClient.Provider.Id, Arg.Any<CancellationToken>()).Returns(true);
+            await chat.GetResponseAsync(CreateMessages());
+        }
+        choices.IsEnabledAsync(CopilotChatClient.Provider.Id, Arg.Any<CancellationToken>()).Returns(false);
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => chat.GetResponseAsync(CreateMessages()));
+
+        // Assert
+        Assert.IsType<ProviderDisabledException>(failure);
+        Assert.Equal(previouslyEnabled ? 1 : 0, factory.Requests.Count);
+    }
+
+    [Fact]
+    public async Task ClosingTheUserDisposesItsChatClient()
+    {
+        // Arrange
+        var factory = new FakeAgentFactory(new FakeAIAgent("Synthetic reply."));
+        await using var services = Services(factory);
+        var lifetime = new FeatureHostLifetime(error => throw error);
+        var choices = Substitute.For<IUserProviders>();
+        choices.IsEnabledAsync(CopilotChatClient.Provider.Id, Arg.Any<CancellationToken>()).Returns(true);
+        var (_, chat) = await LinkAsync(services, lifetime, choices);
+
+        // Act
+        await lifetime.DisposeAsync();
+
+        // Assert
+        await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+            chat.GetResponseAsync([new ChatMessage(ChatRole.User, "After the user closed.")]));
+        Assert.Empty(factory.Requests);
+    }
+
+    private static ServiceProvider Services(IAgentFactory factory) => new ServiceCollection()
+        .AddSingleton(factory)
+        .AddSingleton(Options.Create(new CopilotOptions()))
+        .AddSingleton(TimeProvider.System)
+        .AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider())
+        .AddSingleton(Substitute.For<IJobStateStore>())
+        .BuildServiceProvider();
+
+    private static async Task<(User User, IChatClient Chat)> LinkAsync(IServiceProvider services, FeatureHostLifetime lifetime,
+        IUserProviders choices)
+    {
+        var user = new User(Guid.NewGuid(), lifetime.CreateFeatures());
+        user.Features.Set(choices);
+        await new UserCopilotLink().AddFeaturesAsync(new Context(user, services), () => ValueTask.CompletedTask, default);
+        return (user, user.Features.GetRequiredFeature<IChatClient>());
+    }
+
+    private sealed record User(Guid Id, IFeatureCollection Features) : ITayOsUser
     {
         public IChangeToken ChangeToken => new CancellationChangeToken(CancellationToken.None);
     }
