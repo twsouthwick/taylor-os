@@ -110,8 +110,10 @@ minutes, or when you select **Refresh**, and keeps only each device's latest rea
 areas at most once an hour, and on every **Refresh**. If it can't read the areas, it keeps the last
 ones it found and tries again an hour later. It shows readings older than 15 minutes as stale, keeps
 the last readings when the server can't be reached, and asks you to update the token if Home
-Assistant rejects it. Home only reads: it can't control devices, and your devices' states and
-areas aren't sent to agents, Today or the model.
+Assistant rejects it. Home only reads: it can't control devices. You can select a Home account as
+an agent source to read live states for up to ten of its chosen devices at a time. Ask about a
+specific device or area if the list is incomplete. Sensitive devices are never sent to the model,
+and Home status isn't added automatically to Daily Briefing or Today.
 
 Use public HTTPS, or an operator-allowed LAN address (for example `http://homeassistant.local:8123`)
 with [private credential accounts](deploy/OPERATIONS.md#private-credential-accounts) enabled. Review

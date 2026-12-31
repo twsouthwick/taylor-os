@@ -259,6 +259,7 @@ public sealed class HomeAssistantProviderTests
     [InlineData("zone.home", "0", null, HomeReadingKind.Away)]
     [InlineData("binary_sensor.office", "on", "occupancy", HomeReadingKind.Home)]
     [InlineData("binary_sensor.office", "off", "occupancy", HomeReadingKind.Away)]
+    [InlineData("binary_sensor.office", "unavailable", "occupancy", HomeReadingKind.Unavailable)]
     [InlineData("person.alex", "unavailable", null, HomeReadingKind.Unavailable)]
     public async Task PresenceReadingsAreOnlyHomeAwayOrUnavailable(string entityId, string state, string? deviceClass,
         HomeReadingKind kind)
@@ -279,7 +280,31 @@ public sealed class HomeAssistantProviderTests
         var reading = await reader.ReadAsync(entityId, default);
 
         // Assert
-        Assert.Equal(new HomeEntityReading(kind), reading);
+        Assert.Equal(new HomeEntityReading(kind) { Sensitivity = HomeEntitySensitivity.Presence }, reading);
+        Assert.Equal([(HttpMethod.Get, $"/house/api/states/{entityId}", $"Bearer {Token}")], fake.Requests);
+    }
+
+    [Theory]
+    [InlineData("streaming", HomeReadingKind.Value, "streaming")]
+    [InlineData("unavailable", HomeReadingKind.Unavailable, null)]
+    public async Task ACameraReadingStaysSensitiveEvenWhenUnavailable(string state, HomeReadingKind kind, string? value)
+    {
+        // Arrange
+        await using var host = CreateHost();
+        var fake = new FakeServer
+        {
+            Respond = _ => Json($$$"""
+                {"entity_id":"camera.porch","state":"{{{state}}}","attributes":{"access_token":"synthetic-private","unit_of_measurement":"m"}}
+                """)
+        };
+        var reader = (await BindAsync(host, fake, HomeAccountAccess.Read)).Features.Get<IHomeStateReader>()!;
+
+        // Act
+        var reading = await reader.ReadAsync("camera.porch", default);
+
+        // Assert
+        Assert.Equal(new HomeEntityReading(kind, value) { Sensitivity = HomeEntitySensitivity.Camera }, reading);
+        Assert.Equal([(HttpMethod.Get, "/house/api/states/camera.porch", $"Bearer {Token}")], fake.Requests);
     }
 
     [Fact]

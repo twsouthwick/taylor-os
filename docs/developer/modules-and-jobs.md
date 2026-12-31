@@ -326,6 +326,13 @@ The handlers read only the bound place or camera through the user's provider-neu
 reader whose provider ID matches the camera's source. The snapshot tool never returns image URLs and doesn't describe
 road conditions itself. None of these tools is added to existing agents or Daily Briefing.
 
+`tayos.home.states` uses the shared account scope to read live states only for saved, non-sensitive Home devices.
+It accepts `limit` (1–10, default 5) and an optional literal `query` against saved IDs, names and areas. It returns
+untrusted names, areas, states and last-change times from the selected account. `omitted` counts saved matches
+left unchecked by the limit; it doesn't count devices excluded as sensitive. The pre-read callback uses the same read
+at the default limit and notes when the sample is incomplete. Selecting this source does not enable device control
+or add it to Daily Briefing.
+
 ### Data-use policy and sensitive items
 
 A provider declares whether its accounts' data may reach the model with
