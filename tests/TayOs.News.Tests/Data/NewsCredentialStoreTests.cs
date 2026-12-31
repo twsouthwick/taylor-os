@@ -1,7 +1,10 @@
 using System.Text;
 using System.Text.Json;
 using TayOs.Models;
+using TayOs.News.Tests;
 using TayOs.Services.News;
+using TayOs.Testing.Fakes;
+using TayOs.Tests;
 using TayOs.Tests.Infrastructure;
 using Xunit;
 
@@ -57,8 +60,8 @@ public sealed class NewsCredentialStoreTests(PostgresFixture postgres)
     public async Task RevokingASignInDeletesItsSecretReturnsItsArticlesToTheExcerptAndCancelsItsReadInProgress()
     {
         // Arrange
-        await using var host = await NewsPostgresHost.CreateAsync(postgres);
-        await host.StartWorkerAsync();
+        // No timer fires on this clock, so only revoking the sign-in can end the private feed's read.
+        await using var host = await NewsPostgresHost.CreateAsync(postgres, new NewsSourceTestHost.SteppingTimeProvider());
         var (alice, bob, subscription) = await SignedInAsync(host);
         var revision = await RevisionAsync(host, alice, subscription);
         await host.InsertEntryAsync(alice, subscription, new("article", Url: Origin + "/story", Excerpt: "Public feed excerpt.",
@@ -69,17 +72,16 @@ public sealed class NewsCredentialStoreTests(PostgresFixture postgres)
         Assert.NotNull(await alice.News.CredentialSettings.SaveAsync(reading, NewsCredentialUse.Feed, privateFeed, Input, default));
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        host.RespondAsync = async (request, ct) =>
+        host.RespondAsync = (request, ct) =>
         {
             if (request.RequestUri!.AbsoluteUri != privateFeed)
-                return new HttpResponseMessage(System.Net.HttpStatusCode.NotModified);
-            await using var registration = ct.Register(() => cancelled.TrySetResult());
+                return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.NotModified));
             started.TrySetResult();
-            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
-            throw new InvalidOperationException("The read was not cancelled.");
+            return ScriptedHttpHandler.UntilCancelledAsync(cancelled, ct);
         };
-        var run = host.RefreshAsync(alice, "revoked-read");
-        await started.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        var run = RunRefreshAsync(host, alice);
+        await Task.WhenAny(started.Task, run);
+        Assert.False(run.IsCompleted, run.Exception?.ToString() ?? "The refresh finished without reading the private feed.");
 
         // Act
         var revokedByBob = await bob.News.CredentialSettings.RevokeAsync(subscription, NewsCredentialUse.Article, default);
@@ -88,13 +90,26 @@ public sealed class NewsCredentialStoreTests(PostgresFixture postgres)
 
         // Assert
         Assert.Equal((false, true, true), (revokedByBob, revokedArticle, revokedFeed));
-        await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(30));
-        Assert.True((await run).IsTerminal);
+        await run;
+        Assert.True(cancelled.Task.IsCompleted);
         Assert.All(await ProtectedCredentialsAsync(host, alice), Assert.Null);
         Assert.Null(await host.Store<INewsFetchCredentials>(alice)
             .ReadForFetchAsync(subscription, revision, NewsCredentialUse.Article, Origin, default));
         Assert.Equal([new SavedArticle("article", "Public feed excerpt.", null, (int)ArticleAvailability.FeedExcerptOnly,
             RevokedExcerptReason)], await host.ReadArticlesAsync(alice));
+    }
+
+    /// <summary>Queues a News refresh for <paramref name="user"/> and runs it as the worker would, without the worker.</summary>
+    private static async Task<JobOutcome> RunRefreshAsync(NewsPostgresHost host, ITayOsUser user)
+    {
+        var job = await user.Jobs.QueueAsync(NewsRefreshTests.Request("revoked-read"));
+        await using var scope = await host.Services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
+        var claim = Assert.IsType<JobSnapshot>(await scope.ServiceProvider.GetRequiredService<IJobClaimStore>().ClaimAsync(default));
+        Assert.Equal(job.Id, claim.Id.ToString());
+        var worker = await host.OpenAsync(claim.OwnerId);
+        return await scope.ServiceProvider.GetRequiredService<IJobHandler<NewsRefreshPayload>>().RunAsync(
+            JsonSerializer.Deserialize<NewsRefreshPayload>(claim.Payload)!,
+            TestUsers.Execution(claim, scope.ServiceProvider.GetRequiredService<IJobLeaseStore>(), user: worker), default);
     }
 
     private static async Task<(ITayOsUser Alice, ITayOsUser Bob, Guid Subscription)> SignedInAsync(NewsPostgresHost host)
