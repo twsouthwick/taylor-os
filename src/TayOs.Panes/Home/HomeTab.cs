@@ -66,7 +66,7 @@ public sealed class HomeTab : ControlPane
         foreach (var account in data.Accounts.Where(account => account.Entities.Count > 0))
         {
             yield return DescribeStatus(account);
-            var rooms = account.Entities.GroupBy(entity => entity.Room ?? HomeLimits.OtherRoom, StringComparer.CurrentCultureIgnoreCase)
+            var rooms = account.Entities.GroupBy(entity => entity.Group, StringComparer.CurrentCultureIgnoreCase)
                 .OrderBy(room => string.Equals(room.Key, HomeLimits.OtherRoom, StringComparison.CurrentCultureIgnoreCase)).ThenBy(room => room.Key, StringComparer.CurrentCultureIgnoreCase)
                 .ToArray();
             for (var index = 0; index < rooms.Length; index++)

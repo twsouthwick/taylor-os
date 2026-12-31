@@ -122,10 +122,29 @@ internal sealed class HomeEntityStore(ITayOsUser user, IConnectedAccountState ac
             : HomeRecordResult.SourceChanged;
     }
 
+    public async Task<HomeRecordResult> RecordAreasAsync(string alias, Guid revision, HomeJobFence fence,
+        IReadOnlyDictionary<string, string?> areas, DateTimeOffset checkedAt, CancellationToken ct)
+    {
+        await using var db = await OpenAsync(ct, locked: true);
+        if (await CheckFenceAsync(db, alias, revision, fence, ct) is var result and not HomeRecordResult.Saved)
+            return result;
+        var rows = await db.Set<HomeEntityRow>().Where(row => row.AccountAlias == alias).ToListAsync(ct);
+        foreach (var row in rows)
+        {
+            if (!areas.TryGetValue(row.EntityId, out var area))
+                continue;
+            row.Area = area;
+            row.AreaCheckedAt = checkedAt;
+        }
+        await db.SaveChangesAsync(ct);
+        await db.Database.CommitTransactionAsync(ct);
+        return HomeRecordResult.Saved;
+    }
+
     private static HomeEntity ToEntity(HomeEntityRow row) => new(row.AccountAlias, row.EntityId, row.Name, row.Domain, row.Room,
         row.Sensitivity, row.State is { } state
             ? new(state.Kind, state.Value, state.Unit, state.LastChanged, state.ReadAt, state.Status)
-            : null);
+            : null, row.Area, row.AreaCheckedAt);
 
     private async Task<TayOsDbContextBase> OpenAsync(CancellationToken ct, bool locked = false)
     {

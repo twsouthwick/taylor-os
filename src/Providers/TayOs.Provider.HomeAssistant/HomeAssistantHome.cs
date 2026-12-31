@@ -12,10 +12,12 @@ internal static class HomeAssistantHome
 {
     extension(ITayOsBuilder tayOs)
     {
-        /// <summary>Offers Home read access and binds the entity catalog and state reader on accounts that grant it.</summary>
+        /// <summary>
+        /// Offers Home read access and binds the entity catalog, state reader and area reader on accounts that grant it.
+        /// </summary>
         internal ITayOsBuilder AddHomeAssistantHome(AccountProviderKind kind) => tayOs
             .AddCredentialAccountAccess(kind.Id, HomeAccountAccess.ReadId,
-                typeof(ICredentialConnectionCheck), typeof(IHomeEntityCatalog), typeof(IHomeStateReader))
+                typeof(ICredentialConnectionCheck), typeof(IHomeEntityCatalog), typeof(IHomeStateReader), typeof(IHomeAreaReader))
             .AddFeatureProvider<IAccountFeatureContext, HomeAssistantHomeLink>();
     }
 }
@@ -28,6 +30,9 @@ internal sealed class HomeAssistantHomeLink : IFeatureProvider<IAccountFeatureCo
         {
             context.Bind<IHomeEntityCatalog>(() => new HomeAssistantStates(context.Http));
             context.Bind<IHomeStateReader>(() => new HomeAssistantStates(context.Http));
+            // The host exposes its socket connector only while links run, so capture it now for the area reader.
+            if (context.Host.Features.Get<ICredentialSocketConnector>() is { } sockets)
+                context.Bind<IHomeAreaReader>(() => new HomeAssistantAreas(sockets));
         }
         return next();
     }

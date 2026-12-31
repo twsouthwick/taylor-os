@@ -97,7 +97,7 @@ public sealed class HomeDevicesTab : ControlPane
             yield return PaneControl.For<HomeRoomEditor, HomeRoomControl>("home-devices-room", PaneRegion.Main,
                 new(editing.Entity.Name, _room, _writing,
                     Handle<string>(room => { _room = room; return Task.CompletedTask; }),
-                    Handle(SaveRoomAsync), Handle(CancelRoomAsync)));
+                    Handle(SaveRoomAsync), Handle(CancelRoomAsync), editing.Entity.Area));
 
         var labelAccounts = data.Accounts.Count > 1;
         foreach (var account in data.Accounts)
@@ -124,7 +124,7 @@ public sealed class HomeDevicesTab : ControlPane
     }
 
     private PaneListRow ChosenRow(string alias, HomeEntity entity) => new(entity.EntityId, entity.Name,
-        $"{entity.EntityId} · {entity.Room ?? HomeLimits.OtherRoom}",
+        $"{entity.EntityId} · {RoomText(entity)}",
         Status: entity.IsSensitive ? new("Private", StatusTone.Neutral) : null, Actions:
         [
             new("Set room", Handle(() => EditRoomAsync(alias, entity))) { Disabled = _writing, AccessibleLabel = $"Set room for {entity.Name}" },
@@ -133,6 +133,11 @@ public sealed class HomeDevicesTab : ControlPane
                 Kind = PaneActionKind.Destructive, Disabled = _writing, AccessibleLabel = $"Remove {entity.Name}"
             }
         ]);
+
+    private static string RoomText(HomeEntity entity) =>
+        entity.Room is { } room ? $"{room} (your label)"
+        : entity.Area is { } area ? $"{area} (from Home Assistant)"
+        : HomeLimits.OtherRoom;
 
     private static string PrivacyText(HomeEntitySensitivity sensitivity) => sensitivity == HomeEntitySensitivity.Camera
         ? "This is a camera. Home shows only its state, never images, and never sends it to agents or the model."
@@ -316,7 +321,7 @@ public sealed class HomeDevicesTab : ControlPane
         {
             if (await Inputs.SetRoomAsync(editing.Alias, editing.Entity.EntityId, room, Lifetime))
             {
-                _notice = room.Length == 0 ? $"Moved {editing.Entity.Name} to {HomeLimits.OtherRoom}." : $"Moved {editing.Entity.Name} to {room}.";
+                _notice = $"Moved {editing.Entity.Name} to {(room.Length > 0 ? room : editing.Entity.Area ?? HomeLimits.OtherRoom)}.";
                 _editing = null;
             }
             else

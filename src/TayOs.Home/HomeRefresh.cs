@@ -58,8 +58,30 @@ internal sealed class HomeRefresh(TimeProvider clock, IOwnerChangePublisher chan
         }
 
         Check(await store.RecordStatesAsync(alias, account.Revision, fence, records, ct));
+        if (bound.Features.Get<IHomeAreaReader>() is { } areas && AreasDue(entities, payload))
+            await RecordAreasAsync(areas);
         changes.Publish(context.User.Id, HomeChangeTopics.Entities(alias));
         return new(new([], [], 1, 0), "Home refreshed.");
+
+        // A failed lookup keeps each entity's last area and never fails the refresh; only the failure type is logged.
+        async Task RecordAreasAsync(IHomeAreaReader reader)
+        {
+            IReadOnlyDictionary<string, string> found;
+            try
+            {
+                found = await reader.ReadAreasAsync([.. entities.Select(entity => entity.EntityId)], ct);
+            }
+            catch (Exception ex) when (ex is not ProviderDisabledException &&
+                (ex is not OperationCanceledException || !ct.IsCancellationRequested))
+            {
+                context.Log.LogWarning("Home area lookup failed ({FailureType}).", ex.GetType().Name);
+                return;
+            }
+            Check(await store.RecordAreasAsync(alias, account.Revision, fence,
+                entities.ToDictionary(entity => entity.EntityId,
+                    entity => HomeText.Clean(found.GetValueOrDefault(entity.EntityId), HomeLimits.MaxAreaLength), StringComparer.Ordinal),
+                clock.GetUtcNow(), ct));
+        }
 
         async Task MarkAsync(HomeSourceStatus status)
         {
@@ -74,6 +96,17 @@ internal sealed class HomeRefresh(TimeProvider clock, IOwnerChangePublisher chan
             if (result == HomeRecordResult.SourceChanged)
                 throw ConnectionChanged();
         }
+    }
+
+    /// <summary>The owner's Refresh always looks areas up; a scheduled one does when any area is unchecked or an hour old.</summary>
+    private bool AreasDue(IReadOnlyList<HomeEntity> entities, DashboardJobPayload payload)
+    {
+        if (entities.Count == 0)
+            return false;
+        if (payload.Title != HomeModule.ScheduledTitle)
+            return true;
+        var now = clock.GetUtcNow();
+        return entities.Any(entity => entity.AreaCheckedAt is not { } checkedAt || now - checkedAt >= HomeLimits.AreaCheckInterval);
     }
 
     /// <summary>

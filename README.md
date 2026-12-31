@@ -99,12 +99,14 @@ With **Read home status** granted, open **Home devices** to search your server b
 and choose up to 50 devices per account. Search results aren't saved. People, device trackers,
 zones, presence and occupancy sensors, and cameras ask for a second confirmation: Home shows a
 person or presence sensor only as Home, Away or Unavailable, and a camera only as its state, never
-an image. Give each device a room to group it in **Home**; devices without one appear under
-**Other**. Home refreshes your chosen devices every five minutes, or when you select **Refresh**,
-and keeps only each device's latest reading. It shows readings older than 15 minutes as stale, keeps
+an image. **Home** groups devices by their Home Assistant area. Give a device a room to override
+its area; devices with neither appear under **Other**. Home refreshes your chosen devices every five
+minutes, or when you select **Refresh**, and keeps only each device's latest reading. It checks
+areas at most once an hour, and on every **Refresh**. If it can't read the areas, it keeps the last
+ones it found. It shows readings older than 15 minutes as stale, keeps
 the last readings when the server can't be reached, and asks you to update the token if Home
-Assistant rejects it. Home only reads: it can't control devices, and your devices' states aren't
-sent to agents, Today or the model.
+Assistant rejects it. Home only reads: it can't control devices, and your devices' states and
+areas aren't sent to agents, Today or the model.
 
 Use public HTTPS, or an operator-allowed LAN address (for example `http://homeassistant.local:8123`)
 with [private credential accounts](deploy/OPERATIONS.md#private-credential-accounts) enabled. Review

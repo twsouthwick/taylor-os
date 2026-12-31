@@ -26,5 +26,6 @@ public sealed record HomeAccountChoice(string Alias, string Name);
 public sealed record HomeSearchControl(IReadOnlyList<HomeAccountChoice> Accounts, string? Alias, string Query, bool Busy,
     EventCallback<string> AliasChanged, EventCallback<string> QueryChanged, EventCallback Submit);
 
+/// <summary>The owner's room label for one entity. <see cref="Area"/> is the Home Assistant area used when it's empty.</summary>
 public sealed record HomeRoomControl(string EntityName, string Room, bool Busy, EventCallback<string> RoomChanged,
-    EventCallback Save, EventCallback Cancel);
+    EventCallback Save, EventCallback Cancel, string? Area = null);

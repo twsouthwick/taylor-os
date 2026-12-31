@@ -84,6 +84,16 @@ public sealed class InMemoryHomeEntityStore : IHomeEntityStore
         return Task.FromResult(HomeRecordResult.Saved);
     }
 
+    public Task<HomeRecordResult> RecordAreasAsync(string alias, Guid revision, HomeJobFence fence,
+        IReadOnlyDictionary<string, string?> areas, DateTimeOffset checkedAt, CancellationToken ct)
+    {
+        if (Check(alias, revision, fence) is var result and not HomeRecordResult.Saved)
+            return Task.FromResult(result);
+        foreach (var (entityId, area) in areas)
+            Replace(alias, entityId, entity => entity with { Area = area, AreaCheckedAt = checkedAt });
+        return Task.FromResult(HomeRecordResult.Saved);
+    }
+
     private HomeRecordResult Check(string alias, Guid revision, HomeJobFence fence) =>
         LostLeases.Contains(fence.JobId) ? HomeRecordResult.LeaseLost
         : _accounts.TryGetValue(alias, out var account) && account.Revision == revision ? HomeRecordResult.Saved

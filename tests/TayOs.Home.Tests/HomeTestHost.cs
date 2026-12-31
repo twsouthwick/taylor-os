@@ -70,6 +70,7 @@ internal sealed class HomeTestHost : IAsyncDisposable
             var features = new FeatureCollection();
             features.Set<IHomeEntityCatalog>(host.Server);
             features.Set<IHomeStateReader>(host.Server);
+            features.Set<IHomeAreaReader>(host.Server);
             account.Alias.Returns(alias);
             account.Provider.Returns(host._kind);
             account.DisplayName.Returns(alias);
@@ -82,11 +83,13 @@ internal sealed class HomeTestHost : IAsyncDisposable
         public void RemoveProvider(string alias) =>
             grants.Set(alias, store.ReadAccountsAsync(default).Result.Single(account => account.Alias == alias).Revision, null);
 
-        /// <summary>Runs a Home refresh as the owner's job on <paramref name="alias"/>.</summary>
-        public async Task<JobOutcome> RefreshAsync(string alias, Guid? jobId = null)
+        /// <summary>Runs a Home refresh as the owner's job on <paramref name="alias"/>, as the scheduler or the owner queues it.</summary>
+        public async Task<JobOutcome> RefreshAsync(string alias, Guid? jobId = null, bool scheduled = false)
         {
             var registration = user.Services.GetServices<JobRegistration>().Single(job => job.Kind == HomeJobKinds.Refresh);
-            var payload = JsonSerializer.Serialize(new DashboardJobPayload("Home", "Refresh home devices", null));
+            var request = new TabWorkRequest("refresh", "Home", scheduled ? "Scheduled Home refresh" : "Refresh home devices: house",
+                Kind: HomeJobKinds.Refresh, ConnectionAlias: alias);
+            var payload = registration.CreatePayload(request)!;
             var id = jobId ?? Guid.NewGuid();
             var attempt = new Attempt(new(id, Guid.NewGuid(), HomeJobKinds.Refresh, 1, alias, new(user.Id, id, Guid.NewGuid())), user,
                 registration.Connection);
@@ -108,8 +111,12 @@ internal sealed class HomeTestHost : IAsyncDisposable
 }
 
 /// <summary>A scripted server: entities are described and read from <see cref="Entities"/> and <see cref="Readings"/>.</summary>
-internal sealed class FakeHomeServer : IHomeEntityCatalog, IHomeStateReader
+internal sealed class FakeHomeServer : IHomeEntityCatalog, IHomeStateReader, IHomeAreaReader
 {
+    public Dictionary<string, string> Areas { get; } = new(StringComparer.Ordinal);
+    public Exception? AreaFailure { get; set; }
+    public List<IReadOnlyCollection<string>> AreaLookups { get; } = [];
+
     public List<HomeEntityInfo> Entities { get; } = [];
     public Dictionary<string, HomeEntityReading> Readings { get; } = new(StringComparer.Ordinal);
     public Exception? Failure { get; set; }
@@ -124,6 +131,15 @@ internal sealed class FakeHomeServer : IHomeEntityCatalog, IHomeStateReader
     public Task<HomeEntityInfo?> FindAsync(string entityId, CancellationToken ct) => Failure is { } failure
         ? Task.FromException<HomeEntityInfo?>(failure)
         : Task.FromResult(Entities.SingleOrDefault(entity => entity.EntityId == entityId));
+
+    public Task<IReadOnlyDictionary<string, string>> ReadAreasAsync(IReadOnlyCollection<string> entityIds, CancellationToken ct)
+    {
+        AreaLookups.Add(entityIds);
+        return AreaFailure is { } failure
+            ? Task.FromException<IReadOnlyDictionary<string, string>>(failure)
+            : Task.FromResult<IReadOnlyDictionary<string, string>>(entityIds.Where(Areas.ContainsKey)
+                .ToDictionary(id => id, id => Areas[id], StringComparer.Ordinal));
+    }
 
     public Task<HomeEntityReading> ReadAsync(string entityId, CancellationToken ct)
     {
