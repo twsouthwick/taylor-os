@@ -30,7 +30,7 @@ public sealed class TayOsDbContextModelTests
     }
 
     [Fact]
-    public void EveryEntityExceptDataProtectionKeysIsOwnerScoped()
+    public void EveryEntityExceptTheSharedKeyRingsIsOwnerScoped()
     {
         // Arrange
         using var context = CreateContext(Guid.NewGuid());
@@ -39,7 +39,8 @@ public sealed class TayOsDbContextModelTests
         var model = context.Model;
 
         // Assert
-        foreach (var entityType in model.GetEntityTypes().Where(type => type.ClrType != typeof(DataProtectionKeyRecord)))
+        foreach (var entityType in model.GetEntityTypes()
+            .Where(type => type.ClrType != typeof(DataProtectionKeyRecord) && type.ClrType != typeof(ImageHandleKeyRecord)))
         {
             var ownerPropertyName = entityType.ClrType == typeof(OwnerRecord) ? nameof(OwnerRecord.Id) : nameof(AccountConnection.OwnerId);
             var ownerProperty = entityType.FindProperty(ownerPropertyName);

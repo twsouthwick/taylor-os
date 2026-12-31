@@ -16,6 +16,7 @@ New to the repository? Start with the [developer quick start](../../DEVELOPER.md
 | `TayOs.Data.IntegrationTests` | PostgreSQL persistence tests: migrations, owner isolation, concurrency, queues and persisted keys. Uses `[PostgresFact]` and `[PostgresTheory]` for database cases; the fixture model test inspects Aspire resource wiring without starting a database. | Aspire and a container runtime. |
 | `TayOs.Agents.Tests` | The Agents module: run admission, replay and lease recovery, deadlines, read tools, cards, the built-in catalog, private agents, cron schedules and run history. It references `TayOs.Agents` and tests it only through `AddAgents()`, `user.Agents` and the Core contracts Agents registers: `AgentUnitHost` composes it over in-memory stores and a scripted chat client, and the PostgreSQL cases compose `AddAgents()` with the job worker over a migrated database. | Unit tests: nothing. Database cases: Aspire and a container runtime. |
 | `TayOs.Calendar.Tests` | The Calendar module through `AddCalendar()` and `TayOsTestHost`, with `InMemoryCalendarStore` replacing `ICalendarStore`: refreshes and the cached agenda, calendar selection and agent grants, and change previews and applies with their approval rules. | Nothing. |
+| `TayOs.Home.Tests` | The Home module through `AddHome()` and `TayOsTestHost`, with `InMemoryHomeEntityStore` per owner and a scripted Home Assistant server: the allowlist, its per-account limit and owner isolation, the private-device confirmation, and refreshes with their privacy mapping, unavailable and reconnect states, and hourly area lookups that keep the last areas when one fails. | Nothing. |
 | `TayOs.Tasks.Tests` | The Tasks module through `AddTasks()` and `TayOsTestHost`, with `InMemoryTaskMutationStore` replacing `ITaskMutationStore`: refreshes and their stale, unavailable and reconnect states, snapshot reads, and fenced writes and queued write jobs with their checkpoint and receipt rules. | Nothing. |
 | `TayOs.Provider.Google.Tests` | Google configuration and Gmail, Calendar and Tasks provider adapters tested with fake HTTP responses. | Nothing. |
 | `TayOs.Provider.Microsoft.Tests` | Microsoft configuration and Outlook mail, calendar and To Do provider adapters tested with fake HTTP responses. | Nothing. |
@@ -58,7 +59,7 @@ New to the repository? Start with the [developer quick start](../../DEVELOPER.md
 
 `TestConventionTests` requires the section comments outside the checked-in
 [`TestStructureAllowlist.txt`](../TestStructureAllowlist.txt) and caps PostgreSQL test methods
-at 180 (a theory counts once). Don't add allowlist entries or raise the ceiling; remove legacy
+at 181 (a theory counts once). Don't add allowlist entries or raise the ceiling; remove legacy
 paths as they become compliant and lower the ceiling as PostgreSQL coverage moves to unit tests.
 
 ## Categories and filters

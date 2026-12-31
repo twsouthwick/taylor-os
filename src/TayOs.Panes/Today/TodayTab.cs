@@ -467,7 +467,7 @@ public abstract class TodayPagePane : PageLayoutPane
         {
             var rows = jobs.Recommendations.Select(entry => new TodayRecommendationRow((entry.Source.Id, entry.Item.Id), entry.Item.Title,
                 string.IsNullOrWhiteSpace(entry.Item.Description) ? null : entry.Item.Description, $"From {entry.Source.Title}",
-                _cards.Read(entry.Item.CardJson))).ToArray();
+                _cards.Read(entry.Item.CardJson, entry.Item.CardImages))).ToArray();
             // Without a card, keep the shared list exactly as before cards.
             yield return rows.Any(row => row.Card is not null)
                 ? PaneControl.For<TodayRecommendations, TodayRecommendationsData>(TodayBlockInfo.Recommendations, PaneRegion.Side, new(rows, CardActions))

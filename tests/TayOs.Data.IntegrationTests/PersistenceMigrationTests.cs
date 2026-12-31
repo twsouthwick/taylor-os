@@ -329,6 +329,31 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
         }
     }
 
+    [PostgresFact]
+    public async Task ConcurrentReplicasSavingTheSameImageHandleKeyKeepOnlyTheFirst()
+    {
+        // Arrange
+        await using var testDatabase = await postgres.CreateAppMigratedAsync();
+        var dbFactory = testDatabase.CreateContextFactory();
+        await using var first = dbFactory.CreateDbContext();
+        await using var second = dbFactory.CreateDbContext();
+        var keys = new[] { first, second }.Select((db, i) => (db, key: new ImageHandleKeyRecord
+        {
+            Id = 700,
+            CreatedAtUtc = CreatedAt,
+            ProtectedKey = [(byte)(i + 1), 2, 3]
+        })).ToArray();
+
+        // Act
+        var inserted = await Task.WhenAll(keys.Select(pair => pair.db.StoreImageHandleKeyAsync(pair.key, default)));
+
+        // Assert
+        Assert.Equal(1, inserted.Sum());
+        await using var reader = dbFactory.CreateDbContext();
+        var saved = Assert.Single(await reader.ImageHandleKeys.ToListAsync());
+        Assert.Equal(keys[Array.IndexOf(inserted, 1)].key.ProtectedKey, saved.ProtectedKey);
+    }
+
     private static ServiceProvider CreateDataProtectionProvider(
         IDbContextFactory<TayOsDbContext> dbFactory,
         IConfiguration configuration)

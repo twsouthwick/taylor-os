@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using TayOs.Components.Panes.Accounts;
 using TayOs.Components.Panes.Agents;
 using TayOs.Components.Panes.Calendar;
+using TayOs.Components.Panes.Home;
 using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Messages;
 using TayOs.Components.Panes.News;
@@ -30,6 +31,7 @@ internal static class PaneViewExtensions
         .AddFeatureProvider<IUserFeatureContext, AccountsPaneInputs.Link>(PaneBindingOrder)
         .AddFeatureProvider<IUserFeatureContext, CalendarPaneInputs.Link>(PaneBindingOrder)
         .AddFeatureProvider<IUserFeatureContext, TasksPaneInputs.Link>(PaneBindingOrder)
+        .AddFeatureProvider<IUserFeatureContext, HomePaneInputs.Link>(PaneBindingOrder)
         .AddFeatureProvider<IUserFeatureContext, MailPaneInputs.Link>(PaneBindingOrder)
         .AddFeatureProvider<IUserFeatureContext, MessagesPaneInputs.Link>(PaneBindingOrder)
         .AddFeatureProvider<IUserFeatureContext, NewsPaneInputs.Link>(PaneBindingOrder)
@@ -55,6 +57,7 @@ internal static class PaneViewExtensions
             .AddSkiPaneInputs()
             .AddCalendarPaneInputs()
             .AddTasksPaneInputs()
+            .AddHomePaneInputs()
             .AddMailPaneInputs()
             .AddNewsPaneInputs()
             .AddMessagesPaneInputs()

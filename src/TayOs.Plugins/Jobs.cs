@@ -27,8 +27,17 @@ public sealed record JobResult(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? CardJson { get; init; }
 
+    /// <summary>The account images <see cref="CardJson"/>'s slots show. Only <see cref="WithCard"/> sets them.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [JsonInclude]
+    public CardImages? CardImages { get; private init; }
+
     /// <summary>A copy of this result that shows <paramref name="card"/>, built with <see cref="Card.Create"/>.</summary>
-    public JobResult WithCard(Card card) => this with { CardJson = CardWriter.Write(card) };
+    public JobResult WithCard(Card card)
+    {
+        var saved = CardWriter.Save(card);
+        return this with { CardJson = saved.Json, CardImages = saved.Images };
+    }
 
     /// <summary>Other named result sections, saved as top-level JSON properties. Use <see cref="GetSection{T}"/> and <see cref="WithSection{T}"/>.</summary>
     [JsonExtensionData]

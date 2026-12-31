@@ -501,6 +501,10 @@
     </text>;
 
     private static RenderFragment ArticleBody(PaperArticle article) => @<text>
+        @if (article.Image is { } image)
+        {
+            <AccountImageView Source="image" AltText="@image.AltText" />
+        }
         <p>@article.Text</p>
         @if (WebUrl(article.Url) is { } url)
         {

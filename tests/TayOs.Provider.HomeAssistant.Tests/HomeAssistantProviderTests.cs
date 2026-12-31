@@ -157,26 +157,6 @@ public sealed class HomeAssistantProviderTests
         Assert.Empty(fake.Requests);
     }
 
-    [Fact]
-    public async Task SavingAccessDoesNotBindDataReadersOrAutomaticallyContactTheServer()
-    {
-        // Arrange
-        await using var host = CreateHost();
-        var credential = new ServerAccountCredential(new Uri(Server + "/"), $"Bearer {Token}");
-        var fake = new FakeServer();
-        using var client = fake.Client(credential);
-        var access = CalendarAccountAccess.Read | TasksAccountAccess.Read | HomeAccountAccess.Read;
-
-        // Act
-        var account = await host.BindCredentialAsync(ProviderId, new("instance", "Home Assistant"), credential, client, access);
-
-        // Assert
-        Assert.Equal(access, account.Access);
-        Assert.Null(account.Features.Get<ICalendarReadFeature>());
-        Assert.Null(account.Features.Get<ITaskReadFeature>());
-        Assert.Empty(fake.Requests);
-    }
-
     [Theory]
     [InlineData(true, true, true)]
     [InlineData(false, true, false)]
@@ -197,6 +177,187 @@ public sealed class HomeAssistantProviderTests
         // Assert
         Assert.Equal(canCheck, account.Features.Get<ICredentialConnectionCheck>() is not null);
         Assert.Empty(fake.Requests);
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task OnlyHomeReadAccessBindsTheEntityCatalogAndStateReader(bool homeRead, bool bound)
+    {
+        // Arrange
+        await using var host = CreateHost();
+        var fake = new FakeServer();
+
+        // Act
+        var account = await BindAsync(host, fake, homeRead ? HomeAccountAccess.Read : CalendarAccountAccess.Read | TasksAccountAccess.Read);
+
+        // Assert
+        Assert.Equal(bound, account.Features.Get<IHomeEntityCatalog>() is not null);
+        Assert.Equal(bound, account.Features.Get<IHomeStateReader>() is not null);
+        Assert.Empty(fake.Requests);
+    }
+
+    [Fact]
+    public async Task SearchReturnsOnlyTheIdNameAndDomainOfMatchesUpToTheLimit()
+    {
+        // Arrange
+        await using var host = CreateHost();
+        var fake = new FakeServer
+        {
+            Respond = _ => Json("""
+                [
+                  {"entity_id":"sensor.kitchen_temperature","state":"21.5","attributes":{"friendly_name":"Kitchen temperature","unit_of_measurement":"°C","latitude":47.6}},
+                  {"entity_id":"light.hall","state":"on","attributes":{"friendly_name":"Hall"}},
+                  {"entity_id":"Bad.ID","state":"on","attributes":{"friendly_name":"Kitchen bad"}},
+                  {"entity_id":"switch.kitchen_fan","state":"off","attributes":{}},
+                  {"entity_id":"light.kitchen","state":"on","attributes":{"friendly_name":"Kitchen light"}}
+                ]
+                """)
+        };
+        var catalog = (await BindAsync(host, fake, HomeAccountAccess.Read)).Features.Get<IHomeEntityCatalog>()!;
+
+        // Act
+        var matches = await catalog.SearchAsync("KITCHEN", 2, default);
+
+        // Assert
+        Assert.Equal([new HomeEntityInfo("sensor.kitchen_temperature", "Kitchen temperature", "sensor", HomeEntitySensitivity.None),
+            new HomeEntityInfo("switch.kitchen_fan", "switch.kitchen_fan", "switch", HomeEntitySensitivity.None)], matches);
+        Assert.Equal([(HttpMethod.Get, "/house/api/states", $"Bearer {Token}")], fake.Requests);
+    }
+
+    [Theory]
+    [InlineData("person.alex", null, HomeEntitySensitivity.Presence)]
+    [InlineData("device_tracker.phone", null, HomeEntitySensitivity.Presence)]
+    [InlineData("zone.home", null, HomeEntitySensitivity.Presence)]
+    [InlineData("binary_sensor.office", "occupancy", HomeEntitySensitivity.Presence)]
+    [InlineData("binary_sensor.hall", "presence", HomeEntitySensitivity.Presence)]
+    [InlineData("binary_sensor.door", "door", HomeEntitySensitivity.None)]
+    [InlineData("camera.porch", null, HomeEntitySensitivity.Camera)]
+    [InlineData("sensor.power", "power", HomeEntitySensitivity.None)]
+    public async Task DescribingAnEntityClassifiesPeoplePresenceAndCamerasAsPrivate(string entityId, string? deviceClass,
+        HomeEntitySensitivity sensitivity)
+    {
+        // Arrange
+        await using var host = CreateHost();
+        var attributes = deviceClass is null ? "{}" : $$"""{"device_class":"{{deviceClass}}"}""";
+        var fake = new FakeServer { Respond = _ => Json($$"""{"entity_id":"{{entityId}}","state":"on","attributes":{{attributes}}}""") };
+        var catalog = (await BindAsync(host, fake, HomeAccountAccess.Read)).Features.Get<IHomeEntityCatalog>()!;
+
+        // Act
+        var entity = await catalog.FindAsync(entityId, default);
+
+        // Assert
+        Assert.Equal(sensitivity, entity!.Sensitivity);
+        Assert.Equal([(HttpMethod.Get, $"/house/api/states/{entityId}", $"Bearer {Token}")], fake.Requests);
+    }
+
+    [Theory]
+    [InlineData("person.alex", "home", null, HomeReadingKind.Home)]
+    [InlineData("person.alex", "Work", null, HomeReadingKind.Away)]
+    [InlineData("device_tracker.phone", "not_home", null, HomeReadingKind.Away)]
+    [InlineData("zone.home", "2", null, HomeReadingKind.Home)]
+    [InlineData("zone.home", "0", null, HomeReadingKind.Away)]
+    [InlineData("binary_sensor.office", "on", "occupancy", HomeReadingKind.Home)]
+    [InlineData("binary_sensor.office", "off", "occupancy", HomeReadingKind.Away)]
+    [InlineData("person.alex", "unavailable", null, HomeReadingKind.Unavailable)]
+    public async Task PresenceReadingsAreOnlyHomeAwayOrUnavailable(string entityId, string state, string? deviceClass,
+        HomeReadingKind kind)
+    {
+        // Arrange
+        await using var host = CreateHost();
+        var deviceClassJson = deviceClass is null ? "" : $$""","device_class":"{{deviceClass}}" """;
+        var fake = new FakeServer
+        {
+            Respond = _ => Json($$$"""
+                {"entity_id":"{{{entityId}}}","state":"{{{state}}}","last_changed":"2026-12-30T17:00:00+00:00",
+                 "attributes":{"friendly_name":"Alex","latitude":47.6,"longitude":-122.3,"unit_of_measurement":"m"{{{deviceClassJson}}}}}
+                """)
+        };
+        var reader = (await BindAsync(host, fake, HomeAccountAccess.Read)).Features.Get<IHomeStateReader>()!;
+
+        // Act
+        var reading = await reader.ReadAsync(entityId, default);
+
+        // Assert
+        Assert.Equal(new HomeEntityReading(kind), reading);
+    }
+
+    [Fact]
+    public async Task AValueReadingKeepsItsStateUnitAndLastChange()
+    {
+        // Arrange
+        await using var host = CreateHost();
+        var fake = new FakeServer
+        {
+            Respond = _ => Json("""
+                {"entity_id":"sensor.kitchen","state":"21.5","last_changed":"2026-12-30T17:00:00+00:00",
+                 "attributes":{"friendly_name":"Kitchen","unit_of_measurement":"°C"}}
+                """)
+        };
+        var reader = (await BindAsync(host, fake, HomeAccountAccess.Read)).Features.Get<IHomeStateReader>()!;
+
+        // Act
+        var reading = await reader.ReadAsync("sensor.kitchen", default);
+
+        // Assert
+        Assert.Equal(new HomeEntityReading(HomeReadingKind.Value, "21.5", "°C",
+            new DateTimeOffset(2026, 12, 30, 17, 0, 0, TimeSpan.Zero)), reading);
+    }
+
+    [Fact]
+    public async Task AnEntityTheServerDoesNotHaveReadsAsUnavailable()
+    {
+        // Arrange
+        await using var host = CreateHost();
+        var fake = new FakeServer { Respond = _ => new(HttpStatusCode.NotFound) };
+        var reader = (await BindAsync(host, fake, HomeAccountAccess.Read)).Features.Get<IHomeStateReader>()!;
+
+        // Act
+        var reading = await reader.ReadAsync("sensor.kitchen", default);
+
+        // Assert
+        Assert.Equal(HomeEntityReading.Unavailable, reading);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, AccountProviderFailure.ReconnectRequired)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, AccountProviderFailure.Transient)]
+    [InlineData(HttpStatusCode.Forbidden, AccountProviderFailure.Incomplete)]
+    public async Task ServerFailuresAreReportedWithoutTheResponse(HttpStatusCode status, AccountProviderFailure failure)
+    {
+        // Arrange
+        await using var host = CreateHost();
+        var fake = new FakeServer { Respond = _ => new(status) { Content = new StringContent("secret server detail") } };
+        var reader = (await BindAsync(host, fake, HomeAccountAccess.Read)).Features.Get<IHomeStateReader>()!;
+
+        // Act
+        var error = await Assert.ThrowsAsync<AccountProviderException>(() => reader.ReadAsync("sensor.kitchen", default));
+
+        // Assert
+        Assert.Equal(failure, error.Failure);
+        Assert.DoesNotContain("secret", error.Message);
+    }
+
+    [Fact]
+    public async Task AnInvalidEntityIdIsNeverRequested()
+    {
+        // Arrange
+        await using var host = CreateHost();
+        var fake = new FakeServer();
+        var reader = (await BindAsync(host, fake, HomeAccountAccess.Read)).Features.Get<IHomeStateReader>()!;
+
+        // Act
+        var reading = await reader.ReadAsync("sensor.kitchen/../../config", default);
+
+        // Assert
+        Assert.Equal(HomeEntityReading.Unavailable, reading);
+        Assert.Empty(fake.Requests);
+    }
+
+    private static async Task<IConnectedAccount> BindAsync(ProviderAccountTestHost host, FakeServer fake, ConnectedAccountAccess access)
+    {
+        var credential = new ServerAccountCredential(new Uri(Server + "/"), $"Bearer {Token}");
+        return await host.BindCredentialAsync(ProviderId, new("instance", "Home Assistant"), credential, fake.Client(credential), access);
     }
 
     private static ProviderAccountTestHost CreateHost() => new(tayOs => tayOs.AddHomeAssistant());

@@ -10,7 +10,7 @@ internal static class PlatformRegistration
     extension(ITayOsBuilder tayOs)
     {
         /// <summary>
-        /// Registers time, user scopes, the shared cache, AI, jobs, account binding and
+        /// Registers time, user scopes, the shared cache, AI, jobs, account binding, private account images and
         /// user features.
         /// </summary>
         public ITayOsBuilder AddPlatform()
@@ -29,7 +29,7 @@ internal static class PlatformRegistration
             builder.AddSharedCache();
             services.AddOwnerChanges();
             tayOs.AddAccountFeatures().AddAccountBindingClients();
-            tayOs.AddAI().AddConnectedAccountState().AddJobs();
+            tayOs.AddAI().AddConnectedAccountState().AddJobs().AddAccountImages();
             return tayOs.AddUserFeatures();
         }
     }

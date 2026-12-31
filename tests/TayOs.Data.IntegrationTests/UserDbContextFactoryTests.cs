@@ -105,24 +105,36 @@ public sealed class UserDbContextFactoryTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
-    public async Task SharedKeysKeepTheFirstElementPerNameAndAreHiddenFromUsers()
+    public async Task SharedKeysKeepTheFirstEntryPerIdAndAreHiddenFromUsers()
     {
         // Arrange
         await using var database = await postgres.CreateAppMigratedAsync();
         await using var services = CreateServices(database);
         var (owner, _) = await CreateOwnersAsync(services);
-        var keys = new DatabaseXmlRepository(services.GetRequiredService<IServiceScopeFactory>());
+        var scopes = services.GetRequiredService<IServiceScopeFactory>();
+        var keys = new DatabaseXmlRepository(scopes);
         var element = new XElement("key", new XAttribute("id", "synthetic"));
         keys.StoreElement(element, "test-key");
+        keys.StoreElement(new XElement("key", new XAttribute("id", "duplicate")), "test-key");
+        var imageKeys = new ImageHandleKeyStore(scopes);
+        var imageKeysAdded = new[]
+        {
+            await imageKeys.TryAddAsync(new() { Id = 701, CreatedAtUtc = DateTimeOffset.UnixEpoch, ProtectedKey = [1] }, default),
+            await imageKeys.TryAddAsync(new() { Id = 701, CreatedAtUtc = DateTimeOffset.UnixEpoch, ProtectedKey = [2] }, default),
+            await imageKeys.TryAddAsync(new() { Id = 702, CreatedAtUtc = DateTimeOffset.UnixEpoch, ProtectedKey = [3] }, default),
+        };
 
         // Act
-        keys.StoreElement(new XElement("key", new XAttribute("id", "duplicate")), "test-key");
+        await imageKeys.PruneAsync(702, default);
 
         // Assert
         Assert.True(XNode.DeepEquals(element, Assert.Single(keys.GetAllElements())));
+        Assert.Equal([true, false, true], imageKeysAdded);
+        Assert.Equal([3], Assert.Single(await imageKeys.ReadAsync(0, default)).ProtectedKey);
         await using var user = await services.OpenUserAsync(owner);
         await using var db = await user.Data.CreatePlatformDbContextAsync();
         Assert.Empty(await db.DataProtectionKeys.ToListAsync());
+        Assert.Empty(await db.ImageHandleKeys.ToListAsync());
     }
 
     [PostgresFact]

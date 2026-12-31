@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using TayOs.Accounts;
 using TayOs.Data;
+using TayOs.Images;
 using TayOs.Photos;
 using TayOs.Plugins;
 
@@ -19,7 +20,8 @@ public static class ImmichExtensions
             return tayOs.AddDbModelPlugin<ImmichAccountModel>()
                 .AddCredentialAccountProvider<ImmichAccountProvider, ImmichAccountRow>(kind, ImmichAccountProvider.Fields,
                     description: "Connect an Immich server with a read-only API key.", capabilities: [])
-                .AddCredentialAccountAccess(kind.Id, PhotosAccountAccess.ReadId, typeof(IPhotosReadFeature));
+                .AddCredentialAccountAccess(kind.Id, PhotosAccountAccess.ReadId, typeof(IPhotosReadFeature), typeof(IAccountImageFeature))
+                .AddFeatureProvider<IAccountFeatureContext, ImmichAccountFeatures>();
         }
     }
 }

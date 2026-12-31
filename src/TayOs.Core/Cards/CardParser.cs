@@ -39,6 +39,41 @@ public static partial class CardParser
     public const int MaxElementDepth = 16;
     public const int MaxElements = 128;
 
+    /// <summary>The element type of an account image slot, which only <see cref="CardWriter"/> writes.</summary>
+    internal const string AccountImageType = "TayOs.AccountImage";
+
+    /// <summary>
+    /// Parses a card. Account image slots resolve only when <paramref name="images"/> were saved for exactly this JSON;
+    /// otherwise, as in every card a model writes, they show their alt text.
+    /// </summary>
+    public static CardParseResult Parse(string json, CardImages? images)
+    {
+        var result = Parse(json);
+        return result is CardParseResult.Success { Card: var card } && images is not null && images.Matches(json)
+            ? new CardParseResult.Success(new Card(Resolve(card.Body, images), card.FallbackText, card.UsesFallback))
+            : result;
+    }
+
+    private static ImmutableArray<CardElement> Resolve(ImmutableArray<CardElement> elements, CardImages images) =>
+        [.. elements.Select(element => element switch
+        {
+            AccountImage { Slot: var slot } image when slot >= 0 && slot < images.Images.Count
+                => image with { Source = images.Images[slot] },
+            Container container => container with { Items = Resolve(container.Items, images) },
+            ColumnSet columns => columns with
+            {
+                Columns = [.. columns.Columns.Select(column => column with { Items = Resolve(column.Items, images) })]
+            },
+            Table table => table with
+            {
+                Rows = [.. table.Rows.Select(row => row with
+                {
+                    Cells = [.. row.Cells.Select(cell => cell with { Items = Resolve(cell.Items, images) })]
+                })]
+            },
+            _ => element,
+        })];
+
     public static CardParseResult Parse(string json)
     {
         ArgumentNullException.ThrowIfNull(json);
@@ -207,6 +242,7 @@ public static partial class CardParser
         "Table" => ReadTable(value, depth),
         "RichTextBlock" => ReadRichText(value),
         "Image" => ReadImage(value),
+        AccountImageType => ReadAccountImage(value),
         _ => null,
     };
 
@@ -385,14 +421,28 @@ public static partial class CardParser
         if (ReadText(value, "altText", required: false) is not { } altText || string.IsNullOrWhiteSpace(altText))
             throw new RejectedCard(CardFailure.MissingAltText);
 
-        return new Image(source, altText, ReadString(value, "size") switch
-        {
-            "stretch" => ImageSize.Stretch,
-            "small" => ImageSize.Small,
-            "medium" => ImageSize.Medium,
-            "large" => ImageSize.Large,
-            _ => ImageSize.Auto,
-        });
+        return new Image(source, altText, ReadImageSize(value));
+    }
+
+    private static ImageSize ReadImageSize(JsonElement value) => ReadString(value, "size") switch
+    {
+        "stretch" => ImageSize.Stretch,
+        "small" => ImageSize.Small,
+        "medium" => ImageSize.Medium,
+        "large" => ImageSize.Large,
+        _ => ImageSize.Auto,
+    };
+
+    // The JSON holds only a slot, so a model can write one but never choose which image it shows.
+    private static AccountImage ReadAccountImage(JsonElement value)
+    {
+        if (!value.TryGetProperty("slot", out var slot) || slot.ValueKind != JsonValueKind.Number
+            || !slot.TryGetInt32(out var index) || index < 0 || index >= CardImages.MaxImages)
+            throw new RejectedCard(CardFailure.InvalidCard);
+        if (ReadText(value, "altText", required: false) is not { } altText || string.IsNullOrWhiteSpace(altText))
+            throw new RejectedCard(CardFailure.MissingAltText);
+
+        return new AccountImage(null, altText, ReadImageSize(value)) { Slot = index };
     }
 
     private static ImmutableArray<CardAction> ReadActions(JsonElement parent, bool required)

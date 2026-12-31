@@ -91,8 +91,26 @@ To connect Home Assistant, sign in to Home Assistant as a dedicated non-admin us
 profile's **Security** tab, find **Long-lived access tokens**, select **Create token**, and copy
 the token. In Taylor OS, go to **Connections → Connect an account → Home Assistant**, enter the
 server's base URL and the token, and select the read access you want to grant. Nothing is selected
-for you. Each household member connects separately. This setup verifies and saves the connection;
-reading calendars, tasks, and home status is not available yet.
+for you. Each household member connects separately. With calendar read access, the Home Assistant
+calendars you choose in Accounts appear in Calendar and Today as a read-only source. A server without
+calendars shows none found. With task read access, its to-do lists appear in Tasks and Today as a
+read-only source; complete or edit items in Home Assistant. Taylor OS finds to-do lists in Home
+Assistant's entity registry, so YAML to-do lists without a `unique_id` don't appear. While any to-do
+list is offline, or the registry lists one that no longer exists, Tasks keeps the last refreshed lists;
+remove or disable to-do entities that no longer exist in Home Assistant.
+
+With **Read home status** granted, open **Home devices** to search your server by name or entity ID
+and choose up to 50 devices per account. Search results aren't saved. People, device trackers,
+zones, presence and occupancy sensors, and cameras ask for a second confirmation: Home shows a
+person or presence sensor only as Home, Away or Unavailable, and a camera only as its state, never
+an image. **Home** groups devices by their Home Assistant area. Give a device a room to override
+its area; devices with neither appear under **Other**. Home refreshes your chosen devices every five
+minutes, or when you select **Refresh**, and keeps only each device's latest reading. It checks
+areas at most once an hour, and on every **Refresh**. If it can't read the areas, it keeps the last
+ones it found and tries again an hour later. It shows readings older than 15 minutes as stale, keeps
+the last readings when the server can't be reached, and asks you to update the token if Home
+Assistant rejects it. Home only reads: it can't control devices, and your devices' states and
+areas aren't sent to agents, Today or the model.
 
 Use public HTTPS, or an operator-allowed LAN address (for example `http://homeassistant.local:8123`)
 with [private credential accounts](deploy/OPERATIONS.md#private-credential-accounts) enabled. Review
@@ -113,6 +131,14 @@ Use public HTTPS, or an operator-allowed LAN address (for example `http://immich
 [private credential accounts](deploy/OPERATIONS.md#private-credential-accounts) enabled. Review and
 confirm the LAN address when asked; prefer HTTPS so the key isn't sent in clear text. If Immich
 rejects the key, create a new one with the same permissions and select **Update credentials**.
+
+Connect your own Jellyfin user in **Connections → Connect an account → Jellyfin** with your server's
+base URL, username and password, then choose **Read media**. For a LAN-only server, the Taylor OS
+operator must [allow private credential connections](deploy/OPERATIONS.md#private-credential-accounts),
+and you'll confirm the destination before Taylor OS sends your password. Taylor OS saves the user
+token, not the password. Jellyfin tokens are unscoped, so a non-administrator account is recommended;
+connecting an administrator requires a separate confirmation. Use **Check connection** to verify
+the saved token and **Update credentials** to sign in again if it was rejected.
 
 Taylor OS starts with **Sage** (warm white and soft green). Use the theme picker in Settings to
 choose **System** (follows your device), **Paper** (light blue and white), **Midnight** (dark navy), or

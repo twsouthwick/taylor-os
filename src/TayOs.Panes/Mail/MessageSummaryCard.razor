@@ -1,9 +1,9 @@
 @* A Copilot summary job for one message, marked as generated and kept apart from the message's own text. *@
 <div class="message-summary" role="status">
     <CopilotOutput>
-        @if (Job.Status == WorkItemStatus.Completed && (_cards.Read(Job.ResultCardJson) is not null || Job.Summaries.Count > 0))
+        @if (Job.Status == WorkItemStatus.Completed && (_cards.Read(Job.ResultCardJson, Job.ResultCardImages) is not null || Job.Summaries.Count > 0))
         {
-            @if (_cards.Read(Job.ResultCardJson) is { } resultCard)
+            @if (_cards.Read(Job.ResultCardJson, Job.ResultCardImages) is { } resultCard)
             {
                 <CardView Context="Context" Model="resultCard" Actions="Actions" />
             }
@@ -17,7 +17,7 @@
                 <ul class="generated-recommendations">
                     @foreach (var next in Job.Recommendations)
                     {
-                        @if (_cards.Read(next.CardJson) is { } card)
+                        @if (_cards.Read(next.CardJson, next.CardImages) is { } card)
                         {
                             <li @key="next.Id" class="generated-recommendations__card"><CardView Context="Context" Model="card" Actions="Actions" /></li>
                         }
@@ -60,8 +60,8 @@
         _cards.NextRender();
     }
 
-    private bool ShowsCards => _cards.Read(Job.ResultCardJson) is not null
-        || Job.Recommendations.Any(next => _cards.Read(next.CardJson) is not null);
+    private bool ShowsCards => _cards.Read(Job.ResultCardJson, Job.ResultCardImages) is not null
+        || Job.Recommendations.Any(next => _cards.Read(next.CardJson, next.CardImages) is not null);
 
     [Parameter, EditorRequired] public PaneViewContext Context { get; set; } = default!;
     [Parameter, EditorRequired] public WorkItemProgress Job { get; set; } = default!;

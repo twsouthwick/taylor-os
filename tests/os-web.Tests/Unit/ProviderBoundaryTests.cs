@@ -14,6 +14,7 @@ using TayOs.Agents;
 using TayOs.Ai;
 using TayOs.Components.Panes;
 using TayOs.Data;
+using TayOs.Provider.GitHub;
 using TayOs.Provider.Google;
 using TayOs.Provider.CalDav;
 using TayOs.Provider.HomeAssistant;
@@ -21,8 +22,10 @@ using TayOs.Home;
 using TayOs.Provider.Ics;
 using TayOs.Provider.Immich;
 using TayOs.Photos;
+using TayOs.Provider.Jellyfin;
 using TayOs.Jobs;
 using TayOs.Mail;
+using TayOs.Media;
 using TayOs.Models;
 using TayOs.Plugins;
 using TayOs.News;
@@ -45,6 +48,7 @@ using TayOs.Provider.TripCheck;
 using TayOs.Traffic;
 using TayOs.Mountains;
 using TayOs.Provider.Test;
+using TayOs.Images;
 using Xunit;
 
 namespace TayOs.Tests.Unit;
@@ -53,13 +57,13 @@ namespace TayOs.Tests.Unit;
 public sealed partial class ProviderBoundaryTests
 {
     private static readonly Type[] ProviderEntryPoints =
-        [typeof(CalDavExtensions), typeof(GoogleExtensions), typeof(HomeAssistantExtensions), typeof(IcsExtensions), typeof(ImmichExtensions), typeof(MicrosoftExtensions), typeof(RssExtensions),
+        [typeof(CalDavExtensions), typeof(GitHubExtensions), typeof(GoogleExtensions), typeof(HomeAssistantExtensions), typeof(IcsExtensions), typeof(ImmichExtensions), typeof(JellyfinExtensions), typeof(MicrosoftExtensions), typeof(RssExtensions),
             typeof(OpenMeteoExtensions), typeof(NoaaExtensions), typeof(NrcsExtensions), typeof(TestProviderExtensions), typeof(WsdotExtensions),
             typeof(DriveBCExtensions),
             typeof(AvalancheOrgExtensions), typeof(AvalancheCanadaExtensions), typeof(TripCheckExtensions), typeof(Ibi511Extensions)];
     private static readonly Type[] ModuleEntryPoints =
         [typeof(MailModule), typeof(CalendarModule), typeof(NewsModule), typeof(AgentsModule), typeof(WeatherModule), typeof(TasksModule), typeof(TodayModule),
-            typeof(TrafficModule), typeof(MountainsModule), typeof(HomeModule), typeof(PhotosModule)];
+            typeof(TrafficModule), typeof(MountainsModule), typeof(HomeModule), typeof(PhotosModule), typeof(MediaModule)];
 
     // Each platform service's reviewed public surface: its builder entry point, its options and the read APIs panes use.
     // The host reaches the rest of TayOs.Data's internals as its friend assembly, so Data exports only the user page
@@ -243,10 +247,36 @@ public sealed partial class ProviderBoundaryTests
             "ConnectedAccountAccessGaps.cs", "DelegatedAccessTokens.cs", "DelegatedTokenRefresher.cs",
             // Shared cache, outbound HTTP policy, origins and composition.
             "SharedCache.cs", "ProviderHttpPolicy.cs", "DashboardOrigins.cs", "PlatformRegistration.cs",
+            // Private account images: handle signing, the validated image cache and its endpoint.
+            "AccountImageHandles.cs", "AccountImages.cs", "ImageMetadata.cs",
         ];
         var services = Path.Combine(SourceRoot().FullName, "src", "os-web", "Services");
         Assert.Equal(hostConcerns.Order(StringComparer.Ordinal),
             Directory.EnumerateFileSystemEntries(services).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void OnlyProvidersAndTheHostImageEndpointOpenAccountImages()
+    {
+        // Image bytes go only from a provider's binding to the owner's browser through the host endpoint. Modules, agents,
+        // AI tools, jobs and panes hold references, never the feature that opens the bytes.
+        var root = SourceRoot().FullName;
+        var src = Path.Combine(root, "src");
+        string[] allowed =
+        [
+            Path.Combine("src", "TayOs.Core", "Images", "AccountImages.cs"),
+            Path.Combine("src", "os-web", "Services", "AccountImages.cs"),
+        ];
+        var providers = Path.Combine("src", "Providers") + Path.DirectorySeparatorChar;
+
+        var openers = Directory.EnumerateFiles(src, "*.*", SearchOption.AllDirectories)
+            .Where(path => path.EndsWith(".cs", StringComparison.Ordinal) || path.EndsWith(".razor", StringComparison.Ordinal))
+            .Where(path => !path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+            .Where(path => File.ReadAllText(path).Contains(nameof(IAccountImageFeature), StringComparison.Ordinal))
+            .Select(path => Path.GetRelativePath(root, path))
+            .Where(path => !allowed.Contains(path) && !path.StartsWith(providers, StringComparison.Ordinal));
+
+        Assert.Empty(openers);
     }
 
     private static IEnumerable<string> ExportedTypes(Assembly assembly) =>
@@ -383,7 +413,7 @@ public sealed partial class ProviderBoundaryTests
     {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = Environments.Development });
         builder.TayOs.AddJobs().AddAI().AddAgents().AddNews()
-            .AddMail().AddCalendar().AddWeather().AddTasks().AddToday().AddTraffic().AddMountains().AddMicrosoft().AddGoogle().AddRss().AddOpenMeteo()
+            .AddMail().AddCalendar().AddWeather().AddTasks().AddToday().AddTraffic().AddMountains().AddMicrosoft().AddGoogle().AddGitHub().AddRss().AddOpenMeteo()
             .AddNoaa().AddWsdot().AddDriveBC().AddAvalancheOrg().AddAvalancheCanada().AddTripCheck().AddHome().AddHomeAssistant();
         builder.Configuration["ConnectionStrings:taylordb"] = "Host=127.0.0.1;Database=unused";
         builder.Services.AddLogging();
