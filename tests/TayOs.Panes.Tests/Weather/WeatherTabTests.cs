@@ -1309,12 +1309,14 @@ public sealed class WeatherTabTests
         await using var context = CreateContext(inputs);
         var tab = Render(context);
         var settings = new RoutedSettings(context, new PaneDestination(ConnectionRoutes.PaneId, "weather")).Tab;
+        var originalReadings = tab.FindAll("[aria-labelledby=weather-conditions-title] dd").Select(dd => dd.TextContent).ToArray();
         await settings.Find("input[value=Celsius]").ClickAsync(new());
 
         // Act
         await ReloadAsync(tab, context, WeatherPaneView.PreferencesChanged);
 
         // Assert
+        Assert.Equal(["50 °F", "Unavailable", "54 °F", "39 °F", "5 mph", "91 %", "0 in"], originalReadings);
         Assert.Equal([TemperatureUnit.Celsius], inputs.UnitWrites);
         Assert.Equal("10 °C", tab.Find("[aria-labelledby=weather-conditions-title] dd").TextContent);
         Assert.Equal("Temperature 10 °C", WeatherFakes.GraphHours(tab.Find("[aria-labelledby=weather-forecast-title]"))[0][3]);
@@ -1950,9 +1952,11 @@ public sealed class WeatherTabTests
         inputs.Latest[Oregon.Id] = PlaceReadings.None with { Alerts = WeatherFakes.Alerts(), AlertsFailed = true };
 
         // Act
+        var hadAllClear = tab.FindAll(".weather-alerts-none").Count != 0;
         SetJobs(tab, Job("refresh", WorkItemStatus.Completed));
 
         // Assert
+        Assert.True(hadAllClear);
         Assert.Contains("temporarily unavailable", tab.Find("[data-state=weather-alerts-unavailable]").TextContent);
         Assert.Empty(tab.FindAll(".weather-alerts-none, [aria-labelledby=weather-alerts-title]"));
     }
@@ -2036,9 +2040,11 @@ public sealed class WeatherTabTests
         inputs.Latest[Oregon.Id] = PlaceReadings.None with { AlertsDisabled = "NOAA / National Weather Service" };
 
         // Act
+        var activeAlertsBeforeRefresh = tab.FindAll("li.weather-alerts__alert").Count;
         SetJobs(tab, Job("refresh", WorkItemStatus.Completed));
 
         // Assert
+        Assert.Equal(1, activeAlertsBeforeRefresh);
         Assert.NotNull(tab.Find("[data-state=weather-alerts-disabled]"));
         Assert.Empty(tab.FindAll("li.weather-alerts__alert, [data-state=weather-alerts-unavailable]"));
     }

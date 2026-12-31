@@ -170,9 +170,11 @@ public sealed class AgentTreeTests
         await Item(tree, "Level one").ClickAsync(new());
 
         // Act
+        var visibleBeforeSelection = tree.FindAll("[role=treeitem]").Select(Title).ToArray();
         tree.Render(parameters => parameters.Add(c => c.Model, data with { Selected = data.Root.Children[0].Children[0].Key }));
 
         // Assert
+        Assert.DoesNotContain("Level two", visibleBeforeSelection);
         Assert.Equal("true", Item(tree, "Level one").GetAttribute("aria-expanded"));
         Assert.Equal("0", Item(tree, "Level two").GetAttribute("tabindex"));
     }

@@ -761,9 +761,11 @@ public sealed class CopilotSessionsTabTests
         source.Add(Alice, Session("new", CopilotSessionState.Running, Now));
 
         // Act
+        var initialLists = source.Lists;
         tab.Render(parameters => parameters.Add(t => t.Context, NewRunningJob()));
 
         // Assert
+        Assert.Equal(1, initialLists);
         Assert.Equal(2, source.Lists);
         Assert.Single(tab.FindAll(".activity-row"));
     }

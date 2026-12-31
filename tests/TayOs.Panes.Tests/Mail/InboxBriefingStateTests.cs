@@ -45,6 +45,7 @@ public sealed class InboxBriefingStateTests
             return pending.Task;
         });
         var firstLoad = state.SetInputsAsync(Owner, Work, []);
+        var busyInOriginalScope = state.Busy;
         _inputs.ReadAsync(nextAlias, Arg.Any<CancellationToken>()).Returns(current);
         await state.SetInputsAsync(nextOwner, nextAlias, []);
 
@@ -53,6 +54,7 @@ public sealed class InboxBriefingStateTests
         await firstLoad;
 
         // Assert
+        Assert.True(busyInOriginalScope);
         Assert.True(oldToken.IsCancellationRequested);
         Assert.Equal(nextAlias, state.Alias);
         Assert.Same(current, state.Briefing);
@@ -108,6 +110,7 @@ public sealed class InboxBriefingStateTests
             return Task.CompletedTask;
         }
         var refresh = state.RefreshAsync(NotifyAsync);
+        var busyDuringRefresh = state.Busy;
         await state.RefreshAsync(NotifyAsync);
 
         // Act
@@ -116,6 +119,7 @@ public sealed class InboxBriefingStateTests
         await refresh;
 
         // Assert
+        Assert.True(busyDuringRefresh);
         Assert.True(refreshToken.IsCancellationRequested);
         Assert.Null(state.RefreshStatus);
         Assert.Equal(0, callbacks);
@@ -173,11 +177,13 @@ public sealed class InboxBriefingStateTests
         var review = state.ReviewAsync(BriefingCleanupScope.All, false, () => Task.CompletedTask);
 
         // Act
+        var busyDuringPreview = state.Busy;
         await state.SetInputsAsync(Owner, Work, [Job(planId, WorkItemStatus.Completed, MailJobKinds.PrepareBriefingCleanup)]);
         pending.SetResult(Job(planId, WorkItemStatus.Queued, MailJobKinds.PrepareBriefingCleanup));
         await review;
 
         // Assert
+        Assert.True(busyDuringPreview);
         Assert.Same(_sample.Plan, state.Plan);
         Assert.False(state.Busy);
         await _jobs.Received(1).QueueAsync(Arg.Is<TabWorkRequest>(r => r.Kind == MailJobKinds.PrepareBriefingCleanup),
@@ -197,11 +203,13 @@ public sealed class InboxBriefingStateTests
         var load = state.SetInputsAsync(Owner, Work, [job with { Summaries = [new("briefing", "Inbox", "Ready")] }]);
 
         // Act
+        var busyDuringRead = state.Busy;
         await state.SetInputsAsync(Owner, Work, [job with { Summaries = [new("briefing", "Inbox", "Ready")] }]);
         pending.SetResult(_sample.Briefing);
         await load;
 
         // Assert
+        Assert.True(busyDuringRead);
         Assert.False(state.Busy);
         await _inputs.Received(1).ReadAsync(Work, Arg.Any<CancellationToken>());
     }

@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using TayOs.Components.Panes;
@@ -81,7 +82,7 @@ public sealed class MessagesPaneSourceTests
         mail.Threads.Returns(new FakeThreadSource(owner).Add(Alice, Mine).Add(Bob, Theirs));
         user.Features.Set(mail);
         await new MessagesPaneInputs.Link().BindAsync(user, services);
-        return Assert.IsAssignableFrom<IMessagesPaneSource>(user.Features.Get<IMessagesPaneSource>());
+        return user.Features.GetRequiredFeature<IMessagesPaneSource>();
     }
 
     private static MessageThread Thread(string key, MessageConnection connection, string subject, string text, bool needsYou = false) =>

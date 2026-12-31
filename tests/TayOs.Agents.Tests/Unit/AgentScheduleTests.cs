@@ -24,9 +24,11 @@ public sealed class AgentScheduleTests
         var store = new InMemoryAgentScheduleStore();
         await using var host = CreateHost(store);
         await using var user = await host.OpenUserAsync();
+        var draft = Draft("*/5 * * * *");
+        var preview = await user.Agents.Schedules.PreviewAsync(draft.Cron, draft.TimeZone, default);
 
         // Act
-        await user.Agents.Schedules.SaveAsync(Draft("*/5 * * * *"), default);
+        await user.Agents.Schedules.SaveAsync(draft, default);
 
         // Assert
         var (owner, row) = Assert.Single(store.Rows);
@@ -35,11 +37,15 @@ public sealed class AgentScheduleTests
             (row.AgentId, row.AgentVersion, row.CronExpression, row.TimeZoneId, row.Enabled, row.Revision));
         Assert.Null(row.NextDueUtc);
         Assert.NotEmpty(row.ProtectedConfiguration);
+        var saved = Assert.Single((await user.Agents.Schedules.LoadAsync(default)).Schedules);
+        Assert.Equal(preview.Upcoming, saved.Upcoming);
         Assert.Contains((user.Id, ChangeTopic.AgentSchedules), host.Changes.Published);
     }
 
-    [Fact]
-    public async Task SavingAnInvalidCronExpressionSavesNothing()
+    [Theory]
+    [InlineData("not a cron")]
+    [InlineData("0 9 * *")]
+    public async Task SavingAnInvalidCronExpressionSavesNothing(string cron)
     {
         // Arrange
         var store = new InMemoryAgentScheduleStore();
@@ -47,7 +53,7 @@ public sealed class AgentScheduleTests
         await using var user = await host.OpenUserAsync();
 
         // Act
-        var error = await Record.ExceptionAsync(() => user.Agents.Schedules.SaveAsync(Draft("not a cron"), default));
+        var error = await Record.ExceptionAsync(() => user.Agents.Schedules.SaveAsync(Draft(cron), default));
 
         // Assert
         Assert.IsType<AgentScheduleException>(error);

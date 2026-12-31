@@ -783,6 +783,7 @@ public sealed class NewsTabTests
 
         // Assert
         Assert.Equal([(OwnerId, "https://lists.example/reading.opml")], store.Followed);
+        Assert.Single(store.Lists);
         Assert.Equal(NewsJobKinds.RefreshNews, Assert.Single(orchestrator.Requests).Request.Kind);
         Assert.Contains("List followed from lists.example/reading.opml", tab.Find("[data-state=news-source-saved]").TextContent);
         Assert.False(Button(tab, "Refresh feeds").HasAttribute("disabled"));
@@ -919,24 +920,26 @@ public sealed class NewsTabTests
         Assert.Empty(tab.FindAll("[data-state=news-source-saved]"));
     }
 
-    [Fact]
-    public async Task AddingAFeedReportsDuplicatesAndRejectedInput()
+    [Theory]
+    [InlineData("http://127.0.0.1/feed.xml", "Destination blocked.", false)]
+    [InlineData("https://feeds.example/unavailable.xml", "Enter a publicly available feed URL.", true)]
+    public async Task RejectedFeedInputDoesNotSaveASubscription(string url, string error, bool hasTwoFeeds)
     {
         // Arrange
-        var store = new FakeSubscriptions([], []);
+        var store = new FakeSubscriptions(hasTwoFeeds ? [Daily] : [], []);
         await using var context = CreateContext(store);
         var tab = RenderSettings(context);
         await AddFeedAsync(tab, "https://feeds.example/new.xml");
-        store.AddFailure = new FeedInputException("Destination blocked.");
-        await tab.InvokeAsync(() => tab.Find(".news-add-form input[type=url]").Change("http://127.0.0.1/feed.xml"));
+        store.AddFailure = new FeedInputException(error);
+        await tab.InvokeAsync(() => tab.Find(".news-add-form input[type=url]").Change(url));
 
         // Act
         await tab.InvokeAsync(() => tab.Find(".news-add-form").Submit());
 
         // Assert
-        Assert.Equal("Destination blocked.", tab.Find("[role=alert]").TextContent);
+        Assert.Equal(error, tab.Find("[role=alert]").TextContent);
         Assert.Empty(tab.FindAll("[data-state=news-source-saved]"));
-        Assert.Single(store.Feeds);
+        Assert.Equal(hasTwoFeeds ? 2 : 1, store.Feeds.Count);
     }
 
     private static async Task AddFeedAsync(IRenderedComponent<NewsSourcesSettingsTab> tab, string url)

@@ -63,9 +63,10 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
     }
 
     [PostgresTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task OnlyTheCurrentLeaseCanPublishAfterRecovery(bool finishStale)
+    [InlineData("recover")]
+    [InlineData("finish-stale")]
+    [InlineData("claim-again")]
+    public async Task OnlyTheCurrentLeaseCanPublishAfterRecovery(string scenario)
     {
         // Arrange
         await using var database = await postgres.CreateAgentsMigratedAsync();
@@ -88,19 +89,19 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         await db.Database.ExecuteSqlAsync($"""UPDATE jobs.jobs SET "LeaseUntil" = clock_timestamp() - interval '1 minute' WHERE "Id" = {id}""");
 
         using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);
-        if (finishStale)
+        if (scenario != "recover")
         {
             await worker.ClaimAndRunAsync(default);
         }
 
         // Act
-        var published = finishStale
+        var published = scenario == "finish-stale"
             ? await leases.FinishAsync(stale, WorkItemStatus.Completed, "Stale attempt.", null,
                 new JobResult([new("stale", "Stale", "Stale")], [], 1, 0), TimeSpan.Zero, default)
             : await worker.ClaimAndRunAsync(default);
 
         // Assert
-        Assert.Equal(!finishStale, published);
+        Assert.Equal(scenario == "recover", published);
         var detail = (await scope.Agents.History.ReadAsync(id, default))!;
         var state = detail.Run;
         Assert.Equal(("v1", "Manual", WorkItemStatus.Completed), (state.Revision, state.Trigger, state.Status));
@@ -124,6 +125,8 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
     [InlineData("cancelled", WorkItemStatus.Cancelled, null)]
     [InlineData("transient", WorkItemStatus.Queued, "copilot_rate_limited")]
     [InlineData("retry-after-grant-change", WorkItemStatus.Failed, "agent_target_access")]
+    [InlineData("private-revoked", WorkItemStatus.Failed, "agent_target_access")]
+    [InlineData("private-revoked-retry", WorkItemStatus.Failed, "agent_target_access")]
     public async Task WorkerDoesNotPublishFailedOrCancelledOutput(string scenario, WorkItemStatus status, string? error)
     {
         // Arrange
@@ -147,12 +150,27 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         await using var services = BuildServices(factory, agent, access, configure: builder => builder.TayOs.AddBuiltInAgent(definition));
         await using var scope = await services.OpenUserAsync(owner);
         var jobs = scope.Jobs;
-        var id = await StartBuiltInAsync(scope, definition, feed.FeedId.ToString());
+        var privateRun = scenario is "private-revoked" or "private-revoked-retry";
+        var privateAgents = scope.Agents.PrivateAgents;
+        Guid id;
+        if (privateRun)
+        {
+            await privateAgents.SaveAsync(new(null, null, "Private title", "Read the feed.",
+                [new(TestAgentTools.Feed, true, feed.FeedId.ToString())]), default);
+            var saved = (await privateAgents.LoadAsync(default)).Agents.Single().Draft;
+            id = await privateAgents.StartAsync(saved.Id!.Value, saved.Revision!.Value, true, default);
+            await privateAgents.ArchiveAsync(saved.Id.Value, saved.Revision.Value, default);
+        }
+        else
+        {
+            id = await StartBuiltInAsync(scope, definition, feed.FeedId.ToString());
+        }
         if (scenario == "disabled")
         {
             // The operator turns hosted inference off after the run was queued.
             AllowHostedInference(services, false);
         }
+        bool? cancellationAccepted = null;
         agent.Respond = async _ =>
         {
             switch (scenario)
@@ -163,13 +181,18 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
                 case "oversized":
                     return new string('x', MaxOutputLength + 1);
                 case "cancelled":
-                    await jobs.CancelAsync(id.ToString());
+                    cancellationAccepted = await jobs.CancelAsync(id.ToString());
                     break;
             }
             return "Do not publish.";
         };
 
         using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);
+        var grant = access.Revision;
+        if (privateRun)
+        {
+            access.Revision = null;
+        }
         if (scenario == "retry-after-grant-change")
         {
             await worker.ClaimAndRunAsync(default);
@@ -178,15 +201,43 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
             await db.Database.ExecuteSqlAsync($"""UPDATE jobs.jobs SET "AvailableAt" = clock_timestamp() WHERE "Id" = {id}""");
         }
 
+        bool? privateRunProcessed = null;
+        if (scenario == "private-revoked-retry")
+        {
+            privateRunProcessed = await worker.ClaimAndRunAsync(default);
+            access.Revision = grant;
+        }
+        var retryingPrivate = scenario == "private-revoked-retry";
+
         // Act
-        var ran = await worker.ClaimAndRunAsync(default);
+        object? outcome = retryingPrivate
+            ? await jobs.RetryAsync(id.ToString())
+            : await worker.ClaimAndRunAsync(default);
 
         // Assert
-        Assert.True(ran);
+        if (retryingPrivate)
+        {
+            Assert.True(privateRunProcessed);
+            Assert.Null(outcome);
+            Assert.Single((await scope.Agents.History.ListAsync(null, default)).Runs);
+        }
+        else
+        {
+            Assert.True(Assert.IsType<bool>(outcome));
+        }
         var state = (await scope.Agents.History.ReadAsync(id, default))!.Run;
         Assert.Equal((status, error), (state.Status, await ErrorAsync(scope, id)));
+        if (scenario == "revoked")
+        {
+            Assert.Contains("Check the source and its permissions", state.Message);
+            Assert.Null((await scope.Agents.History.ReadAsync(id, default))!.Result);
+        }
         Assert.Empty((await jobs.GetByIdAsync(id.ToString()))!.Summaries);
-        Assert.Equal(scenario == "disabled" ? 0 : 1, agent.Requests.Count);
+        Assert.Equal(scenario == "disabled" || privateRun ? 0 : 1, agent.Requests.Count);
+        if (scenario == "cancelled")
+        {
+            Assert.True(cancellationAccepted);
+        }
     }
 
     [PostgresFact]
@@ -232,13 +283,16 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
     [InlineData("archive", "agent_definition_unavailable")]
     [InlineData("older", "agent_definition_stale")]
     [InlineData("tampered", "agent_definition_stale")]
-    public async Task AdmissionRejectsPrivateRequestsThatDoNotMatchTheCurrentOwnedDefinition(string scenario, string errorCode)
+    [InlineData("start-foreign", null)]
+    [InlineData("start-archive", null)]
+    [InlineData("start-older", null)]
+    public async Task AdmissionRejectsPrivateRequestsThatDoNotMatchTheCurrentOwnedDefinition(string scenario, string? errorCode)
     {
         // Arrange
         await using var database = await postgres.CreateAgentsMigratedAsync();
         var factory = database.CreateAgentsContextFactory();
         var alice = await ResolveOwnerAsync(factory, "alice");
-        var owner = scenario == "foreign" ? await ResolveOwnerAsync(factory, "bob") : alice;
+        var owner = scenario is "foreign" or "start-foreign" ? await ResolveOwnerAsync(factory, "bob") : alice;
         await using var services = BuildServices(factory, new FakeAgent(), new(alice));
         await using var scope = await services.OpenUserAsync(alice);
         await using var requester = await services.OpenUserAsync(owner);
@@ -246,11 +300,11 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         var saved = await SavePrivateAsync(agents, "Mine", "Original instructions.");
         await agents.StartAsync(saved.Id!.Value, 1, true, default);
         var request = services.GetRequiredService<QueuedRequests>().Last(alice);
-        if (scenario == "older")
+        if (scenario is "older" or "start-older")
         {
             await agents.SaveAsync(saved with { Instructions = "Revised instructions." }, default);
         }
-        if (scenario == "archive")
+        if (scenario is "archive" or "start-archive")
         {
             await agents.ArchiveAsync(saved.Id!.Value, 1, default);
         }
@@ -258,14 +312,27 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
             ? input => input["Definition"]!["Instructions"] = "Unapproved instructions." : null;
 
         // Act
-        var error = await Record.ExceptionAsync(() => RequeueAsync(requester, request, edit));
+        var error = await Record.ExceptionAsync(() => errorCode is null
+            ? requester.Agents.PrivateAgents.StartAsync(saved.Id!.Value, 1, true, default)
+            : RequeueAsync(requester, request, edit));
 
         // Assert
-        Assert.Equal(errorCode, Assert.IsType<JobFailedException>(error).ErrorCode);
+        if (errorCode is null)
+        {
+            Assert.IsType<PrivateAgentException>(error);
+        }
+        else
+        {
+            Assert.Equal(errorCode, Assert.IsType<JobFailedException>(error).ErrorCode);
+        }
         Assert.Single((await scope.Agents.History.ListAsync(null, default)).Runs);
-        if (scenario == "foreign")
+        if (scenario is "foreign" or "start-foreign")
         {
             Assert.Empty((await requester.Agents.History.ListAsync(null, default)).Runs);
+        }
+        if (scenario is "archive" or "start-archive")
+        {
+            Assert.True(Assert.Single((await agents.LoadAsync(default)).Agents).Archived);
         }
     }
 
@@ -356,9 +423,10 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
     }
 
     [PostgresTheory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task OnlyTheOwnerCanCancelAnExecutingRunWithoutReplacingTheLastSuccess(bool cancelAsOwner)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task OnlyTheOwnerCanCancelARunWithoutReplacingTheLastSuccess(bool cancelAsOwner, bool whileQueued)
     {
         // Arrange
         await using var database = await postgres.CreateAgentsMigratedAsync();
@@ -377,16 +445,20 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         var requester = cancelAsOwner ? history : bobScope.Agents.History;
         using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);
         var source = feed.FeedId.ToString();
+        object? excerpt = null;
         agent.Respond = async request =>
         {
             var tool = request.Tools.Single();
-            await tool.InvokeAsync();
+            excerpt = await tool.InvokeAsync();
             await tool.InvokeAsync();
             return "The good result.";
         };
         var success = await StartBuiltInAsync(aliceScope, definition, source);
-        await worker.ClaimAndRunAsync(default);
+        var completedSuccessfully = await worker.ClaimAndRunAsync(default);
         var running = await StartBuiltInAsync(aliceScope, definition, source);
+        var queued = await history.ReadAsync(running, default);
+        var newest = (await history.ListAsync(null, default)).Runs.FirstOrDefault();
+        var foreignSuccess = await bobScope.Agents.History.ReadAsync(success, default);
 
         var toolStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseTool = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -418,8 +490,13 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
             return "The new result.";
         };
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        var execution = worker.ClaimAndRunAsync(timeout.Token);
-        await toolStarted.Task.WaitAsync(timeout.Token);
+        var execution = whileQueued ? null : worker.ClaimAndRunAsync(timeout.Token);
+        AgentRunDetail? runningBeforeCancel = null;
+        if (execution is not null)
+        {
+            await toolStarted.Task.WaitAsync(timeout.Token);
+            runningBeforeCancel = await history.ReadAsync(running, timeout.Token);
+        }
         bool cancelled;
 
         // Act
@@ -436,12 +513,20 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         }
 
         // Assert
-        Assert.True(await execution.WaitAsync(timeout.Token));
+        Assert.True(completedSuccessfully);
+        Assert.Equal(running, newest?.Id);
+        Assert.Equal(WorkItemStatus.Queued, queued?.Run.Status);
+        Assert.Null(foreignSuccess);
         Assert.Equal(cancelAsOwner, cancelled);
-        Assert.Equal(cancelAsOwner ? 2 : 0, await toolCallsFinished.Task.WaitAsync(timeout.Token));
-        Assert.Equal(cancelAsOwner ? 1 : 2, calls);
+        if (execution is not null)
+        {
+            Assert.Equal(WorkItemStatus.Running, runningBeforeCancel?.Run.Status);
+            Assert.True(await execution.WaitAsync(timeout.Token));
+            Assert.Equal(cancelAsOwner ? 2 : 0, await toolCallsFinished.Task.WaitAsync(timeout.Token));
+            Assert.Equal(cancelAsOwner ? 1 : 2, calls);
+        }
         var detail = (await history.ReadAsync(running, default))!;
-        Assert.Equal(cancelAsOwner ? WorkItemStatus.Cancelled : WorkItemStatus.Completed, detail.Run.Status);
+        Assert.Equal(whileQueued ? WorkItemStatus.Queued : cancelAsOwner ? WorkItemStatus.Cancelled : WorkItemStatus.Completed, detail.Run.Status);
         if (cancelAsOwner)
         {
             Assert.Null(detail.Result);
@@ -451,8 +536,15 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         {
             Assert.Empty((await requester.ListAsync(null, default)).Runs);
             Assert.Null(await requester.ReadAsync(running, default));
+            if (whileQueued)
+            {
+                Assert.Null(await bobScope.Jobs.GetByIdAsync(running.ToString()));
+            }
         }
         var succeeded = (await history.ReadAsync(success, default))!;
+        Assert.Equal(("v1", "Manual", WorkItemStatus.Completed), (succeeded.Run.Revision, succeeded.Run.Trigger, succeeded.Run.Status));
+        Assert.True(agent.Requests[0].Request.DiscardSessionFiles);
+        Assert.Equal("Synthetic excerpt.", Assert.IsType<JsonElement>(excerpt).GetProperty("excerpt").GetString());
         Assert.Equal(new SourceAttribution($"Feed: {feed.FeedId}"), Assert.Single(succeeded.Result!.Sources));
         await using var db = new OwnerContexts(factory).CreateDbContext(alice);
         Assert.Contains(success, await db.CopilotSessions.AsNoTracking().Select(session => session.JobId).ToListAsync());
@@ -484,6 +576,7 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         var completed = await StartBuiltInAsync(aliceUser, definition);
         using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);
         var queued = await StartBuiltInAsync(aliceUser, definition);
+        var waitingBeforeCompletion = await history.ReadAsync(queued, default);
         await worker.ClaimAndRunAsync(default);
         var retained = (await history.ReadAsync(completed, default))!;
         var clock = new FakeTimeProvider(retained.Run.CompletedAt!.Value.AddDays(30).AddSeconds(secondsFromCutoff));
@@ -493,6 +586,9 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         await retention.PruneAsync(clock.GetUtcNow(), default);
 
         // Assert
+        Assert.NotNull(waitingBeforeCompletion);
+        Assert.Null(waitingBeforeCompletion.LastSuccessful);
+        Assert.Equal("Synthetic result.", retained.Result!.Text);
         var completedRun = await history.ReadAsync(completed, default);
         if (secondsFromCutoff < 0)
         {
@@ -501,6 +597,7 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         else
         {
             Assert.Null(completedRun);
+            Assert.Equal(queued, Assert.Single((await history.ListAsync(null, default)).Runs).Id);
         }
         var waiting = (await history.ReadAsync(queued, default))!;
         Assert.Equal(WorkItemStatus.Queued, waiting.Run.Status);
@@ -520,9 +617,10 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
             configure: builder => builder.TayOs.AddBuiltInAgent(definition));
         await using var aliceScope = await services.OpenUserAsync(alice);
         await using var bobScope = await services.OpenUserAsync(bob);
-        await StartBuiltInAsync(aliceScope, definition);
+        var completed = await StartBuiltInAsync(aliceScope, definition);
         using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);
-        await worker.ClaimAndRunAsync(default);
+        var ran = await worker.ClaimAndRunAsync(default);
+        var resultBeforeDeletion = await aliceScope.Agents.History.ReadAsync(completed, default);
         var other = await StartBuiltInAsync(bobScope, definition);
         await using var db = new OwnerContexts(factory).CreateDbContext(alice);
         db.Owners.Remove(await db.Owners.SingleAsync());
@@ -531,6 +629,8 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         await db.SaveChangesAsync();
 
         // Assert
+        Assert.True(ran);
+        Assert.NotNull(resultBeforeDeletion?.Result);
         Assert.Empty((await aliceScope.Agents.History.ListAsync(null, default)).Runs);
         Assert.Equal(other, Assert.Single((await bobScope.Agents.History.ListAsync(null, default)).Runs).Id);
     }

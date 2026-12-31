@@ -55,12 +55,14 @@ public sealed class AgentScheduleDispatchTests
         {
             ProtectedConfiguration = "unreadable"
         }, default);
+        var unreadable = await user.Agents.Schedules.LoadAsync(default);
         test.Time.Advance(TimeSpan.FromMinutes(1));
 
         // Act
         await host.Services.GetRequiredService<IScheduledWork>().RunOnceAsync(default);
 
         // Assert
+        Assert.Contains("couldn't be read", Assert.Single(unreadable.Schedules).Error);
         var schedule = Assert.Single((await user.Agents.Schedules.LoadAsync(default)).Schedules);
         Assert.False(schedule.Enabled);
         Assert.Contains("Paused because this schedule's saved settings couldn't be read", schedule.Error);

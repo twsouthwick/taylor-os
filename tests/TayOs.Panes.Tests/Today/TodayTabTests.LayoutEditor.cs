@@ -222,12 +222,14 @@ public sealed partial class TodayTabTests
         await using var _ = context;
         layouts.Today = new([new PageRow([new PageColumn(["today-needs-you"])])]);
         var tab = Render(context, OwnerContext());
+        var initialNeedsYouCount = tab.FindAll(".page-layout #today-needs-you-heading").Count;
         await Button(tab, "Edit layout").ClickAsync(new());
 
         // Act
         await Button(tab, "Reset Today to its default layout").ClickAsync(new());
 
         // Assert
+        Assert.Equal(1, initialNeedsYouCount);
         Assert.Contains("Remove your saved Today layout", tab.Find(".action-confirmation__body").TextContent);
         Assert.Equal([["today-needs-you"]], tab.FindAll(".layout-editor__column").Select(column =>
             column.QuerySelectorAll("[data-block]").Select(block => block.GetAttribute("data-block")!).ToArray()).ToArray());
