@@ -17,108 +17,119 @@ public sealed class TrafficCamerasTests(PostgresFixture postgres)
 {
     private const string Source = "catalog";
 
+    private static readonly TrafficCameraListing Summit = new("8205", "I-90 at MP 52: Snoqualmie Summit");
+    private static readonly TrafficCameraListing Bridge = new("9000", "SR 520 @ MP 0.07: I-5 Interchange");
+
     [PostgresFact]
     public async Task CamerasPersistPrivatelyInTheOrderTheyWereAdded()
     {
+        // Arrange
         await using var database = await postgres.CreateEmptyAsync();
-        var factory = await MigrateAsync(database);
-        var users = new AppUserStore(factory, new FakeTimeProvider());
-        var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
-        var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
-        var published = new Published();
-        await using var services = UserServices(database, published);
-        await using var aliceUser = await OpenAsync(services, alice);
-        await using var bobUser = await OpenAsync(services, bob);
+        await using var owners = await TwoOwners.OpenAsync(database);
+        var (cameras, bobCameras) = (owners.Alice.TrafficCameras, owners.Bob.TrafficCameras);
+        var added = new[]
+        {
+            (await cameras.AddAsync(Source, Bridge, default)).Outcome,
+            (await cameras.AddAsync(Source, Summit, default)).Outcome,
+            (await cameras.AddAsync(Source, Summit with { Name = "Renamed" }, default)).Outcome,
+            (await cameras.AddAsync("other", Summit, default)).Outcome,
+        };
+        var saved = await cameras.ListAsync(default);
+        var bobSaw = await bobCameras.ListAsync(default);
+        var bobRemoved = await bobCameras.RemoveAsync(saved[0].Id, default);
+        var bobAdded = (await bobCameras.AddAsync(Source, Summit, default)).Outcome;
 
-        var summit = new TrafficCameraListing("8205", "I-90 at MP 52: Snoqualmie Summit");
-        var bridge = new TrafficCameraListing("9000", "SR 520 @ MP 0.07: I-5 Interchange");
-        Assert.Equal(AddTrafficCameraResult.Added, (await aliceUser.TrafficCameras.AddAsync(Source, bridge, default)).Outcome);
-        Assert.Equal(AddTrafficCameraResult.Added, (await aliceUser.TrafficCameras.AddAsync(Source, summit, default)).Outcome);
-        Assert.Equal(AddTrafficCameraResult.AlreadySaved,
-            (await aliceUser.TrafficCameras.AddAsync(Source, summit with { Name = "Renamed" }, default)).Outcome);
-        Assert.Equal(AddTrafficCameraResult.Added, (await aliceUser.TrafficCameras.AddAsync("other", summit, default)).Outcome);
+        // Act
+        var (removed, removedAgain) = (await cameras.RemoveAsync(saved[0].Id, default), await cameras.RemoveAsync(saved[0].Id, default));
 
-        var saved = await aliceUser.TrafficCameras.ListAsync(default);
-        Assert.Equal([(Source, "9000", bridge.Name), (Source, "8205", summit.Name), ("other", "8205", summit.Name)],
+        // Assert
+        Assert.Equal(
+            [AddTrafficCameraResult.Added, AddTrafficCameraResult.Added, AddTrafficCameraResult.AlreadySaved, AddTrafficCameraResult.Added],
+            added);
+        Assert.Equal([(Source, "9000", Bridge.Name), (Source, "8205", Summit.Name), ("other", "8205", Summit.Name)],
             saved.Select(camera => (camera.Source, camera.CameraId, camera.Name)));
-        Assert.Empty(await bobUser.TrafficCameras.ListAsync(default));
-        Assert.False(await bobUser.TrafficCameras.RemoveAsync(saved[0].Id, default));
-
-        Assert.Equal(AddTrafficCameraResult.Added, (await bobUser.TrafficCameras.AddAsync(Source, summit, default)).Outcome);
-        Assert.True(await aliceUser.TrafficCameras.RemoveAsync(saved[0].Id, default));
-        Assert.False(await aliceUser.TrafficCameras.RemoveAsync(saved[0].Id, default));
-        Assert.Equal(["8205", "8205"], (await aliceUser.TrafficCameras.ListAsync(default)).Select(camera => camera.CameraId));
-        Assert.Equal(summit.Name, Assert.Single(await bobUser.TrafficCameras.ListAsync(default)).Name);
-        Assert.Equal([alice, alice, alice, bob, alice], published.Owners);
+        Assert.Empty(bobSaw);
+        Assert.Equal((false, AddTrafficCameraResult.Added), (bobRemoved, bobAdded));
+        Assert.Equal((true, false), (removed, removedAgain));
+        Assert.Equal(["8205", "8205"], (await cameras.ListAsync(default)).Select(camera => camera.CameraId));
+        Assert.Equal(Summit.Name, Assert.Single(await bobCameras.ListAsync(default)).Name);
+        var (alice, bob) = (owners.AliceId, owners.BobId);
+        Assert.Equal([alice, alice, alice, bob, alice], owners.Published.Owners);
     }
 
     [PostgresFact]
     public async Task EachOwnerCanSaveAtMostTwelveCameras()
     {
+        // Arrange
         await using var database = await postgres.CreateEmptyAsync();
-        var factory = await MigrateAsync(database);
-        var users = new AppUserStore(factory, new FakeTimeProvider());
-        var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
-        var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
-        var published = new Published();
-        await using var services = UserServices(database, published);
-        await using var aliceUser = await OpenAsync(services, alice);
-        await using var bobUser = await OpenAsync(services, bob);
-
+        await using var owners = await TwoOwners.OpenAsync(database);
+        var cameras = owners.Alice.TrafficCameras;
+        var filled = new List<AddTrafficCameraResult>();
         for (var index = 1; index <= ITrafficCameras.MaxCameras; index++)
-            Assert.Equal(AddTrafficCameraResult.Added,
-                (await aliceUser.TrafficCameras.AddAsync(Source, new($"{index}", $"Camera {index}"), default)).Outcome);
+            filled.Add((await cameras.AddAsync(Source, new($"{index}", $"Camera {index}"), default)).Outcome);
+        var atLimit = new[]
+        {
+            (await cameras.AddAsync(Source, new("13", "Camera 13"), default)).Outcome,
+            (await cameras.AddAsync(Source, new("1", "Camera 1"), default)).Outcome,
+            (await owners.Bob.TrafficCameras.AddAsync(Source, new("13", "Camera 13"), default)).Outcome,
+        };
+        var countAtLimit = (await cameras.ListAsync(default)).Count;
+        var publishedAtLimit = owners.Published.Owners.Count;
+        var removed = await cameras.RemoveAsync((await cameras.ListAsync(default))[0].Id, default);
 
-        Assert.Equal(AddTrafficCameraResult.LimitReached, (await aliceUser.TrafficCameras.AddAsync(Source, new("13", "Camera 13"), default)).Outcome);
-        Assert.Equal(AddTrafficCameraResult.AlreadySaved, (await aliceUser.TrafficCameras.AddAsync(Source, new("1", "Camera 1"), default)).Outcome);
-        Assert.Equal(AddTrafficCameraResult.Added, (await bobUser.TrafficCameras.AddAsync(Source, new("13", "Camera 13"), default)).Outcome);
-        Assert.Equal(ITrafficCameras.MaxCameras, (await aliceUser.TrafficCameras.ListAsync(default)).Count);
-        Assert.Equal(ITrafficCameras.MaxCameras + 1, published.Owners.Count);
+        // Act
+        var addedAfterRemoval = (await cameras.AddAsync(Source, new("13", "Camera 13"), default)).Outcome;
 
-        var first = (await aliceUser.TrafficCameras.ListAsync(default))[0];
-        Assert.True(await aliceUser.TrafficCameras.RemoveAsync(first.Id, default));
-        Assert.Equal(AddTrafficCameraResult.Added, (await aliceUser.TrafficCameras.AddAsync(Source, new("13", "Camera 13"), default)).Outcome);
-        Assert.Equal("13", (await aliceUser.TrafficCameras.ListAsync(default))[^1].CameraId);
+        // Assert
+        Assert.All(filled, outcome => Assert.Equal(AddTrafficCameraResult.Added, outcome));
+        Assert.Equal([AddTrafficCameraResult.LimitReached, AddTrafficCameraResult.AlreadySaved, AddTrafficCameraResult.Added], atLimit);
+        Assert.Equal((ITrafficCameras.MaxCameras, ITrafficCameras.MaxCameras + 1), (countAtLimit, publishedAtLimit));
+        Assert.True(removed);
+        Assert.Equal(AddTrafficCameraResult.Added, addedAfterRemoval);
+        Assert.Equal("13", (await cameras.ListAsync(default))[^1].CameraId);
     }
 
     [PostgresFact]
     public async Task NearbyResortCamerasAreOffUntilEachOwnerTurnsThemOn()
     {
+        // Arrange
         await using var database = await postgres.CreateEmptyAsync();
-        var factory = await MigrateAsync(database);
-        var users = new AppUserStore(factory, new FakeTimeProvider());
-        var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
-        var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
-        var published = new Published();
-        await using var services = UserServices(database, published);
-        await using var aliceUser = await OpenAsync(services, alice);
-        await using var bobUser = await OpenAsync(services, bob);
+        await using var owners = await TwoOwners.OpenAsync(database);
+        var preferences = owners.Alice.TrafficPreferences;
+        var initially = await preferences.ReadNearbyResortCamerasAsync(default);
+        await preferences.SetNearbyResortCamerasAsync(false, default);
+        var publishedWhileOff = owners.Published.Preferences.Count;
+        await preferences.SetNearbyResortCamerasAsync(true, default);
+        await preferences.SetNearbyResortCamerasAsync(true, default);
+        var (aliceOn, bobOn) = (await preferences.ReadNearbyResortCamerasAsync(default),
+            await owners.Bob.TrafficPreferences.ReadNearbyResortCamerasAsync(default));
 
-        Assert.False(await aliceUser.TrafficPreferences.ReadNearbyResortCamerasAsync(default));
-        await aliceUser.TrafficPreferences.SetNearbyResortCamerasAsync(false, default);
-        Assert.Empty(published.Preferences);
+        // Act
+        await preferences.SetNearbyResortCamerasAsync(false, default);
 
-        await aliceUser.TrafficPreferences.SetNearbyResortCamerasAsync(true, default);
-        await aliceUser.TrafficPreferences.SetNearbyResortCamerasAsync(true, default);
-        Assert.True(await aliceUser.TrafficPreferences.ReadNearbyResortCamerasAsync(default));
-        Assert.False(await bobUser.TrafficPreferences.ReadNearbyResortCamerasAsync(default));
-
-        await aliceUser.TrafficPreferences.SetNearbyResortCamerasAsync(false, default);
-        Assert.False(await aliceUser.TrafficPreferences.ReadNearbyResortCamerasAsync(default));
-        Assert.Equal([alice, alice], published.Preferences);
+        // Assert
+        Assert.False(initially);
+        Assert.Equal(0, publishedWhileOff);
+        Assert.Equal((true, false), (aliceOn, bobOn));
+        Assert.False(await preferences.ReadNearbyResortCamerasAsync(default));
+        Assert.Equal([owners.AliceId, owners.AliceId], owners.Published.Preferences);
     }
 
     [PostgresFact]
     public async Task CamerasLiveInTheTrafficSchema()
     {
+        // Arrange
         await using var database = await postgres.CreateEmptyAsync();
         var factory = await MigrateAsync(database);
         await using var db = await factory.CreateDbContextAsync();
 
+        // Act
         var tables = await db.Database.SqlQuery<string>($"""
             SELECT table_schema || '.' || table_name AS "Value" FROM information_schema.tables
             WHERE table_schema = 'traffic' ORDER BY 1
             """).ToListAsync();
+
+        // Assert
         Assert.Equal(["traffic.__ef_migrations_traffic", "traffic.cameras", "traffic.preferences"], tables);
     }
 
@@ -156,6 +167,39 @@ public sealed class TrafficCamerasTests(PostgresFixture postgres)
 
     private static async Task<IOpenTayOsUser> OpenAsync(IServiceProvider services, Guid owner) =>
         await services.GetRequiredService<IOwnerScopeFactory>().OpenUserAsync(owner, default);
+
+    /// <summary>Alice and Bob, opened against a migrated database, with the changes published to them.</summary>
+    private sealed class TwoOwners(ServiceProvider services, IOpenTayOsUser alice, IOpenTayOsUser bob, Guid aliceId, Guid bobId, Published published)
+        : IAsyncDisposable
+    {
+        public IOpenTayOsUser Alice => alice;
+
+        public IOpenTayOsUser Bob => bob;
+
+        public Guid AliceId => aliceId;
+
+        public Guid BobId => bobId;
+
+        public Published Published => published;
+
+        public static async Task<TwoOwners> OpenAsync(PostgresTestDatabase database)
+        {
+            var factory = await MigrateAsync(database);
+            var users = new AppUserStore(factory, new FakeTimeProvider());
+            var aliceId = await users.ResolveAsync("https://login.example.test", "alice", null, default);
+            var bobId = await users.ResolveAsync("https://login.example.test", "bob", null, default);
+            var published = new Published();
+            var services = UserServices(database, published);
+            return new TwoOwners(services, await TrafficCamerasTests.OpenAsync(services, aliceId), await TrafficCamerasTests.OpenAsync(services, bobId), aliceId, bobId, published);
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await bob.DisposeAsync();
+            await alice.DisposeAsync();
+            await services.DisposeAsync();
+        }
+    }
 
     /// <summary>Records the owners told their saved cameras or Traffic choices changed.</summary>
     private sealed class Published : IOwnerChangePublisher

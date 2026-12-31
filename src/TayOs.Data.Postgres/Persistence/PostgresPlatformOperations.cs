@@ -45,4 +45,9 @@ internal sealed class PostgresPlatformOperations : IPlatformDatabaseOperations
     public int StoreDataProtectionKey(TayOsDbContext db, string friendlyName, string xml) =>
         db.Database.ExecuteSql(
             $"INSERT INTO data_protection_keys (\"FriendlyName\", \"Xml\") VALUES ({friendlyName}, {xml}) ON CONFLICT (\"FriendlyName\") DO NOTHING");
+
+    public Task<int> StoreImageHandleKeyAsync(TayOsDbContext db, ImageHandleKeyRecord key, CancellationToken ct) =>
+        db.Database.ExecuteSqlAsync(
+            $"INSERT INTO image_handle_keys (\"Id\", \"CreatedAtUtc\", \"ProtectedKey\") VALUES ({key.Id}, {key.CreatedAtUtc}, {key.ProtectedKey}) ON CONFLICT (\"Id\") DO NOTHING",
+            ct);
 }

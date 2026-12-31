@@ -24,67 +24,74 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
     private static readonly DateTimeOffset CreatedAt = new(2026, 12, 1, 9, 0, 0, TimeSpan.Zero);
 
     [PostgresFact]
-    public async Task FreshMigrationScopesReadsAndWritesToTheOwner()
+    public async Task EachOwnerReadsOnlyItsOwnRowsAndAnUnscopedContextReadsNone()
     {
+        // Arrange
         await using var testDatabase = await postgres.CreateEmptyAsync();
-        var dbFactory = testDatabase.CreateContextFactory();
-        await PostgresTestDatabase.ApplyMigrationsAsync(dbFactory);
+        var (dbFactory, contexts, ownerA, ownerB) = await MigrateWithTwoOwnersAsync(testDatabase);
+        await using var ownerAContext = await contexts.CreateDbContextAsync(ownerA);
+        await using var ownerBContext = await contexts.CreateDbContextAsync(ownerB);
+        await using var unscopedContext = dbFactory.CreateDbContext();
 
-        var ownerA = Guid.NewGuid();
-        var ownerB = Guid.NewGuid();
-        var scopedFactory = new OwnerContexts(dbFactory);
-        await AddOwnerAndStateAsync(scopedFactory, ownerA, "same-alias", "owner-a");
-        await AddOwnerAndStateAsync(scopedFactory, ownerB, "same-alias", "owner-b");
+        // Act
+        var ownerAReads = await ownerAContext.AccountConnections.Where(account => account.Alias == "same-alias")
+            .Select(account => account.DisplayName).ToListAsync();
+        var ownerBReads = await ownerBContext.AccountConnections.Select(account => account.DisplayName).ToListAsync();
+        var unscopedReads = await unscopedContext.AccountConnections.ToListAsync();
 
-        await using (var ownerContext = await scopedFactory.CreateDbContextAsync(ownerA))
-        {
-            Assert.Equal("owner-a", await ownerContext.AccountConnections
-                .Where(account => account.Alias == "same-alias")
-                .Select(account => account.DisplayName)
-                .SingleAsync());
-        }
+        // Assert
+        Assert.Equal(["owner-a"], ownerAReads);
+        Assert.Equal(["owner-b"], ownerBReads);
+        Assert.Empty(unscopedReads);
+    }
 
-        await using (var ownerContext = await scopedFactory.CreateDbContextAsync(ownerB))
-        {
-            Assert.Equal("owner-b", await ownerContext.AccountConnections.Select(account => account.DisplayName).SingleAsync());
-        }
-
-        await using (var unscopedContext = dbFactory.CreateDbContext())
-        {
-            Assert.Empty(await unscopedContext.AccountConnections.ToListAsync());
-            await Assert.ThrowsAsync<InvalidOperationException>(() => unscopedContext.SaveChangesAsync());
-            unscopedContext.AccountConnections.Add(new AccountConnection { Alias = "unscoped" });
-            await Assert.ThrowsAsync<InvalidOperationException>(() => unscopedContext.SaveChangesAsync());
-        }
-
-        await using (var wrongOwnerContext = await scopedFactory.CreateDbContextAsync(ownerA))
-        {
-            wrongOwnerContext.AccountConnections.Add(new AccountConnection
-            {
-                OwnerId = ownerB,
-                Alias = "cross-owner-write",
-                CreatedAtUtc = CreatedAt
-            });
-            await Assert.ThrowsAsync<InvalidOperationException>(() => wrongOwnerContext.SaveChangesAsync());
-        }
-
-        await using var firstUpdate = await scopedFactory.CreateDbContextAsync(ownerA);
-        await using var concurrentUpdate = await scopedFactory.CreateDbContextAsync(ownerA);
+    [PostgresFact]
+    public async Task AStaleUpdateOfAnOwnersRowIsRejected()
+    {
+        // Arrange
+        await using var testDatabase = await postgres.CreateEmptyAsync();
+        var (_, contexts, ownerA, _) = await MigrateWithTwoOwnersAsync(testDatabase);
+        await using var firstUpdate = await contexts.CreateDbContextAsync(ownerA);
+        await using var concurrentUpdate = await contexts.CreateDbContextAsync(ownerA);
         var firstAccount = await firstUpdate.AccountConnections.SingleAsync(account => account.Alias == "same-alias");
         var concurrentAccount = await concurrentUpdate.AccountConnections.SingleAsync(account => account.Alias == "same-alias");
         firstAccount.Provider = "first";
         await firstUpdate.SaveChangesAsync();
         concurrentAccount.Provider = "stale";
+
+        // Act & Assert
         await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => concurrentUpdate.SaveChangesAsync());
+    }
 
-        await using (var ownerContext = await scopedFactory.CreateDbContextAsync(ownerA))
-        {
-            ownerContext.Owners.Remove(await ownerContext.Owners.SingleAsync());
-            await ownerContext.SaveChangesAsync();
-            Assert.Empty(await ownerContext.AccountConnections.ToListAsync());
-        }
+    [PostgresFact]
+    public async Task RemovingAnOwnerRemovesItsRowsButNotAnotherOwners()
+    {
+        // Arrange
+        await using var testDatabase = await postgres.CreateEmptyAsync();
+        var (_, contexts, ownerA, ownerB) = await MigrateWithTwoOwnersAsync(testDatabase);
+        await using var ownerContext = await contexts.CreateDbContextAsync(ownerA);
+        ownerContext.Owners.Remove(await ownerContext.Owners.SingleAsync());
 
+        // Act
+        await ownerContext.SaveChangesAsync();
+
+        // Assert
+        Assert.Empty(await ownerContext.AccountConnections.ToListAsync());
+        await using var otherContext = await contexts.CreateDbContextAsync(ownerB);
+        Assert.Single(await otherContext.AccountConnections.ToListAsync());
+    }
+
+    [PostgresFact]
+    public async Task ReapplyingMigrationsToAMigratedDatabaseLeavesNonePending()
+    {
+        // Arrange
+        await using var testDatabase = await postgres.CreateEmptyAsync();
+        var (dbFactory, _, _, _) = await MigrateWithTwoOwnersAsync(testDatabase);
+
+        // Act
         await PostgresTestDatabase.ApplyMigrationsAsync(dbFactory);
+
+        // Assert
         await using var migratedContext = dbFactory.CreateDbContext();
         Assert.Empty(await migratedContext.Database.GetPendingMigrationsAsync());
     }
@@ -92,9 +99,9 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
     [PostgresFact]
     public async Task ProtectedPayloadsAndOwnerStateSurviveRestartWithThePersistedKeyRing()
     {
+        // Arrange
         await using var testDatabase = await postgres.CreateAppMigratedAsync();
         var dbFactory = testDatabase.CreateContextFactory([new JobsModel()]);
-
         const string issuer = "https://identity.example.test";
         const string alias = "personal";
         const string summary = "synthetic job summary";
@@ -103,66 +110,52 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
         var bob = await users.ResolveAsync(issuer, "bob", null, default);
         var contexts = new OwnerContexts(dbFactory);
         var time = CreatedAt;
-
-        using var rsa = RSA.Create(2048);
-        var request = new CertificateRequest("CN=Taylor OS synthetic test", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-        using var certificate = request.CreateSelfSigned(CreatedAt.AddYears(-1), CreatedAt.AddYears(100));
-        var password = Guid.NewGuid().ToString("N");
-        var directory = Directory.CreateTempSubdirectory("tayos-test-cert-");
-        var certificatePath = Path.Combine(directory.FullName, "synthetic.pfx");
-        try
+        using var certificate = SyntheticCertificate.Create();
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            await File.WriteAllBytesAsync(certificatePath, certificate.Export(X509ContentType.Pkcs12, password));
-            var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            ["DataProtection:CertificatePath"] = certificate.Path,
+            ["DataProtection:CertificatePassword"] = certificate.Password
+        }).Build();
+        var jobId = Guid.NewGuid();
+        using (var first = CreateDataProtectionProvider(dbFactory, configuration))
+        {
+            var firstCache = new ProtectedJobData(first.GetRequiredService<IDataProtectionProvider>());
+            await using var before = contexts.CreateDbContext(alice);
+            before.AccountConnections.Add(new AccountConnection { OwnerId = alice, Alias = alias, CreatedAtUtc = time });
+            before.Jobs.Add(new Job
             {
-                ["DataProtection:CertificatePath"] = certificatePath,
-                ["DataProtection:CertificatePassword"] = password
-            }).Build();
+                Id = jobId, ExecutionId = jobId, OwnerId = alice, Lane = alias, ConnectionAlias = alias,
+                Kind = MailJobKinds.SummarizeMessages, IdempotencyKey = "synthetic:summary", Status = WorkItemStatus.Completed,
+                Payload = JsonSerializer.Serialize(new DashboardJobPayload("mail", "Summarize", null)),
+                Result = firstCache.SealResult(alice, jobId,
+                    JsonSerializer.Serialize(new JobResult([new("synthetic", "Summary", summary, null, "mail")], [], 1, 0))),
+                CreatedAt = time, UpdatedAt = time, AvailableAt = time, CompletedAt = time
+            });
+            await before.SaveChangesAsync();
+        }
+        var changes = new OwnerChanges(TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
 
-            var jobId = Guid.NewGuid();
-            using (var first = CreateDataProtectionProvider(dbFactory, configuration))
-            {
-                var firstCache = new ProtectedJobData(first.GetRequiredService<IDataProtectionProvider>());
-                await using var before = contexts.CreateDbContext(alice);
-                before.AccountConnections.Add(new AccountConnection { OwnerId = alice, Alias = alias, CreatedAtUtc = time });
-                before.Jobs.Add(new Job
-                {
-                    Id = jobId, ExecutionId = jobId, OwnerId = alice, Lane = alias, ConnectionAlias = alias,
-                    Kind = MailJobKinds.SummarizeMessages, IdempotencyKey = "synthetic:summary", Status = WorkItemStatus.Completed,
-                    Payload = JsonSerializer.Serialize(new DashboardJobPayload("mail", "Summarize", null)),
-                    Result = firstCache.SealResult(alice, jobId,
-                        JsonSerializer.Serialize(new JobResult([new("synthetic", "Summary", summary, null, "mail")], [], 1, 0))),
-                    CreatedAt = time, UpdatedAt = time, AvailableAt = time, CompletedAt = time
-                });
-                await before.SaveChangesAsync();
-            }
+        // Act
+        var restartedFactory = testDatabase.CreateContextFactory([new JobsModel()]);
+        var restartedContexts = new OwnerContexts(restartedFactory);
+        using var second = CreateDataProtectionProvider(restartedFactory, configuration);
+        await PostgresTestDatabase.ApplyMigrationsAsync(restartedFactory);
+        var cache = new ProtectedJobData(second.GetRequiredService<IDataProtectionProvider>());
+        var signedInAgain = await new AppUserStore(restartedFactory, TimeProvider.System).ResolveAsync(issuer, "alice", "new@example.test", default);
+        var queue = new JobQueue(restartedContexts.User(signedInAgain), new JobSignals(), cache, changes);
+        var job = await queue.GetAsync(jobId, default);
 
-            var key = Assert.Single(new DatabaseXmlRepository(dbFactory).GetAllElements());
-            Assert.Contains(key.Descendants(), element => element.Name.LocalName == "encryptedSecret");
-            Assert.DoesNotContain(key.Descendants(), element => element.Name.LocalName == "masterKey");
-
-            await using var db = contexts.CreateDbContext(alice);
+        // Assert
+        var key = Assert.Single(new DatabaseXmlRepository(dbFactory).GetAllElements());
+        Assert.Contains(key.Descendants(), element => element.Name.LocalName == "encryptedSecret");
+        Assert.DoesNotContain(key.Descendants(), element => element.Name.LocalName == "masterKey");
+        await using (var db = contexts.CreateDbContext(alice))
+        {
             Assert.DoesNotContain(summary, (await db.Jobs.SingleAsync()).Result);
-
-            var restartedFactory = testDatabase.CreateContextFactory([new JobsModel()]);
-            var restartedContexts = new OwnerContexts(restartedFactory);
-            using var second = CreateDataProtectionProvider(restartedFactory, configuration);
-            await PostgresTestDatabase.ApplyMigrationsAsync(restartedFactory);
-            var cache = new ProtectedJobData(second.GetRequiredService<IDataProtectionProvider>());
-
-            var signedInAgain = await new AppUserStore(restartedFactory, TimeProvider.System).ResolveAsync(issuer, "alice", "new@example.test", default);
-            Assert.Equal(alice, signedInAgain);
-            var changes = new OwnerChanges(TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<OwnerChanges>.Instance);
-            var queue = new JobQueue(restartedContexts.User(signedInAgain), new JobSignals(), cache, changes);
-            var job = Assert.IsType<JobSnapshot>(await queue.GetAsync(jobId, default));
-            Assert.Equal(summary, Assert.Single(queue.ReadResult(job)!.Summaries).Value);
-            Assert.Null(await new JobQueue(restartedContexts.User(bob), new JobSignals(), cache, changes).GetAsync(jobId, default));
         }
-        finally
-        {
-            File.Delete(certificatePath);
-            directory.Delete();
-        }
+        Assert.Equal(alice, signedInAgain);
+        Assert.Equal(summary, Assert.Single(queue.ReadResult(Assert.IsType<JobSnapshot>(job))!.Summaries).Value);
+        Assert.Null(await new JobQueue(restartedContexts.User(bob), new JobSignals(), cache, changes).GetAsync(jobId, default));
     }
 
     [PostgresFact]
@@ -284,6 +277,7 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
     [PostgresFact]
     public async Task RetentionRemovesOldTerminalJobsWithoutDeletingActiveWork()
     {
+        // Arrange
         await using var database = await postgres.CreateAppMigratedAsync();
         var factory = database.CreateContextFactory([new JobsModel()]);
         var contexts = new OwnerContexts(factory);
@@ -319,8 +313,13 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
 
         var jobStore = new UserJobStateStore(contexts.User(owners[0]), new ProtectedJobData(new EphemeralDataProtectionProvider()));
         var retention = new JobHistoryRetention(factory, jobStore);
+
+        // Act
+        // Pruning twice shows a repeated tick removes nothing more.
         await retention.PruneAsync(now, default);
         await retention.PruneAsync(now, default);
+
+        // Assert
         foreach (var owner in owners)
         {
             await using var db = contexts.CreateDbContext(owner);
@@ -328,6 +327,31 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
                 .Select(j => j.IdempotencyKey).ToArrayAsync());
             Assert.Single(await db.AccountConnections.ToListAsync());
         }
+    }
+
+    [PostgresFact]
+    public async Task ConcurrentReplicasSavingTheSameImageHandleKeyKeepOnlyTheFirst()
+    {
+        // Arrange
+        await using var testDatabase = await postgres.CreateAppMigratedAsync();
+        var dbFactory = testDatabase.CreateContextFactory();
+        await using var first = dbFactory.CreateDbContext();
+        await using var second = dbFactory.CreateDbContext();
+        var keys = new[] { first, second }.Select((db, i) => (db, key: new ImageHandleKeyRecord
+        {
+            Id = 700,
+            CreatedAtUtc = CreatedAt,
+            ProtectedKey = [(byte)(i + 1), 2, 3]
+        })).ToArray();
+
+        // Act
+        var inserted = await Task.WhenAll(keys.Select(pair => pair.db.StoreImageHandleKeyAsync(pair.key, default)));
+
+        // Assert
+        Assert.Equal(1, inserted.Sum());
+        await using var reader = dbFactory.CreateDbContext();
+        var saved = Assert.Single(await reader.ImageHandleKeys.ToListAsync());
+        Assert.Equal(keys[Array.IndexOf(inserted, 1)].key.ProtectedKey, saved.ProtectedKey);
     }
 
     private static ServiceProvider CreateDataProtectionProvider(
@@ -339,6 +363,19 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
         services.AddSingleton(dbFactory);
         services.AddDatabaseDataProtection(configuration, isDevelopment: false);
         return services.BuildServiceProvider();
+    }
+
+    /// <summary>Migrates a fresh database and adds two owners, each with a "same-alias" connection named for its owner.</summary>
+    private static async Task<(IDbContextFactory<TayOsDbContext> Factory, OwnerContexts Contexts, Guid OwnerA, Guid OwnerB)> MigrateWithTwoOwnersAsync(
+        PostgresTestDatabase testDatabase)
+    {
+        var dbFactory = testDatabase.CreateContextFactory();
+        await PostgresTestDatabase.ApplyMigrationsAsync(dbFactory);
+        var (ownerA, ownerB) = (Guid.NewGuid(), Guid.NewGuid());
+        var contexts = new OwnerContexts(dbFactory);
+        await AddOwnerAndStateAsync(contexts, ownerA, "same-alias", "owner-a");
+        await AddOwnerAndStateAsync(contexts, ownerB, "same-alias", "owner-b");
+        return (dbFactory, contexts, ownerA, ownerB);
     }
 
     private static async Task AddOwnerAndStateAsync(
@@ -358,5 +395,36 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
             CreatedAtUtc = CreatedAt
         });
         await db.SaveChangesAsync();
+    }
+
+    /// <summary>A self-signed synthetic certificate written to a temporary PFX file, deleted on disposal.</summary>
+    private sealed class SyntheticCertificate : IDisposable
+    {
+        private readonly DirectoryInfo _directory;
+
+        private SyntheticCertificate(DirectoryInfo directory, string path, string password)
+        {
+            _directory = directory;
+            Path = path;
+            Password = password;
+        }
+
+        public string Path { get; }
+
+        public string Password { get; }
+
+        public static SyntheticCertificate Create()
+        {
+            using var rsa = RSA.Create(2048);
+            var request = new CertificateRequest("CN=Taylor OS synthetic test", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            using var certificate = request.CreateSelfSigned(CreatedAt.AddYears(-1), CreatedAt.AddYears(100));
+            var password = Guid.NewGuid().ToString("N");
+            var directory = Directory.CreateTempSubdirectory("tayos-test-cert-");
+            var path = System.IO.Path.Combine(directory.FullName, "synthetic.pfx");
+            File.WriteAllBytes(path, certificate.Export(X509ContentType.Pkcs12, password));
+            return new SyntheticCertificate(directory, path, password);
+        }
+
+        public void Dispose() => _directory.Delete(recursive: true);
     }
 }

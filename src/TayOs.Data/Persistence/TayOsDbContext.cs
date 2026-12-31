@@ -40,6 +40,8 @@ internal sealed class TayOsDbContext(
 
     public DbSet<DataProtectionKeyRecord> DataProtectionKeys => Set<DataProtectionKeyRecord>();
 
+    internal DbSet<ImageHandleKeyRecord> ImageHandleKeys => Set<ImageHandleKeyRecord>();
+
     private IPlatformDatabaseOperations Operations => operations
         ?? throw new InvalidOperationException("No platform database operations were configured for this context.");
 
@@ -62,12 +64,15 @@ internal sealed class TayOsDbContext(
     internal int StoreDataProtectionKey(string friendlyName, string xml) =>
         Operations.StoreDataProtectionKey(this, friendlyName, xml);
 
+    internal Task<int> StoreImageHandleKeyAsync(ImageHandleKeyRecord key, CancellationToken ct) =>
+        Operations.StoreImageHandleKeyAsync(this, key, ct);
+
     protected override void ConfigurePlatform(ModelBuilder modelBuilder)
     {
         MapPlatformTables(modelBuilder);
 
         // Applied in a fixed order. The base context adds the owner filter to every owned entity afterwards; the owner
-        // and data protection key configurations take this context for their own filters.
+        // data protection key and image handle key configurations take this context for their own filters.
         modelBuilder.ApplyConfiguration(new OwnerRecordConfiguration(this));
         modelBuilder.ApplyConfiguration(new AppUserConfiguration());
         modelBuilder.ApplyConfiguration(new ProviderOptInConfiguration());
@@ -80,6 +85,7 @@ internal sealed class TayOsDbContext(
         modelBuilder.ApplyConfiguration(new ConnectionCacheGenerationConfiguration());
 
         modelBuilder.ApplyConfiguration(new DataProtectionKeyConfiguration(this));
+        modelBuilder.ApplyConfiguration(new ImageHandleKeyConfiguration(this));
     }
 
     protected override void ValidateUnownedChange(EntityEntry entry, Guid ownerId)
@@ -115,4 +121,7 @@ internal interface IPlatformDatabaseOperations
     Task LockTokenRefreshAsync(TayOsDbContext db, string connectionId, CancellationToken ct);
     bool IsUniqueViolation(DbUpdateException exception, string constraintName);
     int StoreDataProtectionKey(TayOsDbContext db, string friendlyName, string xml);
+
+    /// <summary>Inserts the key unless one with its ID exists. Returns the number of rows inserted.</summary>
+    Task<int> StoreImageHandleKeyAsync(TayOsDbContext db, ImageHandleKeyRecord key, CancellationToken ct);
 }

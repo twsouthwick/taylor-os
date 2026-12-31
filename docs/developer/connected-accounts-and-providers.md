@@ -59,6 +59,17 @@ revision for a credential update and raises `ReconnectRequired`; it does not rem
 connection. A 403 is returned to the provider to interpret because it can mean valid credentials
 lack access to just one resource.
 
+If the server's API is a WebSocket that authenticates with a first message, capture
+`ICredentialSocketConnector` from `context.Host.Features` while your link runs; the host exposes it
+only to credential accounts during binding, not to token-source providers. `OpenAsync` takes a path
+relative to the account's address and uses the same transport, pin and origin checks, with `ws` or
+`wss` derived from the address. The upgrade carries no credential. `SendCredentialJsonAsync` has the
+host add the stored secret (the Authorization parameter without its scheme, or the custom header's
+value) as a named property of a JSON object, so the provider never sees it; any received message that
+repeats the secret is refused, and every send rechecks the connection. Each socket has one 20-second
+total deadline and a 1 MiB cap on each message. A 401 on the upgrade marks the revision for a
+credential update, as for HTTP, and a 429 raises `Throttled`.
+
 Implement `ICredentialAccountExchange` when the submitted password must be exchanged at setup.
 Return only the credential issued by the server, never the password. Use
 `ICredentialAccountTokenSource` when a saved key must be exchanged for a short-lived authorization

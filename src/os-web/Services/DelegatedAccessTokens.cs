@@ -157,6 +157,13 @@ internal sealed class AccountBindingClients(ConnectedAccountSettings settings, I
             generation => credentialTokens.Remove(key, generation), header);
     }
 
+    public ICredentialSocketConnector? CreateCredentialSocketConnector(AccountGrant grant, ServerAccountCredential credential,
+        ICredentialAccountProvider? provider, Func<CancellationToken, Task> rejected, bool needsUpdate,
+        Func<CancellationToken, Task> checkConnection) =>
+        // A token source authenticates with an exchanged token, which the socket doesn't carry.
+        provider is null or ICredentialAccountTokenSource ? null
+            : credentials.CreateSocketConnector(credential, rejected, needsUpdate, checkConnection, provider.CredentialHeader);
+
     public (HttpClient Client, IAccessTokenSource Tokens, bool IsCurrentClient) CreateDelegatedClient(
         IProviderAccountStore store, AccountGrant grant, Func<CancellationToken, Task> checkConnection)
     {

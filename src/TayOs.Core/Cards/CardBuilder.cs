@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using TayOs.Images;
 
 namespace TayOs.Cards;
 
@@ -105,6 +106,20 @@ public sealed class CardBuilder
             throw new ArgumentOutOfRangeException(nameof(size));
 
         _body.Add(new Image(url, altText, size));
+        return this;
+    }
+
+    /// <summary>
+    /// Adds one of the owner's account images. Save the card with <see cref="CardWriter.Save"/> to keep the reference; the
+    /// card's JSON holds only a slot and the reference's alt text.
+    /// </summary>
+    public CardBuilder AccountImage(AccountImageReference source, ImageSize size = ImageSize.Auto)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (!Enum.IsDefined(size))
+            throw new ArgumentOutOfRangeException(nameof(size));
+
+        _body.Add(new AccountImage(source, ValidateText(source.AltText), size));
         return this;
     }
 
