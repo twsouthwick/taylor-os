@@ -1,4 +1,5 @@
 using TayOs.Plugins;
+using TayOs.Tasks;
 
 namespace TayOs.Provider.GitHub;
 
@@ -22,7 +23,8 @@ public static class GitHubExtensions
             const string provider = GitHubAccountProvider.ProviderId;
             return tayOs.AddDbModelPlugin<GitHubAccountModel>()
                 .AddAccountProvider<GitHubAccountProvider, GitHubAccountRow>(GitHubAccountProvider.ProviderKind,
-                    GitHubAccountProvider.ReadConfiguration, "GitHub activity and notifications.", [typeof(GitHubApi)])
+                    GitHubAccountProvider.ReadConfiguration, "GitHub activity, notifications, and tasks.",
+                    [typeof(GitHubApi), typeof(ITaskReadFeature)])
                 .AddAccountAccessArea(GitHubAccountProvider.Activity)
                 // The Notifications module takes over this definition, with the same ID, once it exists.
                 .AddAccountAccessArea(GitHubAccountProvider.Notifications)
@@ -31,6 +33,8 @@ public static class GitHubExtensions
                     [GitHubAccountProvider.ActivityScope], typeof(GitHubApi))
                 .AddAccountScopes(provider, NotificationsAccountAccess.ReadId,
                     [GitHubAccountProvider.NotificationsScope], typeof(GitHubApi))
+                .AddAccountScopes(provider, TasksAccountAccess.ReadId,
+                    [GitHubAccountProvider.ActivityScope], typeof(ITaskReadFeature))
                 .AddAccountScopes(provider, GitHubAccountProvider.PrivateRepositoriesAccessId,
                     [GitHubAccountProvider.PrivateRepositoriesScope], includesWriteAccess: true, typeof(GitHubApi))
                 .AddFeatureProvider<IAccountFeatureContext, GitHubAccountFeatures>()

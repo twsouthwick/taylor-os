@@ -186,7 +186,7 @@ public sealed class TasksTab : ControlPane
                 };
                 yield return PaneControl.For<TaskNotes, TaskNotesData>("task-conflict", PaneRegion.Detail,
                     new($"Current task: {latest.Fields.Title}", sourceLabel, latest.Fields.Notes,
-                        DetailStatus(latest, today), CanWrite(source) && !_submitting ? retry : null));
+                        DetailStatus(latest, today), CanWrite(source) && !_submitting ? retry : null) { Link = latest.Link });
             }
             else
                 yield return new PaneStateControl("task-conflict-refresh", PaneRegion.Detail, PaneStateKind.Notice,
@@ -211,7 +211,7 @@ public sealed class TasksTab : ControlPane
             yield return PaneControl.For<TaskNotes, TaskNotesData>("task-notes", PaneRegion.Detail,
                 new(active.Fields.Title, sourceLabel, active.Fields.Notes, DetailStatus(active, today),
                     CanWrite(source, active) ? CompletionButton(source, active) : null,
-                    CanWrite(source, active) ? EditButton(source, active) : null));
+                    CanWrite(source, active) ? EditButton(source, active) : null) { Link = active.Link });
     }
 
     // One line per row: "Overdue" already implies incomplete, and incomplete rows without a due date need no line.

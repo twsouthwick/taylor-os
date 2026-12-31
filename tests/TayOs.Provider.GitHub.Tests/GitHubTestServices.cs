@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 using TayOs.Plugins;
 using TayOs.Services;
@@ -40,12 +41,13 @@ internal static class GitHubTestServices
 
     /// <summary>Runs the account feature chain for a GitHub row, or for another provider's row, and returns the bound features.</summary>
     public static IFeatureCollection Bind(IServiceProvider services, bool gitHubRow = true, string accessToken = "token",
-        bool isCurrentClient = true)
+        bool isCurrentClient = true, ConnectedAccountAccess? access = null)
     {
         var row = gitHubRow
             ? ProviderAccountTestHost.DelegatedRow(tayOs => tayOs.AddGitHub(), ProviderId, "12345")
             : new OtherRow();
-        var context = new Context(services, new Tokens(accessToken), isCurrentClient, row);
+        var context = new Context(services, new Tokens(accessToken), isCurrentClient, row,
+            access ?? NotificationsAccountAccess.Read);
         services.GetRequiredService<IFeatureChain<IAccountFeatureContext>>().AddFeaturesAsync(context, default)
             .AsTask().GetAwaiter().GetResult();
         return context.Host.Features;
@@ -69,17 +71,19 @@ internal static class GitHubTestServices
 
     private sealed class OtherRow;
 
-    private sealed class Context(IServiceProvider services, IAccessTokenSource tokens, bool isCurrentClient, object row)
+    private sealed class Context(IServiceProvider services, IAccessTokenSource tokens, bool isCurrentClient, object row,
+        ConnectedAccountAccess access)
         : IAccountFeatureContext
     {
         public IConnectedAccount Host { get; } = new Account();
         public IServiceProvider Services => services;
-        public ConnectedAccountAccess Access => NotificationsAccountAccess.Read;
+        public ConnectedAccountAccess Access => access;
         public Guid Revision => Guid.Empty;
         public IAccessTokenSource Tokens => tokens;
         public HttpClient Http => throw new InvalidOperationException("GitHub uses its named API client.");
         public bool IsCurrentClient => isCurrentClient;
-        public bool Allows(Type feature) => true;
+        public bool Allows(Type feature) => services.GetRequiredService<IOptions<ConnectedAccountScopeOptions>>().Value.Requests
+            .Any(request => request.Provider == ProviderId && access.Contains(request.Access) && request.Features.Contains(feature));
         public TRow? ProviderRow<TRow>() where TRow : class => row as TRow;
     }
 
