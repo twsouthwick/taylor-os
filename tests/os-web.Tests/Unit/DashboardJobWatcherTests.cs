@@ -292,9 +292,11 @@ public sealed class DashboardJobWatcherTests
         var changes = CreateChanges();
         var orchestrator = Substitute.For<IAgentOrchestratorService>();
         var reads = 0;
+        var unexpectedRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         orchestrator.GetAllAsync(Arg.Any<CancellationToken>()).Returns(_ =>
         {
-            Interlocked.Increment(ref reads);
+            if (Interlocked.Increment(ref reads) > 1)
+                unexpectedRead.TrySetResult();
             return Task.FromResult(Snapshot("job"));
         });
         await using var watcher = new DashboardJobWatcher(NullLogger.Instance, TransientFailures);
@@ -308,8 +310,11 @@ public sealed class DashboardJobWatcherTests
         changes.Publish(owner, MailChangeTopics.Inbox());
         changes.Publish(owner, ChangeTopic.Account("personal"));
         changes.Publish(Guid.NewGuid(), ChangeTopic.Jobs);
+        // Wakes run asynchronously, so give an unintended refresh time to start before disposal could cancel it.
+        var woke = await Task.WhenAny(unexpectedRead.Task, Task.Delay(TimeSpan.FromMilliseconds(250))) == unexpectedRead.Task;
 
         // Assert
+        Assert.False(woke);
         Assert.Equal(1, reads);
     }
 

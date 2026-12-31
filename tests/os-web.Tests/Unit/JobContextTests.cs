@@ -166,15 +166,18 @@ public sealed class JobContextTests
     public async Task ProgressThatCantBePersistedWithTheLeaseCancelsAndKeepsTheLastCheckpoint()
     {
         // Arrange
+        var saved = Partial with { SuccessfulSteps = 2 };
         _queue.ReadResult(_job).Returns(Partial);
+        _queue.CheckpointAsync(_job, 2, 75, "Saved second step.", saved, default).Returns(true);
         var execution = TestUsers.Execution(_job, _queue);
+        await execution.ReportAsync(2, 75, "Saved second step.", saved, default);
 
         // Act
-        var error = await Record.ExceptionAsync(() => execution.ReportAsync(3, 90, "Lease lost.", Partial, default));
+        var error = await Record.ExceptionAsync(() => execution.ReportAsync(3, 90, "Lease lost.", saved, default));
 
         // Assert
         Assert.IsType<OperationCanceledException>(error);
-        Assert.Equal((1, 50), (execution.Checkpoint, execution.Progress));
+        Assert.Equal((2, 75), (execution.Checkpoint, execution.Progress));
     }
 
     [Theory]
