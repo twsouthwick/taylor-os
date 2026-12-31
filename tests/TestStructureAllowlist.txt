@@ -60,8 +60,6 @@ TayOs.Panes.Tests/Weather/WeatherTodayCardTests.cs
 TayOs.Panes.Tests/Workstreams/JobComponentTests.cs
 TayOs.Panes.Tests/Workstreams/JobLogStateTests.cs
 TayOs.Panes.Tests/Workstreams/TasksTabTests.cs
-TayOs.Today.Tests/TodayPaperCurationTests.cs
-TayOs.Today.Tests/TodayPaperScheduleTests.cs
 os-web.Tests/AccountSetupBrowserTests.cs
 os-web.Tests/AgentModuleCompositionTests.cs
 os-web.Tests/AutheliaDevelopmentTests.cs

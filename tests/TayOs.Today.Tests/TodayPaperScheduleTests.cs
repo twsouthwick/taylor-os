@@ -16,36 +16,46 @@ public sealed class TodayPaperDailyScheduleTests
     private static readonly TimeZoneInfo Pacific = TimeZoneInfo.FindSystemTimeZoneById("America/Los_Angeles");
     private static readonly TimeOnly Six = new(6, 0);
 
-    [Fact]
-    public void DaylightSavingChangesKeepTheLocalRunTime()
+    [Theory]
+    [InlineData(3, 7, 6, 0, 14, 0)]
+    [InlineData(3, 8, 6, 0, 13, 0)]
+    [InlineData(3, 8, 2, 30, 10, 0)] // Skipped times run at the first valid time.
+    [InlineData(3, 8, 2, 5, 10, 0)]
+    [InlineData(11, 1, 1, 30, 8, 30)] // Repeated times run at the first occurrence.
+    public void DaylightSavingChangesKeepTheLocalRunTime(
+        int month, int day, int localHour, int localMinute, int utcHour, int utcMinute)
     {
-        // 2026-03-08 springs forward and 2026-11-01 falls back in Pacific time.
-        Assert.Equal(new DateTimeOffset(2026, 3, 7, 14, 0, 0, TimeSpan.Zero), TodayPaperDailySchedule.RunTimeUtc(new(2026, 3, 7), Six, Pacific));
-        Assert.Equal(new DateTimeOffset(2026, 3, 8, 13, 0, 0, TimeSpan.Zero), TodayPaperDailySchedule.RunTimeUtc(new(2026, 3, 8), Six, Pacific));
-        // A skipped time runs at the first valid time after it; a repeated time runs at its first occurrence.
-        Assert.Equal(new DateTimeOffset(2026, 3, 8, 10, 0, 0, TimeSpan.Zero),
-            TodayPaperDailySchedule.RunTimeUtc(new(2026, 3, 8), new(2, 30), Pacific));
-        Assert.Equal(new DateTimeOffset(2026, 3, 8, 10, 0, 0, TimeSpan.Zero),
-            TodayPaperDailySchedule.RunTimeUtc(new(2026, 3, 8), new(2, 5), Pacific));
-        Assert.Equal(new DateTimeOffset(2026, 11, 1, 8, 30, 0, TimeSpan.Zero),
-            TodayPaperDailySchedule.RunTimeUtc(new(2026, 11, 1), new(1, 30), Pacific));
+        // Arrange
+        var date = new DateOnly(2026, month, day);
+        var localTime = new TimeOnly(localHour, localMinute);
+        var expected = new DateTimeOffset(2026, month, day, utcHour, utcMinute, 0, TimeSpan.Zero);
+
+        // Act
+        var runTime = TodayPaperDailySchedule.RunTimeUtc(date, localTime, Pacific);
+
+        // Assert
+        Assert.Equal(expected, runTime);
     }
 
-    [Fact]
-    public void ATickCuratesOnlyTodaysEditionOnceAndNeverBackfills()
+    [Theory]
+    [InlineData(11, 12, 0, 7, null, 11)] // Before the local run time.
+    [InlineData(11, 15, 0, 7, 11, 12)] // After downtime, without backfilling.
+    [InlineData(11, 15, 0, 11, null, 12)] // Today's edition was already handled.
+    [InlineData(12, 6, 30, null, 11, 12)] // Still the previous local day.
+    public void ATickCuratesOnlyTodaysEditionOnceAndNeverBackfills(
+        int utcDay, int utcHour, int utcMinute, int? lastDay, int? editionDay, int nextDay)
     {
-        var beforeSix = new DateTimeOffset(2026, 3, 11, 12, 0, 0, TimeSpan.Zero); // 05:00 PDT
-        Assert.Equal(new(null, new DateTimeOffset(2026, 3, 11, 13, 0, 0, TimeSpan.Zero)),
-            TodayPaperDailySchedule.Tick(beforeSix, Six, Pacific, new(2026, 3, 7)));
+        // Arrange
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 3, utcDay, utcHour, utcMinute, 0, TimeSpan.Zero));
+        DateOnly? lastEdition = lastDay is { } last ? new(2026, 3, last) : null;
+        DateOnly? expectedEdition = editionDay is { } edition ? new(2026, 3, edition) : null;
+        var nextDue = new DateTimeOffset(2026, 3, nextDay, 13, 0, 0, TimeSpan.Zero);
 
-        var afterSix = beforeSix.AddHours(3);
-        var tomorrow = new DateTimeOffset(2026, 3, 12, 13, 0, 0, TimeSpan.Zero);
-        Assert.Equal(new(new DateOnly(2026, 3, 11), tomorrow), TodayPaperDailySchedule.Tick(afterSix, Six, Pacific, new(2026, 3, 7)));
-        Assert.Equal(new(null, tomorrow), TodayPaperDailySchedule.Tick(afterSix, Six, Pacific, new(2026, 3, 11)));
+        // Act
+        var tick = TodayPaperDailySchedule.Tick(clock.GetUtcNow(), Six, Pacific, lastEdition);
 
-        // Late in the local evening it's still that local day, though UTC has moved on.
-        var lateEvening = new DateTimeOffset(2026, 3, 12, 6, 30, 0, TimeSpan.Zero); // 23:30 PDT on 03-11
-        Assert.Equal(new DateOnly(2026, 3, 11), TodayPaperDailySchedule.Tick(lateEvening, Six, Pacific, null).EditionDate);
+        // Assert
+        Assert.Equal(new(expectedEdition, nextDue), tick);
     }
 }
 
@@ -53,150 +63,211 @@ public sealed class TodayPaperDailyScheduleTests
 public sealed class TodayPaperSchedulerTests(PostgresFixture postgres)
 {
     private static readonly TimeZoneInfo Pacific = TimeZoneInfo.FindSystemTimeZoneById("America/Los_Angeles");
+    private static readonly DateTimeOffset BeforeDue = new(2026, 3, 7, 13, 0, 0, TimeSpan.Zero);
+    private static readonly DateOnly EditionDate = new(2026, 3, 7);
+    private static readonly TimeOnly Six = new(6, 0);
 
     [PostgresFact]
-    public async Task DailyCurationQueuesOncePerOwnerAndLocalDayAcrossTicksRestartsManualRunsAndDaylightSaving()
+    public async Task ConcurrentTicksQueueOneEditionForEachDueOwnerAndNoJobsForOtherOwners()
     {
+        // Arrange
         await using var database = await postgres.CreateEmptyAsync();
-        var factory = database.CreateContextFactory();
-        // 05:00 PST on Saturday 2026-03-07; daylight saving starts the next day.
-        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 3, 7, 13, 0, 0, TimeSpan.Zero));
-        var registrations = new ServiceCollection();
-        AddQueueServices(registrations, factory);
-        registrations.AddSingleton<TimeProvider>(clock);
-        AddToday(registrations);
-        await using var model = registrations.BuildServiceProvider();
-        factory = database.CreateContextFactory(model.GetServices<IDbModelBuilderPlugin>());
-        registrations.RemoveAll<IDbContextFactory<TayOsDbContext>>();
-        registrations.AddSingleton(factory);
-        await PostgresTestDatabase.ApplyMigrationsAsync(factory, registrations);
-        var owner = await CreateOwnerAsync(factory, "reader");
-        var paused = await CreateOwnerAsync(factory, "paused");
-        await CreateOwnerAsync(factory, "unscheduled");
-        await using var services = registrations.BuildServiceProvider();
+        var clock = new FakeTimeProvider(BeforeDue);
+        await using var services = await CreateServicesAsync(database, clock);
+        var factory = services.GetRequiredService<IDbContextFactory<TayOsDbContext>>();
         var users = services.GetRequiredService<IOwnerScopeFactory>();
-        await using var user = await users.OpenUserAsync(owner);
         var schedule = services.GetRequiredService<ITodayPaperSchedule>();
-        var orchestrator = user.Jobs;
-        await using (var pausedUser = await users.OpenUserAsync(paused))
+        await using var reader = await users.OpenUserAsync(await CreateOwnerAsync(factory, "reader"));
+        await using var otherReader = await users.OpenUserAsync(await CreateOwnerAsync(factory, "other-reader"));
+        await using var paused = await users.OpenUserAsync(await CreateOwnerAsync(factory, "paused"));
+        await using var later = await users.OpenUserAsync(await CreateOwnerAsync(factory, "later"));
+        await CreateOwnerAsync(factory, "unscheduled");
+        await schedule.SaveAsync(reader, true, Six, Pacific.Id, default);
+        await schedule.SaveAsync(otherReader, true, Six, Pacific.Id, default);
+        await schedule.SaveAsync(paused, true, Six, Pacific.Id, default);
+        await schedule.SaveAsync(paused, false, Six, Pacific.Id, default);
+        await schedule.SaveAsync(later, true, new(7, 0), Pacific.Id, default);
+        clock.Advance(TimeSpan.FromMinutes(90));
+
+        // Act
+        await Task.WhenAll(Scheduler(services).RunOnceAsync(default), Scheduler(services).RunOnceAsync(default));
+
+        // Assert
+        await using var db = await factory.CreateDbContextAsync();
+        var jobs = await db.Jobs.IgnoreQueryFilters().ToListAsync();
+        Assert.Equal(new[] { reader.Id, otherReader.Id }.Order(), jobs.Select(job => job.OwnerId).Order());
+        Assert.All(jobs, job =>
         {
-            await schedule.SaveAsync(pausedUser, true, new(5, 0), Pacific.Id, default);
-            await schedule.SaveAsync(pausedUser, false, new(5, 0), Pacific.Id, default);
-        }
-        var saved = await schedule.SaveAsync(user, true, new(6, 0), Pacific.Id, default);
-        Assert.Equal(new DateTimeOffset(2026, 3, 7, 14, 0, 0, TimeSpan.Zero), saved.NextDueUtc);
-
-        TodayPaperScheduler Scheduler() => new(users, services.GetRequiredService<ITodayPaperDueOwners>(),
-            services.GetRequiredService<TodayPaperDailyCuration>(), services.GetRequiredService<TodayPaperFailures>(), clock,
-            NullLogger<TodayPaperScheduler>.Instance);
-        await using var db = new OwnerContexts(factory).CreateDbContext(owner);
-        Task<List<Job>> Jobs() => db.Jobs.AsNoTracking().OrderBy(job => job.Sequence).ToListAsync();
-        Task Finish() => db.Jobs.ExecuteUpdateAsync(setters => setters.SetProperty(job => job.Status, WorkItemStatus.Completed));
-
-        await Scheduler().RunOnceAsync(default);
-        Assert.Empty(await Jobs());
-
-        // Repeated ticks, a second instance and a restart after the run time queue one job for the day.
-        clock.Advance(TimeSpan.FromHours(1.5));
-        await Task.WhenAll(Scheduler().RunOnceAsync(default), Scheduler().RunOnceAsync(default));
-        await Scheduler().RunOnceAsync(default);
-        var first = Assert.Single(await Jobs());
-        Assert.Equal(TodayPaperJobKinds.CurateTodayPaper, first.Kind);
-        Assert.Equal("request:today-paper-daily:2026-03-07", first.IdempotencyKey);
-        Assert.Equal(Pacific.Id, JsonDocument.Parse(first.Payload).RootElement.GetProperty("ZoneId").GetString());
-        var advanced = await schedule.ReadAsync(user, default);
-        Assert.Equal(new DateOnly(2026, 3, 7), advanced?.LastEditionDate);
+            Assert.Equal(TodayPaperJobKinds.CurateTodayPaper, job.Kind);
+            Assert.Equal("request:today-paper-daily:2026-03-07", job.IdempotencyKey);
+            using var payload = JsonDocument.Parse(job.Payload);
+            Assert.Equal(Pacific.Id, payload.RootElement.GetProperty("ZoneId").GetString());
+        });
+        var advanced = await schedule.ReadAsync(reader, default);
+        Assert.Equal(EditionDate, advanced?.LastEditionDate);
         Assert.Equal(new DateTimeOffset(2026, 3, 8, 13, 0, 0, TimeSpan.Zero), advanced?.NextDueUtc);
-
-        // A due run while a manual curation is active is acknowledged as that run.
-        await Finish();
-        var manual = await orchestrator.QueueAsync(new("manual", "today", "Curate", Detail: Pacific.Id,
-            Kind: TodayPaperJobKinds.CurateTodayPaper));
-        clock.SetUtcNow(new DateTimeOffset(2026, 3, 8, 13, 1, 0, TimeSpan.Zero));
-        await Scheduler().RunOnceAsync(default);
-        Assert.Equal([first.Id, Guid.Parse(manual.Id)], (await Jobs()).Select(job => job.Id));
-
-        // A manual edition already completed for the day satisfies the schedule.
-        await Finish();
-        var cache = services.GetRequiredService<ProtectedJobData>();
-        var preparedAt = new DateTimeOffset(2026, 3, 9, 12, 30, 0, TimeSpan.Zero);
-        var snapshot = new TodayPaperSnapshot(preparedAt, Pacific.Id, null, [], null,
-            new(preparedAt, "Proofs are due.", PaperLayout.FrontPage), []);
-        var result = JsonSerializer.Serialize(new JobResult([], [], 1, 0).WithSection(TodayPaperSnapshot.SectionName, snapshot));
-        var manualJob = Guid.Parse(manual.Id);
-        var execution = await db.Jobs.Where(job => job.Id == manualJob).Select(job => job.ExecutionId).SingleAsync();
-        await db.Jobs.Where(job => job.Id == manualJob).ExecuteUpdateAsync(setters => setters
-            .SetProperty(job => job.CompletedAt, preparedAt)
-            .SetProperty(job => job.Result, cache.SealResult(owner, execution, result)));
-        clock.SetUtcNow(new DateTimeOffset(2026, 3, 9, 13, 5, 0, TimeSpan.Zero));
-        await Scheduler().RunOnceAsync(default);
-        Assert.Equal(2, (await Jobs()).Count);
-        Assert.Equal(new DateOnly(2026, 3, 9), (await schedule.ReadAsync(user, default))?.LastEditionDate);
-
-        // After downtime, only today's edition is curated.
-        clock.SetUtcNow(new DateTimeOffset(2026, 3, 12, 20, 0, 0, TimeSpan.Zero));
-        await Scheduler().RunOnceAsync(default);
-        var jobs = await Jobs();
-        Assert.Equal(3, jobs.Count);
-        Assert.Equal("request:today-paper-daily:2026-03-12", jobs[^1].IdempotencyKey);
-
-        // Pausing stops new runs, even one already being queued, and other owners never get one. Manual curation still works.
-        await Finish();
-        await schedule.SaveAsync(user, false, new(6, 0), Pacific.Id, default);
-        clock.Advance(TimeSpan.FromDays(1));
-        await Scheduler().RunOnceAsync(default);
-        Assert.Equal(3, (await Jobs()).Count);
-        var curations = services.GetRequiredService<ITodayPaperCurations>();
-        await Assert.ThrowsAsync<InvalidOperationException>(() => curations.QueueDailyAsync(user, Pacific, new(2026, 3, 13), default));
-        await curations.QueueAsync(user, Pacific, default);
-        Assert.Equal(4, (await Jobs()).Count);
-        await using var everyone = await factory.CreateDbContextAsync();
-        Assert.Equal(4, await everyone.Jobs.IgnoreQueryFilters().CountAsync());
     }
 
     [PostgresFact]
-    public async Task AManualEditionForAnotherLocalDateDoesNotSatisfyTheSchedule()
+    public async Task ANewSchedulerDoesNotQueueAnEditionAlreadyRecordedThatDay()
     {
+        // Arrange
         await using var database = await postgres.CreateEmptyAsync();
-        var factory = database.CreateContextFactory();
-        var tokyo = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tokyo");
-        // 22:00 on Dec 22 in Los Angeles is 15:00 on Dec 23 in Tokyo; the Tokyo run is at 16:00.
-        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 23, 6, 0, 0, TimeSpan.Zero));
-        var registrations = new ServiceCollection();
-        AddQueueServices(registrations, factory);
-        registrations.AddSingleton<TimeProvider>(clock);
-        AddToday(registrations);
-        await using var model = registrations.BuildServiceProvider();
-        factory = database.CreateContextFactory(model.GetServices<IDbModelBuilderPlugin>());
-        registrations.RemoveAll<IDbContextFactory<TayOsDbContext>>();
-        registrations.AddSingleton(factory);
-        await PostgresTestDatabase.ApplyMigrationsAsync(factory, registrations);
+        var clock = new FakeTimeProvider(BeforeDue);
+        await using var services = await CreateServicesAsync(database, clock);
+        var factory = services.GetRequiredService<IDbContextFactory<TayOsDbContext>>();
         var owner = await CreateOwnerAsync(factory, "reader");
-        await using var services = registrations.BuildServiceProvider();
-        var users = services.GetRequiredService<IOwnerScopeFactory>();
-        await using var user = await users.OpenUserAsync(owner);
-        await services.GetRequiredService<ITodayPaperSchedule>().SaveAsync(user, true, new(16, 0), tokyo.Id, default);
+        await using var user = await services.GetRequiredService<IOwnerScopeFactory>().OpenUserAsync(owner);
+        var schedule = services.GetRequiredService<ITodayPaperSchedule>();
+        await schedule.SaveAsync(user, true, Six, Pacific.Id, default);
+        clock.Advance(TimeSpan.FromMinutes(90));
+        await Scheduler(services).RunOnceAsync(default);
+        await using var restarted = await CreateServicesAsync(database, clock, migrate: false);
 
-        // A manual Dec 22 edition prepared in Los Angeles, just before the Tokyo run.
-        var orchestrator = user.Jobs;
-        clock.Advance(TimeSpan.FromMinutes(30));
-        var manual = Guid.Parse((await orchestrator.QueueAsync(new("manual", "today", "Curate", Detail: Pacific.Id,
-            Kind: TodayPaperJobKinds.CurateTodayPaper))).Id);
-        var snapshot = new TodayPaperSnapshot(clock.GetUtcNow(), Pacific.Id, null, [], null,
-            new(clock.GetUtcNow(), "Proofs are due.", PaperLayout.FrontPage), []);
+        // Act
+        await Scheduler(restarted).RunOnceAsync(default);
+
+        // Assert
+        await using var db = new OwnerContexts(factory).CreateDbContext(owner);
+        Assert.Equal("request:today-paper-daily:2026-03-07", (await db.Jobs.SingleAsync()).IdempotencyKey);
+        Assert.Equal(EditionDate, (await schedule.ReadAsync(user, default))?.LastEditionDate);
+    }
+
+    [PostgresFact]
+    public async Task ARunningManualCurationSatisfiesTheDueSchedule()
+    {
+        // Arrange
+        await using var database = await postgres.CreateEmptyAsync();
+        var clock = new FakeTimeProvider(BeforeDue);
+        await using var services = await CreateServicesAsync(database, clock);
+        var factory = services.GetRequiredService<IDbContextFactory<TayOsDbContext>>();
+        var owner = await CreateOwnerAsync(factory, "reader");
+        await using var user = await services.GetRequiredService<IOwnerScopeFactory>().OpenUserAsync(owner);
+        var schedule = services.GetRequiredService<ITodayPaperSchedule>();
+        await schedule.SaveAsync(user, true, Six, Pacific.Id, default);
+        var manual = await QueueManualAsync(user);
+        await using var db = new OwnerContexts(factory).CreateDbContext(owner);
+        await db.Jobs.Where(job => job.Id == manual).ExecuteUpdateAsync(setters => setters
+            .SetProperty(job => job.Status, WorkItemStatus.Running));
+        clock.Advance(TimeSpan.FromMinutes(90));
+
+        // Act
+        await Scheduler(services).RunOnceAsync(default);
+
+        // Assert
+        Assert.Equal(manual, (await db.Jobs.SingleAsync()).Id);
+        Assert.Equal(EditionDate, (await schedule.ReadAsync(user, default))?.LastEditionDate);
+    }
+
+    [PostgresTheory]
+    [InlineData("Asia/Tokyo", true)]
+    [InlineData("America/Los_Angeles", false)]
+    public async Task ACompletedManualEditionSatisfiesOnlyTheScheduleForItsOwnLocalDate(string manualZone, bool satisfiesSchedule)
+    {
+        // Arrange
+        await using var database = await postgres.CreateEmptyAsync();
+        var tokyo = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tokyo");
+        // Dec 22 in Los Angeles is already Dec 23 in Tokyo; the Tokyo run is at 16:00.
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 23, 6, 30, 0, TimeSpan.Zero));
+        await using var services = await CreateServicesAsync(database, clock);
+        var factory = services.GetRequiredService<IDbContextFactory<TayOsDbContext>>();
+        var owner = await CreateOwnerAsync(factory, "reader");
+        await using var user = await services.GetRequiredService<IOwnerScopeFactory>().OpenUserAsync(owner);
+        var schedule = services.GetRequiredService<ITodayPaperSchedule>();
+        await schedule.SaveAsync(user, true, new(16, 0), tokyo.Id, default);
+        var manual = await QueueManualAsync(user, manualZone);
+        var preparedAt = clock.GetUtcNow();
+        var snapshot = new TodayPaperSnapshot(preparedAt, manualZone, null, [],
+            null, new(preparedAt, "Proofs are due.", PaperLayout.FrontPage), []);
         var result = JsonSerializer.Serialize(new JobResult([], [], 1, 0).WithSection(TodayPaperSnapshot.SectionName, snapshot));
         await using var db = new OwnerContexts(factory).CreateDbContext(owner);
         var execution = await db.Jobs.Where(job => job.Id == manual).Select(job => job.ExecutionId).SingleAsync();
+        var sealedResult = services.GetRequiredService<ProtectedJobData>().SealResult(owner, execution, result);
         await db.Jobs.Where(job => job.Id == manual).ExecuteUpdateAsync(setters => setters
-            .SetProperty(job => job.Status, WorkItemStatus.Completed).SetProperty(job => job.CompletedAt, clock.GetUtcNow())
-            .SetProperty(job => job.Result, services.GetRequiredService<ProtectedJobData>().SealResult(owner, execution, result)));
+            .SetProperty(job => job.Status, WorkItemStatus.Completed)
+            .SetProperty(job => job.CompletedAt, preparedAt)
+            .SetProperty(job => job.Result, sealedResult));
+        clock.Advance(TimeSpan.FromMinutes(35));
 
-        // Tokyo's Dec 23 run still happens; the Dec 22 edition doesn't satisfy it.
-        clock.SetUtcNow(new DateTimeOffset(2026, 12, 23, 7, 5, 0, TimeSpan.Zero));
-        await new TodayPaperScheduler(users, services.GetRequiredService<ITodayPaperDueOwners>(),
-            services.GetRequiredService<TodayPaperDailyCuration>(), services.GetRequiredService<TodayPaperFailures>(), clock,
-            NullLogger<TodayPaperScheduler>.Instance).RunOnceAsync(default);
-        var scheduled = await db.Jobs.AsNoTracking().OrderBy(job => job.Sequence).Select(job => job.IdempotencyKey).ToListAsync();
-        Assert.Equal(["request:manual", "request:today-paper-daily:2026-12-23"], scheduled);
+        // Act
+        await Scheduler(services).RunOnceAsync(default);
+
+        // Assert
+        var jobs = await db.Jobs.OrderBy(job => job.Sequence).Select(job => job.IdempotencyKey).ToListAsync();
+        Assert.Equal(satisfiesSchedule ? ["request:manual"] : ["request:manual", "request:today-paper-daily:2026-12-23"], jobs);
+        Assert.Equal(new DateOnly(2026, 12, 23), (await schedule.ReadAsync(user, default))?.LastEditionDate);
     }
+
+    [PostgresFact]
+    public async Task DailyAdmissionRejectsARequestAfterTheOwnerPausesTheSchedule()
+    {
+        // Arrange
+        await using var database = await postgres.CreateEmptyAsync();
+        var clock = new FakeTimeProvider(BeforeDue);
+        await using var services = await CreateServicesAsync(database, clock);
+        var factory = services.GetRequiredService<IDbContextFactory<TayOsDbContext>>();
+        var owner = await CreateOwnerAsync(factory, "reader");
+        await using var user = await services.GetRequiredService<IOwnerScopeFactory>().OpenUserAsync(owner);
+        var schedule = services.GetRequiredService<ITodayPaperSchedule>();
+        await schedule.SaveAsync(user, true, Six, Pacific.Id, default);
+        clock.Advance(TimeSpan.FromMinutes(90));
+        await schedule.SaveAsync(user, false, Six, Pacific.Id, default);
+        var curations = services.GetRequiredService<ITodayPaperCurations>();
+
+        // Act
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            curations.QueueDailyAsync(user, Pacific, EditionDate, default));
+
+        // Assert
+        Assert.Contains("paused or changed", error.Message);
+        await using var db = new OwnerContexts(factory).CreateDbContext(owner);
+        Assert.Empty(await db.Jobs.ToListAsync());
+    }
+
+    [PostgresFact]
+    public async Task AnOwnerCanQueueManualCurationWhileTheScheduleIsPaused()
+    {
+        // Arrange
+        await using var database = await postgres.CreateEmptyAsync();
+        var clock = new FakeTimeProvider(BeforeDue);
+        await using var services = await CreateServicesAsync(database, clock);
+        var factory = services.GetRequiredService<IDbContextFactory<TayOsDbContext>>();
+        var owner = await CreateOwnerAsync(factory, "reader");
+        await using var user = await services.GetRequiredService<IOwnerScopeFactory>().OpenUserAsync(owner);
+        var schedule = services.GetRequiredService<ITodayPaperSchedule>();
+        await schedule.SaveAsync(user, true, Six, Pacific.Id, default);
+        await schedule.SaveAsync(user, false, Six, Pacific.Id, default);
+        var curations = services.GetRequiredService<ITodayPaperCurations>();
+
+        // Act
+        await curations.QueueAsync(user, Pacific, default);
+
+        // Assert
+        await using var db = new OwnerContexts(factory).CreateDbContext(owner);
+        Assert.Equal(TodayPaperJobKinds.CurateTodayPaper, (await db.Jobs.SingleAsync()).Kind);
+    }
+
+    private static async Task<ServiceProvider> CreateServicesAsync(PostgresTestDatabase database, FakeTimeProvider clock, bool migrate = true)
+    {
+        var registrations = new ServiceCollection();
+        AddQueueServices(registrations, database.CreateContextFactory());
+        registrations.AddSingleton<TimeProvider>(clock);
+        AddToday(registrations);
+        await using var model = registrations.BuildServiceProvider();
+        var factory = database.CreateContextFactory(model.GetServices<IDbModelBuilderPlugin>());
+        registrations.RemoveAll<IDbContextFactory<TayOsDbContext>>();
+        registrations.AddSingleton(factory);
+        if (migrate)
+            await PostgresTestDatabase.ApplyMigrationsAsync(factory, registrations);
+        return registrations.BuildServiceProvider();
+    }
+
+    private static TodayPaperScheduler Scheduler(IServiceProvider services) => new(
+        services.GetRequiredService<IOwnerScopeFactory>(), services.GetRequiredService<ITodayPaperDueOwners>(),
+        services.GetRequiredService<TodayPaperDailyCuration>(), services.GetRequiredService<TodayPaperFailures>(),
+        services.GetRequiredService<TimeProvider>(), NullLogger<TodayPaperScheduler>.Instance);
+
+    private static async Task<Guid> QueueManualAsync(ITayOsUser user, string? zone = null) =>
+        Guid.Parse((await user.Jobs.QueueAsync(new("manual", "today", "Curate", Detail: zone ?? Pacific.Id,
+            Kind: TodayPaperJobKinds.CurateTodayPaper))).Id);
 }
