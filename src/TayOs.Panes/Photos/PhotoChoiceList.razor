@@ -1,0 +1,20 @@
+@inherits PaneControlComponent<PhotoChoicesModel>
+
+<nav class="photo-choices" aria-labelledby="@Model.HeadingId">
+    <h3 id="@Model.HeadingId" class="photo-choices__title">@Model.Title</h3>
+    <ul class="photo-choices__list">
+        @foreach (var choice in Model.Choices)
+        {
+            <li @key="choice.Key">
+                <button type="button" class="photo-choices__choice" aria-current="@(choice.Selected ? "true" : null)"
+                        @onclick="choice.Select">
+                    <span class="photo-choices__name" title="@choice.Title">@choice.Title</span>
+                    @if (choice.Detail is { } detail)
+                    {
+                        <small class="photo-choices__detail">@detail</small>
+                    }
+                </button>
+            </li>
+        }
+    </ul>
+</nav>

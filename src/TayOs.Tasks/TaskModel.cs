@@ -37,6 +37,7 @@ internal sealed class TaskItemRow : IOwnedEntity
     public required string TaskId { get; init; }
     public required string Title { get; init; }
     public string? Notes { get; init; }
+    public string? Link { get; init; }
     public TaskDueKind? DueKind { get; init; }
     public DateOnly? DueDate { get; init; }
     public DateTimeOffset? DueAt { get; init; }
@@ -51,6 +52,7 @@ internal sealed class TaskItemRow : IOwnedEntity
         TaskId = item.Key.TaskId,
         Title = item.Fields.Title,
         Notes = item.Fields.Notes,
+        Link = item.Link?.AbsoluteUri,
         DueKind = item.Fields.Due is { } due ? due switch
         {
             DateDue => TaskDueKind.Date,
@@ -70,7 +72,7 @@ internal sealed class TaskItemRow : IOwnedEntity
             TaskDueKind.Date when DueDate is { } date && DueAt is null => new TaskDue(new DateDue(date)),
             TaskDueKind.Instant when DueAt is { } at && DueDate is null => new TaskDue(new TimedDue(at)),
             _ => throw new InvalidOperationException("The stored task due date is invalid.")
-        }), IsCompleted, Version);
+        }), IsCompleted, Version) { Link = Link is null ? null : new Uri(Link, UriKind.Absolute) };
 }
 
 internal sealed class TaskModel : IDbModelBuilderPlugin

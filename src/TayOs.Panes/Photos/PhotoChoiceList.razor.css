@@ -1,0 +1,21 @@
+.photo-choices { display: grid; gap: 0.5rem; min-width: 0; }
+.photo-choices__title { margin: 0; font-size: 1rem; }
+.photo-choices__list { display: grid; gap: 0.25rem; margin: 0; padding: 0; list-style: none; }
+
+.photo-choices__choice {
+    display: grid;
+    width: 100%;
+    gap: 0.125rem;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm, 0.375rem);
+    background: transparent;
+    color: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+
+.photo-choices__choice:hover { background: var(--surface-hover, rgba(127, 127, 127, 0.12)); }
+.photo-choices__choice[aria-current="true"] { border-color: var(--accent); font-weight: 600; }
+.photo-choices__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.photo-choices__detail { color: var(--text-muted); font-weight: 400; }

@@ -26,6 +26,7 @@ internal sealed class PhotosTestHost : IAsyncDisposable
 
     public FakeTimeProvider Clock { get; } = new(Now);
     public FakePhotoServer Server { get; } = new();
+    public InMemorySharedCache Cache { get; } = new();
     public InMemoryOwnerChanges Changes => _host.Changes;
 
     public static PhotosTestHost Create()
@@ -33,6 +34,7 @@ internal sealed class PhotosTestHost : IAsyncDisposable
         var test = new PhotosTestHost();
         test._host.With<Func<ITayOsUser, IPhotoMemoryStore>>(user => test.StoreOf(user.Id))
             .With<TimeProvider>(test.Clock)
+            .With<ISharedCache>(test.Cache)
             .With<IDataProtectionProvider>(new EphemeralDataProtectionProvider())
             .With<IJobStateStore>(Substitute.For<IJobStateStore>())
             .Configure(builder => builder.AddPhotos());
@@ -69,6 +71,7 @@ internal sealed class PhotosTestHost : IAsyncDisposable
             var revision = store.Connect(alias).Revision;
             var features = new FeatureCollection();
             features.Set<IPhotoMemoriesFeature>(host.Server);
+            features.Set<IPhotoLibraryFeature>(host.Server);
             Bind(alias, revision, features);
         }
 
@@ -97,6 +100,9 @@ internal sealed class PhotosTestHost : IAsyncDisposable
                 registration.Connection);
             return await registration.RunAsync(user.Services.GetRequiredService<IJobHandlerResolver>(), payload, attempt, default);
         }
+
+        /// <summary>The owner's on-demand photo library, as the Photos pane reads it.</summary>
+        public IUserPhotoLibrary Library => user.Features.Get<IUserPhotoLibrary>()!;
 
         /// <summary>Builds the owner's "On this day" card the way Today does.</summary>
         public Task<Card?> CardAsync() =>
@@ -128,9 +134,40 @@ internal sealed class PhotosTestHost : IAsyncDisposable
     }
 }
 
-/// <summary>A scripted photo server: memories come from <see cref="Memories"/> and links use <see cref="LinkBase"/>.</summary>
-internal sealed class FakePhotoServer : IPhotoMemoriesFeature
+/// <summary>
+/// A scripted photo server: memories come from <see cref="Memories"/>, albums from <see cref="Albums"/>, pages from
+/// <see cref="Photos"/> (keyed by album ID, or "recent") in slices of the requested size, and links use <see cref="LinkBase"/>.
+/// </summary>
+internal sealed class FakePhotoServer : IPhotoMemoriesFeature, IPhotoLibraryFeature
 {
+    public List<PhotoAlbum> Albums { get; } = [];
+    public Dictionary<string, List<PhotoItem>> Photos { get; } = [];
+    public List<(string Collection, string? Cursor, int Size)> PageReads { get; } = [];
+    public int AlbumReads { get; private set; }
+    public Exception? LibraryFailure { get; set; }
+
+    public Task<IReadOnlyList<PhotoAlbum>> ListAlbumsAsync(CancellationToken ct)
+    {
+        AlbumReads++;
+        return LibraryFailure is { } failure
+            ? Task.FromException<IReadOnlyList<PhotoAlbum>>(failure)
+            : Task.FromResult<IReadOnlyList<PhotoAlbum>>([.. Albums]);
+    }
+
+    public Task<PhotoPage> ReadPageAsync(PhotoCollection collection, string? cursor, int size, CancellationToken ct)
+    {
+        var key = collection.AlbumId ?? "recent";
+        PageReads.Add((key, cursor, size));
+        if (LibraryFailure is { } failure)
+            return Task.FromException<PhotoPage>(failure);
+        var items = Photos.GetValueOrDefault(key) ?? [];
+        var start = cursor is null ? 0 : int.Parse(cursor, System.Globalization.CultureInfo.InvariantCulture);
+        var page = items.Skip(start).Take(size).ToArray();
+        return Task.FromResult(new PhotoPage(page, start + size < items.Count ? (start + size).ToString(System.Globalization.CultureInfo.InvariantCulture) : null));
+    }
+
+    public Uri? AlbumLink(string albumId) => LinkBase is { } server ? new Uri(server, $"albums/{albumId}") : null;
+
     public List<PhotoMemory> Memories { get; } = [];
     public Exception? Failure { get; set; }
     public List<DateOnly> Reads { get; } = [];

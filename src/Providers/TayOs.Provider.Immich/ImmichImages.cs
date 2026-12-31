@@ -59,6 +59,7 @@ internal sealed class ImmichAccountFeatures : IFeatureProvider<IAccountFeatureCo
         {
             context.Bind<IAccountImageFeature>(() => new ImmichImageFeature(context.Http));
             context.Bind<IPhotoMemoriesFeature>(() => new ImmichPhotoMemories(context.Http));
+            context.Bind<IPhotoLibraryFeature>(() => new ImmichPhotoLibrary(context.Http));
         }
         return next();
     }

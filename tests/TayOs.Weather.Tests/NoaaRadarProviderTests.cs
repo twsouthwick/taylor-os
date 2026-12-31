@@ -19,6 +19,7 @@ public sealed class NoaaRadarProviderTests
     [Fact]
     public async Task ReadsTheLatestRegionsFramesOldestFirstWithRoundedCoordinatesOnly()
     {
+        // Arrange
         var conus = Enumerable.Range(0, 12).Select(i => Feature(100 + i, Now.AddMinutes(-5 * (11 - i)), "CONUS")).ToList();
         conus.Add(Feature(200, Now.AddMinutes(-2), "CARIB_L2_BREF_QCD"));
         conus.Add(Feature(98, Now.AddMinutes(-5), "CONUS"));
@@ -27,9 +28,12 @@ public sealed class NoaaRadarProviderTests
         clients.Frames[110] = (HttpStatusCode.OK, Png(visible: false));
         clients.Frames[109] = (HttpStatusCode.ServiceUnavailable, []);
         clients.Frames[108] = (HttpStatusCode.OK, Png(visible: true)[..33]);
+        var provider = Provider(clients);
 
-        var report = await Provider(clients).ReadRadarAsync(45.5234, -122.6812, default);
+        // Act
+        var report = await provider.ReadRadarAsync(45.5234, -122.6812, default);
 
+        // Assert
         Assert.Equal(RadarCoverage.Covered, report.Coverage);
         Assert.Equal(Now, report.RetrievedAt);
         Assert.Equal(Enumerable.Range(0, 10).Select(i => Now.AddMinutes(-5 * (9 - i))), report.Frames.Select(frame => frame.CapturedAt));
@@ -38,7 +42,6 @@ public sealed class NoaaRadarProviderTests
         Assert.Equal([RadarFrameState.Unavailable, RadarFrameState.Unavailable], report.Frames.Skip(6).Take(2).Select(frame => frame.State));
         Assert.Null(report.Frames[^3].Image);
         Assert.NotEqual(ImageKey(report.Frames[^1].Image), ImageKey(report.BaseMap));
-
         var query = QueryHelpers.ParseQuery(Assert.Single(clients.Requests, uri => uri.AbsolutePath.EndsWith("/query")).Query);
         Assert.Equal("-122.68,45.52", query["geometry"]);
         Assert.Equal("4326", query["inSR"]);
@@ -50,18 +53,35 @@ public sealed class NoaaRadarProviderTests
     }
 
     [Fact]
-    public async Task ReusesDownloadedFramesAndRetriesFailedOnes()
+    public async Task AFrameThatFailsToDownloadIsUnavailable()
     {
+        // Arrange
         var clients = new FakeClients { PointFeatures = [Feature(1, Now.AddMinutes(-5), "CONUS"), Feature(2, Now, "CONUS")] };
         clients.Frames[2] = (HttpStatusCode.ServiceUnavailable, []);
         var provider = Provider(clients);
 
+        // Act
+        var report = await provider.ReadRadarAsync(40, -100, default);
+
+        // Assert
+        Assert.Equal(RadarFrameState.Unavailable, report.Frames[^1].State);
+    }
+
+    [Fact]
+    public async Task AnotherReadReusesDownloadedFramesAndRetriesFailedOnes()
+    {
+        // Arrange
+        var clients = new FakeClients { PointFeatures = [Feature(1, Now.AddMinutes(-5), "CONUS"), Feature(2, Now, "CONUS")] };
+        clients.Frames[2] = (HttpStatusCode.ServiceUnavailable, []);
+        var provider = Provider(clients);
         var first = await provider.ReadRadarAsync(40, -100, default);
-        Assert.Equal(RadarFrameState.Unavailable, first.Frames[^1].State);
         clients.Frames.Remove(2);
         clients.Requests.Clear();
 
+        // Act
         var second = await provider.ReadRadarAsync(40, -100, default);
+
+        // Assert
         Assert.Equal(RadarFrameState.NoPrecipitation, second.Frames[^1].State);
         Assert.Equal(first.Frames[0].Image, second.Frames[0].Image);
         Assert.Equal(first.BaseMap, second.BaseMap);
@@ -71,6 +91,7 @@ public sealed class NoaaRadarProviderTests
     [Fact]
     public async Task ConcurrentReadsOfTheSameRasterShareOneValidatedDownload()
     {
+        // Arrange
         var clients = new FakeClients { PointFeatures = [Feature(1, Now, "CONUS")] };
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -79,70 +100,145 @@ public sealed class NoaaRadarProviderTests
         using var services = WeatherTestServices.Build(tayOs => tayOs.AddNoaa(), clients, new FakeTimeProvider(Now));
         var provider = new TestWeather(services);
 
+        // Act
         var first = provider.ReadRadarAsync(40, -100, default);
         await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
         var second = provider.ReadRadarAsync(40, -100, default);
         release.SetResult();
         var reports = await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(5));
 
+        // Assert
         Assert.Single(clients.Requests, uri => uri.AbsolutePath.EndsWith("/exportImage"));
         Assert.Equal(ImageKey(Assert.Single(reports[0].Frames).Image), ImageKey(Assert.Single(reports[1].Frames).Image));
     }
 
     [Fact]
-    public async Task CachedKeysExpireWithoutFetchingAndRefreshedImagesGetNewKeys()
+    public async Task TheBaseMapIsReadableFromTheCacheByItsKey()
     {
-        var clock = new FakeTimeProvider(Now);
-        var bytes = Png(visible: true);
-        var clients = new FakeClients { PointFeatures = [Feature(1, Now, "CONUS")], BaseMap = bytes };
-        using var services = WeatherTestServices.Build(tayOs => tayOs.AddNoaa(), clients, clock);
-        var provider = new TestWeather(services);
-        var cache = services.GetRequiredService<IRadarImageReader>();
-        var report = await provider.ReadRadarAsync(40, -100, default);
-        var frameKey = ImageKey(Assert.Single(report.Frames).Image);
-        var baseKey = ImageKey(report.BaseMap);
-        clients.Requests.Clear();
+        // Arrange
+        using var radar = await CachedRadar.ReadAsync();
 
-        Assert.Equal(bytes, cache.ReadCachedPng(baseKey)!.Value.ToArray());
-        Assert.NotNull(cache.ReadCachedPng(frameKey));
-        Assert.Null(cache.ReadCachedPng(Guid.NewGuid()));
-        clock.Advance(TimeSpan.FromHours(5));
-        Assert.Null(cache.ReadCachedPng(frameKey));
-        Assert.NotNull(cache.ReadCachedPng(baseKey));
-        clock.Advance(TimeSpan.FromHours(19));
-        Assert.Null(cache.ReadCachedPng(baseKey));
-        Assert.Empty(clients.Requests);
+        // Act
+        var png = radar.Cache.ReadCachedPng(radar.BaseKey);
 
-        var refreshed = await provider.ReadRadarAsync(40, -100, default);
-        Assert.NotEqual(baseKey, ImageKey(refreshed.BaseMap));
-        Assert.NotEqual(frameKey, ImageKey(Assert.Single(refreshed.Frames).Image));
-        Assert.Null(cache.ReadCachedPng(frameKey));
+        // Assert
+        Assert.Equal(radar.Bytes, png!.Value.ToArray());
+        Assert.Empty(radar.Clients.Requests);
     }
 
     [Fact]
-    public async Task EmptyPointQueryIsNoCoverageOnlyWhileTheServiceHasFrames()
+    public async Task AFrameIsReadableFromTheCacheByItsKey()
     {
+        // Arrange
+        using var radar = await CachedRadar.ReadAsync();
+
+        // Act
+        var png = radar.Cache.ReadCachedPng(radar.FrameKey);
+
+        // Assert
+        Assert.NotNull(png);
+    }
+
+    [Fact]
+    public async Task AnUnknownKeyIsNotCached()
+    {
+        // Arrange
+        using var radar = await CachedRadar.ReadAsync();
+
+        // Act
+        var png = radar.Cache.ReadCachedPng(Guid.NewGuid());
+
+        // Assert
+        Assert.Null(png);
+    }
+
+    [Theory]
+    [InlineData(false, 5, false)]
+    [InlineData(true, 5, true)]
+    [InlineData(true, 24, false)]
+    public async Task CachedKeysExpireWithoutFetching(bool baseMap, int hours, bool cached)
+    {
+        // Arrange
+        using var radar = await CachedRadar.ReadAsync();
+        radar.Clock.Advance(TimeSpan.FromHours(hours));
+
+        // Act
+        var png = radar.Cache.ReadCachedPng(baseMap ? radar.BaseKey : radar.FrameKey);
+
+        // Assert
+        Assert.Equal(cached, png is not null);
+        Assert.Empty(radar.Clients.Requests);
+    }
+
+    [Fact]
+    public async Task ImagesRefreshedAfterExpiryGetNewKeys()
+    {
+        // Arrange
+        using var radar = await CachedRadar.ReadAsync();
+        radar.Clock.Advance(TimeSpan.FromHours(24));
+
+        // Act
+        var refreshed = await radar.Provider.ReadRadarAsync(40, -100, default);
+
+        // Assert
+        Assert.NotEqual(radar.BaseKey, ImageKey(refreshed.BaseMap));
+        Assert.NotEqual(radar.FrameKey, ImageKey(Assert.Single(refreshed.Frames).Image));
+        Assert.Null(radar.Cache.ReadCachedPng(radar.FrameKey));
+    }
+
+    [Fact]
+    public async Task EmptyPointQueryIsNoCoverageWhileTheServiceHasFrames()
+    {
+        // Arrange
         var clients = new FakeClients { GlobalFeatures = [Feature(1, Now, "CONUS")] };
+        var provider = Provider(clients);
 
-        var report = await Provider(clients).ReadRadarAsync(49.9, -97.14, default);
+        // Act
+        var report = await provider.ReadRadarAsync(49.9, -97.14, default);
 
+        // Assert
         Assert.Equal(RadarCoverage.NotCovered, report.Coverage);
         Assert.Empty(report.Frames);
         Assert.All(clients.Requests, uri => Assert.EndsWith("/query", uri.AbsolutePath));
-
-        clients.GlobalFeatures = [];
-        await Assert.ThrowsAsync<RadarUnavailableException>(() => Provider(clients).ReadRadarAsync(49.9, -97.14, default));
     }
 
     [Fact]
-    public async Task TruncatedBaseMapIsUnavailableAndNotCached()
+    public async Task EmptyPointQueryIsUnavailableWhenTheServiceHasNoFrames()
     {
+        // Arrange
+        var provider = Provider(new FakeClients());
+
+        // Act & Assert
+        await Assert.ThrowsAsync<RadarUnavailableException>(() => provider.ReadRadarAsync(49.9, -97.14, default));
+    }
+
+    [Fact]
+    public async Task TruncatedBaseMapIsUnavailable()
+    {
+        // Arrange
+        var provider = Provider(new FakeClients { PointFeatures = [Feature(1, Now, "CONUS")], BaseMap = Png(visible: false)[..^12] });
+
+        // Act
+        var report = await provider.ReadRadarAsync(40, -100, default);
+
+        // Assert
+        Assert.Null(report.BaseMap);
+    }
+
+    [Fact]
+    public async Task TruncatedBaseMapIsNotCached()
+    {
+        // Arrange
         var clients = new FakeClients { PointFeatures = [Feature(1, Now, "CONUS")], BaseMap = Png(visible: false)[..^12] };
         var provider = Provider(clients);
-
-        Assert.Null((await provider.ReadRadarAsync(40, -100, default)).BaseMap);
+        await provider.ReadRadarAsync(40, -100, default);
         clients.BaseMap = null;
-        Assert.NotNull((await provider.ReadRadarAsync(40, -100, default)).BaseMap);
+
+        // Act
+        var report = await provider.ReadRadarAsync(40, -100, default);
+
+        // Assert
+        Assert.NotNull(report.BaseMap);
     }
 
     [Theory]
@@ -150,13 +246,17 @@ public sealed class NoaaRadarProviderTests
     [InlineData(false)]
     public async Task RejectsOversizedBodiesWithoutBufferingBeyondTheLimit(bool advertiseLength)
     {
+        // Arrange
         const int limit = 2 * 1024 * 1024;
         var clients = new FakeClients { PointFeatures = [Feature(1, Now, "CONUS")] };
         using var body = new CountingBody(Png(visible: true, pngLength: limit + 8192));
         clients.FrameContent = () => new StreamContent(body) { Headers = { ContentLength = advertiseLength ? body.Length : null } };
+        var provider = Provider(clients);
 
-        var report = await Provider(clients).ReadRadarAsync(40, -100, default);
+        // Act
+        var report = await provider.ReadRadarAsync(40, -100, default);
 
+        // Assert
         var frame = Assert.Single(report.Frames);
         Assert.Equal(RadarFrameState.Unavailable, frame.State);
         Assert.Null(frame.Image);
@@ -166,6 +266,7 @@ public sealed class NoaaRadarProviderTests
     [Fact]
     public async Task AcceptsAnUnadvertisedBodyAtTheLimitWithSplitImageData()
     {
+        // Arrange
         var bytes = Png(visible: true, pngLength: 2 * 1024 * 1024);
         using var body = new CountingBody(bytes);
         var clients = new FakeClients
@@ -173,10 +274,14 @@ public sealed class NoaaRadarProviderTests
             PointFeatures = [Feature(1, Now, "CONUS")],
             FrameContent = () => new StreamContent(body),
         };
-
         using var services = WeatherTestServices.Build(tayOs => tayOs.AddNoaa(), clients, new FakeTimeProvider(Now));
-        var frame = Assert.Single((await new TestWeather(services).ReadRadarAsync(40, -100, default)).Frames);
+        var provider = new TestWeather(services);
 
+        // Act
+        var report = await provider.ReadRadarAsync(40, -100, default);
+
+        // Assert
+        var frame = Assert.Single(report.Frames);
         Assert.Equal(RadarFrameState.Precipitation, frame.State);
         Assert.Equal(bytes, services.GetRequiredService<IRadarImageReader>().ReadCachedPng(ImageKey(frame.Image))!.Value.ToArray());
     }
@@ -184,6 +289,7 @@ public sealed class NoaaRadarProviderTests
     [Fact]
     public async Task StalledImageBodyIsUnavailableWhenDownloadTimesOut()
     {
+        // Arrange
         var clock = new FakeTimeProvider(Now);
         using var body = new StalledBody();
         var clients = new FakeClients
@@ -191,13 +297,16 @@ public sealed class NoaaRadarProviderTests
             PointFeatures = [Feature(1, Now, "CONUS")],
             FrameContent = () => new StreamContent(body),
         };
+        var provider = Provider(clients, clock);
 
-        var reading = Provider(clients, clock).ReadRadarAsync(40, -100, default);
+        // Act
+        var reading = provider.ReadRadarAsync(40, -100, default);
         await body.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
         clock.Advance(TimeSpan.FromSeconds(10));
-        var frame = Assert.Single((await reading.WaitAsync(TimeSpan.FromSeconds(5))).Frames);
+        var report = await reading.WaitAsync(TimeSpan.FromSeconds(5));
 
-        Assert.Equal(RadarFrameState.Unavailable, frame.State);
+        // Assert
+        Assert.Equal(RadarFrameState.Unavailable, Assert.Single(report.Frames).State);
     }
 
     [Theory]
@@ -206,11 +315,16 @@ public sealed class NoaaRadarProviderTests
     [InlineData("extra scanline data")]
     public async Task RejectsMalformedScanlinesAfterAVisiblePixel(string fault)
     {
+        // Arrange
         var clients = new FakeClients { PointFeatures = [Feature(1, Now, "CONUS")] };
         clients.Frames[1] = (HttpStatusCode.OK, Png(visible: true, fault: fault));
+        var provider = Provider(clients);
 
-        var frame = Assert.Single((await Provider(clients).ReadRadarAsync(40, -100, default)).Frames);
+        // Act
+        var report = await provider.ReadRadarAsync(40, -100, default);
 
+        // Assert
+        var frame = Assert.Single(report.Frames);
         Assert.Equal(RadarFrameState.Unavailable, frame.State);
         Assert.Null(frame.Image);
     }
@@ -221,9 +335,50 @@ public sealed class NoaaRadarProviderTests
     [InlineData(HttpStatusCode.OK, "not json")]
     public async Task CatalogFailuresAreUnavailable(HttpStatusCode status, string body)
     {
-        var clients = new FakeClients { QueryStatus = status, QueryBody = body };
+        // Arrange
+        var provider = Provider(new FakeClients { QueryStatus = status, QueryBody = body });
 
-        await Assert.ThrowsAsync<RadarUnavailableException>(() => Provider(clients).ReadRadarAsync(40, -100, default));
+        // Act & Assert
+        await Assert.ThrowsAsync<RadarUnavailableException>(() => provider.ReadRadarAsync(40, -100, default));
+    }
+
+    /// <summary>A radar read of one visible frame, with the frame and base map cached and the request log cleared.</summary>
+    private sealed class CachedRadar : IDisposable
+    {
+        private readonly ServiceProvider _services;
+
+        private CachedRadar(ServiceProvider services, FakeClients clients, FakeTimeProvider clock, byte[] bytes)
+        {
+            _services = services;
+            Clients = clients;
+            Clock = clock;
+            Bytes = bytes;
+            Provider = new TestWeather(services);
+            Cache = services.GetRequiredService<IRadarImageReader>();
+        }
+
+        public FakeClients Clients { get; }
+        public FakeTimeProvider Clock { get; }
+        public byte[] Bytes { get; }
+        public TestWeather Provider { get; }
+        public IRadarImageReader Cache { get; }
+        public Guid FrameKey { get; private set; }
+        public Guid BaseKey { get; private set; }
+
+        public static async Task<CachedRadar> ReadAsync()
+        {
+            var clock = new FakeTimeProvider(Now);
+            var bytes = Png(visible: true);
+            var clients = new FakeClients { PointFeatures = [Feature(1, Now, "CONUS")], BaseMap = bytes };
+            var radar = new CachedRadar(WeatherTestServices.Build(tayOs => tayOs.AddNoaa(), clients, clock), clients, clock, bytes);
+            var report = await radar.Provider.ReadRadarAsync(40, -100, default);
+            radar.FrameKey = ImageKey(Assert.Single(report.Frames).Image);
+            radar.BaseKey = ImageKey(report.BaseMap);
+            clients.Requests.Clear();
+            return radar;
+        }
+
+        public void Dispose() => _services.Dispose();
     }
 
     private static TestWeather Provider(FakeClients clients, TimeProvider? clock = null) =>

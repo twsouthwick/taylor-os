@@ -19,6 +19,15 @@ public sealed record MediaItem(string Id, string Title, MediaItemKind Kind, Uri 
 
     /// <summary>The poster, resolved only through the owner's account image links.</summary>
     public ImageRef? Poster { get; init; }
+
+    /// <summary>For an episode, its series' name. Untrusted provider text.</summary>
+    public string? SeriesName { get; init; }
+
+    public int? SeasonNumber { get; init; }
+    public int? EpisodeNumber { get; init; }
+
+    /// <summary>When the title was added to the server.</summary>
+    public DateTimeOffset? AddedAt { get; init; }
 }
 
 /// <summary>One of the owner's video libraries on a media server.</summary>
