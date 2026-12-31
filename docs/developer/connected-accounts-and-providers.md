@@ -84,7 +84,11 @@ expiry with an accepted or confirmation result if verification discovers it. Set
 shows the days remaining and an **Update key** action; an expired key cannot make requests.
 Static, non-expiring key providers can opt into that label with `UsesKey`. Override `CheckAsync`
 to refuse over-privileged keys or require confirmation after a successful read. Return only
-provider-authored, non-secret explanation text. Confirmation saves the exact verified credential
+provider-authored, non-secret explanation text. Override `RefuseInput` to refuse a recognizable key
+type the provider can't use, before `Validate` and before anything is resolved or sent; the host shows
+its fixed reason the same way. GitHub's personal access token kind refuses fine-grained tokens this
+way, and its `CheckAsync` refuses a token whose `X-OAuth-Scopes` don't cover every selected area,
+naming the missing scopes. Confirmation saves the exact verified credential
 and access selection; it expires after five minutes and is bound to the initiating owner session
 and grant revision. No submitted fields are rendered in the confirmation form.
 

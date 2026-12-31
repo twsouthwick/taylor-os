@@ -72,6 +72,12 @@ public interface ICredentialAccountProvider : IAccountProvider
     /// </summary>
     string? CredentialHeader => null;
 
+    /// <summary>
+    /// A safe, fixed reason to refuse submitted values before anything is sent, such as a key type the provider can't use.
+    /// Return null to continue with <see cref="Validate"/>. Never include the submitted values in the reason.
+    /// </summary>
+    string? RefuseInput(IReadOnlyDictionary<string, string> fields) => null;
+
     /// <summary>Validates and normalizes submitted values. Return null for invalid input; never include it in errors.</summary>
     ServerAccountCredential? Validate(IReadOnlyDictionary<string, string> fields);
 

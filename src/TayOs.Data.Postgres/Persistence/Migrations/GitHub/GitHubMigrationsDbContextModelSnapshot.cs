@@ -16,7 +16,7 @@ partial class GitHubMigrationsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261230231741_InitialCreate";
+    public override string LastMigrationId => "20261231042929_AddPersonalAccessTokenAccounts";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -94,6 +94,46 @@ partial class GitHubMigrationsDbContextModelSnapshot : ModelSnapshot
                 b.HasAnnotation("TayOs:ModelPlugin", "github");
             });
 
+        modelBuilder.Entity("TayOs.Provider.GitHub.GitHubPatAccountRow", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("Alias")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.PrimitiveCollection<string[]>("AccessIds")
+                    .IsRequired()
+                    .HasColumnType("text[]")
+                    .HasColumnName("Access");
+
+                b.Property<bool>("CredentialRejected")
+                    .HasColumnType("boolean");
+
+                b.Property<byte[]>("ProtectedCredential")
+                    .IsRequired()
+                    .HasColumnType("bytea");
+
+                b.Property<string>("ProviderAccountId")
+                    .IsRequired()
+                    .HasMaxLength(255)
+                    .HasColumnType("character varying(255)")
+                    .UseCollation("C");
+
+                b.Property<Guid>("Revision")
+                    .HasColumnType("uuid");
+
+                b.HasKey("OwnerId", "Alias");
+
+                b.HasIndex("OwnerId", "ProviderAccountId")
+                    .IsUnique();
+
+                b.ToTable("pat_accounts", "github");
+
+                b.HasAnnotation("TayOs:ModelPlugin", "github");
+            });
+
         modelBuilder.Entity("owners", b =>
             {
                 b.Property<Guid>("Id")
@@ -113,6 +153,17 @@ partial class GitHubMigrationsDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("TayOs.Data.AccountConnection", "Connection")
                     .WithOne()
                     .HasForeignKey("TayOs.Provider.GitHub.GitHubAccountRow", "OwnerId", "Alias")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Connection");
+            });
+
+        modelBuilder.Entity("TayOs.Provider.GitHub.GitHubPatAccountRow", b =>
+            {
+                b.HasOne("TayOs.Data.AccountConnection", "Connection")
+                    .WithOne()
+                    .HasForeignKey("TayOs.Provider.GitHub.GitHubPatAccountRow", "OwnerId", "Alias")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
 
