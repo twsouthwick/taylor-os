@@ -140,6 +140,37 @@ public sealed class AccountImageCacheTests
         await Task.WhenAll(held);
     }
 
+    [Fact]
+    public async Task AQueuedRequestForAnImageThatJustFailedDoesNotFetchAgain()
+    {
+        // Arrange
+        using var cache = Cache(new FakeTimeProvider());
+        var failing = new TaskCompletionSource();
+        var others = new TaskCompletionSource();
+        var opens = 0;
+        Func<CancellationToken, Task<AccountImageContent?>> Missing(TaskCompletionSource release) => async ct =>
+        {
+            Interlocked.Increment(ref opens);
+            await release.Task.WaitAsync(ct);
+            return null;
+        };
+        var first = cache.GetAsync(Owner, "photos", Revision, Image, Missing(failing), default);
+        var held = Enumerable.Range(1, AccountImageCache.MaxConcurrentPerAccount - 1)
+            .Select(i => cache.GetAsync(Owner, "photos", Revision, new($"held-{i}"), Missing(others), default)).ToArray();
+        var queued = cache.GetAsync(Owner, "photos", Revision, Image, Missing(others), default);
+
+        // Act
+        failing.SetResult();
+        await first;
+        var result = await queued;
+
+        // Assert
+        others.SetResult();
+        await Task.WhenAll(held);
+        Assert.Equal(AccountImageOutcome.NotFound, result.Outcome);
+        Assert.Equal(AccountImageCache.MaxConcurrentPerAccount, opens);
+    }
+
     [Theory]
     [InlineData(AccountProviderFailure.Throttled, true)]
     [InlineData(AccountProviderFailure.Transient, true)]

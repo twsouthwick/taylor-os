@@ -1,4 +1,6 @@
+using System.Buffers.Text;
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Caching.Memory;
@@ -14,7 +16,11 @@ namespace TayOs.Services;
 
 internal enum AccountImageOutcome { Found, NotFound, Busy }
 
-internal sealed record CachedAccountImage(byte[] Bytes, string ContentType);
+internal sealed record CachedAccountImage(byte[] Bytes, string ContentType)
+{
+    /// <summary>The entity tag of these exact bytes, so a regenerated image never revalidates as the old one.</summary>
+    public string Tag { get; } = $"\"{Base64Url.EncodeToString(SHA256.HashData(Bytes))}\"";
+}
 
 internal sealed record AccountImageResult(AccountImageOutcome Outcome, CachedAccountImage? Image = null)
 {
@@ -96,9 +102,11 @@ internal sealed partial class AccountImageCache : IDisposable
             await _fetches.WaitAsync(token);
             heldFetch = true;
 
-            // Another request for the same image may have filled it while this one queued.
+            // Another request for the same image may have filled it, or failed it, while this one queued.
             if (_images.TryGetValue(entry, out cached) && cached is not null)
                 return new(AccountImageOutcome.Found, cached);
+            if (_failures.TryGetValue(entry, out _))
+                return AccountImageResult.NotFound;
 
             await using var content = await open(token);
             if (content is null)
@@ -347,7 +355,9 @@ internal static class AccountImageEndpoints
                     headers.ContentSecurityPolicy = ContentSecurityPolicy;
                     headers["Cross-Origin-Resource-Policy"] = "same-origin";
                     headers["Referrer-Policy"] = "no-referrer";
-                    return Results.Bytes(image.Bytes, image.ContentType, entityTag: new EntityTagHeaderValue($"\"{parsed.Tag}\""));
+                    // Private caching is per browser, so a cached response must not outlive the sign-in it was served to.
+                    headers.Vary = "Cookie";
+                    return Results.Bytes(image.Bytes, image.ContentType, entityTag: new EntityTagHeaderValue(image.Tag));
                 case { Outcome: AccountImageOutcome.Busy }:
                     context.Response.Headers.CacheControl = "no-store";
                     context.Response.Headers.RetryAfter = "5";

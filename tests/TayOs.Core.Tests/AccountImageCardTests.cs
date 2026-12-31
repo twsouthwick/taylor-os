@@ -138,4 +138,43 @@ public sealed class AccountImageCardTests
         // Assert
         Assert.Equal(expected, resolved?.AbsoluteUri);
     }
+
+    [Theory]
+    [InlineData("letter case", "https://images.example.com/IMAGES/V1.x")]
+    [InlineData("percent-encoded letters", "https://images.example.com/%69mages/%76%31.x")]
+    [InlineData("percent-encoded slash", "https://images.example.com/images%2Fv1.x")]
+    [InlineData("double percent-encoding", "https://images.example.com/images/%2576%2531.x")]
+    [InlineData("dot segments", "https://images.example.com/a/b/../../images/./v1.x")]
+    [InlineData("percent-encoded dot segments", "https://images.example.com/a/%2E%2E/images/%2E/v1.x")]
+    [InlineData("repeated slashes", "https://images.example.com//images///v1.x")]
+    [InlineData("backslashes", "https://images.example.com/images%5Cv1.x")]
+    [InlineData("a path base", "https://images.example.com/tayos/images/v2.x")]
+    public void ImagePolicyBlocksADisguisedPrivateImageHandle(string form, string source)
+    {
+        // Arrange
+        Assert.NotNull(form);
+        var policy = new CardImagePolicy(["images.example.com"]);
+
+        // Act
+        var resolved = policy.Resolve(new Uri(source));
+
+        // Assert
+        Assert.Null(resolved);
+    }
+
+    [Theory]
+    [InlineData("/images/v1.x")]
+    [InlineData("images/v1.x")]
+    [InlineData("../IMAGES/v1.x?size=1")]
+    public void ImagePolicyBlocksARelativePrivateImageHandle(string source)
+    {
+        // Arrange
+        var policy = new CardImagePolicy(["images.example.com"]);
+
+        // Act
+        var resolved = policy.Resolve(new Uri(source, UriKind.Relative));
+
+        // Assert
+        Assert.Null(resolved);
+    }
 }

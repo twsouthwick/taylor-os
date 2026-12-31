@@ -121,11 +121,7 @@ internal sealed partial class ImageHandleKeyRing(IImageHandleKeyStore store, IDa
 }
 
 /// <summary>A handle's fields, before its MAC is checked.</summary>
-internal sealed record ParsedImageHandle(int KeyId, string Alias, ImageRef Image, byte[] Mac)
-{
-    /// <summary>The MAC as it appears in the handle, for the response's entity tag.</summary>
-    public string Tag => Base64Url.EncodeToString(Mac);
-}
+internal sealed record ParsedImageHandle(int KeyId, string Alias, ImageRef Image, byte[] Mac);
 
 /// <summary>
 /// Creates and checks private image handles: <c>v1.{keyId}.{t|p}.{alias}.{key}.{mac}</c>, with the alias and key in

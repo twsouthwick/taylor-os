@@ -1,5 +1,7 @@
+using System.Buffers.Text;
 using System.Net;
 using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -50,7 +52,9 @@ public sealed class AccountImageEndpointTests
         Assert.Equal("nosniff", Assert.Single(response.Headers.GetValues("X-Content-Type-Options")));
         Assert.Equal("default-src 'none'; sandbox", Assert.Single(response.Headers.GetValues("Content-Security-Policy")));
         Assert.Equal("same-origin", Assert.Single(response.Headers.GetValues("Cross-Origin-Resource-Policy")));
-        Assert.NotNull(response.Headers.ETag);
+        Assert.Equal(["Cookie"], response.Headers.Vary);
+        var bytes = await response.Content.ReadAsByteArrayAsync();
+        Assert.Equal($"\"{Base64Url.EncodeToString(SHA256.HashData(bytes))}\"", response.Headers.ETag?.Tag);
         Assert.Equal([Photo.Image], images.Opened);
     }
 

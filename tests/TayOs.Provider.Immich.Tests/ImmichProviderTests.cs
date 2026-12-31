@@ -299,10 +299,15 @@ public sealed class ImmichProviderTests
         var images = await BindImagesAsync(host, new FakeServer { Respond = _ => new(status) });
 
         // Act
-        var failure = await Record.ExceptionAsync(async () => Assert.Null(await images.OpenAsync(new(Asset), default)));
+        AccountImageContent? content = null;
+        var failure = await Record.ExceptionAsync(async () => content = await images.OpenAsync(new(Asset), default));
 
         // Assert
-        Assert.Equal(expected, (failure as AccountProviderException)?.Failure);
+        Assert.Null(content);
+        if (expected is null)
+            Assert.Null(failure);
+        else
+            Assert.Equal(expected, Assert.IsType<AccountProviderException>(failure).Failure);
     }
 
     private const string Asset = "6f1c2f0e-2b7d-4b8e-9a3c-1d2e3f4a5b6c";
