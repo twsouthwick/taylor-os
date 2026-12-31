@@ -18,90 +18,89 @@ public sealed class DbModelPluginDatabaseTests(PostgresFixture postgres)
     private static readonly DateTimeOffset CreatedAt = new(2026, 12, 1, 9, 0, 0, TimeSpan.Zero);
 
     [PostgresFact]
-    public async Task TheMigratorCreatesThePluginsTablesAfterThePlatformAndScopesThemToTheOwner()
+    public async Task TheMigratorCreatesThePluginsTablesInItsOwnSchemaWithItsOwnHistory()
     {
+        // Arrange
         await using var testDatabase = await postgres.CreateEmptyAsync();
         var dbFactory = testDatabase.CreateContextFactory([new TestPlugin()]);
-        var builder = Host.CreateApplicationBuilder();
-        var services = builder.Services;
-        services.AddLogging();
-        services.AddSingleton(dbFactory);
-        builder.TayOs.AddDbModelPlugin<TestPlugin>();
-        services.AddPostgresDatabaseMigrator();
-        services.AddPostgresPluginMigrations<PluginMigrationsDbContext<TestPlugin>>(
-            TestPlugin.PluginName, typeof(TestPluginDesignFactory).Assembly.FullName);
-        await using (var provider = services.BuildServiceProvider())
-        {
-            await provider.GetServices<IHostedService>().OfType<DatabaseMigrator>().Single().StartingAsync(default);
-        }
+        await using var provider = MigratorServices(dbFactory).BuildServiceProvider();
+        var migrator = provider.GetServices<IHostedService>().OfType<DatabaseMigrator>().Single();
 
-        await using (var connection = new NpgsqlConnection(testDatabase.ConnectionString))
+        // Act
+        await migrator.StartingAsync(default);
+
+        // Assert
+        await using var connection = new NpgsqlConnection(testDatabase.ConnectionString);
+        await connection.OpenAsync();
+        await using var tables = new NpgsqlCommand("""
+            SELECT table_schema || '.' || table_name FROM information_schema.tables
+            WHERE table_schema = 'test_plugin' ORDER BY table_name
+            """, connection);
+        var names = new List<string>();
+        await using (var reader = await tables.ExecuteReaderAsync())
         {
-            await connection.OpenAsync();
-            await using var tables = new NpgsqlCommand("""
-                SELECT table_schema || '.' || table_name FROM information_schema.tables
-                WHERE table_schema = 'test_plugin' ORDER BY table_name
-                """, connection);
-            var names = new List<string>();
-            await using (var reader = await tables.ExecuteReaderAsync())
+            while (await reader.ReadAsync())
             {
-                while (await reader.ReadAsync())
-                {
-                    names.Add(reader.GetString(0));
-                }
+                names.Add(reader.GetString(0));
             }
-            Assert.Equal(["test_plugin.__ef_migrations_test_plugin", "test_plugin.test_plugin_notes"], names);
-            await using var history = new NpgsqlCommand("""SELECT count(*) FROM test_plugin.__ef_migrations_test_plugin""", connection);
-            Assert.Equal(1L, await history.ExecuteScalarAsync());
         }
+        Assert.Equal(["test_plugin.__ef_migrations_test_plugin", "test_plugin.test_plugin_notes"], names);
+        await using var history = new NpgsqlCommand("""SELECT count(*) FROM test_plugin.__ef_migrations_test_plugin""", connection);
+        Assert.Equal(1L, await history.ExecuteScalarAsync());
+    }
 
-        var alice = Guid.NewGuid();
-        var bob = Guid.NewGuid();
-        var contexts = new OwnerContexts(dbFactory);
-        foreach (var owner in new[] { alice, bob })
-        {
-            await using var db = await contexts.CreateDbContextAsync(owner);
-            db.Owners.Add(new OwnerRecord { Id = owner, CreatedAtUtc = CreatedAt });
-            db.AccountConnections.Add(new AccountConnection { Alias = "personal", CreatedAtUtc = CreatedAt });
-            await db.SaveChangesAsync();
-        }
+    [PostgresFact]
+    public async Task APluginRowTakesItsContextsOwnerAndIsHiddenFromOtherOwners()
+    {
+        // Arrange
+        await using var testDatabase = await postgres.CreateEmptyAsync();
+        var (contexts, alice, bob) = await MigrateWithOwnersAsync(testDatabase);
+        await using var user = await contexts.For(alice).CreateDbContextAsync();
+        user.TestPluginNotes.Add(new TestPluginNote { Id = Guid.NewGuid(), ConnectionAlias = "personal", Text = "alice's note" });
 
-        await using (var user = await contexts.For(alice).CreateDbContextAsync())
-        {
-            // The owner is set on the new row, as for platform entities.
-            user.TestPluginNotes.Add(new TestPluginNote { Id = Guid.NewGuid(), ConnectionAlias = "personal", Text = "alice's note" });
-            await user.SaveChangesAsync();
-        }
+        // Act
+        await user.SaveChangesAsync();
 
-        await using (var aliceDb = await contexts.CreateDbContextAsync(alice))
-        {
-            var note = Assert.Single(await aliceDb.TestPluginNotes.ToListAsync());
-            Assert.Equal((alice, "alice's note"), (note.OwnerId, note.Text));
-        }
+        // Assert
+        await using var aliceDb = await contexts.CreateDbContextAsync(alice);
+        var note = Assert.Single(await aliceDb.TestPluginNotes.ToListAsync());
+        Assert.Equal((alice, "alice's note"), (note.OwnerId, note.Text));
+        await using var bobDb = await contexts.For(bob).CreateDbContextAsync();
+        Assert.Empty(await bobDb.TestPluginNotes.ToListAsync());
+    }
 
+    [PostgresTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ADetachedPluginRowWithAnotherOwnersKeyChangesNothing(bool delete)
+    {
+        // Arrange
+        await using var testDatabase = await postgres.CreateEmptyAsync();
+        var (contexts, alice, bob) = await MigrateWithOwnersAsync(testDatabase);
         var bobsNote = new TestPluginNote { Id = Guid.NewGuid(), ConnectionAlias = "personal", Text = "bob's note" };
         await using (var bobDb = await contexts.For(bob).CreateDbContextAsync())
         {
-            Assert.Empty(await bobDb.TestPluginNotes.ToListAsync());
             bobDb.TestPluginNotes.Add(bobsNote);
             await bobDb.SaveChangesAsync();
         }
+        await using var aliceDb = await contexts.For(alice).CreateDbContextAsync();
+        var detached = new TestPluginNote { Id = bobsNote.Id, OwnerId = alice, ConnectionAlias = "personal", Text = "changed" };
+        if (delete)
+        {
+            aliceDb.TestPluginNotes.Remove(detached);
+        }
+        else
+        {
+            aliceDb.TestPluginNotes.Update(detached);
+        }
 
-        // A detached note with Bob's key but Alice's owner changes no row in Alice's context.
-        await using (var aliceDb = await contexts.For(alice).CreateDbContextAsync())
-        {
-            aliceDb.TestPluginNotes.Update(new TestPluginNote { Id = bobsNote.Id, OwnerId = alice, ConnectionAlias = "personal", Text = "changed" });
-            await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => aliceDb.SaveChangesAsync());
-        }
-        await using (var aliceDb = await contexts.For(alice).CreateDbContextAsync())
-        {
-            aliceDb.TestPluginNotes.Remove(new TestPluginNote { Id = bobsNote.Id, OwnerId = alice, ConnectionAlias = "personal", Text = "" });
-            await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => aliceDb.SaveChangesAsync());
-        }
-        await using (var bobDb = await contexts.CreateDbContextAsync(bob))
-        {
-            Assert.Equal("bob's note", Assert.Single(await bobDb.TestPluginNotes.ToListAsync()).Text);
-        }
+        // Act
+        var error = await Record.ExceptionAsync(() => aliceDb.SaveChangesAsync());
+
+        // Assert
+        Assert.IsType<DbUpdateConcurrencyException>(error);
+        await using var after = await contexts.CreateDbContextAsync(bob);
+        Assert.Equal("bob's note", Assert.Single(await after.TestPluginNotes.ToListAsync()).Text);
     }
 
     [PostgresFact]
@@ -109,25 +108,7 @@ public sealed class DbModelPluginDatabaseTests(PostgresFixture postgres)
     {
         // Arrange
         await using var testDatabase = await postgres.CreateEmptyAsync();
-        var dbFactory = testDatabase.CreateContextFactory([new TestPlugin()]);
-        var builder = Host.CreateApplicationBuilder();
-        builder.Services.AddLogging().AddSingleton(dbFactory).AddPostgresDatabaseMigrator();
-        builder.TayOs.AddDbModelPlugin<TestPlugin>();
-        builder.Services.AddPostgresPluginMigrations<PluginMigrationsDbContext<TestPlugin>>(
-            TestPlugin.PluginName, typeof(TestPluginDesignFactory).Assembly.FullName);
-        await using (var provider = builder.Services.BuildServiceProvider())
-        {
-            await provider.GetServices<IHostedService>().OfType<DatabaseMigrator>().Single().StartingAsync(default);
-        }
-        var (alice, bob) = (Guid.NewGuid(), Guid.NewGuid());
-        var contexts = new OwnerContexts(dbFactory);
-        foreach (var owner in new[] { alice, bob })
-        {
-            await using var seed = await contexts.CreateDbContextAsync(owner);
-            seed.Owners.Add(new OwnerRecord { Id = owner, CreatedAtUtc = CreatedAt });
-            seed.AccountConnections.Add(new AccountConnection { Alias = "personal", CreatedAtUtc = CreatedAt });
-            await seed.SaveChangesAsync();
-        }
+        var (contexts, alice, bob) = await MigrateWithOwnersAsync(testDatabase);
         var noteId = Guid.NewGuid();
         await using (var seed = await contexts.For(alice).CreateDbContextAsync())
         {
@@ -158,5 +139,35 @@ public sealed class DbModelPluginDatabaseTests(PostgresFixture postgres)
         await tx.CommitAsync();
         await using var after = await contexts.CreateDbContextAsync(alice);
         Assert.Equal("changed under lock", (await after.TestPluginNotes.SingleAsync()).Text);
+    }
+
+    private static IServiceCollection MigratorServices(IDbContextFactory<TayOsDbContext> dbFactory)
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Services.AddLogging().AddSingleton(dbFactory).AddPostgresDatabaseMigrator();
+        builder.TayOs.AddDbModelPlugin<TestPlugin>();
+        builder.Services.AddPostgresPluginMigrations<PluginMigrationsDbContext<TestPlugin>>(
+            TestPlugin.PluginName, typeof(TestPluginDesignFactory).Assembly.FullName);
+        return builder.Services;
+    }
+
+    /// <summary>Migrates the platform and the test plugin, then adds Alice and Bob, each with a "personal" connection.</summary>
+    private static async Task<(OwnerContexts Contexts, Guid Alice, Guid Bob)> MigrateWithOwnersAsync(PostgresTestDatabase testDatabase)
+    {
+        var dbFactory = testDatabase.CreateContextFactory([new TestPlugin()]);
+        await using (var provider = MigratorServices(dbFactory).BuildServiceProvider())
+        {
+            await provider.GetServices<IHostedService>().OfType<DatabaseMigrator>().Single().StartingAsync(default);
+        }
+        var (alice, bob) = (Guid.NewGuid(), Guid.NewGuid());
+        var contexts = new OwnerContexts(dbFactory);
+        foreach (var owner in new[] { alice, bob })
+        {
+            await using var seed = await contexts.CreateDbContextAsync(owner);
+            seed.Owners.Add(new OwnerRecord { Id = owner, CreatedAtUtc = CreatedAt });
+            seed.AccountConnections.Add(new AccountConnection { Alias = "personal", CreatedAtUtc = CreatedAt });
+            await seed.SaveChangesAsync();
+        }
+        return (contexts, alice, bob);
     }
 }
