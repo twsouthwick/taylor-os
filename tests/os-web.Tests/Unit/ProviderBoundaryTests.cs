@@ -233,7 +233,7 @@ public sealed partial class ProviderBoundaryTests
         // Act
         var folders = Directory.EnumerateDirectories(panes).Select(folder => Path.GetFileName(folder)!).ToArray();
         var entries = folders.ToDictionary(pane => pane,
-            pane => Directory.EnumerateFileSystemEntries(Path.Combine(panes, pane)).Select(Path.GetFileName).ToArray());
+            pane => Directory.EnumerateFileSystemEntries(Path.Combine(panes, pane)).Select(entry => Path.GetFileName(entry)).ToArray());
         // Each feature namespace holds its Add<Pane>PaneInputs() registration class and sealed adapters that implement
         // only the pane's input contracts from TayOs.Panes. Nested types are part of the type that declares them.
         var types = typeof(DashboardHost).Assembly.GetTypes()
