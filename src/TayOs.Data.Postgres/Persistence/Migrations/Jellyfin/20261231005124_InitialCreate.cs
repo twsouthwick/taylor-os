@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace TayOs.Data.Postgres.Persistence.Migrations.Jellyfin;
 
 /// <inheritdoc />
-internal partial class _20261230225424_InitialCreate : Migration
+internal partial class _20261231005124_InitialCreate : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)

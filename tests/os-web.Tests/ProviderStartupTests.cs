@@ -23,6 +23,7 @@ using Microsoft.Extensions.Primitives;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
+using TayOs.Accounts;
 using TayOs.Agents;
 using TayOs.Accounts;
 using TayOs.Calendar;
@@ -39,6 +40,7 @@ using TayOs.Mail;
 using TayOs.Provider.Google;
 using TayOs.Models;
 using TayOs.News;
+using TayOs.Photos;
 using TayOs.Pages;
 using TayOs.Provider.Rss;
 using TayOs.Plugins;
@@ -107,6 +109,26 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
             token => Assert.Equal(AccountCredentialFieldKind.Secret, token.Kind));
     }
 
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task ImmichInConnectionsOffersOnlyReadingPhotosWithAnAddressAndAPIKey()
+    {
+        // Arrange
+        await using var app = DashboardHost.Build(NewBuilder("Host=unused;Database=unused;Username=unused"));
+        var providers = app.Services.GetRequiredService<AccountPaneProviders>();
+
+        // Act
+        var provider = providers.ById["immich"];
+
+        // Assert
+        var area = Assert.Single(provider.Areas);
+        Assert.Equal(PhotosAccountAccess.ReadId, area.Id);
+        Assert.False(area.IncludesWriteAccess);
+        Assert.Collection(provider.CredentialFields!,
+            address => Assert.Equal(AccountCredentialFieldKind.Address, address.Kind),
+            key => Assert.Equal(AccountCredentialFieldKind.Secret, key.Kind));
+    }
+
     [PostgresFact]
     public async Task DashboardMigrationsBringAnEmptyDatabaseUpToDate()
     {
@@ -123,7 +145,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
 
         // Assert
         Assert.Equal([
-            "agents", "ai", "caldav", "calendar", "google", "homeassistant", "ics", "jellyfin", "jobs", "mail", "microsoft",
+            "agents", "ai", "caldav", "calendar", "github", "google", "homeassistant", "ics", "immich", "jellyfin", "jobs", "mail", "microsoft",
             "mountains", "news", "rss", "tasks", "test_provider", "today", "traffic", "weather"
         ], contributions.Select(migration => migration.Name).Order(StringComparer.Ordinal));
         await using var platformContext = await platform.CreateDbContextAsync();

@@ -14,11 +14,14 @@ using TayOs.Agents;
 using TayOs.Ai;
 using TayOs.Components.Panes;
 using TayOs.Data;
+using TayOs.Provider.GitHub;
 using TayOs.Provider.Google;
 using TayOs.Provider.CalDav;
 using TayOs.Provider.HomeAssistant;
 using TayOs.Home;
 using TayOs.Provider.Ics;
+using TayOs.Provider.Immich;
+using TayOs.Photos;
 using TayOs.Provider.Jellyfin;
 using TayOs.Jobs;
 using TayOs.Mail;
@@ -53,13 +56,13 @@ namespace TayOs.Tests.Unit;
 public sealed partial class ProviderBoundaryTests
 {
     private static readonly Type[] ProviderEntryPoints =
-        [typeof(CalDavExtensions), typeof(GoogleExtensions), typeof(HomeAssistantExtensions), typeof(IcsExtensions), typeof(JellyfinExtensions), typeof(MicrosoftExtensions), typeof(RssExtensions),
+        [typeof(CalDavExtensions), typeof(GitHubExtensions), typeof(GoogleExtensions), typeof(HomeAssistantExtensions), typeof(IcsExtensions), typeof(ImmichExtensions), typeof(JellyfinExtensions), typeof(MicrosoftExtensions), typeof(RssExtensions),
             typeof(OpenMeteoExtensions), typeof(NoaaExtensions), typeof(NrcsExtensions), typeof(TestProviderExtensions), typeof(WsdotExtensions),
             typeof(DriveBCExtensions),
             typeof(AvalancheOrgExtensions), typeof(AvalancheCanadaExtensions), typeof(TripCheckExtensions), typeof(Ibi511Extensions)];
     private static readonly Type[] ModuleEntryPoints =
         [typeof(MailModule), typeof(CalendarModule), typeof(NewsModule), typeof(AgentsModule), typeof(WeatherModule), typeof(TasksModule), typeof(TodayModule),
-            typeof(TrafficModule), typeof(MountainsModule), typeof(HomeModule), typeof(MediaModule)];
+            typeof(TrafficModule), typeof(MountainsModule), typeof(HomeModule), typeof(PhotosModule), typeof(MediaModule)];
 
     // Each platform service's reviewed public surface: its builder entry point, its options and the read APIs panes use.
     // The host reaches the rest of TayOs.Data's internals as its friend assembly, so Data exports only the user page
@@ -383,7 +386,7 @@ public sealed partial class ProviderBoundaryTests
     {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = Environments.Development });
         builder.TayOs.AddJobs().AddAI().AddAgents().AddNews()
-            .AddMail().AddCalendar().AddWeather().AddTasks().AddToday().AddTraffic().AddMountains().AddMicrosoft().AddGoogle().AddRss().AddOpenMeteo()
+            .AddMail().AddCalendar().AddWeather().AddTasks().AddToday().AddTraffic().AddMountains().AddMicrosoft().AddGoogle().AddGitHub().AddRss().AddOpenMeteo()
             .AddNoaa().AddWsdot().AddDriveBC().AddAvalancheOrg().AddAvalancheCanada().AddTripCheck().AddHome().AddHomeAssistant();
         builder.Configuration["ConnectionStrings:taylordb"] = "Host=127.0.0.1;Database=unused";
         builder.Services.AddLogging();

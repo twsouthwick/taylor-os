@@ -9,11 +9,11 @@ using TayOs.Data;
 
 #nullable disable
 
-namespace TayOs.Data.Postgres.Persistence.Migrations.Jellyfin;
+namespace TayOs.Data.Postgres.Persistence.Migrations.Immich;
 
-[DbContext(typeof(JellyfinMigrationsDbContext))]
-[Migration("20261230225424_InitialCreate")]
-partial class _20261230225424_InitialCreate
+[DbContext(typeof(ImmichMigrationsDbContext))]
+[Migration("20261230222424_InitialCreate")]
+partial class _20261230222424_InitialCreate
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -55,7 +55,7 @@ partial class _20261230225424_InitialCreate
                     });
             });
 
-        modelBuilder.Entity("TayOs.Provider.Jellyfin.JellyfinAccountRow", b =>
+        modelBuilder.Entity("TayOs.Provider.Immich.ImmichAccountRow", b =>
             {
                 b.Property<Guid>("OwnerId")
                     .HasColumnType("uuid");
@@ -90,9 +90,9 @@ partial class _20261230225424_InitialCreate
                 b.HasIndex("OwnerId", "ProviderAccountId")
                     .IsUnique();
 
-                b.ToTable("accounts", "jellyfin");
+                b.ToTable("accounts", "immich");
 
-                b.HasAnnotation("TayOs:ModelPlugin", "jellyfin");
+                b.HasAnnotation("TayOs:ModelPlugin", "immich");
             });
 
         modelBuilder.Entity("owners", b =>
@@ -109,11 +109,11 @@ partial class _20261230225424_InitialCreate
                     });
             });
 
-        modelBuilder.Entity("TayOs.Provider.Jellyfin.JellyfinAccountRow", b =>
+        modelBuilder.Entity("TayOs.Provider.Immich.ImmichAccountRow", b =>
             {
                 b.HasOne("TayOs.Data.AccountConnection", "Connection")
                     .WithOne()
-                    .HasForeignKey("TayOs.Provider.Jellyfin.JellyfinAccountRow", "OwnerId", "Alias")
+                    .HasForeignKey("TayOs.Provider.Immich.ImmichAccountRow", "OwnerId", "Alias")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
 
