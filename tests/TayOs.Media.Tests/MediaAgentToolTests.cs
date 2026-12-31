@@ -85,6 +85,28 @@ public sealed class MediaAgentToolTests
     }
 
     [Fact]
+    public async Task TenItemsWithLongNonLatinTitlesFitTheToolResultBudget()
+    {
+        // Arrange
+        var text = new string('映', 400);
+        await using var host = await ToolHost.CreateAsync(new Reader
+        {
+            ContinueWatching = [.. Enumerable.Range(0, 10).Select(index => Item($"c{index}", text) with
+            {
+                Kind = MediaItemKind.Episode, SeriesName = text, SeasonNumber = 99, EpisodeNumber = 999, Progress = 0.5, AddedAt = Now
+            })]
+        });
+
+        // Act
+        var result = await host.ReadAsync(new { limit = 10 });
+
+        // Assert
+        Assert.Equal(10, Items(result).Length);
+        Assert.All(Items(result), item => Assert.Equal(100, item.GetProperty("title").GetString()!.Length));
+        Assert.True(System.Text.Encoding.UTF8.GetByteCount(result.GetRawText()) <= 16 * 1024);
+    }
+
+    [Fact]
     public async Task NoImageLinkOrServerAddressReachesTheModel()
     {
         // Arrange

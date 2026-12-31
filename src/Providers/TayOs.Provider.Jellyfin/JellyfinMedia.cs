@@ -21,7 +21,7 @@ internal sealed class JellyfinMediaReader(HttpClient client, Guid server, Guid u
             && Guid.TryParseExact(userText, "N", out var user) && user != Guid.Empty
             ? new(client, server, user) : null;
 
-    private const string ItemFields = "Fields=DateCreated&EnableUserData=true&EnableImageTypes=Primary&ImageTypeLimit=1";
+    private const string ItemFields = "Fields=DateCreated,DateLastMediaAdded&EnableUserData=true&EnableImageTypes=Primary&ImageTypeLimit=1";
 
     // Libraries that hold video. Music, books, photos, playlists and live TV aren't shown.
     private static readonly HashSet<string> VideoCollections = new(StringComparer.OrdinalIgnoreCase)
@@ -90,7 +90,9 @@ internal sealed class JellyfinMediaReader(HttpClient client, Guid server, Guid u
             SeriesName = kind == MediaItemKind.Episode ? item.SeriesName : null,
             SeasonNumber = kind == MediaItemKind.Episode ? item.ParentIndexNumber : null,
             EpisodeNumber = kind == MediaItemKind.Episode ? item.IndexNumber : null,
-            AddedAt = item.DateCreated
+            // A grouped series or season keeps its own creation date; its newest episode's date is what was added.
+            AddedAt = item.DateLastMediaAdded is { } latest && (item.DateCreated is not { } created || latest > created)
+                ? latest : item.DateCreated
         };
     }
 
@@ -134,7 +136,7 @@ internal sealed class JellyfinMediaReader(HttpClient client, Guid server, Guid u
 
     private sealed record ItemDto(string? Id, string? Name, string? Type, string? CollectionType,
         string? SeriesName, string? SeriesId, string? SeriesPrimaryImageTag, int? ParentIndexNumber, int? IndexNumber,
-        int? ProductionYear, DateTimeOffset? DateCreated, Dictionary<string, string>? ImageTags, UserItemData? UserData);
+        int? ProductionYear, DateTimeOffset? DateCreated, DateTimeOffset? DateLastMediaAdded, Dictionary<string, string>? ImageTags, UserItemData? UserData);
 
     private sealed record UserItemData(double? PlayedPercentage);
 }

@@ -27,7 +27,8 @@ internal sealed record MediaToolItem(string Reference, string Title, string? Ser
 
 internal sealed record MediaToolResult(MediaToolItem[] UntrustedSourceItems)
 {
-    internal const int MaxText = 160;
+    // Ten items with both fields fully escaped (six bytes a character) stay inside the 16 KiB tool result budget.
+    internal const int MaxText = 100;
 
     public static bool Valid(MediaToolResult result) => result.UntrustedSourceItems is { Length: <= MediaToolArguments.MaxItems } items
         && items.All(item => item is not null && MediaText.IsId(item.Reference)

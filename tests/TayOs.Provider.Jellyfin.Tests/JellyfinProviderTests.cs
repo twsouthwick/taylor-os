@@ -204,7 +204,7 @@ public sealed class JellyfinProviderTests
         var items = await reader.ReadContinueWatchingAsync(12, default);
 
         // Assert
-        Assert.Equal([$"/jellyfin/UserItems/Resume?userId={Guid.Parse(UserId):N}&Limit=12&MediaTypes=Video&Fields=DateCreated&EnableUserData=true&EnableImageTypes=Primary&ImageTypeLimit=1"],
+        Assert.Equal([$"/jellyfin/UserItems/Resume?userId={Guid.Parse(UserId):N}&Limit=12&MediaTypes=Video&Fields=DateCreated,DateLastMediaAdded&EnableUserData=true&EnableImageTypes=Primary&ImageTypeLimit=1"],
             requests);
         Assert.Collection(items,
             episode =>
@@ -254,8 +254,27 @@ public sealed class JellyfinProviderTests
         // Assert
         Assert.Equal(new MediaLibrary(Guid.Parse(Library).ToString("N"), "Movies"), Assert.Single(libraries));
         Assert.Empty(recent);
-        Assert.Equal($"/jellyfin/Items/Latest?userId={Guid.Parse(UserId):N}&ParentId={Guid.Parse(Library):N}&Limit=12&GroupItems=true&Fields=DateCreated&EnableUserData=true&EnableImageTypes=Primary&ImageTypeLimit=1",
+        Assert.Equal($"/jellyfin/Items/Latest?userId={Guid.Parse(UserId):N}&ParentId={Guid.Parse(Library):N}&Limit=12&GroupItems=true&Fields=DateCreated,DateLastMediaAdded&EnableUserData=true&EnableImageTypes=Primary&ImageTypeLimit=1",
             requests[1]);
+    }
+
+    [Fact]
+    public async Task AGroupedSeriesIsDatedByItsNewestEpisode()
+    {
+        // Arrange
+        await using var host = CreateHost();
+        using var client = Client(SavedToken(), (_, _) => Task.FromResult(Json(new object[]
+        {
+            new { Id = Series, Name = "Long-running show", Type = "Series", DateCreated = "2020-01-01T00:00:00Z",
+                DateLastMediaAdded = "2026-12-30T07:00:00Z" }
+        })));
+        var reader = (await BindAsync(host, client)).Features.GetRequiredFeature<IMediaLibraryReader>();
+
+        // Act
+        var item = Assert.Single(await reader.ReadRecentlyAddedAsync(Guid.Parse(Library).ToString("N"), 12, default));
+
+        // Assert
+        Assert.Equal(new DateTimeOffset(2026, 12, 30, 7, 0, 0, TimeSpan.Zero), item.AddedAt);
     }
 
     [Theory]
