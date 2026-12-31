@@ -46,6 +46,16 @@ public interface IHomeStateReader
     Task<HomeEntityReading> ReadAsync(string entityId, CancellationToken ct);
 }
 
+/// <summary>
+/// Looks up the Home Assistant area of each listed entity: the entity's own area, or else its device's. The registries are
+/// read only for this call and nothing else from them is kept.
+/// </summary>
+public interface IHomeAreaReader
+{
+    /// <summary>Returns the area name of each listed entity that has one. Entities without an area are left out.</summary>
+    Task<IReadOnlyDictionary<string, string>> ReadAreasAsync(IReadOnlyCollection<string> entityIds, CancellationToken ct);
+}
+
 /// <summary>How the latest refresh of an account's entities went.</summary>
 public enum HomeSourceStatus { Fresh, Unavailable, Reconnect }
 
@@ -53,11 +63,16 @@ public enum HomeSourceStatus { Fresh, Unavailable, Reconnect }
 public sealed record HomeEntityState(HomeReadingKind Kind, string? Value, string? Unit, DateTimeOffset? LastChanged,
     DateTimeOffset ReadAt, HomeSourceStatus Status);
 
-/// <summary>An allowlisted entity. <see cref="Room"/> is the owner's label, or null for "Other".</summary>
+/// <summary>
+/// An allowlisted entity. <see cref="Room"/> is the owner's label and <see cref="Area"/> the last Home Assistant area found
+/// for it; <see cref="Group"/> prefers the label, then the area, then "Other".
+/// </summary>
 public sealed record HomeEntity(string AccountAlias, string EntityId, string Name, string Domain, string? Room,
-    HomeEntitySensitivity Sensitivity, HomeEntityState? State)
+    HomeEntitySensitivity Sensitivity, HomeEntityState? State, string? Area = null, DateTimeOffset? AreaCheckedAt = null)
 {
     public bool IsSensitive => Sensitivity != HomeEntitySensitivity.None;
+
+    public string Group => Room ?? Area ?? HomeLimits.OtherRoom;
 }
 
 /// <summary>An owner's account with Home read access and the entities chosen on it.</summary>
@@ -121,6 +136,18 @@ public interface IHomeEntityStore
     /// </summary>
     Task<HomeRecordResult> MarkStatusAsync(string alias, Guid revision, HomeJobFence fence, HomeSourceStatus status,
         CancellationToken ct);
+
+    /// <summary>
+    /// Saves the area found for each listed entity still on the allowlist, null for none, and marks it checked at
+    /// <paramref name="checkedAt"/>. When <paramref name="areas"/> is null the lookup failed: every entity on the account
+    /// keeps its last area and is marked checked, so the next scheduled lookup waits. It's fenced like
+    /// <see cref="RecordStatesAsync"/>.
+    /// </summary>
+    Task<HomeRecordResult> RecordAreasAsync(string alias, Guid revision, HomeJobFence fence,
+        IReadOnlyDictionary<string, string?>? areas, DateTimeOffset checkedAt, CancellationToken ct);
+
+    /// <summary>Marks every entity on the account as due an area lookup, so the next refresh looks areas up.</summary>
+    Task RequestAreaCheckAsync(string alias, CancellationToken ct);
 }
 
 /// <summary>The owner couldn't reach their Home Assistant server, or it rejected the saved token.</summary>
@@ -172,12 +199,16 @@ public static class HomeLimits
     public const int MaxNameLength = 100;
     public const int MaxDomainLength = 64;
     public const int MaxRoomLength = 60;
+    public const int MaxAreaLength = 60;
     public const int MaxValueLength = 255;
     public const int MaxUnitLength = 32;
     public const string OtherRoom = "Other";
 
     /// <summary>A state older than this is shown as stale.</summary>
     public static TimeSpan StaleAfter { get; } = TimeSpan.FromMinutes(15);
+
+    /// <summary>A scheduled refresh looks areas up again once any entity's area is older than this.</summary>
+    public static TimeSpan AreaCheckInterval { get; } = TimeSpan.FromHours(1);
 }
 
 public static class HomeJobKinds

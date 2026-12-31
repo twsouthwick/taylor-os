@@ -1,6 +1,8 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
@@ -23,6 +25,7 @@ internal sealed class HomeTestHost : IAsyncDisposable
     private readonly AccountProviderKind _kind = new("fake-home", "Synthetic home");
 
     public FakeTimeProvider Clock { get; } = new(Now);
+    public InMemoryConnectedAccountState AccountStates { get; } = new();
     public FakeHomeServer Server { get; } = new();
     public InMemoryOwnerChanges Changes => _host.Changes;
 
@@ -33,6 +36,7 @@ internal sealed class HomeTestHost : IAsyncDisposable
             .With<TimeProvider>(test.Clock)
             .With<IDataProtectionProvider>(new EphemeralDataProtectionProvider())
             .With<IJobStateStore>(Substitute.For<IJobStateStore>())
+            .With<IConnectedAccountState>(test.AccountStates)
             .Configure(builder => builder.AddHome());
         return test;
     }
@@ -70,17 +74,35 @@ internal sealed class HomeTestHost : IAsyncDisposable
             var features = new FeatureCollection();
             features.Set<IHomeEntityCatalog>(host.Server);
             features.Set<IHomeStateReader>(host.Server);
+            features.Set<IHomeAreaReader>(host.Server);
             account.Alias.Returns(alias);
             account.Provider.Returns(host._kind);
             account.DisplayName.Returns(alias);
             account.Features.Returns(features);
             grants.Set(alias, revision, account);
             user.Features.SetKeyed<IConnectedAccount>(alias, account);
+            host.AccountStates.Set(new()
+            {
+                OwnerId = user.Id, Alias = alias, DisplayName = alias, Revision = revision, AccessIds = [HomeAccountAccess.ReadId],
+            });
         }
 
         /// <summary>Keeps the grant but leaves its provider unregistered, as removing it from configuration does.</summary>
         public void RemoveProvider(string alias) =>
             grants.Set(alias, store.ReadAccountsAsync(default).Result.Single(account => account.Alias == alias).Revision, null);
+
+        /// <summary>Admits a Home refresh request on the owner's queue, as the scheduler or the owner submits it.</summary>
+        public async Task AdmitAsync(string alias, bool scheduled)
+        {
+            var policy = user.Services.GetServices<IJobAdmissionPolicy>().Single(policy => policy.Kind == HomeJobKinds.Refresh);
+            var options = new DbContextOptionsBuilder()
+                .UseInMemoryDatabase($"home-queue-{Guid.NewGuid():N}")
+                .ConfigureWarnings(warnings => warnings.Ignore(InMemoryEventId.TransactionIgnoredWarning))
+                .Options;
+            await using var db = new OwnerContext(options, user.Id);
+            await policy.AdmitAsync(user, new("refresh", "Home", scheduled ? "Scheduled Home refresh" : "Refresh home devices: house",
+                Kind: HomeJobKinds.Refresh, ConnectionAlias: alias), db, default);
+        }
 
         /// <summary>Runs a Home refresh as the owner's job on <paramref name="alias"/>.</summary>
         public async Task<JobOutcome> RefreshAsync(string alias, Guid? jobId = null)
@@ -92,6 +114,24 @@ internal sealed class HomeTestHost : IAsyncDisposable
                 registration.Connection);
             return await registration.RunAsync(user.Services.GetRequiredService<IJobHandlerResolver>(), payload, attempt, default);
         }
+    }
+
+    private sealed class OwnerContext : TayOsDbContextBase
+    {
+        public OwnerContext(DbContextOptions options, Guid owner) : base(options) => BindOwner(owner);
+
+        protected override void ConfigurePlatform(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<OwnerRow>().ToTable(PlatformTables.Owners).HasKey(owner => owner.Id);
+            MapPlatformTables(modelBuilder);
+        }
+
+        public override Task LockOwnerAsync(CancellationToken ct) => Task.CompletedTask;
+    }
+
+    private sealed class OwnerRow
+    {
+        public Guid Id { get; set; }
     }
 
     private sealed class Attempt(JobInfo job, ITayOsUser user, JobConnection connection)
@@ -108,8 +148,12 @@ internal sealed class HomeTestHost : IAsyncDisposable
 }
 
 /// <summary>A scripted server: entities are described and read from <see cref="Entities"/> and <see cref="Readings"/>.</summary>
-internal sealed class FakeHomeServer : IHomeEntityCatalog, IHomeStateReader
+internal sealed class FakeHomeServer : IHomeEntityCatalog, IHomeStateReader, IHomeAreaReader
 {
+    public Dictionary<string, string> Areas { get; } = new(StringComparer.Ordinal);
+    public Exception? AreaFailure { get; set; }
+    public List<IReadOnlyCollection<string>> AreaLookups { get; } = [];
+
     public List<HomeEntityInfo> Entities { get; } = [];
     public Dictionary<string, HomeEntityReading> Readings { get; } = new(StringComparer.Ordinal);
     public Exception? Failure { get; set; }
@@ -124,6 +168,15 @@ internal sealed class FakeHomeServer : IHomeEntityCatalog, IHomeStateReader
     public Task<HomeEntityInfo?> FindAsync(string entityId, CancellationToken ct) => Failure is { } failure
         ? Task.FromException<HomeEntityInfo?>(failure)
         : Task.FromResult(Entities.SingleOrDefault(entity => entity.EntityId == entityId));
+
+    public Task<IReadOnlyDictionary<string, string>> ReadAreasAsync(IReadOnlyCollection<string> entityIds, CancellationToken ct)
+    {
+        AreaLookups.Add(entityIds);
+        return AreaFailure is { } failure
+            ? Task.FromException<IReadOnlyDictionary<string, string>>(failure)
+            : Task.FromResult<IReadOnlyDictionary<string, string>>(entityIds.Where(Areas.ContainsKey)
+                .ToDictionary(id => id, id => Areas[id], StringComparer.Ordinal));
+    }
 
     public Task<HomeEntityReading> ReadAsync(string entityId, CancellationToken ct)
     {

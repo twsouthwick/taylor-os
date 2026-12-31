@@ -206,6 +206,45 @@ public sealed class HomeDevicesTabTests
     }
 
     [Fact]
+    public void ChosenDevicesSayWhetherTheirRoomIsTheOwnersLabelOrTheHomeAssistantArea()
+    {
+        // Arrange
+        var inputs = new HomeInputs(Account(
+            Entity("light.kitchen", "Kitchen light", null, null, area: "Kitchen"),
+            Entity("sensor.pantry", "Pantry", "Pantry", null, area: "Kitchen"),
+            Entity("sensor.spare", "Spare", null, null)));
+        using var ui = CreateContext(_owner, inputs, _jobs, out _);
+
+        // Act
+        var tab = Render(ui);
+
+        // Assert
+        var chosen = tab.Find("[aria-labelledby=home-devices-chosen-house-title]").TextContent;
+        Assert.Contains("light.kitchen · Kitchen (from Home Assistant)", chosen);
+        Assert.Contains("sensor.pantry · Pantry (your label)", chosen);
+        Assert.Contains("sensor.spare · Other", chosen);
+    }
+
+    [Fact]
+    public async Task ClearingTheRoomLabelReturnsTheDeviceToItsHomeAssistantArea()
+    {
+        // Arrange
+        var inputs = new HomeInputs(Account(Entity("sensor.pantry", "Pantry", "Pantry", null, area: "Kitchen")));
+        using var ui = CreateContext(_owner, inputs, _jobs, out _);
+        var tab = Render(ui);
+        await tab.Find("button[aria-label='Set room for Pantry']").ClickAsync(new());
+        Assert.Contains("Leave it empty to use its Home Assistant area, Kitchen.", tab.Find("#home-room").Closest("form")!.TextContent);
+        await tab.Find("#home-room").InputAsync("");
+
+        // Act
+        await tab.Find("#home-room").Closest("form")!.SubmitAsync();
+
+        // Assert
+        Assert.Equal([("house", "sensor.pantry", (string?)"")], inputs.Rooms);
+        Assert.Contains("Moved Pantry to Kitchen.", tab.Find("[data-state=home-devices-notice]").TextContent);
+    }
+
+    [Fact]
     public async Task RemovingADeviceDropsItFromTheAllowlist()
     {
         // Arrange

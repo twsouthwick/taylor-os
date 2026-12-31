@@ -29,7 +29,8 @@ keep PostgreSQL tests for translation, transactions, and constraints.
 `ProviderAccountTestHost` uses the registered provider's store to save a grant
 with its own row type in owner-bound EF InMemory data. Use `BindCredentialAsync`
 to exercise the account feature chain with the saved access and a scripted HTTP
-client; no production database or credentials are needed. `SaveGrantAsync` saves a
+client, and pass `socket:` to stand in for the host's credential socket connector; no
+production database or credentials are needed. `SaveGrantAsync` saves a
 delegated grant with synthetic tokens, and `DelegatedRow` returns the provider's own row
 from such a grant for helpers, such as the Google and Microsoft fixtures, that build their
 own account feature context.
@@ -79,7 +80,7 @@ and lose leases on it. `InMemorySharedCache` keeps cache entries in process.
 queued writes; tests connect or reconnect accounts, queue writes, lose leases and
 fail the next write receipt on it.
 `InMemoryHomeEntityStore` holds one owner's Home allowlist and latest states; tests
-connect or disconnect accounts on it. Register a `Func<ITayOsUser, IHomeEntityStore>`
+connect or disconnect accounts on it, and it records refresh areas like states. Register a `Func<ITayOsUser, IHomeEntityStore>`
 that returns one store per owner before `AddHome()`.
 Use `ScriptedHttpHandler` for HTTP request snapshots and queued responses, and
 `ScriptedChatClient` to script non-streaming replies without contacting Copilot.
