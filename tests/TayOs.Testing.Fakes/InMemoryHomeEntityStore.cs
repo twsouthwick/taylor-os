@@ -4,7 +4,8 @@ namespace TayOs.Testing.Fakes;
 
 /// <summary>
 /// One owner's Home allowlist and latest states. <see cref="Connect"/> stands in for an account with Home read access;
-/// writes to an account that isn't connected, or with a changed revision, save nothing.
+/// writes to an account that isn't connected, or with a changed revision, save nothing. Refresh writes from a job in
+/// <see cref="LostLeases"/> save nothing either.
 /// </summary>
 public sealed class InMemoryHomeEntityStore : IHomeEntityStore
 {
@@ -12,6 +13,12 @@ public sealed class InMemoryHomeEntityStore : IHomeEntityStore
     private readonly List<HomeEntity> _entities = [];
 
     public IReadOnlyList<HomeEntity> Entities => _entities;
+
+    /// <summary>Jobs whose attempts no longer hold their lease.</summary>
+    public HashSet<Guid> LostLeases { get; } = [];
+
+    /// <summary>Runs before an add is saved, as a reconnect that races the add does.</summary>
+    public Action? BeforeAdd { get; set; }
 
     public HomeAccount Connect(string alias, string? displayName = null)
     {
@@ -32,10 +39,13 @@ public sealed class InMemoryHomeEntityStore : IHomeEntityStore
         Task.FromResult<IReadOnlyList<HomeEntity>>([.. _entities.Where(entity => _accounts.ContainsKey(entity.AccountAlias)
             && (alias is null || entity.AccountAlias == alias))]);
 
-    public Task<HomeAddResult> AddAsync(string alias, HomeEntityInfo entity, string? room, int limit, CancellationToken ct)
+    public Task<HomeAddResult> AddAsync(string alias, Guid revision, HomeEntityInfo entity, string? room, int limit, CancellationToken ct)
     {
-        if (!_accounts.ContainsKey(alias))
+        BeforeAdd?.Invoke();
+        if (!_accounts.TryGetValue(alias, out var account))
             return Task.FromResult(HomeAddResult.AccessLost);
+        if (account.Revision != revision)
+            return Task.FromResult(HomeAddResult.ConnectionChanged);
         if (Find(alias, entity.EntityId) is not null)
             return Task.FromResult(HomeAddResult.AlreadyAdded);
         if (_entities.Count(saved => saved.AccountAlias == alias) >= limit)
@@ -50,26 +60,34 @@ public sealed class InMemoryHomeEntityStore : IHomeEntityStore
     public Task<bool> SetRoomAsync(string alias, string entityId, string? room, CancellationToken ct) =>
         Task.FromResult(Replace(alias, entityId, entity => entity with { Room = room }));
 
-    public Task<bool> RecordStatesAsync(string alias, Guid revision, IReadOnlyList<HomeStateRecord> states, CancellationToken ct)
+    public Task<HomeRecordResult> RecordStatesAsync(string alias, Guid revision, HomeJobFence fence,
+        IReadOnlyList<HomeStateRecord> states, CancellationToken ct)
     {
-        if (!_accounts.TryGetValue(alias, out var account) || account.Revision != revision)
-            return Task.FromResult(false);
+        if (Check(alias, revision, fence) is var result and not HomeRecordResult.Saved)
+            return Task.FromResult(result);
         foreach (var state in states)
             Replace(alias, state.EntityId, entity => entity with
             {
                 State = new(state.Reading.Kind, state.Reading.Value, state.Reading.Unit, state.Reading.LastChanged, state.ReadAt,
                     HomeSourceStatus.Fresh)
             });
-        return Task.FromResult(true);
+        return Task.FromResult(HomeRecordResult.Saved);
     }
 
-    public Task MarkStatusAsync(string alias, Guid revision, HomeSourceStatus status, CancellationToken ct)
+    public Task<HomeRecordResult> MarkStatusAsync(string alias, Guid revision, HomeJobFence fence, HomeSourceStatus status,
+        CancellationToken ct)
     {
-        if (_accounts.TryGetValue(alias, out var account) && account.Revision == revision)
-            foreach (var entity in _entities.Where(entity => entity.AccountAlias == alias && entity.State is not null).ToArray())
-                Replace(alias, entity.EntityId, saved => saved with { State = saved.State! with { Status = status } });
-        return Task.CompletedTask;
+        if (Check(alias, revision, fence) is var result and not HomeRecordResult.Saved)
+            return Task.FromResult(result);
+        foreach (var entity in _entities.Where(entity => entity.AccountAlias == alias && entity.State is not null).ToArray())
+            Replace(alias, entity.EntityId, saved => saved with { State = saved.State! with { Status = status } });
+        return Task.FromResult(HomeRecordResult.Saved);
     }
+
+    private HomeRecordResult Check(string alias, Guid revision, HomeJobFence fence) =>
+        LostLeases.Contains(fence.JobId) ? HomeRecordResult.LeaseLost
+        : _accounts.TryGetValue(alias, out var account) && account.Revision == revision ? HomeRecordResult.Saved
+        : HomeRecordResult.SourceChanged;
 
     private bool Replace(string alias, string entityId, Func<HomeEntity, HomeEntity> change)
     {

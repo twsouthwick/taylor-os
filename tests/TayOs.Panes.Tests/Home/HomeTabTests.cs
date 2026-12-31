@@ -156,6 +156,23 @@ public sealed class HomeTabTests
     }
 
     [Fact]
+    public void RemovingAnAccountDropsItsReadings()
+    {
+        // Arrange
+        var inputs = new HomeInputs(Account(Entity("sensor.kitchen", "Kitchen", null, Value("20"))));
+        using var ui = CreateContext(_owner, inputs, _jobs, out var changes);
+        ui.StubPaneShell();
+        var tab = Render(ui);
+        inputs.Data = new([], []);
+
+        // Act
+        changes.Publish(_owner, ChangeTopic.Account("house"));
+
+        // Assert
+        tab.WaitForAssertion(() => Assert.Empty(tab.PaneControls().OfType<PaneListControl>()));
+    }
+
+    [Fact]
     public void AnAccountWithNoChosenDevicesLinksToHomeDevices()
     {
         // Arrange

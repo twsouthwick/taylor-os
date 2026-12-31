@@ -1,12 +1,14 @@
 using Microsoft.EntityFrameworkCore;
 using TayOs.Accounts;
 using TayOs.Data;
+using TayOs.Plugins;
 using TayOs.Services;
 
 namespace TayOs.Home;
 
 /// <summary>The database-backed <see cref="IHomeEntityStore"/>, bound to one opened owner.</summary>
-internal sealed class HomeEntityStore(ITayOsUser user, IConnectedAccountState accounts, TimeProvider clock) : IHomeEntityStore
+internal sealed class HomeEntityStore(ITayOsUser user, IConnectedAccountState accounts, IJobStateStore jobs, TimeProvider clock)
+    : IHomeEntityStore
 {
     public async Task<IReadOnlyList<HomeAccount>> ReadAccountsAsync(CancellationToken ct)
     {
@@ -26,11 +28,14 @@ internal sealed class HomeEntityStore(ITayOsUser user, IConnectedAccountState ac
             .Select(ToEntity)];
     }
 
-    public async Task<HomeAddResult> AddAsync(string alias, HomeEntityInfo entity, string? room, int limit, CancellationToken ct)
+    public async Task<HomeAddResult> AddAsync(string alias, Guid revision, HomeEntityInfo entity, string? room, int limit,
+        CancellationToken ct)
     {
         await using var db = await OpenAsync(ct, locked: true);
-        if (await AccountAsync(accounts, db, alias, ct) is null)
+        if (await AccountAsync(accounts, db, alias, ct) is not { } account)
             return HomeAddResult.AccessLost;
+        if (account.Revision != revision)
+            return HomeAddResult.ConnectionChanged;
         var existing = db.Set<HomeEntityRow>().Where(row => row.AccountAlias == alias);
         if (await existing.AnyAsync(row => row.EntityId == entity.EntityId, ct))
             return HomeAddResult.AlreadyAdded;
@@ -68,11 +73,12 @@ internal sealed class HomeEntityStore(ITayOsUser user, IConnectedAccountState ac
             .ExecuteUpdateAsync(update => update.SetProperty(row => row.Room, room), ct) > 0;
     }
 
-    public async Task<bool> RecordStatesAsync(string alias, Guid revision, IReadOnlyList<HomeStateRecord> states, CancellationToken ct)
+    public async Task<HomeRecordResult> RecordStatesAsync(string alias, Guid revision, HomeJobFence fence,
+        IReadOnlyList<HomeStateRecord> states, CancellationToken ct)
     {
         await using var db = await OpenAsync(ct, locked: true);
-        if ((await AccountAsync(accounts, db, alias, ct))?.Revision != revision)
-            return false;
+        if (await CheckFenceAsync(db, alias, revision, fence, ct) is var result and not HomeRecordResult.Saved)
+            return result;
         var byId = states.ToDictionary(state => state.EntityId, StringComparer.Ordinal);
         var rows = await db.Set<HomeEntityRow>().Include(row => row.State).Where(row => row.AccountAlias == alias).ToListAsync(ct);
         foreach (var row in rows)
@@ -89,17 +95,31 @@ internal sealed class HomeEntityStore(ITayOsUser user, IConnectedAccountState ac
         }
         await db.SaveChangesAsync(ct);
         await db.Database.CommitTransactionAsync(ct);
-        return true;
+        return HomeRecordResult.Saved;
     }
 
-    public async Task MarkStatusAsync(string alias, Guid revision, HomeSourceStatus status, CancellationToken ct)
+    public async Task<HomeRecordResult> MarkStatusAsync(string alias, Guid revision, HomeJobFence fence, HomeSourceStatus status,
+        CancellationToken ct)
     {
         await using var db = await OpenAsync(ct, locked: true);
-        if ((await AccountAsync(accounts, db, alias, ct))?.Revision != revision)
-            return;
+        if (await CheckFenceAsync(db, alias, revision, fence, ct) is var result and not HomeRecordResult.Saved)
+            return result;
         await db.Set<HomeStateRow>().Where(row => row.AccountAlias == alias)
             .ExecuteUpdateAsync(update => update.SetProperty(row => row.Status, status), ct);
         await db.Database.CommitTransactionAsync(ct);
+        return HomeRecordResult.Saved;
+    }
+
+    // Runs under the owner lock, so a newer attempt or a reconnect can't commit between this check and the write.
+    private async Task<HomeRecordResult> CheckFenceAsync(TayOsDbContextBase db, string alias, Guid revision, HomeJobFence fence,
+        CancellationToken ct)
+    {
+        if (fence.OwnerId != user.Id
+            || !await jobs.HoldsLeaseAsync(db, new(fence.OwnerId, fence.JobId, fence.LeaseToken), lockForCommit: true, ct))
+            return HomeRecordResult.LeaseLost;
+        return (await AccountAsync(accounts, db, alias, ct))?.Revision == revision
+            ? HomeRecordResult.Saved
+            : HomeRecordResult.SourceChanged;
     }
 
     private static HomeEntity ToEntity(HomeEntityRow row) => new(row.AccountAlias, row.EntityId, row.Name, row.Domain, row.Room,

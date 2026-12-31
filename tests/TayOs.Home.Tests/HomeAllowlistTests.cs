@@ -123,6 +123,23 @@ public sealed class HomeAllowlistTests
     }
 
     [Fact]
+    public async Task AnEntityDescribedThroughAReplacedGrantIsNotAdded()
+    {
+        // Arrange
+        await using var host = HomeTestHost.Create();
+        host.Server.Entities.Add(Kitchen);
+        var owner = await host.OpenAsync("house");
+        owner.Store.BeforeAdd = () => owner.Connect("house");
+
+        // Act
+        var result = await owner.Home.AddAsync("house", Kitchen.EntityId, false, default);
+
+        // Assert
+        Assert.Equal(HomeAddResult.ConnectionChanged, result);
+        Assert.Empty(owner.Store.Entities);
+    }
+
+    [Fact]
     public async Task AnAccountWithoutHomeAccessCannotAddEntities()
     {
         // Arrange

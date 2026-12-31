@@ -324,13 +324,26 @@ public sealed class HomeAssistantProviderTests
             new DateTimeOffset(2026, 12, 30, 17, 0, 0, TimeSpan.Zero)), reading);
     }
 
+    [Fact]
+    public async Task AnEntityTheServerDoesNotHaveReadsAsUnavailable()
+    {
+        // Arrange
+        await using var host = CreateHost();
+        var fake = new FakeServer { Respond = _ => new(HttpStatusCode.NotFound) };
+        var reader = (await BindAsync(host, fake, HomeAccountAccess.Read)).Features.Get<IHomeStateReader>()!;
+
+        // Act
+        var reading = await reader.ReadAsync("sensor.kitchen", default);
+
+        // Assert
+        Assert.Equal(HomeEntityReading.Unavailable, reading);
+    }
+
     [Theory]
-    [InlineData(HttpStatusCode.NotFound, null)]
     [InlineData(HttpStatusCode.Unauthorized, AccountProviderFailure.ReconnectRequired)]
     [InlineData(HttpStatusCode.ServiceUnavailable, AccountProviderFailure.Transient)]
     [InlineData(HttpStatusCode.Forbidden, AccountProviderFailure.Incomplete)]
-    public async Task AMissingEntityReadsAsUnavailableAndServerFailuresAreReported(HttpStatusCode status,
-        AccountProviderFailure? failure)
+    public async Task ServerFailuresAreReportedWithoutTheResponse(HttpStatusCode status, AccountProviderFailure failure)
     {
         // Arrange
         await using var host = CreateHost();
@@ -338,12 +351,11 @@ public sealed class HomeAssistantProviderTests
         var reader = (await BindAsync(host, fake, HomeAccountAccess.Read)).Features.Get<IHomeStateReader>()!;
 
         // Act
-        var result = await Record.ExceptionAsync(async () => Assert.Equal(HomeEntityReading.Unavailable,
-            await reader.ReadAsync("sensor.kitchen", default)));
+        var error = await Assert.ThrowsAsync<AccountProviderException>(() => reader.ReadAsync("sensor.kitchen", default));
 
         // Assert
-        Assert.Equal(failure, (result as AccountProviderException)?.Failure);
-        Assert.DoesNotContain("secret", result?.Message ?? "");
+        Assert.Equal(failure, error.Failure);
+        Assert.DoesNotContain("secret", error.Message);
     }
 
     [Fact]

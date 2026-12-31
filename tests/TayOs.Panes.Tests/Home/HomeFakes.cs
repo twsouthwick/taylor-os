@@ -46,6 +46,8 @@ internal static class HomeFakes
 
     public static HomeAccountEntities Account(params HomeEntity[] entities) => new("house", "House", entities);
 
+    public static HomeAccountEntities Cabin() => new("cabin", "Cabin", []);
+
     private sealed class FailOnControlError : IErrorBoundaryLogger
     {
         public ValueTask LogErrorAsync(Exception exception) => ValueTask.FromException(exception);
@@ -57,6 +59,7 @@ internal sealed class HomeInputs(params HomeAccountEntities[] accounts) : IHomeP
     public HomePaneData Data { get; set; } = new(accounts, []);
     public IReadOnlyList<HomeEntityMatch> Matches { get; set; } = [];
     public Exception? SearchFailure { get; set; }
+    public TaskCompletionSource? SearchGate { get; set; }
     public HomeAddResult AddResult { get; set; } = HomeAddResult.Added;
     public int Reads { get; private set; }
     public List<(string Alias, string Query)> Searches { get; } = [];
@@ -70,10 +73,12 @@ internal sealed class HomeInputs(params HomeAccountEntities[] accounts) : IHomeP
         return Task.FromResult(Data);
     }
 
-    public Task<IReadOnlyList<HomeEntityMatch>> SearchAsync(string alias, string query, CancellationToken ct)
+    public async Task<IReadOnlyList<HomeEntityMatch>> SearchAsync(string alias, string query, CancellationToken ct)
     {
         Searches.Add((alias, query));
-        return SearchFailure is { } failure ? Task.FromException<IReadOnlyList<HomeEntityMatch>>(failure) : Task.FromResult(Matches);
+        if (SearchGate is { } gate)
+            await gate.Task;
+        return SearchFailure is { } failure ? throw failure : Matches;
     }
 
     public Task<HomeAddResult> AddAsync(string alias, string entityId, bool confirmSensitive, CancellationToken ct)

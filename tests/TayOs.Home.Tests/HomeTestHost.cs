@@ -83,11 +83,11 @@ internal sealed class HomeTestHost : IAsyncDisposable
             grants.Set(alias, store.ReadAccountsAsync(default).Result.Single(account => account.Alias == alias).Revision, null);
 
         /// <summary>Runs a Home refresh as the owner's job on <paramref name="alias"/>.</summary>
-        public async Task<JobOutcome> RefreshAsync(string alias)
+        public async Task<JobOutcome> RefreshAsync(string alias, Guid? jobId = null)
         {
             var registration = user.Services.GetServices<JobRegistration>().Single(job => job.Kind == HomeJobKinds.Refresh);
             var payload = JsonSerializer.Serialize(new DashboardJobPayload("Home", "Refresh home devices", null));
-            var id = Guid.NewGuid();
+            var id = jobId ?? Guid.NewGuid();
             var attempt = new Attempt(new(id, Guid.NewGuid(), HomeJobKinds.Refresh, 1, alias, new(user.Id, id, Guid.NewGuid())), user,
                 registration.Connection);
             return await registration.RunAsync(user.Services.GetRequiredService<IJobHandlerResolver>(), payload, attempt, default);

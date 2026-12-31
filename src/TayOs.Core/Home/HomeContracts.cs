@@ -66,10 +66,23 @@ public sealed record HomeAccountEntities(string Alias, string DisplayName, IRead
 /// <summary>A search result, and whether it's already on the account's allowlist.</summary>
 public sealed record HomeEntityMatch(HomeEntityInfo Entity, bool Added);
 
-public enum HomeAddResult { Added, AlreadyAdded, LimitReached, NeedsConfirmation, NotFound, AccessLost }
+/// <summary>
+/// <see cref="ConnectionChanged"/> means the account was reconnected after the server described the entity, so nothing was
+/// saved.
+/// </summary>
+public enum HomeAddResult { Added, AlreadyAdded, LimitReached, NeedsConfirmation, NotFound, AccessLost, ConnectionChanged }
 
 /// <summary>An owner's account with Home read access.</summary>
 public sealed record HomeAccount(string Alias, string DisplayName, Guid Revision);
+
+/// <summary>The refresh attempt whose job lease must still be held when its readings or status are saved.</summary>
+public sealed record HomeJobFence(Guid OwnerId, Guid JobId, Guid? LeaseToken);
+
+/// <summary>
+/// Whether a refresh's write was saved. <see cref="SourceChanged"/> means the account lost Home read access or was reconnected;
+/// <see cref="LeaseLost"/> means a newer attempt owns the job.
+/// </summary>
+public enum HomeRecordResult { Saved, SourceChanged, LeaseLost }
 
 /// <summary>A refresh's reading of one allowlisted entity.</summary>
 public sealed record HomeStateRecord(string EntityId, HomeEntityReading Reading, DateTimeOffset ReadAt);
@@ -85,21 +98,29 @@ public interface IHomeEntityStore
     /// <summary>The account's allowlist with each entity's latest state, or every account's when <paramref name="alias"/> is null.</summary>
     Task<IReadOnlyList<HomeEntity>> ReadEntitiesAsync(string? alias, CancellationToken ct);
 
-    /// <summary>Adds the entity unless it's already there or the account already has <paramref name="limit"/> entities.</summary>
-    Task<HomeAddResult> AddAsync(string alias, HomeEntityInfo entity, string? room, int limit, CancellationToken ct);
+    /// <summary>
+    /// Adds the entity unless it's already there, the account already has <paramref name="limit"/> entities, or its grant
+    /// changed from <paramref name="revision"/>, the grant the entity was described through.
+    /// </summary>
+    Task<HomeAddResult> AddAsync(string alias, Guid revision, HomeEntityInfo entity, string? room, int limit, CancellationToken ct);
 
     Task<bool> RemoveAsync(string alias, string entityId, CancellationToken ct);
 
     Task<bool> SetRoomAsync(string alias, string entityId, string? room, CancellationToken ct);
 
     /// <summary>
-    /// Replaces the latest state of each listed entity still on the allowlist. Returns false, saving nothing, when the
-    /// account lost Home read access or its grant changed from <paramref name="revision"/>.
+    /// Replaces the latest state of each listed entity still on the allowlist. Saves nothing when the account lost Home read
+    /// access, its grant changed from <paramref name="revision"/>, or the attempt no longer holds <paramref name="fence"/>.
     /// </summary>
-    Task<bool> RecordStatesAsync(string alias, Guid revision, IReadOnlyList<HomeStateRecord> states, CancellationToken ct);
+    Task<HomeRecordResult> RecordStatesAsync(string alias, Guid revision, HomeJobFence fence, IReadOnlyList<HomeStateRecord> states,
+        CancellationToken ct);
 
-    /// <summary>Marks every saved state on the account with a failed refresh's status, keeping the last values.</summary>
-    Task MarkStatusAsync(string alias, Guid revision, HomeSourceStatus status, CancellationToken ct);
+    /// <summary>
+    /// Marks every saved state on the account with a failed refresh's status, keeping the last values. It's fenced like
+    /// <see cref="RecordStatesAsync"/>.
+    /// </summary>
+    Task<HomeRecordResult> MarkStatusAsync(string alias, Guid revision, HomeJobFence fence, HomeSourceStatus status,
+        CancellationToken ct);
 }
 
 /// <summary>The owner couldn't reach their Home Assistant server, or it rejected the saved token.</summary>

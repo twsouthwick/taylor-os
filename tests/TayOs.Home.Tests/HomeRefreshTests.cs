@@ -136,6 +136,46 @@ public sealed class HomeRefreshTests
         Assert.Equal(HomeSourceStatus.Unavailable, Assert.Single(owner.Store.Entities).State!.Status);
     }
 
+    [Fact]
+    public async Task AnAttemptThatLostItsLeaseDoesNotOverwriteNewerReadings()
+    {
+        // Arrange
+        await using var host = HomeTestHost.Create();
+        var owner = await AddAsync(host, Kitchen);
+        host.Server.Readings[Kitchen.EntityId] = new(HomeReadingKind.Value, "22");
+        await owner.RefreshAsync("house");
+        var expired = Guid.NewGuid();
+        owner.Store.LostLeases.Add(expired);
+        host.Server.Readings[Kitchen.EntityId] = new(HomeReadingKind.Value, "18");
+
+        // Act
+        var error = await Record.ExceptionAsync(() => owner.RefreshAsync("house", expired));
+
+        // Assert
+        Assert.IsType<OperationCanceledException>(error);
+        Assert.Equal("22", Assert.Single(owner.Store.Entities).State!.Value);
+    }
+
+    [Fact]
+    public async Task AnAttemptThatLostItsLeaseDoesNotMarkTheReadingsUnavailable()
+    {
+        // Arrange
+        await using var host = HomeTestHost.Create();
+        var owner = await AddAsync(host, Kitchen);
+        host.Server.Readings[Kitchen.EntityId] = new(HomeReadingKind.Value, "22");
+        await owner.RefreshAsync("house");
+        var expired = Guid.NewGuid();
+        owner.Store.LostLeases.Add(expired);
+        host.Server.Failure = new HttpRequestException("offline");
+
+        // Act
+        var error = await Record.ExceptionAsync(() => owner.RefreshAsync("house", expired));
+
+        // Assert
+        Assert.IsType<OperationCanceledException>(error);
+        Assert.Equal(HomeSourceStatus.Fresh, Assert.Single(owner.Store.Entities).State!.Status);
+    }
+
     private static async Task<HomeTestHost.Owner> AddAsync(HomeTestHost host, HomeEntityInfo entity)
     {
         host.Server.Entities.Add(entity);

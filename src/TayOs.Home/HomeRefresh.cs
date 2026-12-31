@@ -17,6 +17,8 @@ internal sealed class HomeRefresh(TimeProvider clock, IOwnerChangePublisher chan
         var alias = context.Connection?.Alias ?? throw ConnectionChanged();
         var account = (await store.ReadAccountsAsync(ct)).FirstOrDefault(account => account.Alias == alias)
             ?? throw Unavailable();
+        var lease = context.Job.Lease;
+        var fence = new HomeJobFence(lease.OwnerId, lease.JobId, lease.Token);
         var (bound, binding) = await context.User.BindAccountAsync(alias, account.Revision, ct);
         switch (binding)
         {
@@ -55,15 +57,22 @@ internal sealed class HomeRefresh(TimeProvider clock, IOwnerChangePublisher chan
             throw new JobFailedException("home_unavailable", "Home Assistant couldn't be reached. The last readings were kept.");
         }
 
-        if (!await store.RecordStatesAsync(alias, account.Revision, records, ct))
-            throw ConnectionChanged();
+        Check(await store.RecordStatesAsync(alias, account.Revision, fence, records, ct));
         changes.Publish(context.User.Id, HomeChangeTopics.Entities(alias));
         return new(new([], [], 1, 0), "Home refreshed.");
 
         async Task MarkAsync(HomeSourceStatus status)
         {
-            await store.MarkStatusAsync(alias, account.Revision, status, ct);
+            Check(await store.MarkStatusAsync(alias, account.Revision, fence, status, ct));
             changes.Publish(context.User.Id, HomeChangeTopics.Entities(alias));
+        }
+
+        void Check(HomeRecordResult result)
+        {
+            if (result == HomeRecordResult.LeaseLost)
+                throw new OperationCanceledException("The Home refresh lost its job lease.", ct);
+            if (result == HomeRecordResult.SourceChanged)
+                throw ConnectionChanged();
         }
     }
 

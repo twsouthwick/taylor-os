@@ -25,7 +25,7 @@ public sealed class HomeTab : ControlPane
 
     protected override async Task OnInitializedAsync()
     {
-        Watch([HomeChangeTopics.Entities(), IUserProviders.Changed], LoadAsync);
+        Watch([HomeChangeTopics.Entities(), ChangeTopic.Account(), IUserProviders.Changed], LoadAsync);
         await LoadAsync();
     }
 

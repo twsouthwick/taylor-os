@@ -20,7 +20,8 @@ public sealed class HomeDevicesTab : ControlPane
     [Inject] private ILogger<HomeDevicesTab> Logger { get; set; } = default!;
 
     private HomePaneData? _data;
-    private IReadOnlyList<HomeEntityMatch>? _results;
+    // Results belong to the account they were searched on; they're dropped when another account is selected.
+    private (string Alias, IReadOnlyList<HomeEntityMatch> Matches)? _results;
     private (string Alias, HomeEntityInfo Entity)? _confirm;
     private (string Alias, HomeEntity Entity)? _editing;
     private string? _alias, _error, _notice, _searchError;
@@ -30,7 +31,7 @@ public sealed class HomeDevicesTab : ControlPane
 
     protected override async Task OnInitializedAsync()
     {
-        Watch([HomeChangeTopics.Entities(), IUserProviders.Changed], LoadAsync);
+        Watch([HomeChangeTopics.Entities(), ChangeTopic.Account(), IUserProviders.Changed], LoadAsync);
         await LoadAsync();
     }
 
@@ -78,19 +79,19 @@ public sealed class HomeDevicesTab : ControlPane
         yield return PaneControl.For<HomeEntitySearch, HomeSearchControl>("home-devices-search", PaneRegion.Main,
             new([.. data.Accounts.Select(account => new HomeAccountChoice(account.Alias, account.DisplayName))], SearchAlias(data), _query,
                 _searching || _writing,
-                Handle<string>(alias => { _alias = alias; _results = null; return Task.CompletedTask; }),
+                Handle<string>(alias => { _alias = alias; _results = null; _confirm = null; _searchError = null; return Task.CompletedTask; }),
                 Handle<string>(query => { _query = query; return Task.CompletedTask; }),
                 Handle(SearchAsync)));
         if (_searching)
             yield return new PaneStateControl("home-devices-searching", PaneRegion.Main, PaneStateKind.Loading, "Searching devices…");
         else if (_searchError is { } searchError)
             yield return new PaneStateControl("home-devices-search-error", PaneRegion.Main, PaneStateKind.Error, searchError);
-        else if (_results is { Count: 0 })
+        else if (_results is { Matches.Count: 0 })
             yield return new PaneStateControl("home-devices-no-results", PaneRegion.Main, PaneStateKind.Empty,
                 "No devices match. Try part of a name or entity ID.");
-        else if (_results is { } results && SearchAlias(data) is { } alias)
+        else if (_results is (var alias, var matches) && alias == SearchAlias(data))
             yield return new PaneListControl("home-devices-results", PaneRegion.Main, "Search results", "home-devices-results-title",
-                [.. results.Select(match => ResultRow(alias, match))]);
+                [.. matches.Select(match => ResultRow(alias, match))]);
 
         if (_editing is { } editing)
             yield return PaneControl.For<HomeRoomEditor, HomeRoomControl>("home-devices-room", PaneRegion.Main,
@@ -149,12 +150,18 @@ public sealed class HomeDevicesTab : ControlPane
             if (Lifetime.IsCancellationRequested || version != _loadVersion) return;
             _loadFailed = false;
             _data = data;
-            if (_results is { } results && SearchAlias(data) is { } alias
-                && data.Accounts.FirstOrDefault(account => account.Alias == alias) is { } account)
+            if (_results is (var alias, var matches))
             {
-                var added = account.Entities.Select(entity => entity.EntityId).ToHashSet(StringComparer.Ordinal);
-                _results = [.. results.Select(match => match with { Added = added.Contains(match.Entity.EntityId) })];
+                if (alias != SearchAlias(data) || data.Accounts.FirstOrDefault(account => account.Alias == alias) is not { } account)
+                    _results = null;
+                else
+                {
+                    var added = account.Entities.Select(entity => entity.EntityId).ToHashSet(StringComparer.Ordinal);
+                    _results = (alias, [.. matches.Select(match => match with { Added = added.Contains(match.Entity.EntityId) })]);
+                }
             }
+            if (_confirm is { } confirm && confirm.Alias != SearchAlias(data))
+                _confirm = null;
             if (_editing is { } editing && data.Accounts.FirstOrDefault(account => account.Alias == editing.Alias)?
                     .Entities.Any(entity => entity.EntityId == editing.Entity.EntityId) != true)
                 _editing = null;
@@ -187,8 +194,9 @@ public sealed class HomeDevicesTab : ControlPane
         try
         {
             var results = await Inputs.SearchAsync(alias, query, Lifetime);
-            if (!Lifetime.IsCancellationRequested)
-                _results = results;
+            // A late result is dropped if another account was selected, or the searched one went away, meanwhile.
+            if (!Lifetime.IsCancellationRequested && _data is { } current && SearchAlias(current) == alias)
+                _results = (alias, results);
         }
         catch (OperationCanceledException) when (Lifetime.IsCancellationRequested) { }
         catch (HomeUnavailableException ex)
@@ -236,6 +244,10 @@ public sealed class HomeDevicesTab : ControlPane
                     break;
                 case HomeAddResult.NotFound:
                     _error = "Home Assistant no longer has that device.";
+                    break;
+                case HomeAddResult.ConnectionChanged:
+                    _results = null;
+                    _error = "This account was reconnected. Search again to add the device.";
                     break;
                 default:
                     _error = "This account no longer has Home access.";

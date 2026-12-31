@@ -41,7 +41,7 @@ internal sealed class UserHome(ITayOsUser user, IHomeEntityStore store, IOwnerCh
         if (query.Length is < HomeLimits.MinQueryLength or > HomeLimits.MaxQueryLength || query.Any(char.IsControl))
             throw new ArgumentException($"Enter {HomeLimits.MinQueryLength}–{HomeLimits.MaxQueryLength} characters to search.", nameof(query));
 
-        var catalog = await CatalogAsync(alias, ct) ?? throw new HomeUnavailableException(false);
+        var (catalog, _) = await CatalogAsync(alias, ct) ?? throw new HomeUnavailableException(false);
         var found = await ReadAsync(() => catalog.SearchAsync(query, HomeLimits.MaxSearchResults, ct), ct);
         var added = (await store.ReadEntitiesAsync(alias, ct)).Select(entity => entity.EntityId).ToHashSet(StringComparer.Ordinal);
         return [.. found.Select(Clean).OfType<HomeEntityInfo>().DistinctBy(entity => entity.EntityId, StringComparer.Ordinal)
@@ -52,7 +52,7 @@ internal sealed class UserHome(ITayOsUser user, IHomeEntityStore store, IOwnerCh
     {
         if (!HomeEntityIds.IsValid(entityId))
             return HomeAddResult.NotFound;
-        if (await CatalogAsync(alias, ct) is not { } catalog)
+        if (await CatalogAsync(alias, ct) is not (var catalog, var revision))
             return HomeAddResult.AccessLost;
 
         // The server describes the entity again, so a stale or altered search result can't skip the sensitive confirmation.
@@ -61,7 +61,8 @@ internal sealed class UserHome(ITayOsUser user, IHomeEntityStore store, IOwnerCh
         if (entity.IsSensitive && !confirmSensitive)
             return HomeAddResult.NeedsConfirmation;
 
-        var result = await store.AddAsync(alias, entity, null, HomeLimits.MaxEntitiesPerAccount, ct);
+        // The store rejects the add if the account was reconnected while the old grant was describing the entity.
+        var result = await store.AddAsync(alias, revision, entity, null, HomeLimits.MaxEntitiesPerAccount, ct);
         if (result == HomeAddResult.Added)
             changes.Publish(user.Id, HomeChangeTopics.Entities(alias));
         return result;
@@ -86,14 +87,16 @@ internal sealed class UserHome(ITayOsUser user, IHomeEntityStore store, IOwnerCh
         return true;
     }
 
-    private async Task<IHomeEntityCatalog?> CatalogAsync(string alias, CancellationToken ct)
+    private async Task<(IHomeEntityCatalog Catalog, Guid Revision)?> CatalogAsync(string alias, CancellationToken ct)
     {
         if ((await store.ReadAccountsAsync(ct)).FirstOrDefault(account => account.Alias == alias) is not { } account)
             return null;
         var (bound, status) = await user.BindAccountAsync(alias, account.Revision, ct);
         return status switch
         {
-            AccountGrantBindingStatus.Bound => bound?.Features.Get<IHomeEntityCatalog>(),
+            AccountGrantBindingStatus.Bound => bound?.Features.Get<IHomeEntityCatalog>() is { } catalog
+                ? (catalog, account.Revision)
+                : null,
             AccountGrantBindingStatus.ReconnectRequired => throw new HomeUnavailableException(true),
             AccountGrantBindingStatus.ProviderUnavailable => throw new HomeUnavailableException(false),
             _ => null

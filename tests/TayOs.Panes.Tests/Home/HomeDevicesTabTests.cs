@@ -40,6 +40,47 @@ public sealed class HomeDevicesTabTests
     }
 
     [Fact]
+    public async Task ASearchThatFinishesAfterItsAccountIsRemovedIsDropped()
+    {
+        // Arrange
+        var inputs = new HomeInputs(Account(), Cabin()) { Matches = [new(Kitchen, false)], SearchGate = new() };
+        using var ui = CreateContext(_owner, inputs, _jobs, out var changes);
+        var tab = Render(ui);
+        await tab.Find("#home-search-query").InputAsync("kitchen");
+        var search = tab.Find("form").SubmitAsync();
+        inputs.Data = new([Cabin()], []);
+        changes.Publish(_owner, ChangeTopic.Account("house"));
+        tab.WaitForAssertion(() => Assert.Equal(2, inputs.Reads));
+
+        // Act
+        inputs.SearchGate.SetResult();
+        await search;
+
+        // Assert
+        Assert.Equal([("house", "kitchen")], inputs.Searches);
+        Assert.Empty(tab.FindAll("button[aria-label='Add Kitchen temperature']"));
+    }
+
+    [Fact]
+    public async Task ResultsAreDroppedWhenTheirAccountIsRemoved()
+    {
+        // Arrange
+        var inputs = new HomeInputs(Account(), Cabin()) { Matches = [new(Kitchen, false)] };
+        using var ui = CreateContext(_owner, inputs, _jobs, out var changes);
+        var tab = Render(ui);
+        await tab.Find("#home-search-query").InputAsync("kitchen");
+        await tab.Find("form").SubmitAsync();
+        inputs.Data = new([Cabin()], []);
+
+        // Act
+        changes.Publish(_owner, ChangeTopic.Account("house"));
+
+        // Assert
+        tab.WaitForAssertion(() => Assert.Empty(tab.FindAll("button[aria-label='Add Kitchen temperature']")));
+        Assert.Empty(inputs.Adds);
+    }
+
+    [Fact]
     public async Task AlreadyAddedResultsCannotBeAddedAgain()
     {
         // Arrange
