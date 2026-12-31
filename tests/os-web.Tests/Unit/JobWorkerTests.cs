@@ -1,7 +1,10 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
@@ -24,6 +27,7 @@ public sealed class JobWorkerTests
 {
     private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(5);
     private static readonly JobResult Partial = new([new("sample", "Read", "Read sample")], [], 1, 0);
+    private static readonly JobKind SecondarySync = new("secondary-test-sync");
 
     [Fact]
     public async Task OverlappingJobsAreClaimedAsTheSystemAndEachRunsAsItsOwnOpenedUser()
@@ -80,6 +84,156 @@ public sealed class JobWorkerTests
         Assert.Equal(0, test.Handler.Runs);
         Assert.Equal(new Finished(WorkItemStatus.Reconnect,
             "Reconnect required. Reconnect this account in Connections before retrying.", "reconnect", null), test.Store.Final(test.Job.Id));
+    }
+
+    [Theory]
+    [InlineData(29, false)]
+    [InlineData(30, true)]
+    public async Task AProviderPollHintPostponesAllSyncKindsForOnlyThatAccount(int minutesLater, bool due)
+    {
+        // Arrange
+        var sync = new SyncData();
+        var bob = Guid.NewGuid();
+        await using var test = new Harness(job => job with { ConnectionAlias = "first" }, sync: sync,
+            run: async (_, context, services, ct) =>
+            {
+                var clock = services.GetRequiredService<TimeProvider>();
+                var run = await context.OpenAccountSyncAsync(sync.Revision, ct);
+                var response = AccountSyncResult<string>.NotModified(new(clock.GetUtcNow().AddMinutes(30)));
+                await run.ReportHintsAsync(response.Hints!, ct);
+                return new(Partial, "No changes.");
+            });
+        await sync.AddConnectionsAsync(test.Job.OwnerId, "first", "second");
+        await sync.AddConnectionsAsync(bob, "first");
+        await test.RunAsync();
+        test.Time.Advance(TimeSpan.FromMinutes(minutesLater));
+
+        // Act
+        var candidates = await test.ListDueAsync(SecondarySync);
+
+        // Assert
+        Assert.Contains(new(test.Job.OwnerId, "second"), candidates);
+        Assert.Contains(new(bob, "first"), candidates);
+        Assert.Equal(due, candidates.Contains(new(test.Job.OwnerId, "first")));
+    }
+
+    [Theory]
+    [InlineData(4, 19, true)]
+    [InlineData(4, 20, false)]
+    [InlineData(5, 19, false)]
+    public async Task AQueuedSyncSkipsTheProviderOnlyWhileBudgetIsBelowItsReserveAndHasNotReset(
+        int remaining, int minutesLater, bool paused)
+    {
+        // Arrange
+        var sync = new SyncData();
+        await using var test = new Harness(job => job with { ConnectionAlias = "account" }, sync: sync,
+            run: async (_, context, services, ct) =>
+            {
+                if (context.Job.Kind != SecondarySync)
+                {
+                    var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+                    var run = await context.OpenAccountSyncAsync(sync.Revision, ct);
+                    await run.ReportHintsAsync(new(now.AddMinutes(10), new(remaining, 5, now.AddMinutes(20))), ct);
+                }
+                return new(Partial, "Done.");
+            });
+        await sync.AddConnectionsAsync(test.Job.OwnerId, "account");
+        await test.RunAsync();
+        var queued = test.Store.Add(test.Job with { Id = Guid.NewGuid(), Kind = SecondarySync });
+        test.Time.Advance(TimeSpan.FromMinutes(minutesLater));
+
+        // Act
+        await test.RunAsync();
+
+        // Assert
+        Assert.Equal(paused ? 1 : 2, test.Handler.Runs);
+        Assert.Equal(paused ? WorkItemStatus.Failed : WorkItemStatus.Completed, test.Store.Final(queued.Id)!.Status);
+        Assert.Equal(paused ? "account_sync_paused" : null, test.Store.Final(queued.Id)!.Error);
+    }
+
+    [Fact]
+    public async Task ANotModifiedSyncKeepsItsCursorAndDoesNotPublishItInTheJob()
+    {
+        // Arrange
+        const string cursor = "opaque-synthetic-cursor";
+        var sync = new SyncData();
+        var seen = new List<string?>();
+        var applied = new List<string>();
+        await using var test = new Harness(job => job with { ConnectionAlias = "account" }, sync: sync,
+            run: async (_, context, services, ct) =>
+            {
+                var run = await context.OpenAccountSyncAsync(sync.Revision, ct);
+                seen.Add(run.Cursor);
+                var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+                var response = seen.Count == 1 ? AccountSyncResult<string>.Updated("first snapshot", cursor, new(now))
+                    : AccountSyncResult<string>.NotModified();
+                if (response.Status == AccountSyncStatus.Updated)
+                {
+                    applied.Add(response.Data!);
+                    if (response.NextCursor is { } replacement)
+                        await run.AdvanceCursorAsync(replacement, ct);
+                    return new(Partial.WithSection("response", response), "Synced.");
+                }
+                return new(new([], [], 0, 0), "No changes.");
+            });
+        await sync.AddConnectionsAsync(test.Job.OwnerId, "account");
+        await test.RunAsync();
+        var before = await sync.ReadProtectedCursorAsync(test.Job.OwnerId);
+        var otherKind = test.Store.Add(test.Job with { Id = Guid.NewGuid(), Kind = SecondarySync });
+        var otherOwner = test.Store.Add(test.Job with { Id = Guid.NewGuid(), OwnerId = Guid.NewGuid() });
+        await sync.AddConnectionsAsync(otherOwner.OwnerId, "account");
+        var next = test.Store.Add(test.Job with { Id = Guid.NewGuid() });
+        test.Time.Advance(TimeSpan.FromHours(1));
+
+        // Act
+        await test.RunAsync();
+        await test.RunAsync();
+        await test.RunAsync();
+
+        // Assert
+        Assert.Equal([null, null, null, cursor], seen);
+        Assert.Equal(["first snapshot"], applied);
+        Assert.NotNull(before);
+        Assert.NotEqual(cursor, before);
+        Assert.Equal(before, await sync.ReadProtectedCursorAsync(test.Job.OwnerId));
+        Assert.Empty(test.Store.Final(next.Id)!.Result!.Summaries);
+        foreach (var job in new[] { test.Job, otherKind, otherOwner, next })
+        {
+            var result = JsonSerializer.Serialize(test.Store.Final(job.Id));
+            Assert.DoesNotContain(cursor, job.Payload);
+            Assert.DoesNotContain(cursor, result);
+            Assert.DoesNotContain(nameof(AccountSyncHints.NotBeforeUtc), result);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnOldGrantCannotPauseTheReconnectedAccountOrAdvanceItsCursor(bool advancesCursor)
+    {
+        // Arrange
+        var sync = new SyncData();
+        await using var test = new Harness(job => job with { ConnectionAlias = "account" }, sync: sync,
+            run: async (_, context, services, ct) =>
+            {
+                var run = await context.OpenAccountSyncAsync(sync.Revision, ct);
+                sync.Revision = Guid.NewGuid();
+                var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+                if (advancesCursor)
+                    await run.AdvanceCursorAsync("stale-cursor", ct);
+                else
+                    await run.ReportHintsAsync(new(now.AddHours(1)), ct);
+                return new(Partial, "Done.");
+            });
+        await sync.AddConnectionsAsync(test.Job.OwnerId, "account");
+
+        // Act
+        await test.RunAsync();
+
+        // Assert
+        Assert.Equal("account_sync_grant_changed", test.Store.Final(test.Job.Id)!.Error);
+        Assert.Contains(new(test.Job.OwnerId, "account"), await test.ListDueAsync(SecondarySync));
+        Assert.Null(await sync.ReadProtectedCursorAsync(test.Job.OwnerId));
     }
 
     [Fact]
@@ -425,7 +579,7 @@ public sealed class JobWorkerTests
         public Harness(Func<JobSnapshot, JobSnapshot>? configureJob = null, JobRunnerOptions? options = null,
             Func<DashboardJobPayload, JobContext, IServiceProvider, CancellationToken, Task<JobOutcome>>? run = null,
             CopilotSessionJournal? journal = null, bool recordCopilotSessions = true, bool enqueue = true,
-            IConnectedAccount? account = null)
+            IConnectedAccount? account = null, SyncData? sync = null)
         {
             var job = new JobSnapshot
             {
@@ -442,8 +596,23 @@ public sealed class JobWorkerTests
                 .AddScoped<IJobClaimStore>(sp => Store.ResolvedIn(sp))
                 .AddScoped<IJobLeaseStore>(sp => Store.ResolvedIn(sp));
             // The worker opens each job's user through the user features.
-            services.AddTayOsUserHost().AddLogging().TryAddSingleton(TimeProvider.System);
+            services.AddTayOsUserHost().AddLogging().TryAddSingleton<TimeProvider>(Time);
             services.AddTaylorOsExecutionScopes();
+            if (sync is not null)
+            {
+                services.AddSingleton(sync)
+                    .AddSingleton<ISystemDbContextFactory>(sync)
+                    .AddSingleton(Substitute.For<IOwnerChangePublisher>())
+                    .AddSingleton(Signals)
+                    .AddSingleton(_ => new ProtectedJobData(sync.Protection, Time))
+                    .AddSingleton(new AccountSyncStore(sync, sync.Protection, Time))
+                    .AddJobSystemStore()
+                    .AddJob<DashboardJobPayload, IJobHandler<DashboardJobPayload>>(SecondarySync)
+                    .AddAccountSync<object>(Job.Kind, TimeSpan.FromMinutes(15))
+                    .AddAccountSync<object>(SecondarySync, TimeSpan.FromMinutes(15));
+                services.AddOptions<JobRunnerOptions>();
+                host.TayOs.AddFeatureProvider<IUserFeatureContext, JobSyncDataLink>();
+            }
             if (account is not null)
             {
                 services.AddSingleton(account);
@@ -453,10 +622,12 @@ public sealed class JobWorkerTests
             var failures = Substitute.For<ITransientFailureDetector>();
             failures.IsTransient(Arg.Any<Exception>()).Returns(true);
             var runnerOptions = Options.Create(options ?? new());
+            var registration = JobRegistration.For<DashboardJobPayload>(Job.Kind) with
+                { RecordCopilotSessions = recordCopilotSessions, Connection = JobConnection.Required };
             var cycle = new JobDispatchCycle(Signals, _services.GetRequiredService<IOwnerScopeFactory>(),
-                [JobRegistration.For<DashboardJobPayload>(Job.Kind) with
-                    { RecordCopilotSessions = recordCopilotSessions, Connection = JobConnection.Required }],
-                runnerOptions, NullLogger<JobDispatchCycle>.Instance, Time, copilotSessions: journal);
+                sync is null ? [registration] : [registration, JobRegistration.For<DashboardJobPayload>(SecondarySync)],
+                runnerOptions, NullLogger<JobDispatchCycle>.Instance, Time, copilotSessions: journal,
+                accountSyncs: _services.GetServices<AccountSyncSchedule>());
             Worker = new JobWorker(cycle, Signals, runnerOptions, Time, NullLogger<JobWorker>.Instance, failures);
         }
 
@@ -471,10 +642,85 @@ public sealed class JobWorkerTests
 
         public Task<bool> RunAsync() => Worker.ClaimAndRunAsync(default);
 
+        public Task<IReadOnlyList<AccountSyncDue>> ListDueAsync(JobKind kind) =>
+            _services.GetRequiredService<IAccountSyncDueConnections>().ListAsync(kind, Time.GetUtcNow().AddMinutes(-15), default);
+
         public async ValueTask DisposeAsync()
         {
             Worker.Dispose();
             await _services.DisposeAsync();
+        }
+    }
+
+    private sealed class JobSyncDataLink(SyncData sync) : IFeatureProvider<IUserFeatureContext>
+    {
+        public ValueTask AddFeaturesAsync(IUserFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+        {
+            context.Host.Features.Set<IUserData>(sync.ForOwner(context.Host.Id));
+            return next();
+        }
+    }
+
+    private sealed class SyncData : IConnectedAccountState, ISystemDbContextFactory
+    {
+        private readonly DbContextOptions<TayOsDbContext> _options = new DbContextOptionsBuilder<TayOsDbContext>()
+            .UseInMemoryDatabase($"account-sync-{Guid.NewGuid():N}")
+            .ConfigureWarnings(warnings => warnings.Ignore(InMemoryEventId.TransactionIgnoredWarning))
+            .UseModelPlugins([new JobsModel()]).Options;
+        private readonly IPlatformDatabaseOperations _operations = Substitute.For<IPlatformDatabaseOperations>();
+
+        public IDataProtectionProvider Protection { get; } = new EphemeralDataProtectionProvider();
+        public Guid Revision { get; set; } = Guid.NewGuid();
+
+        public SyncData()
+        {
+            var jobs = Substitute.For<IJobDatabaseOperations>();
+            jobs.LockLeaseAsync(Arg.Any<TayOsDbContextBase>(), Arg.Any<JobLease>(), Arg.Any<CancellationToken>())
+                .Returns(JobLeaseState.Held);
+            _operations.Jobs.Returns(jobs);
+            _operations.LockOwnerAsync(Arg.Any<TayOsDbContext>(), Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
+        }
+
+        public IQueryable<ConnectedAccountState> Query(TayOsDbContextBase db)
+        {
+            var revision = Revision;
+            return db.Set<AccountConnection>().Select(connection => new ConnectedAccountState
+            {
+                OwnerId = connection.OwnerId, Alias = connection.Alias, DisplayName = connection.Alias, Revision = revision
+            });
+        }
+
+        public Task InvalidateCacheAsync(TayOsDbContextBase db, string alias, CancellationToken ct) => throw new NotSupportedException();
+
+        public IUserData ForOwner(Guid owner) => new OwnerData(this, owner);
+
+        public Task<TayOsDbContextBase> CreateDbContextAsync(CancellationToken ct) =>
+            Task.FromResult<TayOsDbContextBase>(new TayOsDbContext(_options, _operations));
+
+        public async Task AddConnectionsAsync(Guid owner, params string[] aliases)
+        {
+            await using var db = Open(owner);
+            db.AddRange(aliases.Select(alias => new AccountConnection { OwnerId = owner, Alias = alias }));
+            await db.SaveChangesAsync();
+        }
+
+        public async Task<string?> ReadProtectedCursorAsync(Guid owner)
+        {
+            await using var db = Open(owner);
+            return await db.Set<AccountSyncState>().Select(state => state.ProtectedCursor).SingleOrDefaultAsync();
+        }
+
+        private TayOsDbContext Open(Guid owner)
+        {
+            var db = new TayOsDbContext(_options, _operations);
+            db.SetOwner(owner);
+            return db;
+        }
+
+        private sealed class OwnerData(SyncData sync, Guid owner) : IUserData
+        {
+            public Task<TayOsDbContextBase> CreateDbContextAsync(CancellationToken ct) =>
+                Task.FromResult<TayOsDbContextBase>(sync.Open(owner));
         }
     }
 

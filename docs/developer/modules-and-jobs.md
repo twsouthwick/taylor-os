@@ -69,10 +69,24 @@ registers through `builder.TayOs.AddX()`. `TayOs.Plugins` gives it:
   binds each account in its owner's scope and queues one request per account and interval slot. It
   implements `IScheduledWork`: one tick runs every schedule, and a transient failure in one schedule
   doesn't stop the others. It skips an account
-  while a job of the kind is queued or running, when one was queued within the interval, and when
-  the latest one asked for a reconnect, until the owner reconnects. Register the kind with
-  `JobCoalescing.SameKindAndConnection` so a manual refresh and the scheduled one are the same job.
-  The scheduler never depends on a provider: it reads only the bound features.
+  while a job of the kind is queued or running, when one was queued within the interval, during a
+  provider-requested pause, and when the latest one asked for a reconnect, until the owner reconnects.
+  Keep the default account lane and use `JobCoalescing.SameKindAndConnection` so a manual refresh and
+  a scheduled one coalesce, and the worker can recheck the pause before running any sync on that account.
+  The scheduler never depends on a provider: it checks only the saved deadline and the bound features.
+- **Conditional account sync.** A provider can return `AccountSyncResult<T>` with updated data, not
+  modified, or deferred. It converts headers such as `X-Poll-Interval` and `Retry-After` into a
+  `NotBeforeUtc` using its injected `TimeProvider`; it can also return the remaining budget, its
+  reserve, and the budget reset time. The platform uses the later of a future poll deadline and
+  a future budget reset when remaining requests fall below the reserve. This pause applies to all
+  registered syncs for that account, but never makes a sync run sooner than its configured interval.
+  Bind the current grant by revision, open `JobContext.OpenAccountSyncAsync(revision, ct)`, and
+  pass its `Cursor` to the provider for conditional requests. Report any `Hints` as soon as the
+  response arrives, including for not-modified or deferred responses. Apply and publish module data
+  only for an updated response, then call `AdvanceCursorAsync` if it supplies a replacement. Cursors
+  are opaque, protected at rest and isolated by owner, connection and sync kind. Reconnecting clears
+  the cursor and pause for that connection. Never include cursor values or raw headers in job payloads,
+  results or logs.
 - **Change topics.** Define a module's topics next to its kinds, as `MailChangeTopics.Inbox(alias)`
   and `CalendarChangeTopics.Calendar(alias)` do, and publish with `IOwnerChangePublisher` only
   after the write commits.

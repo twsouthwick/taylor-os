@@ -18,10 +18,12 @@ internal sealed class JobDispatchCycle(
     IOptions<JobRunnerOptions> options,
     ILogger<JobDispatchCycle> logger,
     TimeProvider time,
-    IJobExecutionJournal? copilotSessions = null)
+    IJobExecutionJournal? copilotSessions = null,
+    IEnumerable<AccountSyncSchedule>? accountSyncs = null)
 {
     private readonly JobRunnerOptions _options = options.Value;
     private readonly IReadOnlyDictionary<JobKind, JobRegistration> _handlers = handlers.ToDictionary(handler => handler.Kind);
+    private readonly HashSet<JobKind> _accountSyncKinds = (accountSyncs ?? []).Select(schedule => schedule.Kind).ToHashSet();
 
     /// <summary>
     /// Claims and runs one job. <paramref name="trackExecution"/> receives the running job instead of awaiting it.
@@ -87,12 +89,21 @@ internal sealed class JobDispatchCycle(
                     throw new UnauthorizedAccessException("A job's handler runs only as its owner.");
                 log = services.GetService<JobLogStore>()?.StartAttempt(job, stoppingToken);
                 var registration = _handlers[job.Kind];
-                var context = new WorkerJobContext(job, user, registration.Connection, leases, log);
+                var sync = registration.Connection != JobConnection.None && job.ConnectionAlias is not null && _accountSyncKinds.Contains(job.Kind)
+                    ? services.GetRequiredService<AccountSyncStore>() : null;
+                var context = new WorkerJobContext(job, user, registration.Connection, leases, log, sync);
                 context.Log.LogInformation("Started.");
                 if (context.Connection is { } connection &&
                     (await user.ReadAccountAsync(connection.Alias, execution.Token))?.Features.Get<AccountGrantUnreadable>() is not null)
                 {
                     throw new JobReconnectException("Reconnect required. Reconnect this account in Connections before retrying.");
+                }
+                if (sync is not null && context.Connection is { } syncConnection)
+                {
+                    if (registration.Lane is not null)
+                        throw new InvalidOperationException("Account sync jobs must use the default connection lane.");
+                    if (await sync.IsPausedAsync(user, syncConnection.Alias, execution.Token))
+                        throw new JobFailedException("account_sync_paused", "The provider has paused syncs for this account.");
                 }
                 var outcome = await registration.RunAsync(services.GetRequiredService<IJobHandlerResolver>(),
                     job.Payload, context, execution.Token);
