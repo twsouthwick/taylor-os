@@ -17,8 +17,13 @@ public sealed class ProviderHostKeyTests
     [Fact]
     public async Task AConfiguredKeyIsSharedByEveryOwner()
     {
-        await using var services = Build(" secret-key ");
+        // Arrange
+        const string configured = " secret-key ";
 
+        // Act
+        await using var services = Build(configured);
+
+        // Assert
         var key = services.GetRequiredKeyedService<ProviderHostKey>(Keyed.Id);
 
         Assert.True(key.TryGet(out var value));
@@ -33,8 +38,12 @@ public sealed class ProviderHostKeyTests
     [InlineData("   ")]
     public async Task WithoutAKeyTheProviderIsNotConfiguredAndStaysOff(string? configured)
     {
+        // Arrange
+
+        // Act
         await using var services = Build(configured);
 
+        // Assert
         var key = services.GetRequiredKeyedService<ProviderHostKey>(Keyed.Id);
 
         Assert.False(key.TryGet(out var value));
@@ -66,6 +75,7 @@ public sealed class ProviderHostKeyParameterTests
     [Fact]
     public void OnlyConfiguredApiKeyParametersAreForwardedToTheirProvider()
     {
+        // Arrange
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Parameters:keyed-cams-api-key"] = "secret",
@@ -75,9 +85,24 @@ public sealed class ProviderHostKeyParameterTests
             ["Parameters:copilot-github-token"] = "secret",
         }).Build();
 
-        Assert.Equal([("keyed-cams-api-key", "keyed-cams")], TayOs.AppHost.ProviderHostKeyParameters.Configured(configuration));
-        Assert.Equal("Providers__keyed-cams__ApiKey", TayOs.AppHost.ProviderHostKeyParameters.EnvironmentVariable("keyed-cams"));
-        Assert.Equal(ProviderHostKey.ConfigurationKey("keyed-cams"),
-            TayOs.AppHost.ProviderHostKeyParameters.EnvironmentVariable("keyed-cams").Replace("__", ":"));
+        // Act
+        var configured = TayOs.AppHost.ProviderHostKeyParameters.Configured(configuration);
+
+        // Assert
+        Assert.Equal([("keyed-cams-api-key", "keyed-cams")], configured);
+    }
+
+    [Fact]
+    public void TheApiKeyEnvironmentVariableMatchesTheProvidersConfigurationKey()
+    {
+        // Arrange
+        const string provider = "keyed-cams";
+
+        // Act
+        var variable = TayOs.AppHost.ProviderHostKeyParameters.EnvironmentVariable(provider);
+
+        // Assert
+        Assert.Equal("Providers__keyed-cams__ApiKey", variable);
+        Assert.Equal(ProviderHostKey.ConfigurationKey(provider), variable.Replace("__", ":"));
     }
 }

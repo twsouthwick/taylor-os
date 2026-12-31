@@ -15,26 +15,39 @@ public sealed class CopilotTokenSourceTests
     [InlineData(null, null, false, "None")]
     public void AnExplicitTokenWinsAndOnlyLocalRunsAskGh(string? parameter, string? environment, bool isRunMode, string expected)
     {
+        // Arrange
         var configuration = Configuration(new() { ["Parameters:copilot-github-token"] = parameter });
 
-        Assert.Equal(expected, CopilotTokenSource.Select(configuration, environment, isRunMode).ToString());
+        // Act
+        var source = CopilotTokenSource.Select(configuration, environment, isRunMode);
+
+        // Assert
+        Assert.Equal(expected, source.ToString());
     }
 
     [Fact]
     public void TestsCanTurnOffTheGhFallback()
     {
+        // Arrange
         var configuration = Configuration(new() { [CopilotTokenSource.UseGitHubCliSetting] = "false" });
 
-        Assert.Equal(CopilotTokenSourceKind.None, CopilotTokenSource.Select(configuration, null, isRunMode: true));
+        // Act
+        var source = CopilotTokenSource.Select(configuration, null, isRunMode: true);
+
+        // Assert
+        Assert.Equal(CopilotTokenSourceKind.None, source);
     }
 
     [Fact]
     public void TheSignedInTokenIsUsedButNeverWritten()
     {
+        // Arrange
         var messages = new StringWriter();
 
+        // Act
         var token = CopilotTokenSource.ReadGitHubCliToken(_ => (0, "synthetic-token\n"), messages);
 
+        // Assert
         Assert.Equal("synthetic-token", token);
         Assert.DoesNotContain("synthetic-token", messages.ToString());
     }
@@ -44,27 +57,38 @@ public sealed class CopilotTokenSourceTests
     [InlineData(0, "  ", "gh auth login")]
     public void ASignedOutGhLeavesCopilotUnconfiguredWithAnActionableMessage(int exitCode, string output, string hint)
     {
+        // Arrange
         var messages = new StringWriter();
 
-        Assert.Null(CopilotTokenSource.ReadGitHubCliToken(_ => (exitCode, output), messages));
+        // Act
+        var token = CopilotTokenSource.ReadGitHubCliToken(_ => (exitCode, output), messages);
+
+        // Assert
+        Assert.Null(token);
         Assert.Contains(hint, messages.ToString());
     }
 
-    [Fact]
-    public void AMissingOrStalledGhLeavesCopilotUnconfigured()
+    [Theory]
+    [InlineData(true, "isn't installed")]
+    [InlineData(false, "didn't answer in time")]
+    public void AMissingOrStalledGhLeavesCopilotUnconfigured(bool missing, string hint)
     {
-        var missing = new StringWriter();
-        var stalled = new StringWriter();
+        // Arrange
+        var messages = new StringWriter();
 
-        Assert.Null(CopilotTokenSource.ReadGitHubCliToken(_ => throw new System.ComponentModel.Win32Exception(2), missing));
-        Assert.Null(CopilotTokenSource.ReadGitHubCliToken(_ => null, stalled));
-        Assert.Contains("isn't installed", missing.ToString());
-        Assert.Contains("didn't answer in time", stalled.ToString());
+        // Act
+        var token = CopilotTokenSource.ReadGitHubCliToken(
+            _ => missing ? throw new System.ComponentModel.Win32Exception(2) : null, messages);
+
+        // Assert
+        Assert.Null(token);
+        Assert.Contains(hint, messages.ToString());
     }
 
     [Fact]
     public void GhReadsOnlyTheSavedSignInNotAmbientTokenVariables()
     {
+        // Arrange
         var environment = new Dictionary<string, string?>
         {
             ["PATH"] = "/synthetic/bin",
@@ -74,8 +98,10 @@ public sealed class CopilotTokenSourceTests
             ["GITHUB_ENTERPRISE_TOKEN"] = "ambient"
         };
 
+        // Act
         CopilotTokenSource.RemoveAmbientTokens(environment);
 
+        // Assert
         Assert.Equal(["PATH"], environment.Keys);
     }
 

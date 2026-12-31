@@ -28,13 +28,16 @@ public sealed class OidcSignInTests
     [Fact]
     public async Task ValidatedIdentityKeepsOnlySubjectAndEmailBeforeProvisioning()
     {
+        // Arrange
         var options = CreateOptions();
         var context = CreateContext(options, Issuer,
             [new Claim("sub", "provider-subject"), new Claim("email", "shared@example.test"),
              new Claim(OwnerIdentity.ClaimType, Guid.NewGuid().ToString()), new Claim(ClaimTypes.Role, "administrator")]);
 
+        // Act
         await options.Events.TokenValidated(context);
 
+        // Assert
         Assert.Null(context.Result?.Failure);
         Assert.Equal("provider-subject", context.Principal!.FindFirst("sub")?.Value);
         Assert.Equal("shared@example.test", context.Principal.FindFirst("email")?.Value);
@@ -50,11 +53,14 @@ public sealed class OidcSignInTests
     [InlineData(Issuer, "invalid\0subject")]
     public async Task TokenValidationRejectsUnexpectedIssuerOrAmbiguousSubject(string issuer, params string[] subjects)
     {
+        // Arrange
         var options = CreateOptions();
         var context = CreateContext(options, issuer, subjects.Select(subject => new Claim("sub", subject)));
 
+        // Act
         await options.Events.TokenValidated(context);
 
+        // Assert
         Assert.NotNull(context.Result?.Failure);
         Assert.Null(OwnerIdentity.GetOwnerId(context.Principal!));
     }
@@ -62,6 +68,7 @@ public sealed class OidcSignInTests
     [Fact]
     public async Task ProtocolFailureIsForbiddenWithoutReturningProviderDetails()
     {
+        // Arrange
         var options = CreateOptions();
         using var services = new ServiceCollection()
             .AddSingleton<ILogger<OidcSignIn>>(NullLogger<OidcSignIn>.Instance).BuildServiceProvider();
@@ -70,8 +77,10 @@ public sealed class OidcSignInTests
         http.Response.Body = responseBody;
         var context = new RemoteFailureContext(http, Scheme, options, new SecurityTokenInvalidIssuerException("provider details"));
 
+        // Act
         await options.Events.RemoteFailure(context);
 
+        // Assert
         Assert.True(context.Result?.Handled);
         Assert.Equal(StatusCodes.Status403Forbidden, http.Response.StatusCode);
         responseBody.Position = 0;
@@ -90,11 +99,14 @@ public sealed class OidcSignInTests
     [InlineData(null, "/")]
     public async Task SignInReturnsOnlyToSameOriginPaths(string? returnUrl, string expected)
     {
+        // Arrange
         await using var app = await StartAsync();
         using var client = app.GetTestClient();
 
+        // Act
         using var response = await client.GetAsync(returnUrl is null ? "/auth/sign-in" : $"/auth/sign-in?ReturnUrl={returnUrl}");
 
+        // Assert
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
         var challenge = QueryHelpers.ParseQuery(response.Headers.Location!.Query);
         Assert.Equal(expected, challenge["redirect"].ToString());

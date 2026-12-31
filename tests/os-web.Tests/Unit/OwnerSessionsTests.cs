@@ -16,19 +16,19 @@ public sealed class OwnerSessionsTests
     [Fact]
     public async Task SignOutRemovesOnlyTheRevokedSessionAndAbortsItsConnections()
     {
+        // Arrange
         var sessions = new OwnerSessions(Options.Create(new CircuitOptions()), new FakeTimeProvider());
         var owner = Guid.NewGuid();
         var sessionId = await sessions.StoreAsync(Ticket(owner));
-        var ticket = await sessions.RetrieveAsync(sessionId);
-        Assert.Equal(sessionId, OwnerSessions.GetSessionId(ticket!.Principal));
         var tab = Connection("tab");
-        Assert.True(sessions.Connect(sessionId, tab));
+        sessions.Connect(sessionId, tab);
         sessions.RegisterCircuit("circuit", owner, sessionId, tab.ConnectionId);
-        Assert.True(sessions.OwnsCircuit("circuit", owner, sessionId));
         var otherSession = await sessions.StoreAsync(Ticket(owner));
 
+        // Act
         await sessions.RemoveAsync(sessionId);
 
+        // Assert
         tab.Received(1).Abort();
         Assert.Null(await sessions.RetrieveAsync(sessionId));
         Assert.False(sessions.OwnsCircuit("circuit", owner, sessionId));
@@ -37,62 +37,140 @@ public sealed class OwnerSessionsTests
     }
 
     [Fact]
-    public async Task ChangingOwnersEndsOldCircuitsAndRenewedSessionExpires()
+    public async Task AStoredSessionBindsTheTicketAndCircuitToTheOwner()
     {
+        // Arrange
+        var sessions = new OwnerSessions(Options.Create(new CircuitOptions()), new FakeTimeProvider());
+        var owner = Guid.NewGuid();
+        var sessionId = await sessions.StoreAsync(Ticket(owner));
+        var tab = Connection("tab");
+        sessions.RegisterCircuit("circuit", owner, sessionId, tab.ConnectionId);
+
+        // Act
+        var connected = sessions.Connect(sessionId, tab);
+
+        // Assert
+        Assert.True(connected);
+        Assert.Equal(sessionId, OwnerSessions.GetSessionId((await sessions.RetrieveAsync(sessionId))!.Principal));
+        Assert.True(sessions.OwnsCircuit("circuit", owner, sessionId));
+    }
+
+    [Fact]
+    public async Task ChangingOwnersEndsOldCircuitsAndReplacesTheTicket()
+    {
+        // Arrange
         var clock = new FakeTimeProvider();
         var sessions = new OwnerSessions(Options.Create(new CircuitOptions()), clock);
         var owner = Guid.NewGuid();
         var session = await sessions.StoreAsync(Ticket(owner));
         var tab = Connection("tab");
-        Assert.True(sessions.Connect(session, tab));
+        sessions.Connect(session, tab);
         sessions.RegisterCircuit("circuit", owner, session, tab.ConnectionId);
         var replacement = Guid.NewGuid();
 
+        // Act
         await sessions.RenewAsync(session, Ticket(replacement));
 
+        // Assert
         tab.Received(1).Abort();
         Assert.False(sessions.OwnsCircuit("circuit", owner, session));
         Assert.Equal(replacement, OwnerIdentity.GetOwnerId((await sessions.RetrieveAsync(session))!.Principal));
-        clock.Advance(OidcSignIn.SessionLifetime);
-        Assert.False(sessions.IsActive(session));
     }
 
     [Fact]
-    public async Task CircuitRegistryForgetsCircuitsBlazorCanNoLongerReconnectOrResume()
+    public async Task ARenewedSessionExpires()
     {
+        // Arrange
         var clock = new FakeTimeProvider();
-        var options = new CircuitOptions
-        {
-            DisconnectedCircuitMaxRetained = 1,
-            PersistedCircuitInMemoryMaxRetained = 1,
-            DisconnectedCircuitRetentionPeriod = TimeSpan.FromMinutes(1),
-            PersistedCircuitInMemoryRetentionPeriod = TimeSpan.FromMinutes(9)
-        };
-        var sessions = new OwnerSessions(Options.Create(options), clock);
+        var sessions = new OwnerSessions(Options.Create(new CircuitOptions()), clock);
+        var session = await sessions.StoreAsync(Ticket(Guid.NewGuid()));
+        await sessions.RenewAsync(session, Ticket(Guid.NewGuid()));
+        clock.Advance(OidcSignIn.SessionLifetime);
+
+        // Act
+        var active = sessions.IsActive(session);
+
+        // Assert
+        Assert.False(active);
+    }
+
+    [Fact]
+    public async Task TheRetentionLimitDoesNotEvictAttachedCircuits()
+    {
+        // Arrange
+        var sessions = LimitedSessions(new FakeTimeProvider());
+        var owner = Guid.NewGuid();
+        var sessionId = await sessions.StoreAsync(Ticket(owner));
+        sessions.RegisterCircuit("circuit-0", owner, sessionId, "connection-0");
+        sessions.RegisterCircuit("circuit-1", owner, sessionId, "connection-1");
+
+        // Act
+        sessions.RegisterCircuit("circuit-2", owner, sessionId, "connection-2");
+
+        // Assert
+        Assert.Equal(3, sessions.CircuitCount);
+    }
+
+    [Fact]
+    public async Task DisconnectingOverTheRetentionLimitEvictsTheOldestCircuit()
+    {
+        // Arrange
+        var clock = new FakeTimeProvider();
+        var sessions = LimitedSessions(clock);
         var owner = Guid.NewGuid();
         var sessionId = await sessions.StoreAsync(Ticket(owner));
         for (var i = 0; i < 3; i++)
         {
             sessions.RegisterCircuit($"circuit-{i}", owner, sessionId, $"connection-{i}");
         }
-
-        Assert.Equal(3, sessions.CircuitCount);
-        for (var i = 0; i < 3; i++)
+        for (var i = 0; i < 2; i++)
         {
             clock.Advance(TimeSpan.FromSeconds(1));
             sessions.Disconnect(sessionId, $"connection-{i}", $"circuit-{i}");
         }
+        clock.Advance(TimeSpan.FromSeconds(1));
 
+        // Act
+        sessions.Disconnect(sessionId, "connection-2", "circuit-2");
+
+        // Assert
         Assert.Equal(2, sessions.CircuitCount);
         Assert.False(sessions.OwnsCircuit("circuit-0", owner, sessionId));
         Assert.True(sessions.OwnsCircuit("circuit-1", owner, sessionId));
-        sessions.AttachCircuit("circuit-2", "connection-new");
+    }
+
+    [Fact]
+    public async Task TheRegistryExpiresDetachedCircuitsWithoutExpiringResumedCircuits()
+    {
+        // Arrange
+        var clock = new FakeTimeProvider();
+        var sessions = LimitedSessions(clock);
+        var owner = Guid.NewGuid();
+        var sessionId = await sessions.StoreAsync(Ticket(owner));
+        sessions.RegisterCircuit("detached", owner, sessionId, "connection-1");
+        sessions.RegisterCircuit("resumed", owner, sessionId, "connection-2");
+        sessions.Disconnect(sessionId, "connection-1", "detached");
+        sessions.Disconnect(sessionId, "connection-2", "resumed");
+        sessions.AttachCircuit("resumed", "connection-new");
         clock.Advance(TimeSpan.FromMinutes(10));
-        Assert.False(sessions.OwnsCircuit("circuit-1", owner, sessionId));
-        Assert.True(sessions.OwnsCircuit("circuit-2", owner, sessionId));
-        Assert.False(sessions.OwnsCircuit("circuit-2", Guid.NewGuid(), sessionId));
+
+        // Act
+        var ownsDetached = sessions.OwnsCircuit("detached", owner, sessionId);
+
+        // Assert
+        Assert.False(ownsDetached);
+        Assert.True(sessions.OwnsCircuit("resumed", owner, sessionId));
+        Assert.False(sessions.OwnsCircuit("resumed", Guid.NewGuid(), sessionId));
         Assert.Equal(1, sessions.CircuitCount);
     }
+
+    private static OwnerSessions LimitedSessions(FakeTimeProvider clock) => new(Options.Create(new CircuitOptions
+    {
+        DisconnectedCircuitMaxRetained = 1,
+        PersistedCircuitInMemoryMaxRetained = 1,
+        DisconnectedCircuitRetentionPeriod = TimeSpan.FromMinutes(1),
+        PersistedCircuitInMemoryRetentionPeriod = TimeSpan.FromMinutes(9)
+    }), clock);
 
     internal static AuthenticationTicket Ticket(Guid owner) => new(
         new ClaimsPrincipal(new ClaimsIdentity([new Claim(OwnerIdentity.ClaimType, owner.ToString())], "Test")),
