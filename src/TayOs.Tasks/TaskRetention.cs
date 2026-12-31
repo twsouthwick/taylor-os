@@ -25,6 +25,8 @@ internal sealed class TaskRetention(IOwnerChangePublisher changes) : IAccountDat
                 continue;
             await db.Set<TaskListRow>().Where(list => list.AccountAlias == source.AccountAlias).ExecuteDeleteAsync(ct);
             source.LastGoodAt = null;
+            // Pending mutations and list-refresh receipts were fenced on the deleted lists.
+            source.Generation = Guid.NewGuid();
             if (source.Status is TaskSourceStatus.Fresh or TaskSourceStatus.Stale or TaskSourceStatus.OutcomeUnconfirmed)
                 source.Status = TaskSourceStatus.NotRefreshed;
             purged.Add(source.AccountAlias);

@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 using TayOs.Accounts;
 using TayOs.Data;
@@ -29,6 +30,10 @@ internal sealed class ConnectedAccountResolver(
         {
             var unreadable = CreateAccount(kind);
             unreadable.Features.Set(new AccountGrantUnreadable(grant.Access));
+            // The data-use link doesn't run without a readable grant, so the declared retention is kept here.
+            if (services.GetService<IOptions<AccountDataUseOptions>>()?.Value.For(kind.Id) is { } use
+                && use != AccountDataUse.Unrestricted)
+                unreadable.Features.Set(use);
             return unreadable;
         }
 
