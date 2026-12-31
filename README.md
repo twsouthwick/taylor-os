@@ -138,6 +138,15 @@ shown. Thumbnails load through Taylor OS's private image links, never directly f
 on plain HTTP (such as a LAN address) still shows thumbnails, but they don't link to Immich, because
 Taylor OS only opens HTTPS links. The card is hidden when there are no memories for today.
 
+The **Photos** pane lists your Immich albums and shows a scrolling grid of thumbnails for your recent
+photos or one album, newest first. Selecting a thumbnail opens a larger preview with an **Open in
+Immich** link; videos show only as thumbnails and play in Immich. The grid reads 60 photos at a time
+as you scroll, up to the newest 3,000 photos of a collection and 500 albums. Album names, counts and
+photo lists are kept for at most five minutes, encrypted and tied to the connection, and are never
+saved to the database; **Refresh** reads them again. Locked, hidden and trashed photos are skipped,
+and there are no people, map or location views. On a plain-HTTP server, previews show but don't link
+to Immich.
+
 Use public HTTPS, or an operator-allowed LAN address (for example `http://immich.local:2283`) with
 [private credential accounts](deploy/OPERATIONS.md#private-credential-accounts) enabled. Review and
 confirm the LAN address when asked; prefer HTTPS so the key isn't sent in clear text. If Immich
@@ -269,6 +278,9 @@ refresh automatically every 15 minutes; this only reads tasks and never changes 
 reopen tasks, grant **Read and change** under **Accounts → Change access → Tasks**. Each change saves
 to the selected account and list. If the task changed elsewhere, review the current version before
 retrying. If a creation isn't confirmed, refresh and check the list before creating it again.
+With GitHub Tasks read access, **Assigned issues** and **Review requests** are read-only lists of up
+to 100 of the most recently updated open items each. Items show the repository and any milestone
+due date and link back to GitHub. Private items require the separate **Private repositories** grant.
 
 In **News**, add an RSS 2.0 or Atom feed by URL or preview an OPML file before importing it. To keep up
 with a reading list that changes, choose **Follow list** with the OPML file's URL: each refresh adds

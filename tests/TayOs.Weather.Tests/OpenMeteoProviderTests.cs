@@ -17,6 +17,7 @@ public sealed class OpenMeteoProviderTests
     [InlineData("97201")]
     public async Task GeocodingPreservesSeparateMatchesAndEncodesOnlySearchData(string input)
     {
+        // Arrange
         var clients = new FakeClients("""
             {"results":[
                 {"id":1,"name":"Portland","admin1":"Oregon","country":"United States","latitude":45.52,"longitude":-122.68,"elevation":15.0},
@@ -24,9 +25,12 @@ public sealed class OpenMeteoProviderTests
                 {"id":3,"name":"Invalid coordinates","longitude":10}
             ]}
             """);
+        var provider = Provider(clients);
 
-        var matches = await Provider(clients).SearchAsync(input, default);
+        // Act
+        var matches = await provider.SearchAsync(input, default);
 
+        // Assert
         Assert.Equal("weather-geocoding", clients.Name);
         Assert.Equal("/v1/search", clients.Uri!.AbsolutePath);
         var query = QueryHelpers.ParseQuery(clients.Uri.Query);
@@ -42,13 +46,17 @@ public sealed class OpenMeteoProviderTests
     [Fact]
     public async Task ForecastSendsCoordinatesOnlyAndPreservesModelTimeNullsAndZero()
     {
+        // Arrange
         var clients = new FakeClients("""
             {"current":{"time":1797955200,"temperature_2m":8.3,"apparent_temperature":null,
             "wind_speed_10m":10,"precipitation":0}}
             """);
+        var provider = Provider(clients);
 
-        var weather = await Provider(clients).ReadWeatherAsync(45.52, -122.68, default);
+        // Act
+        var weather = await provider.ReadWeatherAsync(45.52, -122.68, default);
 
+        // Assert
         Assert.Equal("weather-forecast", clients.Name);
         Assert.Equal("/v1/forecast", clients.Uri!.AbsolutePath);
         var query = QueryHelpers.ParseQuery(clients.Uri.Query);
@@ -88,13 +96,16 @@ public sealed class OpenMeteoProviderTests
     [InlineData(-1, 0, WeatherCondition.Unknown, false)]
     public async Task ForecastKeepsAConditionOnlyCurrentReading(int code, int? daylight, WeatherCondition condition, bool? isDay)
     {
-        var clients = new FakeClients(JsonSerializer.Serialize(new
+        // Arrange
+        var provider = Provider(new FakeClients(JsonSerializer.Serialize(new
         {
             current = new { time = 1797955200, weather_code = code, is_day = daylight },
-        }));
+        })));
 
-        var weather = await Provider(clients).ReadWeatherAsync(45.52, -122.68, default);
+        // Act
+        var weather = await provider.ReadWeatherAsync(45.52, -122.68, default);
 
+        // Assert
         Assert.NotNull(weather.Current);
         Assert.Equal((condition, isDay, (double?)null), (weather.Current.Condition, weather.Current.IsDay, weather.Current.Temperature));
     }
@@ -102,6 +113,7 @@ public sealed class OpenMeteoProviderTests
     [Fact]
     public async Task ForecastKeepsChronologicalOrderAcrossTheFallBackHourAndMarksMissingValues()
     {
+        // Arrange
         // 2026-11-01: New York clocks go back at 02:00 EDT, so 01:00 local happens twice. Daily boundaries stay
         // at midnight in the response's fixed EDT offset, so November 2 starts at 23:00 EST on November 1.
         var clients = new FakeClients("""
@@ -115,9 +127,12 @@ public sealed class OpenMeteoProviderTests
                 "wind_speed_10m_max":[20,22],"wind_gusts_10m_max":[45,50],
                 "sunrise":[1793620800,null],"sunset":[1793657400,1793571000],"weather_code":[73,null]}}
             """);
+        var provider = Provider(clients);
 
-        var forecast = (await Provider(clients).ReadWeatherAsync(40.71, -74.01, default)).Forecast!;
+        // Act
+        var forecast = (await provider.ReadWeatherAsync(40.71, -74.01, default)).Forecast!;
 
+        // Assert
         Assert.Equal("America/New_York", forecast.TimeZone.Id);
         Assert.Equal([1793509200, 1793512800, 1793516400], forecast.Hours.Select(hour => hour.Time.ToUnixTimeSeconds()));
         Assert.Equal([TimeSpan.FromHours(-4), TimeSpan.FromHours(-5), TimeSpan.FromHours(-5)],
@@ -141,72 +156,159 @@ public sealed class OpenMeteoProviderTests
     }
 
     [Fact]
-    public void EarlierReadingsWithoutConditionFieldsStillDeserialize()
+    public void EarlierCurrentReadingsWithoutConditionFieldsStillDeserialize()
     {
-        var current = JsonSerializer.Deserialize<CurrentWeather>("""
+        // Arrange
+        const string json = """
             {"modelTime":"2026-12-22T16:00:00Z","temperature":8,"feelsLike":7,"windSpeed":10,"humidity":90,"precipitation":0}
-            """, JsonSerializerOptions.Web);
-        var hour = JsonSerializer.Deserialize<HourlyForecast>("""
-            {"time":"2026-12-22T17:00:00Z","temperature":9,"precipitationChance":20,"windSpeed":10,"windGusts":15}
-            """, JsonSerializerOptions.Web);
-        var day = JsonSerializer.Deserialize<DailyForecast>("""
-            {"date":"2026-12-22","high":9,"low":2,"precipitationChance":40,"windSpeed":12,"windGusts":30,"sunrise":null,"sunset":null}
-            """, JsonSerializerOptions.Web);
+            """;
 
+        // Act
+        var current = JsonSerializer.Deserialize<CurrentWeather>(json, JsonSerializerOptions.Web);
+
+        // Assert
         Assert.Equal(new CurrentWeather(Retrieved, 8, 7, 10, 90, 0), current);
+    }
+
+    [Fact]
+    public void EarlierHourlyForecastsWithoutConditionFieldsStillDeserialize()
+    {
+        // Arrange
+        const string json = """
+            {"time":"2026-12-22T17:00:00Z","temperature":9,"precipitationChance":20,"windSpeed":10,"windGusts":15}
+            """;
+
+        // Act
+        var hour = JsonSerializer.Deserialize<HourlyForecast>(json, JsonSerializerOptions.Web);
+
+        // Assert
         Assert.Equal(new HourlyForecast(Retrieved.AddHours(1), 9, 20, 10, 15), hour);
+    }
+
+    [Fact]
+    public void EarlierDailyForecastsWithoutConditionFieldsStillDeserialize()
+    {
+        // Arrange
+        const string json = """
+            {"date":"2026-12-22","high":9,"low":2,"precipitationChance":40,"windSpeed":12,"windGusts":30,"sunrise":null,"sunset":null}
+            """;
+
+        // Act
+        var day = JsonSerializer.Deserialize<DailyForecast>(json, JsonSerializerOptions.Web);
+
+        // Assert
         Assert.Equal(new DailyForecast(new(2026, 12, 22), 9, 2, 40, 12, 30, null, null), day);
     }
 
     [Fact]
-    public async Task ForecastFallsBackToTheReportedOffsetAndRejectsMismatchedSeries()
+    public async Task ForecastFallsBackToTheReportedOffsetForAnUnknownTimeZone()
     {
-        var clients = new FakeClients("""
+        // Arrange
+        var provider = Provider(new FakeClients("""
             {"timezone":"Not/AZone","utc_offset_seconds":19800,"hourly":{"time":[1797955200],"temperature_2m":[25]}}
-            """);
-        var provider = Provider(clients);
+            """));
 
+        // Act
         var forecast = (await provider.ReadWeatherAsync(19.07, 72.88, default)).Forecast!;
+
+        // Assert
         Assert.Equal(TimeSpan.FromHours(5.5), forecast.TimeZone.BaseUtcOffset);
         Assert.Equal("UTC+05:30", forecast.TimeZone.Id);
         Assert.Empty(forecast.Days);
+    }
 
-        clients.Content = """{"timezone":"UTC","hourly":{"time":[1797955200,1797958800],"temperature_2m":[25]}}""";
+    [Fact]
+    public async Task ForecastRejectsMismatchedSeries()
+    {
+        // Arrange
+        var provider = Provider(new FakeClients("""{"timezone":"UTC","hourly":{"time":[1797955200,1797958800],"temperature_2m":[25]}}"""));
+
+        // Act & Assert
         await Assert.ThrowsAsync<WeatherUnavailableException>(() => provider.ReadWeatherAsync(19.07, 72.88, default));
     }
 
     [Fact]
-    public async Task DistinguishesEmptyResponsesFromProviderErrors()
+    public async Task AnEmptySearchResponseHasNoMatches()
     {
-        var clients = new FakeClients("{}");
-        var provider = Provider(clients);
-        Assert.Empty(await provider.SearchAsync("Paris", default));
+        // Arrange
+        var provider = Provider(new FakeClients("{}"));
+
+        // Act
+        var matches = await provider.SearchAsync("Paris", default);
+
+        // Assert
+        Assert.Empty(matches);
+    }
+
+    [Fact]
+    public async Task AnEmptyForecastResponseHasNoReadingOrForecast()
+    {
+        // Arrange
+        var provider = Provider(new FakeClients("{}"));
+
+        // Act
         var empty = await provider.ReadWeatherAsync(48.85, 2.35, default);
+
+        // Assert
         Assert.Null(empty.Current);
         Assert.Null(empty.Forecast);
+    }
 
-        clients.Status = HttpStatusCode.TooManyRequests;
+    [Fact]
+    public async Task ASearchProviderErrorIsUnavailable()
+    {
+        // Arrange
+        var provider = Provider(new FakeClients("{}") { Status = HttpStatusCode.TooManyRequests });
+
+        // Act & Assert
         await Assert.ThrowsAsync<WeatherUnavailableException>(() => provider.SearchAsync("Paris", default));
-        clients.Status = HttpStatusCode.OK;
-        clients.Content = """{"current":{"temperature_2m":4}}""";
+    }
+
+    [Fact]
+    public async Task ACurrentReadingWithoutATimeIsUnavailable()
+    {
+        // Arrange
+        var provider = Provider(new FakeClients("""{"current":{"temperature_2m":4}}"""));
+
+        // Act & Assert
         await Assert.ThrowsAsync<WeatherUnavailableException>(() => provider.ReadWeatherAsync(48.85, 2.35, default));
     }
 
     [Fact]
-    public async Task BothEndpointsShareTheBudgetAndRecoverAfterTheRollingWindow()
+    public async Task BothEndpointsShareTheBudgetWithinTheRollingWindow()
     {
+        // Arrange
         var clock = new FakeTimeProvider();
         var clients = new FakeClients("{}");
         var provider = Provider(clients, clock);
         for (var index = 0; index < 249; index++)
             await provider.SearchAsync("Paris", default);
         await provider.ReadWeatherAsync(48.85, 2.35, default);
-
         clock.Advance(TimeSpan.FromMinutes(59));
+
+        // Act
         await Assert.ThrowsAsync<WeatherUnavailableException>(() => provider.SearchAsync("Paris", default));
+
+        // Assert
         Assert.Equal(250, clients.Requests);
-        clock.Advance(TimeSpan.FromMinutes(1));
+    }
+
+    [Fact]
+    public async Task TheBudgetRecoversAfterTheRollingWindow()
+    {
+        // Arrange
+        var clock = new FakeTimeProvider();
+        var clients = new FakeClients("{}");
+        var provider = Provider(clients, clock);
+        for (var index = 0; index < 249; index++)
+            await provider.SearchAsync("Paris", default);
+        await provider.ReadWeatherAsync(48.85, 2.35, default);
+        clock.Advance(TimeSpan.FromMinutes(60));
+
+        // Act
         await provider.SearchAsync("Paris", default);
+
+        // Assert
         Assert.Equal(251, clients.Requests);
     }
 

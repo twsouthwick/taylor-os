@@ -1,0 +1,19 @@
+@inherits PaneControlComponent<PhotoPreviewModel>
+
+<figure class="photo-preview" aria-label="@Model.Caption">
+    <AccountImageView Source="Model.Image" AltText="@Model.Caption" Class="photo-preview__image" AltClass="photo-preview__alt" />
+    <figcaption class="photo-preview__caption">
+        <span>@Model.Caption</span>
+        @if (Model.Kind == PhotoKind.Video)
+        {
+            <small>Videos play only in the photo app.</small>
+        }
+    </figcaption>
+    <div class="photo-preview__actions">
+        @if (Model.Link is { } link)
+        {
+            <PaneControlButton Button="@(new PaneButton(Model.LinkText, default) { Href = link.AbsoluteUri, Kind = PaneActionKind.Primary })" />
+        }
+        <PaneControlButton Button="Model.Close" />
+    </div>
+</figure>

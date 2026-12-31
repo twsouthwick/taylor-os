@@ -25,11 +25,14 @@ public sealed class WeatherPlaceTests
     [InlineData(19.43, -99.13, false)]  // Mexico City
     public async Task NoaaBindsRadarAndAlertsOnlyInsideItsCoverageWithoutANetworkCall(double latitude, double longitude, bool covered)
     {
+        // Arrange
         var clients = new NoClients();
         using var services = WeatherTestServices.Build(tayOs => tayOs.AddOpenMeteo().AddNoaa(), clients, TimeProvider.System);
 
+        // Act
         var place = await WeatherTestServices.PlaceAsync(services, latitude, longitude);
 
+        // Assert
         Assert.NotNull(place.Features.Get<IForecastFeature>());
         Assert.Equal(covered, place.Features.Get<IRadarFeature>() is not null);
         Assert.Equal(covered, place.Features.Get<IAlertFeature>() is not null);
@@ -39,10 +42,13 @@ public sealed class WeatherPlaceTests
     [Fact]
     public async Task OpenMeteoKeepsItsCreditOnTheForecastFeature()
     {
+        // Arrange
         using var services = WeatherTestServices.Build(tayOs => tayOs.AddOpenMeteo(), new NoClients(), TimeProvider.System);
 
+        // Act
         var place = await WeatherTestServices.PlaceAsync(services, 48.85, 2.35);
 
+        // Assert
         Assert.Equal(new WeatherCredit("Open-Meteo.com", "https://open-meteo.com/", "CC BY 4.0",
             "https://creativecommons.org/licenses/by/4.0/"), place.Features.GetRequiredFeature<IForecastFeature>().Credit);
     }
@@ -52,6 +58,7 @@ public sealed class WeatherPlaceTests
     [InlineData(true)]
     public void ProviderDescriptionsReflectTheAvailableWeatherSources(bool allowOpenMeteo)
     {
+        // Arrange
         var host = new HostApplicationBuilder();
         host.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -60,7 +67,10 @@ public sealed class WeatherPlaceTests
         host.TayOs.AddOpenMeteo().AddNoaa();
         using var services = host.Services.BuildServiceProvider();
 
+        // Act
         var providers = services.GetServices<IntegrationProvider>().ToArray();
+
+        // Assert
         var forecast = Assert.Single(providers, provider => provider.Capabilities.Contains(typeof(IForecastFeature)));
         Assert.Equal(allowOpenMeteo, forecast.SetupCapabilities.Contains(typeof(IWeatherPlaceSearch)));
         Assert.Equal(!allowOpenMeteo, forecast.Description.Contains("unavailable on this server", StringComparison.Ordinal));
@@ -73,11 +83,14 @@ public sealed class WeatherPlaceTests
     [Fact]
     public async Task ALaterLinkCanWrapTheForecastAndRemoveRadar()
     {
+        // Arrange
         using var services = WeatherTestServices.Build(tayOs => tayOs.AddOpenMeteo().AddNoaa()
             .AddFeatureProvider<IWeatherPlaceFeatureContext, OverrideLink>(order: 200), new NoClients(), TimeProvider.System);
 
+        // Act
         var place = await WeatherTestServices.PlaceAsync(services, 45.52, -122.68);
 
+        // Assert
         var forecast = Assert.IsType<OverrideLink.Branded>(place.Features.Get<IForecastFeature>());
         Assert.Equal("Open-Meteo.com", forecast.Inner.Credit.Source);
         Assert.Equal("Example", forecast.Credit.Source);
@@ -86,46 +99,170 @@ public sealed class WeatherPlaceTests
     }
 
     [Fact]
-    public async Task TheUsersPlacesLoadOnFirstReadAreKeyedByIdAndRebuildWhenTheyChange()
+    public async Task OpeningTheUserDoesNotReadItsPlaces()
     {
-        var oregon = new WeatherLocation(1, "Portland", "Oregon", "United States", 45.52, -122.68);
-        var paris = new WeatherLocation(2, "Paris", null, "France", 48.85, 2.35);
-        var places = new FakePlaces([new(oregon, "Home", true)]);
-        var owner = new WeatherTestUser();
-        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
-        WeatherTestUser.Register(builder.TayOs, places, owner);
-        builder.TayOs.AddWeather().AddOpenMeteo().AddNoaa()
-            .AddFeatureProvider<IWeatherPlaceFeatureContext, TrackLifetime>();
-        builder.Services.AddLogging().AddSingleton<IHttpClientFactory>(new NoClients());
-        using var root = builder.Services.BuildServiceProvider();
-        var user = await WeatherTestUser.OpenAsync(root);
+        // Arrange
+        await using var places = new UserPlaces();
 
-        Assert.Equal(0, places.Reads);
-        var home = Assert.Single(await user.WeatherPlaces.ListAsync(default));
+        // Act
+        await places.OpenAsync();
+
+        // Assert
+        Assert.Equal(0, places.Store.Reads);
+    }
+
+    [Fact]
+    public async Task TheUsersPlacesLoadOnFirstReadAndAreKeyedById()
+    {
+        // Arrange
+        await using var places = new UserPlaces();
+        var user = await places.OpenAsync();
+
+        // Act
+        var listed = await user.WeatherPlaces.ListAsync(default);
+
+        // Assert
+        var home = Assert.Single(listed);
         Assert.Equal((1L, "Home"), (home.Id, home.Name));
         Assert.Same(home, user.Features.GetKeyed<IWeatherPlace>("1"));
         Assert.NotNull(home.Features.Get<IRadarFeature>());
-        var homeResource = home.Features.GetRequiredFeature<PlaceResource>();
+        Assert.Equal(1, places.Store.Reads);
+    }
 
-        places.Places = [new(oregon, null, false), new(paris, null, true)];
-        Assert.Same(home, Assert.Single(await user.WeatherPlaces.ListAsync(default)));
-        Assert.Null(await user.WeatherPlaces.GetAsync(2, default));
-        Assert.Equal(1, places.Reads);
-        Assert.False(homeResource.Disposed);
+    [Fact]
+    public async Task ListingAgainBeforeAChangeKeepsTheLoadedPlaces()
+    {
+        // Arrange
+        await using var places = new UserPlaces();
+        var user = await places.OpenAsync();
+        var home = Assert.Single(await user.WeatherPlaces.ListAsync(default));
+        places.Store.Places = [new(UserPlaces.Oregon, null, false), new(UserPlaces.Paris, null, true)];
 
-        owner.PlacesChanged();
+        // Act
+        var listed = await user.WeatherPlaces.ListAsync(default);
+
+        // Assert
+        Assert.Same(home, Assert.Single(listed));
+        Assert.Equal(1, places.Store.Reads);
+        Assert.False(home.Features.GetRequiredFeature<PlaceResource>().Disposed);
+    }
+
+    [Fact]
+    public async Task APlaceAddedToTheStoreIsNotFoundBeforeAChange()
+    {
+        // Arrange
+        await using var places = new UserPlaces();
+        var user = await places.OpenAsync();
+        await user.WeatherPlaces.ListAsync(default);
+        places.Store.Places = [new(UserPlaces.Oregon, null, false), new(UserPlaces.Paris, null, true)];
+
+        // Act
+        var paris = await user.WeatherPlaces.GetAsync(2, default);
+
+        // Assert
+        Assert.Null(paris);
+        Assert.Equal(1, places.Store.Reads);
+    }
+
+    [Fact]
+    public async Task APlacesChangeExpiresTheLoadedPlaces()
+    {
+        // Arrange
+        await using var places = new UserPlaces();
+        var user = await places.OpenAsync();
+        var home = Assert.Single(await user.WeatherPlaces.ListAsync(default));
+
+        // Act
+        places.Owner.PlacesChanged();
+
+        // Assert
         Assert.True(home.ChangeToken.HasChanged);
-        var rebuilt = await user.WeatherPlaces.GetAsync(2, default);
-        Assert.Equal(("Paris", false), (rebuilt!.Name, rebuilt.Features.Get<IRadarFeature>() is not null));
-        Assert.Equal([1L, 2L], (await user.WeatherPlaces.ListAsync(default)).Select(place => place.Id));
-        Assert.Equal("Portland", user.Features.GetKeyed<IWeatherPlace>("1")!.Name);
-        Assert.Equal(2, places.Reads);
-        Assert.True(homeResource.Disposed);
-        var rebuiltResource = rebuilt.Features.GetRequiredFeature<PlaceResource>();
-        Assert.False(rebuiltResource.Disposed);
+    }
 
+    [Fact]
+    public async Task TheFirstReadAfterAChangeRebuildsThePlacesAndReleasesTheOldOnes()
+    {
+        // Arrange
+        await using var places = new UserPlaces();
+        var user = await places.OpenAsync();
+        var home = Assert.Single(await user.WeatherPlaces.ListAsync(default));
+        places.Store.Places = [new(UserPlaces.Oregon, null, false), new(UserPlaces.Paris, null, true)];
+        places.Owner.PlacesChanged();
+
+        // Act
+        var rebuilt = await user.WeatherPlaces.GetAsync(2, default);
+
+        // Assert
+        Assert.Equal(("Paris", false), (rebuilt!.Name, rebuilt.Features.Get<IRadarFeature>() is not null));
+        Assert.Equal(2, places.Store.Reads);
+        Assert.True(home.Features.GetRequiredFeature<PlaceResource>().Disposed);
+        Assert.False(rebuilt.Features.GetRequiredFeature<PlaceResource>().Disposed);
+    }
+
+    [Fact]
+    public async Task ListingAfterAChangeReturnsAndKeysTheRebuiltPlaces()
+    {
+        // Arrange
+        await using var places = new UserPlaces();
+        var user = await places.OpenAsync();
+        await user.WeatherPlaces.ListAsync(default);
+        places.Store.Places = [new(UserPlaces.Oregon, null, false), new(UserPlaces.Paris, null, true)];
+        places.Owner.PlacesChanged();
+
+        // Act
+        var listed = await user.WeatherPlaces.ListAsync(default);
+
+        // Assert
+        Assert.Equal([1L, 2L], listed.Select(place => place.Id));
+        Assert.Equal("Portland", user.Features.GetKeyed<IWeatherPlace>("1")!.Name);
+        Assert.Equal(2, places.Store.Reads);
+    }
+
+    [Fact]
+    public async Task DisposingTheUserReleasesItsPlaces()
+    {
+        // Arrange
+        await using var places = new UserPlaces();
+        var user = await places.OpenAsync();
+        var home = Assert.Single(await user.WeatherPlaces.ListAsync(default));
+
+        // Act
         await user.DisposeAsync();
-        Assert.True(rebuiltResource.Disposed);
+
+        // Assert
+        Assert.True(home.Features.GetRequiredFeature<PlaceResource>().Disposed);
+    }
+
+    /// <summary>A user whose saved places start as a default Portland home, with a resource tracked per bound place.</summary>
+    private sealed class UserPlaces : IAsyncDisposable
+    {
+        public static readonly WeatherLocation Oregon = new(1, "Portland", "Oregon", "United States", 45.52, -122.68);
+        public static readonly WeatherLocation Paris = new(2, "Paris", null, "France", 48.85, 2.35);
+
+        private readonly ServiceProvider _root;
+        private WeatherTestUser.OpenedUser? _user;
+
+        public UserPlaces()
+        {
+            var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
+            WeatherTestUser.Register(builder.TayOs, Store, Owner);
+            builder.TayOs.AddWeather().AddOpenMeteo().AddNoaa()
+                .AddFeatureProvider<IWeatherPlaceFeatureContext, TrackLifetime>();
+            builder.Services.AddLogging().AddSingleton<IHttpClientFactory>(new NoClients());
+            _root = builder.Services.BuildServiceProvider();
+        }
+
+        public FakePlaces Store { get; } = new([new(Oregon, "Home", true)]);
+        public WeatherTestUser Owner { get; } = new();
+
+        public async Task<WeatherTestUser.OpenedUser> OpenAsync() => _user = await WeatherTestUser.OpenAsync(_root);
+
+        public async ValueTask DisposeAsync()
+        {
+            if (_user is not null)
+                await _user.DisposeAsync();
+            await _root.DisposeAsync();
+        }
     }
 
     private sealed class TrackLifetime : IFeatureProvider<IWeatherPlaceFeatureContext>

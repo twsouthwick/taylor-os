@@ -23,6 +23,8 @@ internal static class SharedCacheFeatures
         // Public pages may be shared; pages fetched with credentials are owner and credential scoped (#94).
         [CacheFeature.Article] = new("article", 1, TimeSpan.FromHours(6), [CacheScopeKind.Public, CacheScopeKind.Credential]),
         [CacheFeature.JobLog] = new("job-log", 1, TimeSpan.FromHours(1), [CacheScopeKind.Owner]),
+        // Album lists and pages of photo keys, so scrolling back doesn't read the server again (#1034).
+        [CacheFeature.PhotoListing] = new("photo-listing", 1, TimeSpan.FromMinutes(5), [CacheScopeKind.Connection]),
     };
 
     public static CacheFeaturePolicy Get(CacheFeature feature) =>

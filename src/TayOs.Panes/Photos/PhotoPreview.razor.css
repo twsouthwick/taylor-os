@@ -1,0 +1,6 @@
+.photo-preview { display: grid; gap: 0.75rem; margin: 0; min-width: 0; }
+::deep .photo-preview__image { width: 100%; max-height: 70vh; object-fit: contain; border-radius: 0.375rem; }
+::deep .photo-preview__alt { margin: 0; color: var(--text-muted); }
+.photo-preview__caption { display: grid; gap: 0.25rem; }
+.photo-preview__caption small { color: var(--text-muted); }
+.photo-preview__actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }

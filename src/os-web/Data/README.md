@@ -702,7 +702,7 @@ second level with `RedisCacheOptions.InstanceName` set to `tayos:{environment}:`
 host environment name). Without that connection string the cache is in-process only. Features never
 write Redis or raw string keys directly.
 
-- **Features.** `CacheFeature` is a closed list (`mail-body`, `agenda`, `article`, `job-log`). Each has a format
+- **Features.** `CacheFeature` is a closed list (`mail-body`, `agenda`, `article`, `job-log`, `photo-listing`). Each has a format
   version, a maximum time to live and the scopes it allows. Add a feature there, and bump its format
   version when the cached shape changes so old entries become unreachable.
 - **Keys.** `tayos:{env}:v{format}:{feature}:{scope}:{ownerId}:{connectionId}:g{generation}:{sha256(identifier)}`.

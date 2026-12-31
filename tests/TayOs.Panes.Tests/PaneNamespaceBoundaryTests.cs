@@ -7,6 +7,7 @@ using TayOs.Components.Panes.Appearance;
 using TayOs.Components.Panes.Calendar;
 using TayOs.Components.Panes.Home;
 using TayOs.Components.Panes.Media;
+using TayOs.Components.Panes.Photos;
 using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Messages;
 using TayOs.Components.Panes.News;
@@ -36,7 +37,7 @@ public sealed class PaneNamespaceBoundaryTests
     // Concrete panes. Other TayOs.Components.Panes namespaces, such as the root contracts and Layout, are shared.
     private static readonly IReadOnlySet<string> Panes = new HashSet<string>(StringComparer.Ordinal)
     {
-        "Today", "Calendar", "Tasks", "Home", "Media", "Mail", "News", "Messages", "Workstreams", "Agents", "Accounts", "Weather", "Traffic", "Ski",
+        "Today", "Calendar", "Tasks", "Home", "Media", "Photos", "Mail", "News", "Messages", "Workstreams", "Agents", "Accounts", "Weather", "Traffic", "Ski",
         "Settings", "Appearance", "Onboarding",
     };
 
@@ -83,6 +84,7 @@ public sealed class PaneNamespaceBoundaryTests
     [InlineData("News", typeof(NewsPaneView), typeof(NewsTab))]
     [InlineData("News", typeof(NewsSourcesSection), typeof(NewsSourcesSettingsTab))]
     [InlineData("Onboarding", typeof(OnboardingPaneView), typeof(OnboardingTab))]
+    [InlineData("Photos", typeof(PhotosPaneView), typeof(PhotosTab))]
     [InlineData("Settings", typeof(SettingsPaneView), typeof(SettingsTab))]
     [InlineData("Settings", typeof(ConnectionsPaneView), typeof(ConnectionsTab))]
     [InlineData("Ski", typeof(SkiPaneView), typeof(SkiTab))]

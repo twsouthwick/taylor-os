@@ -169,6 +169,12 @@ account a new revision, so it can be read again the same day; a reconnect or a r
 `IPhotoMemoryStore` registered before `AddPhotos()` replaces the PostgreSQL store, as `TayOs.Photos.Tests` does with
 `InMemoryPhotoMemoryStore`.
 
+The Photos pane reads albums and photos on demand through `user.Features.Get<IUserPhotoLibrary>()`, which calls the
+account's `IPhotoLibraryFeature` and saves nothing to the database. Album lists and pages (IDs, names, counts, photo keys,
+kinds, dates and placeholders) are cached for five minutes in the shared cache's `photo-listing` feature, scoped to the
+connection and its cache generation, so a reconnect or revoked grant makes them unreachable. Reads are bounded by
+`PhotoLibraryLimits`: 60 photos a page, 50 pages (3,000 photos) a collection and 500 albums.
+
 User-initiated writes pass the snapshot's `TaskSourceKey` and the selected list or task (and its
 version for existing tasks) to `user.Tasks.Mutations`. The provider's write feature prepares its token
 before the owner lock, then sends one request under the lock with no retry. An unconfirmed outcome

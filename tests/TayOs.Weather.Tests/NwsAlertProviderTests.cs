@@ -17,6 +17,7 @@ public sealed class NwsAlertProviderTests
     [Fact]
     public async Task ReadsActiveAlertsMostSevereFirstWithRoundedCoordinatesOnly()
     {
+        // Arrange
         var clients = new FakeClients(HttpStatusCode.OK, Features(
             Alert("minor", "Minor", expires: Now.AddHours(1)),
             Alert("extreme", "Extreme", expires: Now.AddHours(2), headline: "Blizzard Warning issued", nwsHeadline: "BLIZZARD CONDITIONS",
@@ -27,8 +28,12 @@ public sealed class NwsAlertProviderTests
             Alert("test", "Severe", expires: Now.AddHours(1), status: "Test"),
             Alert("odd", "Catastrophic", expires: null, web: "javascript:alert(1)")));
 
-        var report = await Provider(clients).ReadAlertsAsync(45.5234, -122.6812, default);
+        var provider = Provider(clients);
 
+        // Act
+        var report = await provider.ReadAlertsAsync(45.5234, -122.6812, default);
+
+        // Assert
         Assert.Equal(AlertCoverage.Covered, report.Coverage);
         Assert.Equal(Now, report.RetrievedAt);
         Assert.Equal(["extreme", "minor", "odd"], report.Alerts.Select(alert => alert.Id));
@@ -41,7 +46,6 @@ public sealed class NwsAlertProviderTests
         Assert.Equal(AlertSeverity.Unknown, report.Alerts[2].Severity);
         Assert.Null(report.Alerts[2].Expires);
         Assert.Equal(new Uri("https://www.weather.gov/"), report.Alerts[2].IssuerLink);
-
         var request = Assert.Single(clients.Requests);
         Assert.Equal("/alerts/active", request.AbsolutePath);
         var query = QueryHelpers.ParseQuery(request.Query);
@@ -54,18 +58,27 @@ public sealed class NwsAlertProviderTests
     [Fact]
     public async Task KeepsEveryActiveAlert()
     {
+        // Arrange
         var alerts = Enumerable.Range(0, 30).Select(i => Alert($"a{i}", "Minor", expires: Now.AddMinutes(10 + i))).ToArray();
+        var provider = Provider(new(HttpStatusCode.OK, Features(alerts)));
 
-        var report = await Provider(new(HttpStatusCode.OK, Features(alerts))).ReadAlertsAsync(40, -100, default);
+        // Act
+        var report = await provider.ReadAlertsAsync(40, -100, default);
 
+        // Assert
         Assert.Equal(30, report.Alerts.Count);
     }
 
     [Fact]
     public async Task ValidEmptyResultIsCoveredWithNoAlerts()
     {
-        var report = await Provider(new(HttpStatusCode.OK, Features())).ReadAlertsAsync(40, -100, default);
+        // Arrange
+        var provider = Provider(new(HttpStatusCode.OK, Features()));
 
+        // Act
+        var report = await provider.ReadAlertsAsync(40, -100, default);
+
+        // Assert
         Assert.Equal(AlertCoverage.Covered, report.Coverage);
         Assert.Empty(report.Alerts);
     }
@@ -73,11 +86,14 @@ public sealed class NwsAlertProviderTests
     [Fact]
     public async Task OutOfBoundsPointIsNotCovered()
     {
-        var clients = new FakeClients(HttpStatusCode.BadRequest,
-            """{"title":"Invalid Parameter","status":400,"detail":"Parameter \"point\" is invalid: out of bounds"}""");
+        // Arrange
+        var provider = Provider(new(HttpStatusCode.BadRequest,
+            """{"title":"Invalid Parameter","status":400,"detail":"Parameter \"point\" is invalid: out of bounds"}"""));
 
-        var report = await Provider(clients).ReadAlertsAsync(49.9, -97.14, default);
+        // Act
+        var report = await provider.ReadAlertsAsync(49.9, -97.14, default);
 
+        // Assert
         Assert.Equal(AlertCoverage.NotCovered, report.Coverage);
         Assert.Empty(report.Alerts);
     }
@@ -90,7 +106,11 @@ public sealed class NwsAlertProviderTests
     [InlineData(HttpStatusCode.OK, """{"type":"FeatureCollection"}""")]
     public async Task FeedFailuresAreUnavailable(HttpStatusCode status, string body)
     {
-        await Assert.ThrowsAsync<AlertsUnavailableException>(() => Provider(new(status, body)).ReadAlertsAsync(40, -100, default));
+        // Arrange
+        var provider = Provider(new(status, body));
+
+        // Act & Assert
+        await Assert.ThrowsAsync<AlertsUnavailableException>(() => provider.ReadAlertsAsync(40, -100, default));
     }
 
     [Theory]
@@ -103,9 +123,13 @@ public sealed class NwsAlertProviderTests
     [InlineData(null, "https://www.weather.gov/")]
     public async Task IssuerLinksAreHttpsAgencyPages(string? web, string expected)
     {
-        var report = await Provider(new(HttpStatusCode.OK, Features(Alert("a", "Minor", Now.AddHours(1), web: web))))
-            .ReadAlertsAsync(40, -100, default);
+        // Arrange
+        var provider = Provider(new(HttpStatusCode.OK, Features(Alert("a", "Minor", Now.AddHours(1), web: web))));
 
+        // Act
+        var report = await provider.ReadAlertsAsync(40, -100, default);
+
+        // Assert
         Assert.Equal(new Uri(expected), Assert.Single(report.Alerts).IssuerLink);
     }
 
