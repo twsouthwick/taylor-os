@@ -1,18 +1,5 @@
 # Paths relative to tests/ with legacy test methods missing AAA comments.
 # Remove a path once all its tests comply. Do not add new entries.
-TayOs.AI.Tests/Data/CopilotSessionStoreTests.cs
-TayOs.AI.Tests/Unit/AiJobRepliesTests.cs
-TayOs.AI.Tests/Unit/AiProviderTests.cs
-TayOs.AI.Tests/Unit/CopilotAgentFactoryTests.cs
-TayOs.AI.Tests/Unit/CopilotAgentTests.cs
-TayOs.AI.Tests/Unit/CopilotSessionErrorsTests.cs
-TayOs.AI.Tests/Unit/CopilotSessionExportTests.cs
-TayOs.AI.Tests/Unit/CopilotSessionRecordingTests.cs
-TayOs.AI.Tests/Unit/CopilotSessionRedactionTests.cs
-TayOs.AI.Tests/Unit/CopilotToolPolicyTests.cs
-TayOs.AI.Tests/Unit/EmbeddingRegistrationTests.cs
-TayOs.AI.Tests/Unit/EndpointEmbeddingGeneratorTests.cs
-TayOs.AI.Tests/Unit/UserCopilotLinkTests.cs
 TayOs.Agents.Tests/AgentRunTests.Schedules.cs
 TayOs.Agents.Tests/AgentRunTests.Subagents.cs
 TayOs.Agents.Tests/AgentRunTests.cs

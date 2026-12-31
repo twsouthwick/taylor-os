@@ -333,6 +333,12 @@ left unchecked by the limit; it doesn't count devices excluded as sensitive. The
 at the default limit and notes when the sample is incomplete. Selecting this source does not enable device control
 or add it to Daily Briefing.
 
+`tayos.photos` reads `albums` (default) or already-synced `memories` from the selected Photos account
+with `limit` 1–10 (default 5). It returns only untrusted titles, dates when available, counts, and the
+number of additional items in the bounded list. Memory counts describe the saved sample, not totals.
+The pre-read callback selects up to five of each, with no photo or album links. No image data or
+provider identifiers are returned, and the tool doesn't start a memory sync.
+
 ### Data-use policy and sensitive items
 
 A provider declares whether its accounts' data may reach the model with
@@ -356,6 +362,14 @@ An account whose provider declares nothing is `AccountDataUse.Unrestricted`.
   curation expires with the earliest-expiring story Copilot saw. Readers of the saved edition hide expired stories and
   show an expired curation's edition as uncurated. `/today/paper` and the Today edition block keep one `TimeProvider`
   timer for the edition's `NextExpiresAt`, reread when it fires and dispose it with the component.
+- A module whose account data doesn't cascade from the connection, or that must honor the maximum cache age, registers
+  an `IAccountDataRetention` with `tayOs.AddAccountDataRetention<T>()`. `Owners` lists, on a system context, the owners
+  that may hold its data. `PurgeAsync` removes the user's data that `user.ReadCacheCutoffAsync(alias, now, ct)` says to
+  remove: everything when the account no longer resolves, and anything read before the maximum cache age. The
+  platform runs every retention for the owner through `IAccountDisconnectObserver` once an account removal commits.
+  This is best effort, and a failure logs only its exception type. The hourly retention sweep runs each retention for
+  every owner it lists and is the guaranteed path. Today scrubs saved editions, Home deletes stale readings, Tasks
+  deletes stale lists, and Calendar caps its cached agenda's lifetime at the maximum cache age.
 
 ### Image results
 

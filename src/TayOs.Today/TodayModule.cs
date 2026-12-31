@@ -12,6 +12,7 @@ public static class TodayModule
             .AddTodayModel()
             .AddTodayPaperSource()
             .AddTodayPaperCuration()
+            .AddTodayPaperRetention()
             .AddTodayPaperSchedule();
     }
 }

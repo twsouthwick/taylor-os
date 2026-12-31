@@ -28,8 +28,12 @@ public sealed class CopilotSessionRedactionTests
     [InlineData("-----BEGIN RSA PRIVATE KEY-----\nMIIsynthetic\n-----END RSA PRIVATE KEY-----", "MIIsynthetic")]
     public void CredentialsAreRemovedFromText(string text, string secret)
     {
+        // Arrange
+
+        // Act
         var redacted = CopilotSessionRedaction.Redact(text);
 
+        // Assert
         Assert.DoesNotContain(secret, redacted, StringComparison.Ordinal);
         Assert.Contains(CopilotSessionRedaction.Redacted, redacted, StringComparison.Ordinal);
     }
@@ -38,12 +42,22 @@ public sealed class CopilotSessionRedactionTests
     [InlineData("Archive the basic newsletters from example.test.")]
     [InlineData("A basic news digest.")]
     [InlineData("The Messages digest lists three threads; status code: 200.")]
-    public void OrdinaryTextIsKept(string text) => Assert.Equal(text, CopilotSessionRedaction.Redact(text));
+    public void OrdinaryTextIsKept(string text)
+    {
+        // Arrange
+
+        // Act
+        var redacted = CopilotSessionRedaction.Redact(text);
+
+        // Assert
+        Assert.Equal(text, redacted);
+    }
 
     [Fact]
     public void PayloadsAreRedactedByPropertyNameAndValue()
     {
-        var payload = CopilotSessionPayloads.Sanitize(CopilotSessionEventType.ToolCall, new JsonObject
+        // Arrange
+        var input = new JsonObject
         {
             ["tool"] = "list_senders",
             ["arguments"] = new JsonObject
@@ -54,8 +68,12 @@ public sealed class CopilotSessionRedactionTests
                 ["clientSecret"] = new JsonObject { ["nested"] = "synthetic-secret-2" },
                 ["pwd"] = "synthetic-password-3"
             }
-        });
+        };
 
+        // Act
+        var payload = CopilotSessionPayloads.Sanitize(CopilotSessionEventType.ToolCall, input);
+
+        // Assert
         var json = payload.ToJsonString();
         Assert.DoesNotContain("synthetic-key-1", json, StringComparison.Ordinal);
         Assert.DoesNotContain("synthetic-secret-2", json, StringComparison.Ordinal);
@@ -66,36 +84,51 @@ public sealed class CopilotSessionRedactionTests
         Assert.Equal(3, (double)payload["arguments"]!["notes"]![1]!);
     }
 
-    [Fact]
-    public void UnknownPropertiesAndMalformedIdentifiersAreRejected()
+    [Theory]
+    [InlineData(CopilotSessionEventType.UserMessage, """{"text":"hi","authorization":"synthetic"}""")]
+    [InlineData(CopilotSessionEventType.RunFailed, """{"error":"Failed: Bearer synthetic"}""")]
+    [InlineData(CopilotSessionEventType.RunFailed, """{"error":"timeout","message":"SyntheticOpaqueToken321"}""")]
+    [InlineData(CopilotSessionEventType.ToolCall, """{"tool":"rm -rf /"}""")]
+    [InlineData(CopilotSessionEventType.AssistantMessage, """{"text":{}}""")]
+    [InlineData((CopilotSessionEventType)99, "{}")]
+    public void UnknownPropertiesAndMalformedIdentifiersAreRejected(CopilotSessionEventType eventType, string json)
     {
-        Assert.Throws<ArgumentException>(() => CopilotSessionPayloads.Sanitize(CopilotSessionEventType.UserMessage,
-            new JsonObject { ["text"] = "hi", ["authorization"] = "synthetic" }));
-        Assert.Throws<ArgumentException>(() => CopilotSessionPayloads.Sanitize(CopilotSessionEventType.RunFailed,
-            new JsonObject { ["error"] = "Failed: Bearer synthetic" }));
-        Assert.Throws<ArgumentException>(() => CopilotSessionPayloads.Sanitize(CopilotSessionEventType.ToolCall,
-            new JsonObject { ["tool"] = "rm -rf /" }));
-        Assert.Throws<ArgumentException>(() => CopilotSessionPayloads.Sanitize(CopilotSessionEventType.AssistantMessage,
-            new JsonObject { ["text"] = new JsonObject() }));
-        Assert.Throws<ArgumentException>(() => CopilotSessionPayloads.Sanitize((CopilotSessionEventType)99, []));
+        // Arrange
+        var input = JsonNode.Parse(json)!.AsObject();
+
+        // Act & Assert
+        Assert.Throws<ArgumentException>(() => CopilotSessionPayloads.Sanitize(eventType, input));
     }
 
     [Fact]
-    public void LargeAndDeepValuesAreBounded()
+    public void DeepToolResultsAreTruncated()
     {
+        // Arrange
         JsonNode deep = "leaf";
         for (var i = 0; i < CopilotSessionPayloads.MaxDepth + 4; i++)
         {
             deep = new JsonObject { ["child"] = deep };
         }
 
+        // Act
         var payload = CopilotSessionPayloads.Sanitize(CopilotSessionEventType.ToolResult,
             new JsonObject { ["tool"] = "read", ["result"] = deep });
-        var text = CopilotSessionPayloads.Sanitize(CopilotSessionEventType.UserMessage,
-            new JsonObject { ["text"] = new string('a', CopilotSessionPayloads.MaxTextLength + 10) });
 
+        // Assert
         Assert.DoesNotContain("leaf", payload.ToJsonString(), StringComparison.Ordinal);
         Assert.Contains(CopilotSessionPayloads.Truncated, payload.ToJsonString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void OverlongMessagesAreTruncated()
+    {
+        // Arrange
+        var input = new JsonObject { ["text"] = new string('a', CopilotSessionPayloads.MaxTextLength + 10) };
+
+        // Act
+        var text = CopilotSessionPayloads.Sanitize(CopilotSessionEventType.UserMessage, input);
+
+        // Assert
         Assert.Equal(CopilotSessionPayloads.MaxTextLength + CopilotSessionPayloads.Truncated.Length, ((string)text["text"]!).Length);
     }
 }
