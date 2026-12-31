@@ -13,7 +13,7 @@ internal sealed class PhotoMemoryStore(ITayOsUser user, IConnectedAccountState a
     {
         await using var db = await OpenAsync(ct);
         var rows = await ReadableAccounts(accounts, db).AsNoTracking().ToListAsync(ct);
-        return [.. rows.OrderBy(row => row.Alias, StringComparer.Ordinal).Select(row => new PhotoMemoryAccount(row.Alias, row.Revision))];
+        return [.. rows.OrderBy(row => row.Alias, StringComparer.Ordinal).Select(row => new PhotoMemoryAccount(row.Alias, row.Revision, row.CacheGeneration))];
     }
 
     public async Task<IReadOnlyList<PhotoMemorySource>> ReadSourcesAsync(CancellationToken ct)

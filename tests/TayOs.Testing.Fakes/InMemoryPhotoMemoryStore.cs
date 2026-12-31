@@ -17,7 +17,9 @@ public sealed class InMemoryPhotoMemoryStore : IPhotoMemoryStore
 
     public PhotoMemoryAccount Connect(string alias)
     {
-        var account = new PhotoMemoryAccount(alias, Guid.NewGuid());
+        // Connecting again bumps the cache generation, as a reconnect does.
+        var account = new PhotoMemoryAccount(alias, Guid.NewGuid(),
+            _accounts.TryGetValue(alias, out var previous) ? previous.CacheGeneration + 1 : 1);
         _accounts[alias] = account;
         return account;
     }

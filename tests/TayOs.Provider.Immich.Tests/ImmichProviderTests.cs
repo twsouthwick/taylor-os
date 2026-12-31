@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Accounts;
 using TayOs.Images;
@@ -242,6 +243,7 @@ public sealed class ImmichProviderTests
         Assert.Null(account.Features.Get<IPhotosReadFeature>());
         Assert.Equal(matchingProvider, account.Features.Get<IAccountImageFeature>() is not null);
         Assert.Equal(matchingProvider, account.Features.Get<IPhotoMemoriesFeature>() is not null);
+        Assert.Equal(matchingProvider, account.Features.Get<IPhotoLibraryFeature>() is not null);
         Assert.Empty(fake.Requests);
     }
 
@@ -379,6 +381,156 @@ public sealed class ImmichProviderTests
         Assert.Empty(fake.Requests);
     }
 
+    [Fact]
+    public async Task AlbumsReadOnlyTheirNameCountAndCover()
+    {
+        // Arrange
+        await using var host = CreateHost();
+        var fake = new FakeServer { Respond = _ => Json(AlbumsJson) };
+        var library = (await BindAsync(host, fake)).Features.Get<IPhotoLibraryFeature>()!;
+
+        // Act
+        var albums = await library.ListAlbumsAsync(default);
+
+        // Assert
+        Assert.Equal(["/immich/api/albums"], fake.Urls);
+        Assert.Equal([new PhotoAlbum(Album, "Summer", 12, Asset), new PhotoAlbum(EmptyAlbum, "Empty", 0)], albums);
+        Assert.DoesNotContain("Alex", string.Join(" ", albums));
+    }
+
+    [Fact]
+    public async Task RecentPhotosAskForShownAssetsNewestFirstWithoutExifOrPeople()
+    {
+        // Arrange
+        await using var host = CreateHost();
+        var fake = new FakeServer { Respond = _ => Json(SearchJson) };
+        var library = (await BindAsync(host, fake)).Features.Get<IPhotoLibraryFeature>()!;
+
+        // Act
+        var page = await library.ReadPageAsync(PhotoCollection.Recent, "next-1", 60, default);
+
+        // Assert
+        Assert.Equal(["/immich/api/search/metadata"], fake.Urls);
+        var body = JsonNode.Parse(fake.Bodies.Single())!;
+        Assert.Equal(60, (int)body["size"]!);
+        Assert.Equal("next-1", (string)body["cursor"]!);
+        Assert.False((bool)body["withExif"]!);
+        Assert.False((bool)body["withPeople"]!);
+        Assert.Equal("""{"field":"fileCreatedAt","direction":"desc"}""", body["orderBy"]!.ToJsonString());
+        Assert.Equal("""{"visibility":{"in":["timeline","archive"]}}""", body["filter"]!.ToJsonString());
+        Assert.Equal(
+            [
+                new PhotoItem(Asset, PhotoKind.Photo, new DateOnly(2025, 7, 4), "1QcSHQRnh493V4dIh4eXh1h4kJUI"),
+                new PhotoItem(ArchivedAsset, PhotoKind.Video, new DateOnly(2024, 1, 2))
+            ],
+            page.Items);
+        Assert.Equal("next-2", page.NextCursor);
+        Assert.DoesNotContain("Seattle", string.Join(" ", page.Items));
+    }
+
+    [Fact]
+    public async Task AnAlbumPageFiltersToTheAlbumAndLeavesOutLockedAndHiddenAssets()
+    {
+        // Arrange
+        await using var host = CreateHost();
+        var fake = new FakeServer { Respond = _ => Json("""{"assets":{"items":[],"nextCursor":null}}""") };
+        var library = (await BindAsync(host, fake)).Features.Get<IPhotoLibraryFeature>()!;
+
+        // Act
+        var page = await library.ReadPageAsync(PhotoCollection.Album(Album), null, 60, default);
+
+        // Assert
+        var body = JsonNode.Parse(fake.Bodies.Single())!;
+        Assert.Null(body["cursor"]);
+        Assert.Equal($$$"""{"albumIds":{"any":["{{{Album}}}"]},"visibility":{"notIn":["locked","hidden"]}}""", body["filter"]!.ToJsonString());
+        Assert.Empty(page.Items);
+        Assert.Null(page.NextCursor);
+    }
+
+    [Fact]
+    public async Task AnAlbumIdThatIsNotAUuidNeverReachesTheServer()
+    {
+        // Arrange
+        await using var host = CreateHost();
+        var fake = new FakeServer();
+        var library = (await BindAsync(host, fake)).Features.Get<IPhotoLibraryFeature>()!;
+        fake.Requests.Clear();
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => library.ReadPageAsync(PhotoCollection.Album("../users/me"), null, 60, default));
+
+        // Assert
+        Assert.Equal(AccountProviderFailure.NotFound, Assert.IsType<AccountProviderException>(failure).Failure);
+        Assert.Empty(fake.Requests);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, AccountProviderFailure.ReconnectRequired)]
+    [InlineData(HttpStatusCode.TooManyRequests, AccountProviderFailure.Throttled)]
+    [InlineData(HttpStatusCode.BadRequest, AccountProviderFailure.NotFound)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, AccountProviderFailure.Transient)]
+    public async Task LibraryFailuresMapToProviderFailures(HttpStatusCode status, AccountProviderFailure expected)
+    {
+        // Arrange
+        await using var host = CreateHost();
+        var library = (await BindAsync(host, new FakeServer { Respond = _ => new(status) })).Features.Get<IPhotoLibraryFeature>()!;
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => library.ReadPageAsync(PhotoCollection.Recent, null, 60, default));
+
+        // Assert
+        Assert.Equal(expected, Assert.IsType<AccountProviderException>(failure).Failure);
+    }
+
+    [Theory]
+    [InlineData(Server, Album, $"https://photos.example.test/immich/albums/{Album}")]
+    [InlineData("http://immich.local:2283", Album, null)]
+    [InlineData(Server, "../server/version", null)]
+    public async Task AlbumLinksOpenAnAlbumOnlyOnAnHttpsServer(string server, string albumId, string? expected)
+    {
+        // Arrange
+        await using var host = CreateHost();
+        var fake = new FakeServer();
+        var library = (await BindAsync(host, fake, server)).Features.Get<IPhotoLibraryFeature>()!;
+        fake.Requests.Clear();
+
+        // Act
+        var link = library.AlbumLink(albumId);
+
+        // Assert
+        Assert.Equal(expected, link?.AbsoluteUri);
+        Assert.Empty(fake.Requests);
+    }
+
+    private const string Album = "7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d";
+    private const string EmptyAlbum = "8b9c0d1e-2f3a-4b4c-9d5e-6f7a8b9c0d1e";
+
+    // Synthetic albums with owners, shared users and descriptions the provider must not read, plus a malformed album.
+    private const string AlbumsJson = $$$"""
+        [
+          {"id":"{{{Album}}}","albumName":"Summer","assetCount":12,"albumThumbnailAssetId":"{{{Asset}}}",
+           "description":"Trip with Alex","owner":{"name":"Alex","email":"alex@example.test"},"albumUsers":[{"user":{"name":"Alex"}}]},
+          {"id":"{{{EmptyAlbum}}}","albumName":"Empty","assetCount":-3,"albumThumbnailAssetId":null},
+          {"id":"not-a-uuid","albumName":"Bad","assetCount":1},
+          {"id":"9c0d1e2f-3a4b-4c5d-8e6f-7a8b9c0d1e2f","assetCount":1}
+        ]
+        """;
+
+    // Synthetic search results: a photo with EXIF and people, an archived video, and locked, hidden, trashed, audio and
+    // malformed assets.
+    private const string SearchJson = $$$"""
+        {"albums":{"items":[]},"assets":{"nextCursor":"next-2","items":[
+          {"id":"{{{Asset}}}","type":"IMAGE","visibility":"timeline","isTrashed":false,"fileCreatedAt":"2025-07-04T18:00:00.000Z",
+           "thumbhash":"1QcSHQRnh493V4dIh4eXh1h4kJUI","people":[{"name":"Alex"}],"exifInfo":{"city":"Seattle"},"originalFileName":"alex.jpg"},
+          {"id":"{{{ArchivedAsset}}}","type":"VIDEO","visibility":"archive","isTrashed":false,"fileCreatedAt":"2024-01-02T08:00:00.000Z"},
+          {"id":"11111111-1111-4111-8111-111111111111","type":"IMAGE","visibility":"locked","isTrashed":false},
+          {"id":"22222222-2222-4222-8222-222222222222","type":"IMAGE","visibility":"hidden","isTrashed":false},
+          {"id":"33333333-3333-4333-8333-333333333333","type":"IMAGE","visibility":"timeline","isTrashed":true},
+          {"id":"44444444-4444-4444-8444-444444444444","type":"AUDIO","visibility":"timeline","isTrashed":false},
+          {"id":"not-a-uuid","type":"IMAGE","visibility":"timeline","isTrashed":false}]
+        }}
+        """;
+
     private const string ArchivedAsset = "0b5f7a90-6f0c-4f5b-8f1e-2c3d4e5f6a7b";
 
     // Synthetic memories: one shown photo with people and places, plus locked, hidden, trashed and malformed photos and a
@@ -441,6 +593,7 @@ public sealed class ImmichProviderTests
         public List<string> Requests { get; } = [];
         public List<string> Urls { get; } = [];
         public List<string?> Keys { get; } = [];
+        public List<string> Bodies { get; } = [];
         public string Version { get; init; } = """{"major":4,"minor":0,"patch":1,"prerelease":null,"featureLevel":1}""";
         public string Permissions { get; init; } = ReadPermissions;
         public string UserId { get; init; } = "synthetic-user";
@@ -452,17 +605,20 @@ public sealed class ImmichProviderTests
             DefaultRequestHeaders = { { header, credential.Authorization } }
         };
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = request.RequestUri!.AbsolutePath;
             Requests.Add(path);
             Urls.Add(request.RequestUri.PathAndQuery);
             Keys.Add(request.Headers.TryGetValues("x-api-key", out var values) ? values.Single() : null);
-            Assert.Equal(HttpMethod.Get, request.Method);
+            // Searching is Immich's only read that takes a body; everything else is a GET.
+            Assert.Equal(path.EndsWith("/api/search/metadata", StringComparison.Ordinal) ? HttpMethod.Post : HttpMethod.Get, request.Method);
+            if (request.Content is not null)
+                Bodies.Add(await request.Content.ReadAsStringAsync(cancellationToken));
             Assert.Null(request.Headers.Authorization);
             if (Respond is not null)
-                return Task.FromResult(Respond(path));
-            return Task.FromResult(path switch
+                return Respond(path);
+            return (path switch
             {
                 _ when path.EndsWith("/api/server/version", StringComparison.Ordinal) => Json(Version),
                 _ when path.EndsWith("/api/api-keys/me", StringComparison.Ordinal) =>
@@ -470,7 +626,7 @@ public sealed class ImmichProviderTests
                 _ when path.EndsWith("/api/users/me", StringComparison.Ordinal) =>
                     Json($$"""{"id":"{{UserId}}","name":"Private","email":"private@example.test"}"""),
                 _ => new HttpResponseMessage(HttpStatusCode.NotFound)
-            });
+            })!;
         }
     }
 }
