@@ -43,6 +43,28 @@ public sealed class TasksTabTests
     }
 
     [Fact]
+    public void AReadOnlyTaskCanOpenItsOriginalSourceFromTheDetails()
+    {
+        // Arrange
+        var list = List("work", ("Saved task", null, false, "Team repository"));
+        var url = new Uri("https://tasks.example.test/issues/7");
+        list = list with { Items = [list.Items[0] with { Link = url }] };
+        var source = Source("work", "Work", TaskSourceStatus.Fresh, list) with { IsReadOnlySource = true };
+        using var ui = CreateContext(new Inputs(new([source], [])), out _);
+        var tab = Render(ui);
+
+        // Act
+        OpenNotes(tab, "Saved task");
+
+        // Assert
+        var link = tab.Find(".task-notes-detail a");
+        Assert.Equal("Open in source", link.TextContent);
+        Assert.Equal(url.AbsoluteUri, link.GetAttribute("href"));
+        Assert.Equal("noopener noreferrer", link.GetAttribute("rel"));
+        Assert.Equal("Team repository", tab.Find(".task-notes").TextContent);
+    }
+
+    [Fact]
     public void GroupsListsByAccountAndShowsDueDatesOfIncompleteTasks()
     {
         // Arrange

@@ -1,5 +1,6 @@
 using System.Globalization;
 using TayOs.Accounts;
+using TayOs.Tasks;
 
 namespace TayOs.Provider.GitHub;
 
@@ -47,6 +48,7 @@ internal sealed class GitHubPatAccountProvider : ICredentialAccountProvider
         (GitHubAccountProvider.ActivityAccessId, GitHubAccountProvider.ActivityScope, ["read:user", "user"]),
         (NotificationsAccountAccess.ReadId, GitHubAccountProvider.NotificationsScope, ["notifications", "repo"]),
         (GitHubAccountProvider.PrivateRepositoriesAccessId, GitHubAccountProvider.PrivateRepositoriesScope, ["repo"]),
+        (TasksAccountAccess.ReadId, GitHubAccountProvider.ActivityScope, ["read:user", "user"]),
     ];
 
     private static readonly ConnectedAccountAccess SupportedAccess = new(Requirements.Select(requirement => requirement.Access));
@@ -118,7 +120,7 @@ internal sealed class GitHubPatAccountProvider : ICredentialAccountProvider
             }
 
             using var user = await GitHubApi.ReadJsonAsync(response, ct);
-            return GitHubAccountProvider.ReadUser(user.RootElement) is { } profile
+            return user is not null && GitHubAccountProvider.ReadUser(user.RootElement) is { } profile
                 ? new CredentialVerification.Accepted(profile, expiresAt)
                 : null;
         }
@@ -132,6 +134,7 @@ internal sealed class GitHubPatAccountProvider : ICredentialAccountProvider
     internal static List<string> Missing(IReadOnlySet<string> scopes, ConnectedAccountAccess access) =>
         Requirements.Where(requirement => access.Contains(requirement.Access) && !requirement.CoveredBy.Any(scopes.Contains))
             .Select(requirement => requirement.Scope)
+            .Distinct(StringComparer.Ordinal)
             .ToList();
 
     internal static string DescribeMissing(IReadOnlyList<string> missing) => missing.Count == 1

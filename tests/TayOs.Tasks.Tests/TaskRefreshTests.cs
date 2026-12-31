@@ -81,6 +81,45 @@ public sealed class TaskRefreshTests
     }
 
     [Fact]
+    public async Task AMissingSourceDetailNamesTheStoredListInTheRefreshMessage()
+    {
+        // Arrange
+        await using var test = await CreateAsync();
+        var personal = test.Connect("Personal");
+        test.Provider.ListName = "Groceries";
+        await test.RefreshAsync(personal);
+        var detail = AccountProviderFailureDetail.MissingSource(OtherList);
+        test.Provider.AfterList = (_, _) => throw new AccountProviderException(AccountProviderFailure.Transient) { Detail = detail };
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => test.RefreshAsync(personal));
+
+        // Assert
+        var error = Assert.IsType<JobFailedException>(failure);
+        Assert.Equal($"{GenericFailure} {detail.Describe("Groceries")}", error.Message);
+        Assert.Equal(TaskSourceStatus.Stale, (await test.SourceAsync(personal)).Status);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("not-a-stored-list")]
+    public async Task ARefreshFailureWithoutAStoredSourceDetailKeepsTheGenericMessage(string? sourceId)
+    {
+        // Arrange
+        await using var test = await CreateAsync();
+        var personal = test.Connect("Personal");
+        await test.RefreshAsync(personal);
+        var detail = sourceId is null ? null : AccountProviderFailureDetail.MissingSource(sourceId);
+        test.Provider.AfterList = (_, _) => throw new AccountProviderException(AccountProviderFailure.Transient) { Detail = detail };
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => test.RefreshAsync(personal));
+
+        // Assert
+        Assert.Equal(GenericFailure, Assert.IsType<JobFailedException>(failure).Message);
+    }
+
+    [Fact]
     public async Task AFailedFirstRefreshMarksTheSourceUnavailable()
     {
         // Arrange
@@ -210,4 +249,6 @@ public sealed class TaskRefreshTests
         Assert.Equal(TaskSourceStatus.OutcomeUnconfirmed, afterFailedRead);
         Assert.Equal(TaskSourceStatus.Fresh, (await test.SourceAsync(personal)).Status);
     }
+
+    private const string GenericFailure = "Tasks could not be refreshed. The last good snapshot was kept.";
 }

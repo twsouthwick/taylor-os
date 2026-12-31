@@ -37,7 +37,11 @@ internal sealed class GitHubApi
     internal static GitHubApi ForCredential(HttpClient client) => new(client, null);
 
     /// <summary>GETs <paramref name="path"/>, relative to the API root, and returns its JSON body.</summary>
-    public Task<JsonDocument> GetAsync(string path, CancellationToken ct)
+    public async Task<JsonDocument> GetAsync(string path, CancellationToken ct) =>
+        await GetWithinLimitAsync(path, ct) ?? throw new AccountProviderException(AccountProviderFailure.Transient);
+
+    /// <summary>Returns null only when the successful response exceeds the byte limit.</summary>
+    internal Task<JsonDocument?> GetWithinLimitAsync(string path, CancellationToken ct)
     {
         if (!Uri.TryCreate(path, UriKind.Relative, out var relative) || path.StartsWith('/') || path.StartsWith('\\'))
         {
@@ -72,7 +76,7 @@ internal sealed class GitHubApi
         return request;
     }
 
-    private async Task<JsonDocument> SendAsync(Uri uri, string? accessToken, CancellationToken ct)
+    private async Task<JsonDocument?> SendAsync(Uri uri, string? accessToken, CancellationToken ct)
     {
         using var request = CreateRequest(uri, accessToken);
         using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
@@ -80,11 +84,12 @@ internal sealed class GitHubApi
         return await ReadJsonAsync(response, ct);
     }
 
-    /// <summary>Reads a bounded JSON body, reporting an oversized or malformed body as a transient failure.</summary>
-    internal static async Task<JsonDocument> ReadJsonAsync(HttpResponseMessage response, CancellationToken ct)
+    /// <summary>Reads a bounded JSON body; null when it exceeds the limit. A malformed body is a transient failure.</summary>
+    internal static async Task<JsonDocument?> ReadJsonAsync(HttpResponseMessage response, CancellationToken ct)
     {
-        var body = await BoundedContent.ReadAsync(response.Content, MaxResponseBytes, ct)
-            ?? throw new AccountProviderException(AccountProviderFailure.Transient);
+        var body = await BoundedContent.ReadAsync(response.Content, MaxResponseBytes, ct);
+        if (body is null)
+            return null;
         try
         {
             return JsonDocument.Parse(body);

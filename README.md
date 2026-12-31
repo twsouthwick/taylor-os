@@ -97,7 +97,8 @@ calendars shows none found. With task read access, its to-do lists appear in Tas
 read-only source; complete or edit items in Home Assistant. Taylor OS finds to-do lists in Home
 Assistant's entity registry, so YAML to-do lists without a `unique_id` don't appear. While any to-do
 list is offline, or the registry lists one that no longer exists, Tasks keeps the last refreshed lists;
-remove or disable to-do entities that no longer exist in Home Assistant.
+remove or disable to-do entities that no longer exist in Home Assistant. When a list Tasks already
+shows no longer exists, the failed refresh in **Queue** names it.
 
 With **Read home status** granted, open **Home devices** to search your server by name or entity ID
 and choose up to 50 devices per account. Search results aren't saved. People, device trackers,
@@ -125,7 +126,17 @@ these permissions: `user.read`, `memory.read`, `album.read`, `asset.read` and `a
 refuses keys with any other permission, including `all`, admin, write, share and download permissions.
 In Taylor OS, go to **Connections → Connect an account → Immich**, enter the server's base URL and
 the key, and select **Read photos**. Taylor OS supports Immich 4.x. Each household member connects
-separately. This setup verifies and saves the connection; showing photos isn't available yet.
+separately.
+
+With **Read photos** granted, Today shows an **On this day** card with up to four thumbnails for
+each earlier year from Immich's own "On this day" memories. Selecting a thumbnail opens the photo in
+Immich. Memories are read once a day per account, in your display time zone. If Immich can't be
+reached, Taylor OS tries again six hours later the same day; if Immich asks it to slow down, it waits
+until the next day. Reconnecting the account allows a fresh read right away. Birthday memories,
+and locked, hidden and trashed photos, are skipped, and no people or location details are read or
+shown. Thumbnails load through Taylor OS's private image links, never directly from Immich. A server
+on plain HTTP (such as a LAN address) still shows thumbnails, but they don't link to Immich, because
+Taylor OS only opens HTTPS links. The card is hidden when there are no memories for today.
 
 Use public HTTPS, or an operator-allowed LAN address (for example `http://immich.local:2283`) with
 [private credential accounts](deploy/OPERATIONS.md#private-credential-accounts) enabled. Review and
@@ -139,6 +150,12 @@ and you'll confirm the destination before Taylor OS sends your password. Taylor 
 token, not the password. Jellyfin tokens are unscoped, so a non-administrator account is recommended;
 connecting an administrator requires a separate confirmation. Use **Check connection** to verify
 the saved token and **Update credentials** to sign in again if it was rejected.
+
+With Jellyfin connected, the **Media** pane shows what you're part-way through and the titles
+recently added to each video library, and a Today card shows a few continue-watching titles with
+their progress. Select a title to open it in Jellyfin. Taylor OS reads these lists when you open
+the pane or select **Refresh**, and doesn't save them, play anything or proxy video. Taylor OS
+uses the Jellyfin 10.9 or later API.
 
 Taylor OS starts with **Sage** (warm white and soft green). Use the theme picker in Settings to
 choose **System** (follows your device), **Paper** (light blue and white), **Midnight** (dark navy), or
@@ -252,6 +269,9 @@ refresh automatically every 15 minutes; this only reads tasks and never changes 
 reopen tasks, grant **Read and change** under **Accounts → Change access → Tasks**. Each change saves
 to the selected account and list. If the task changed elsewhere, review the current version before
 retrying. If a creation isn't confirmed, refresh and check the list before creating it again.
+With GitHub Tasks read access, **Assigned issues** and **Review requests** are read-only lists of up
+to 100 of the most recently updated open items each. Items show the repository and any milestone
+due date and link back to GitHub. Private items require the separate **Private repositories** grant.
 
 In **News**, add an RSS 2.0 or Atom feed by URL or preview an OPML file before importing it. To keep up
 with a reading list that changes, choose **Follow list** with the OPML file's URL: each refresh adds

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Plugins;
+using TayOs.Tasks;
 
 namespace TayOs.Provider.GitHub;
 
@@ -105,23 +106,35 @@ internal sealed class GitHubAccountProvider : IAccountProvider
 }
 
 /// <summary>
-/// Binds the GitHub API client to GitHub accounts connected with OAuth or a personal access token, and stands aside for
-/// every other account. Both kinds bind the same features.
+/// Binds the GitHub API client and task reader to GitHub accounts connected with OAuth or a personal access token, and
+/// stands aside for every other account. Both kinds bind the same features.
 /// </summary>
 internal sealed class GitHubAccountFeatures : IFeatureProvider<IAccountFeatureContext>
 {
     public ValueTask AddFeaturesAsync(IAccountFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {
+        Func<GitHubApi?> create;
         if (context.ProviderRow<GitHubAccountRow>() is not null)
         {
-            context.Bind<GitHubApi>(() =>
-                context.Services.GetService<IHttpClientFactory>() is { } http
-                    ? GitHubApi.ForDelegated(context, http.CreateClient(GitHubExtensions.ApiClientName)) : null);
+            create = () => context.Services.GetService<IHttpClientFactory>() is { } http
+                ? GitHubApi.ForDelegated(context, http.CreateClient(GitHubExtensions.ApiClientName)) : null;
         }
         else if (context.ProviderRow<GitHubPatAccountRow>() is not null)
         {
-            context.Bind<GitHubApi>(() => GitHubApi.ForCredential(context.Http));
+            create = () => GitHubApi.ForCredential(context.Http);
         }
+        else
+        {
+            return next();
+        }
+
+        GitHubApi? api = null;
+        GitHubApi? GetApi() => api ??= create();
+
+        context.Bind<GitHubApi>(GetApi);
+        context.Bind<ITaskReadFeature>(() => GetApi() is { } client
+            ? new GitHubTaskReader(client, context.Host.Alias, context.Access.Contains(GitHubAccountProvider.PrivateRepositoriesAccessId))
+            : null);
         return next();
     }
 }

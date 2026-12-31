@@ -89,15 +89,6 @@ TayOs.Traffic.Tests/TripCheckCameraTests.cs
 TayOs.Traffic.Tests/WsdotCameraCatalogTests.cs
 TayOs.Traffic.Tests/WsdotPassConditionsTests.cs
 TayOs.Traffic.Tests/WsdotSnapshotTests.cs
-TayOs.Weather.Tests/DailyWeatherTests.cs
-TayOs.Weather.Tests/NoaaRadarProviderTests.cs
-TayOs.Weather.Tests/NwsAlertProviderTests.cs
-TayOs.Weather.Tests/OpenMeteoProviderTests.cs
-TayOs.Weather.Tests/SnowForecastTests.cs
-TayOs.Weather.Tests/WeatherAgentToolTests.cs
-TayOs.Weather.Tests/WeatherHttpPolicyTests.cs
-TayOs.Weather.Tests/WeatherPlaceTests.cs
-TayOs.Weather.Tests/WeatherReadingTests.cs
 os-web.Tests/AccountSetupBrowserTests.cs
 os-web.Tests/AgentModuleCompositionTests.cs
 os-web.Tests/AutheliaDevelopmentTests.cs

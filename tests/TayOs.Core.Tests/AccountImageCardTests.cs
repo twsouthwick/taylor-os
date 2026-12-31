@@ -28,6 +28,71 @@ public sealed class AccountImageCardTests
     }
 
     [Fact]
+    public void ASavedAccountImageKeepsItsSelectActionLink()
+    {
+        // Arrange
+        var link = CardAction.OpenUrl("Open photo", new Uri("https://photos.example.test/photos/asset-1"));
+        var card = Card.Create().AccountImage(Photo, ImageSize.Medium, link).Build();
+
+        // Act
+        var saved = CardWriter.Save(card);
+
+        // Assert
+        Assert.Contains("\"selectAction\":{\"type\":\"Action.OpenUrl\"", saved.Json);
+        var parsed = Assert.IsType<CardParseResult.Success>(CardParser.Parse(saved.Json, saved.Images)).Card;
+        var image = Assert.IsType<AccountImage>(Assert.Single(parsed.Body));
+        Assert.Equal((Photo, link), (image.Source, image.SelectAction));
+    }
+
+    [Fact]
+    public void AnAccountImageSelectActionMustBeAnHttpsLink()
+    {
+        // Arrange
+        var link = new OpenUrlAction("Open photo", new Uri("http://photos.local/photos/asset-1"));
+
+        // Act
+        var failure = Record.Exception(() => Card.Create().AccountImage(Photo, selectAction: link));
+
+        // Assert
+        Assert.IsType<ArgumentException>(failure);
+    }
+
+    [Theory]
+    [InlineData("""{"type":"Action.Execute","title":"Run","verb":"photos.delete"}""", null)]
+    [InlineData("""{"type":"Action.ShowCard","title":"More"}""", null)]
+    [InlineData("""{"type":"Action.OpenUrl","title":"Open","url":"https://photos.example.test/p/1"}""", "https://photos.example.test/p/1")]
+    public void AParsedSelectActionKeepsOnlyALink(string action, string? expected)
+    {
+        // Arrange
+        var json = $$"""
+            {"type":"AdaptiveCard","version":"1.5","body":[{"type":"TayOs.AccountImage","slot":0,"altText":"Look","selectAction":{{action}}}]}
+            """;
+
+        // Act
+        var result = CardParser.Parse(json);
+
+        // Assert
+        var image = Assert.IsType<AccountImage>(Assert.IsType<CardParseResult.Success>(result).Card.Body[0]);
+        Assert.Equal(expected, image.SelectAction?.Url.AbsoluteUri);
+    }
+
+    [Fact]
+    public void AParsedSelectActionWithAnUnsafeUrlRejectsTheCard()
+    {
+        // Arrange
+        const string json = """
+            {"type":"AdaptiveCard","version":"1.5","body":[{"type":"TayOs.AccountImage","slot":0,"altText":"Look",
+            "selectAction":{"type":"Action.OpenUrl","title":"Open","url":"javascript:alert(1)"}}]}
+            """;
+
+        // Act
+        var result = CardParser.Parse(json);
+
+        // Assert
+        Assert.Equal(CardFailure.UnsafeUrl, Assert.IsType<CardParseResult.Failure>(result).Reason);
+    }
+
+    [Fact]
     public void ACardWithoutAccountImagesSavesNoImages()
     {
         // Arrange

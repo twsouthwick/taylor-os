@@ -1,5 +1,6 @@
 using Bunit;
 using Microsoft.AspNetCore.Components;
+using TayOs.Accounts;
 using TayOs.Components.Panes.Workstreams;
 using TayOs.Models;
 using Xunit;
@@ -109,6 +110,22 @@ public sealed class JobComponentTests
         Assert.Equal("Completed", detail.Find("header .status-chip").TextContent);
         Assert.Empty(detail.FindAll("[role=toolbar]"));
         Assert.Empty(detail.FindAll(".job-detail__steps, [aria-label=Summaries], [aria-label=Recommendations]"));
+    }
+
+    [Fact]
+    public async Task DetailShowsAStoredSourceNameWithQuotesAndMarkupAsPlainText()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
+        var message = AccountProviderFailureDetail.MissingSource("list-1").Describe("<b onclick=\"x()\">\"Shop\" & co</b>");
+        var job = Job("f", WorkItemStatus.Failed) with { Message = message };
+
+        // Act
+        var detail = ui.Render<JobDetail>(parameters => parameters.Add(d => d.Model, new JobDetailData(job, default, default, null)));
+
+        // Assert
+        Assert.Equal(message, detail.Find(".job-detail__message").TextContent);
+        Assert.Empty(detail.FindAll(".job-detail__message b"));
     }
 
     [Fact]

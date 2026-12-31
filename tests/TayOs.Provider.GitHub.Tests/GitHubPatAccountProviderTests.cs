@@ -13,7 +13,7 @@ public sealed class GitHubPatAccountProviderTests
     private const string LegacyToken = "0123456789abcdef0123456789ABCDEF01234567";
     private const string UserJson = """{"id":583231,"login":"octocat","name":"The Octocat"}""";
     private static readonly ConnectedAccountAccess Activity = new("github.activity");
-    private static readonly ConnectedAccountAccess PrivateRepositories = new("github.private-repos");
+    private static readonly ConnectedAccountAccess PrivateRepositories = new("github.private-repos", "tasks.read");
 
     [Theory]
     [InlineData(ClassicToken)]
@@ -82,6 +82,7 @@ public sealed class GitHubPatAccountProviderTests
     [InlineData("user, notifications", "github.activity,notifications.read")]
     [InlineData("read:user, repo", "github.activity,notifications.read,github.private-repos")]
     [InlineData("repo", "notifications.read")]
+    [InlineData("user", "tasks.read")]
     public async Task TokenScopesCoverTheSelectedAreas(string scopes, string selected)
     {
         // Arrange
@@ -106,6 +107,7 @@ public sealed class GitHubPatAccountProviderTests
     [InlineData("notifications", "github.activity", "This token is missing the read:user scope.")]
     [InlineData("read:user, notifications", "github.private-repos", "This token is missing the repo scope.")]
     [InlineData("", "github.activity,notifications.read", "This token is missing the read:user and notifications scopes.")]
+    [InlineData("notifications", "github.activity,tasks.read", "This token is missing the read:user scope.")]
     public async Task ASelectedAreaTheTokenLacksRefusesTheSaveNamingTheMissingScopes(string scopes, string selected, string reason)
     {
         // Arrange
@@ -217,6 +219,7 @@ public sealed class GitHubPatAccountProviderTests
         Assert.Equal(new Uri("https://api.github.com/notifications?per_page=1"), request.RequestUri);
         Assert.Null(request.Headers.Authorization);
         Assert.Equal(["2022-11-28"], request.Headers.GetValues("X-GitHub-Api-Version"));
+        Assert.NotNull(account.Features.Get<TayOs.Tasks.ITaskReadFeature>());
     }
 
     [Fact]

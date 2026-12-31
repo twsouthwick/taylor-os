@@ -161,6 +161,7 @@ internal sealed class FakeTasks
     private readonly Dictionary<TaskListKey, Dictionary<string, TaskItem>> _lists = [];
 
     public Func<string, string, Task>? AfterList { get; set; }
+    public string ListName { get; set; } = "Same name";
     public Func<Task>? AfterPrepare { get; set; }
     public Func<Task>? AfterCreate { get; set; }
     public Exception? WriteFailure { get; set; }
@@ -178,8 +179,8 @@ internal sealed class FakeTasks
     internal sealed class Features(FakeTasks provider, string alias) : ITaskReadFeature, ITaskWriteFeature, IPreparedTaskWrite
     {
         public Task<IReadOnlyList<TaskListInfo>> ListListsAsync(CancellationToken ct) =>
-            Task.FromResult<IReadOnlyList<TaskListInfo>>([new(new(alias, TasksTestHost.Primary), "Same name"),
-                new(new(alias, TasksTestHost.OtherList), "Same name")]);
+            Task.FromResult<IReadOnlyList<TaskListInfo>>([new(new(alias, TasksTestHost.Primary), provider.ListName),
+                new(new(alias, TasksTestHost.OtherList), provider.ListName)]);
 
         public async Task<IReadOnlyList<TaskItem>> ListTasksAsync(TaskListKey list, CancellationToken ct)
         {
