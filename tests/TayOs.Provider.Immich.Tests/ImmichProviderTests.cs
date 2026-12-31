@@ -516,11 +516,11 @@ public sealed class ImmichProviderTests
         ]
         """;
 
-    // Synthetic search results: a photo with EXIF and people, an archived video, and locked, hidden, trashed, audio and
-    // malformed assets.
+    // Synthetic search results: a photo taken on a July 4 evening west of UTC (so its UTC time is July 5) with EXIF and
+    // people, an archived video with only its UTC time, and locked, hidden, trashed, audio and malformed assets.
     private const string SearchJson = $$$"""
         {"albums":{"items":[]},"assets":{"nextCursor":"next-2","items":[
-          {"id":"{{{Asset}}}","type":"IMAGE","visibility":"timeline","isTrashed":false,"fileCreatedAt":"2025-07-04T18:00:00.000Z",
+          {"id":"{{{Asset}}}","type":"IMAGE","visibility":"timeline","isTrashed":false,"fileCreatedAt":"2025-07-05T02:00:00.000Z","localDateTime":"2025-07-04T19:00:00.000Z",
            "thumbhash":"1QcSHQRnh493V4dIh4eXh1h4kJUI","people":[{"name":"Alex"}],"exifInfo":{"city":"Seattle"},"originalFileName":"alex.jpg"},
           {"id":"{{{ArchivedAsset}}}","type":"VIDEO","visibility":"archive","isTrashed":false,"fileCreatedAt":"2024-01-02T08:00:00.000Z"},
           {"id":"11111111-1111-4111-8111-111111111111","type":"IMAGE","visibility":"locked","isTrashed":false},

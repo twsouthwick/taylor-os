@@ -70,6 +70,9 @@ internal sealed class PhotosInputs(params PhotoLibraryAccount[] accounts) : IPho
     public List<(string Alias, string Collection, string? Cursor)> PageReads { get; } = [];
     public List<(string Alias, string Collection)> Refreshes { get; } = [];
 
+    /// <summary>Pages returned, in order, before the scripted collections are read.</summary>
+    public Queue<PhotoPage> ScriptedPages { get; } = [];
+
     public Task<PhotosPaneData> ReadAccountsAsync(CancellationToken ct) => Task.FromResult(Data);
 
     public Task<IReadOnlyList<PhotoAlbum>> ReadAlbumsAsync(string alias, CancellationToken ct) => AlbumsFailure is { } failure
@@ -82,6 +85,8 @@ internal sealed class PhotosInputs(params PhotoLibraryAccount[] accounts) : IPho
         PageReads.Add((alias, key, cursor));
         if (PageFailure is { } failure)
             return Task.FromException<PhotoPage>(new PhotoLibraryException(failure));
+        if (ScriptedPages.TryDequeue(out var scripted))
+            return Task.FromResult(scripted);
         var start = cursor is null ? 0 : int.Parse(cursor, CultureInfo.InvariantCulture);
         var items = Photos.GetValueOrDefault(key) ?? [];
         if (Endless)

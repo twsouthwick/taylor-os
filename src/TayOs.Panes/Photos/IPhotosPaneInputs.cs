@@ -33,12 +33,15 @@ public sealed record PhotoChoicesModel(string Title, string HeadingId, IReadOnly
 
 /// <summary>
 /// A virtualized grid of thumbnails in rows of <see cref="PhotoGridModel.Columns"/>. <see cref="LoadRows"/> reads further
-/// pages on demand as rows scroll into view; <see cref="Key"/> changes when the collection changes, so the grid starts over.
+/// pages on demand as rows scroll into view; <see cref="Key"/> changes when the collection changes, so the grid starts over,
+/// and <see cref="Revision"/> changes when a retry has read more photos, so the grid asks for its rows again in place.
 /// </summary>
 public sealed record PhotoGridModel(string Key, string Title, string HeadingId, string AccountAlias,
     Func<int, int, CancellationToken, ValueTask<PhotoGridRows>> LoadRows, Func<PhotoItem, EventCallback> Open)
 {
     public const int Columns = 4;
+
+    public int Revision { get; init; }
 }
 
 /// <summary>Rows of up to <see cref="PhotoGridModel.Columns"/> items, and how many rows the grid has so far.</summary>

@@ -23,7 +23,8 @@ internal static class ImmichLinks
 
 /// <summary>
 /// Reads Immich albums and photos through the account's pinned client. Only each album's ID, name, photo count and cover,
-/// and each asset's ID, type, date, trashed flag, visibility and thumbhash are read. Search requests ask Immich to leave out
+/// and each asset's ID, type, capture date (localDateTime, else fileCreatedAt), trashed flag, visibility and thumbhash are
+/// read. Search requests ask Immich to leave out
 /// EXIF and people, and locked, hidden and trashed assets are skipped.
 /// </summary>
 internal sealed class ImmichPhotoLibrary(HttpClient client) : IPhotoLibraryFeature
@@ -115,13 +116,22 @@ internal sealed class ImmichPhotoLibrary(HttpClient client) : IPhotoLibraryFeatu
         };
         if (kind is null)
             return null;
-        DateOnly? takenOn = String(asset, "fileCreatedAt") is { } created
-            && DateTimeOffset.TryParse(created, CultureInfo.InvariantCulture, DateTimeStyles.None, out var at)
-                ? DateOnly.FromDateTime(at.DateTime)
-                : null;
+        // localDateTime is the capture time on the photographer's clock, written as if it were UTC; its date is the one
+        // to show. fileCreatedAt is the UTC capture time, used only when localDateTime is missing.
+        var takenOn = LocalDate(String(asset, "localDateTime"))
+            ?? (String(asset, "fileCreatedAt") is { } created
+                && DateTimeOffset.TryParse(created, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at)
+                    ? DateOnly.FromDateTime(at.UtcDateTime)
+                    : (DateOnly?)null);
         var placeholder = String(asset, "thumbhash") is { } hash && PhotoMemoryLimits.IsPlaceholder(hash) ? hash : null;
         return new(id, kind.Value, takenOn, placeholder);
     }
+
+    private static DateOnly? LocalDate(string? value) =>
+        value is { Length: >= 10 } && DateOnly.TryParseExact(value.AsSpan(0, 10), "yyyy-MM-dd", CultureInfo.InvariantCulture,
+            DateTimeStyles.None, out var date)
+            ? date
+            : null;
 
     private static async Task<JsonDocument> ReadAsync(HttpResponseMessage response, CancellationToken ct)
     {

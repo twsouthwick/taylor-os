@@ -1,4 +1,5 @@
 using Bunit;
+using Microsoft.Extensions.DependencyInjection;
 using TayOs.Accounts;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Layout;
@@ -218,6 +219,87 @@ public sealed class PhotosTabTests
         Assert.Equal(5, rows.Rows.Count);
         Assert.Equal(PhotoLibraryLimits.PageSize / PhotoGridModel.Columns, rows.TotalRows);
         Assert.Contains(tab.PaneControls(), control => control.Id == "photos-grid");
+    }
+
+    [Fact]
+    public async Task TryAgainAfterAFailedLaterPageReadsThatPageAgainInPlace()
+    {
+        // Arrange
+        var inputs = new PhotosInputs(Account("home")) { Endless = true };
+        using var ui = CreateContext(_owner, inputs);
+        ui.StubPaneShell();
+        var tab = Render(ui);
+        var grid = Model<PhotoGridModel>(tab.PaneControls(), "photos-grid", PaneRegion.Main);
+        inputs.PageFailure = PhotoLibraryFailure.Unavailable;
+        await grid.LoadRows(10, 10, default);
+        var failed = State(tab.PaneControls(), "photos-more-failed");
+        inputs.PageFailure = null;
+
+        // Act
+        await tab.InvokeAsync(() => failed.Action!.Click.InvokeAsync());
+
+        // Assert
+        Assert.Equal(("home", "recent", "60"), inputs.PageReads[^1]);
+        Assert.DoesNotContain(tab.PaneControls(), control => control.Id == "photos-more-failed");
+        var retried = Model<PhotoGridModel>(tab.PaneControls(), "photos-grid", PaneRegion.Main);
+        Assert.Equal(grid.Key, retried.Key);
+        Assert.NotEqual(grid.Revision, retried.Revision);
+        Assert.Equal(2 * PhotoLibraryLimits.PageSize / PhotoGridModel.Columns + 1, (await retried.LoadRows(0, 1, default)).TotalRows);
+    }
+
+    [Fact]
+    public async Task PagesWithNothingToShowAreSkippedUntilPhotosAreFound()
+    {
+        // Arrange
+        var inputs = new PhotosInputs(Account("home"));
+        inputs.ScriptedPages.Enqueue(new([], "hidden-1"));
+        inputs.ScriptedPages.Enqueue(new([], "hidden-2"));
+        inputs.ScriptedPages.Enqueue(new([Photo(1)], "more"));
+        inputs.ScriptedPages.Enqueue(new([], "hidden-3"));
+        inputs.ScriptedPages.Enqueue(new([Photo(2)], null));
+        using var ui = CreateContext(_owner, inputs);
+        ui.StubPaneShell();
+        var tab = Render(ui);
+        var grid = Model<PhotoGridModel>(tab.PaneControls(), "photos-grid", PaneRegion.Main);
+
+        // Act
+        var rows = await grid.LoadRows(0, 2, default);
+
+        // Assert
+        Assert.Equal([null, "hidden-1", "hidden-2", "more", "hidden-3"], inputs.PageReads.Select(read => read.Cursor));
+        Assert.Equal([Photo(1).Key, Photo(2).Key], Assert.Single(rows.Rows).Select(item => item.Key));
+        Assert.Equal(1, rows.TotalRows);
+    }
+
+    [Fact]
+    public async Task AnAccountChangeReadsTheSelectedAccountAgainAndKeepsItsAlbum()
+    {
+        // Arrange
+        var inputs = new PhotosInputs(Account("home"));
+        inputs.Albums["home"] = [new(AlbumId, "Summer", 2)];
+        inputs.Photos[AlbumId] = [.. Many(2)];
+        using var ui = CreateContext(_owner, inputs);
+        ui.StubPaneShell();
+        var tab = Render(ui);
+        var summer = Model<PhotoChoicesModel>(tab.PaneControls(), "photos-albums", PaneRegion.Rail).Choices[1];
+        await tab.InvokeAsync(() => summer.Select.InvokeAsync());
+        var grid = Model<PhotoGridModel>(tab.PaneControls(), "photos-grid", PaneRegion.Main);
+        await tab.InvokeAsync(() => grid.Open(Photo(1)).InvokeAsync());
+        inputs.Photos[AlbumId] = [Photo(7)];
+        var changes = (FakeOwnerChanges)ui.Services.GetRequiredService<TayOs.Services.IOwnerChanges>();
+
+        // Act
+        await tab.InvokeAsync(() => changes.Publish(_owner, TayOs.Models.ChangeTopic.Account("home")));
+
+        // Assert
+        tab.WaitForAssertion(() =>
+        {
+            var reopened = Model<PhotoGridModel>(tab.PaneControls(), "photos-grid", PaneRegion.Main);
+            Assert.Equal("Summer", reopened.Title);
+            Assert.NotEqual(grid.Key, reopened.Key);
+            Assert.Equal([Photo(7).Key], reopened.LoadRows(0, 1, default).Result.Rows.Single().Select(item => item.Key));
+            Assert.DoesNotContain(tab.PaneControls(), control => control.Id == "photos-preview");
+        });
     }
 
     [Theory]

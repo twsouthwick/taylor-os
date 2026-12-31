@@ -5,7 +5,7 @@
 <section class="photo-grid" aria-labelledby="@Model.HeadingId">
     <h3 id="@Model.HeadingId" class="photo-grid__title">@Model.Title</h3>
     <div class="photo-grid__rows" role="list" tabindex="0" @key="Model.Key">
-        <Virtualize TItem="IReadOnlyList<PhotoItem>" ItemsProvider="LoadAsync" ItemComparer="RowComparer.Instance" ItemSize="RowHeight" OverscanCount="2" Context="row">
+        <Virtualize @ref="_virtualize" TItem="IReadOnlyList<PhotoItem>" ItemsProvider="LoadAsync" ItemComparer="RowComparer.Instance" ItemSize="RowHeight" OverscanCount="2" Context="row">
             <ItemContent>
                 <div class="photo-grid__row" @key="row[0].Key">
                     @foreach (var item in row)
@@ -33,6 +33,17 @@
 
 @code {
     private const float RowHeight = 160;
+    private Virtualize<IReadOnlyList<PhotoItem>>? _virtualize;
+    private (string Key, int Revision)? _shown;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var shown = (Model.Key, Model.Revision);
+        // A new key remounts the virtualizer; a new revision of the same grid refreshes its rows where they are.
+        if (_shown is { } previous && previous.Key == shown.Key && previous.Revision != shown.Revision && _virtualize is not null)
+            await _virtualize.RefreshDataAsync();
+        _shown = shown;
+    }
 
     private async ValueTask<ItemsProviderResult<IReadOnlyList<PhotoItem>>> LoadAsync(ItemsProviderRequest request)
     {

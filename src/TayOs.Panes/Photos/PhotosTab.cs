@@ -104,7 +104,7 @@ public sealed class PhotosTab : ControlPane
 
     private IEnumerable<PaneControl> DescribeGrid(PhotoLibraryAccount account)
     {
-        if (_grid is not { } grid || !grid.FirstPageRead)
+        if (_grid is not { } grid || !grid.FirstPageRead || grid.Items.Count == 0 && grid.Failure is not null)
         {
             if (_grid?.Failure is { } firstFailure)
                 yield return Failure("photos-grid-failed", PaneRegion.Main, account, firstFailure, "Photos couldn't be loaded.",
@@ -134,7 +134,7 @@ public sealed class PhotosTab : ControlPane
 
         yield return PaneControl.For<PhotoGrid, PhotoGridModel>("photos-grid", PaneRegion.Main,
             new($"{account.Alias}:{_collection.AlbumId ?? RecentKey}:{grid.Version}", CollectionTitle, "photos-grid-title", account.Alias,
-                grid.LoadRowsAsync, item => Bind(item, OpenPreviewAsync)));
+                grid.LoadRowsAsync, item => Bind(item, OpenPreviewAsync)) { Revision = grid.Revision });
     }
 
     private PhotoLibraryAccount? Account => _data?.Accounts.FirstOrDefault(account => account.Alias == _alias);
@@ -167,11 +167,11 @@ public sealed class PhotosTab : ControlPane
             if (Lifetime.IsCancellationRequested || version != _loadVersion) return;
             (_data, _loadFailed) = (data, false);
             var alias = data.Accounts.Any(account => account.Alias == _alias) ? _alias : data.Accounts.FirstOrDefault()?.Alias;
-            if (alias != _alias || _grid is null)
-            {
+            // A reload can mean the selected account reconnected, so its albums, photos and links are read again; only the
+            // selected collection is kept, and only for the same account.
+            if (alias != _alias)
                 (_alias, _collection) = (alias, PhotoCollection.Recent);
-                await OpenAccountAsync(version);
-            }
+            await OpenAccountAsync(version);
         }
         catch (OperationCanceledException) when (Lifetime.IsCancellationRequested) { }
         catch (Exception ex) when (Failures.IsTransient(ex) || Failures.IsSavedDataUnavailable(ex))
@@ -228,15 +228,15 @@ public sealed class PhotosTab : ControlPane
         return StartGridAsync();
     }
 
-    private Task RetryGridAsync()
+    /// <summary>Reads the page that failed again, keeping the photos already shown.</summary>
+    private async Task RetryGridAsync()
     {
-        if (_grid is { FirstPageRead: true } grid)
+        if (_grid is not { FirstPageRead: true } grid)
         {
-            grid.Resume();
-            _grid = grid.Renew(++_gridVersion);
-            return Task.CompletedTask;
+            await StartGridAsync();
+            return;
         }
-        return StartGridAsync();
+        await grid.RetryAsync();
     }
 
     private async Task RefreshAsync()
@@ -263,7 +263,7 @@ public sealed class PhotosTab : ControlPane
         if (_alias is not { } alias)
             return;
         var grid = _grid = new GridState(this, alias, _collection, ++_gridVersion);
-        await grid.ReadFirstPageAsync();
+        await grid.ReadMoreAsync();
     }
 
     private Task OpenPreviewAsync(PhotoItem item)
@@ -284,45 +284,44 @@ public sealed class PhotosTab : ControlPane
     /// One collection's photos, read a page at a time. Reads are serialized, so rows the grid asks for while a page is
     /// loading wait for it rather than reading the same page twice.
     /// </summary>
-    private sealed class GridState
+    private sealed class GridState(PhotosTab tab, string alias, PhotoCollection collection, int version)
     {
-        private readonly PhotosTab _tab;
-        private readonly string _alias;
-        private readonly PhotoCollection _collection;
-        private readonly SemaphoreSlim _gate;
-        private readonly List<PhotoItem> _items;
+        private readonly PhotosTab _tab = tab;
+        private readonly SemaphoreSlim _gate = new(1, 1);
+        private readonly List<PhotoItem> _items = [];
         private string? _cursor;
         private int _pages;
         private bool _exhausted;
 
-        public GridState(PhotosTab tab, string alias, PhotoCollection collection, int version)
-            : this(tab, alias, collection, version, new(1, 1), [])
-        {
-        }
+        public int Version { get; } = version;
 
-        private GridState(PhotosTab tab, string alias, PhotoCollection collection, int version, SemaphoreSlim gate,
-            List<PhotoItem> items) => (_tab, _alias, _collection, Version, _gate, _items) = (tab, alias, collection, version, gate, items);
+        /// <summary>Changes when a retry reads more photos, so the grid asks for its rows again without starting over.</summary>
+        public int Revision { get; private set; }
 
-        public int Version { get; }
         public IReadOnlyList<PhotoItem> Items => _items;
         public bool FirstPageRead => _pages > 0;
         public PhotoLibraryFailure? Failure { get; private set; }
         public bool ReachedLimit => _pages >= PhotoLibraryLimits.MaxPages && _cursor is not null;
         private bool CanReadMore => !_exhausted && Failure is null && _pages < PhotoLibraryLimits.MaxPages;
 
-        /// <summary>The same photos under a new version, so the grid renders afresh after a retry.</summary>
-        public GridState Renew(int version)
+        /// <summary>
+        /// Reads the next page. Providers drop photos they don't show, so a page can be empty with more after it; while
+        /// nothing has been found yet, reading continues within <see cref="PhotoLibraryLimits.MaxPages"/>.
+        /// </summary>
+        public async Task ReadMoreAsync()
         {
-            var renewed = new GridState(_tab, _alias, _collection, version, _gate, _items)
+            while (await ReadNextAsync(_tab.Lifetime) && _items.Count == 0 && CanReadMore)
             {
-                _cursor = _cursor, _pages = _pages, _exhausted = _exhausted, Failure = Failure
-            };
-            return renewed;
+            }
         }
 
-        public void Resume() => Failure = null;
-
-        public async Task ReadFirstPageAsync() => await ReadNextAsync(_tab.Lifetime);
+        /// <summary>Reads the page that failed again; a new failure is reported in its place.</summary>
+        public async Task RetryAsync()
+        {
+            Failure = null;
+            await ReadMoreAsync();
+            Revision++;
+        }
 
         public async ValueTask<PhotoGridRows> LoadRowsAsync(int startRow, int count, CancellationToken ct)
         {
@@ -354,11 +353,13 @@ public sealed class PhotosTab : ControlPane
             {
                 if (!CanReadMore || _pages > 0 && _cursor is null)
                     return false;
-                var page = await _tab.Inputs.ReadPageAsync(_alias, _collection, _pages == 0 ? null : _cursor, linked.Token);
+                var previous = _pages == 0 ? null : _cursor;
+                var page = await _tab.Inputs.ReadPageAsync(alias, collection, previous, linked.Token);
                 var known = _items.Select(item => item.Key).ToHashSet(StringComparer.Ordinal);
                 _items.AddRange(page.Items.Where(item => known.Add(item.Key)));
                 (_cursor, _pages) = (page.NextCursor, _pages + 1);
-                _exhausted = page.NextCursor is null || page.Items.Count == 0;
+                // An empty page isn't the end: only a missing cursor, or one that doesn't move, is.
+                _exhausted = page.NextCursor is null || page.NextCursor == previous;
                 return true;
             }
             catch (PhotoLibraryException ex)
