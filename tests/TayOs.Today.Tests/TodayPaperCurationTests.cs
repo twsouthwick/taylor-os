@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using TayOs.News;
+using TayOs.Accounts;
 using TayOs.Papers;
 using TayOs.Calendar;
 using TayOs.Mail;
@@ -276,6 +277,128 @@ public sealed class TodayPaperCurationTests
     }
 
     [Fact]
+    public async Task CurationSendsAndSavesOnlyWhatEachStorysSourceAccountAllows()
+    {
+        // Arrange
+        var edition = SourcesEdition(out var owner);
+        var curation = new CurationHost(edition, """
+            {"lead":"s0","layout":"frontPage","standfirst":"The open story leads.","standfirstIds":["s0"],
+             "stories":[{"id":"s0","priority":1,"fullText":false}]}
+            """, [], mail: false, extra: owner, accounts: SourceAccounts);
+
+        // Act
+        var outcome = await curation.RunAsync();
+
+        // Assert
+        var prompt = Assert.Single(curation.Chat.Sent).Prompt;
+        Assert.Contains("Open story", prompt, StringComparison.Ordinal);
+        Assert.All(["Selected story", "Never story", "Gone story", "Sensitive story"],
+            title => Assert.DoesNotContain(title, prompt, StringComparison.Ordinal));
+        var saved = TodayPaperSnapshot.ReadEdition(outcome.Result)!;
+        var kept = Assert.Single(saved.Sections).Content.Items.Cast<PaperArticle>().ToArray();
+        Assert.Equal(["Open story", "Selected story"], kept.Select(story => story.Title));
+        Assert.Equal([Now.AddHours(2), null], kept.Select(story => story.ExpiresAt));
+        Assert.Same(kept[0], saved.Lead);
+        Assert.Equal(Now.AddHours(2), saved.Curation!.ExpiresAt);
+    }
+
+    [Fact]
+    public async Task AStoryItsContributorMarksSensitiveWhenEnrichingIsNotSaved()
+    {
+        // Arrange
+        var edition = SourcesEdition(out var owner);
+        owner.EnrichAsync(Arg.Any<ITayOsUser>(), Arg.Any<PaperStory>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.Arg<PaperStory>() with { Sensitive = true, SourceAccount = null });
+        var curation = new CurationHost(edition, """
+            {"lead":"s0","layout":"frontPage","standfirst":"The open story leads.","standfirstIds":["s0"],
+             "stories":[{"id":"s0","priority":1,"fullText":true}]}
+            """, [], mail: false, extra: owner, accounts: SourceAccounts);
+
+        // Act
+        var outcome = await curation.RunAsync();
+
+        // Assert
+        var saved = TodayPaperSnapshot.ReadEdition(outcome.Result)!;
+        Assert.Equal(["Selected story"],
+            Assert.Single(saved.Sections).Content.Items.Cast<PaperArticle>().Select(story => story.Title));
+        Assert.Null(saved.Lead);
+    }
+
+    [Fact]
+    public async Task TasksFromADisplayOnlyAccountAreNotSaved()
+    {
+        // Arrange
+        var hidden = TaskSnapshot("never", TaskSourceStatus.Fresh, ("Hidden task", new DateDue(new(2026, 12, 21)), false));
+        var shown = TaskSnapshot(TaskSourceStatus.Fresh, ("Shown task", new DateDue(new(2026, 12, 21)), false));
+        await using var services = TaskServices([hidden, shown], out var user);
+        var edition = await ReadAsync(services, user);
+        var owner = Assert.Single(services.GetServices<ITodayPaperContributor>());
+        var curation = new CurationHost(edition, "", [], extra: owner,
+            grants: user.Features.GetRequiredFeature<IUserAccountGrants>(), accounts: SourceAccounts);
+
+        // Act
+        var outcome = await curation.RunAsync();
+
+        // Assert
+        var saved = TodayPaperSnapshot.ReadEdition(outcome.Result)!;
+        Assert.Equal(["Shown task"], Assert.Single(saved.Sections).Content.Items.Cast<PaperArticle>().Select(story => story.Title));
+    }
+
+    [Fact]
+    public async Task AnEditionSavedWithoutCopilotKeepsNoDisplayOnlyOrSensitiveStory()
+    {
+        // Arrange
+        var edition = SourcesEdition(out var owner);
+        var accounts = SourceAccounts.ToDictionary();
+        accounts["open"] = new(ModelUse.OnlyWhenSelected, TimeSpan.FromHours(2));
+        var curation = new CurationHost(edition, "", [], mail: false, extra: owner, accounts: accounts);
+
+        // Act
+        var outcome = await curation.RunAsync();
+
+        // Assert
+        Assert.Empty(curation.Chat.Sent);
+        var saved = TodayPaperSnapshot.ReadEdition(outcome.Result)!;
+        Assert.Null(saved.Curation);
+        Assert.Equal(["Open story", "Selected story"],
+            Assert.Single(saved.Sections).Content.Items.Cast<PaperArticle>().Select(story => story.Title));
+    }
+
+    [Fact]
+    public async Task ASavedEditionHidesStoriesPastTheirSourcesMaximumCacheAge()
+    {
+        // Arrange
+        var expired = new PaperArticle("Expired story", "Kept too long.") { ExpiresAt = Now.AddMinutes(-1) };
+        var current = new PaperArticle("Current story", "Still fresh.") { ExpiresAt = Now.AddMinutes(1) };
+        var lasting = new PaperArticle("Lasting story", "No limit.");
+        var descriptor = new PaperSectionDescriptor("sources-test", "Sources", 40);
+        var snapshot = new TodayPaperSnapshot(Now.AddHours(-2), Pacific.Id, null,
+            [new(descriptor, new([expired, current, lasting], []))], new(descriptor.Id, 0),
+            new(Now.AddHours(-2), "The expired story leads.", PaperLayout.FrontPage) { ExpiresAt = Now.AddMinutes(-1) }, []);
+        var job = new JobState { Status = WorkItemStatus.Completed, Kind = TodayPaperJobKinds.CurateTodayPaper };
+        var jobs = Substitute.For<IJobStateStore>();
+        jobs.ReadLatestAsync(TodayPaperJobKinds.CurateTodayPaper, null, Arg.Any<CancellationToken>()).Returns(job);
+        jobs.TryReadResult(job, out Arg.Any<JobResult?>()).Returns(call =>
+        {
+            call[1] = new JobResult([], [], 1, 0).WithSection(TodayPaperSnapshot.SectionName, snapshot);
+            return true;
+        });
+        var features = new FeatureCollection();
+        features.Set(jobs);
+        var curations = new TodayPaperCurations(NullLogger<TodayPaperCurations>.Instance, new FakeTimeProvider(Now));
+
+        // Act
+        var state = await curations.ReadAsync(UserWith(features), default);
+
+        // Assert
+        var edition = state.Completed!;
+        Assert.Equal(["Current story", "Lasting story"],
+            Assert.Single(edition.Sections).Content.Items.Cast<PaperArticle>().Select(story => story.Title));
+        Assert.Null(edition.Lead);
+        Assert.Null(edition.Curation);
+    }
+
+    [Fact]
     public async Task TaskTitlesAndAttributionAreSavedButNeverSentToCopilot()
     {
         var tasks = TaskSnapshot(TaskSourceStatus.Fresh,
@@ -516,6 +639,34 @@ public sealed class TodayPaperCurationTests
             ], proofs);
     }
 
+    private static readonly IReadOnlyDictionary<string, AccountDataUse> SourceAccounts = new Dictionary<string, AccountDataUse>
+    {
+        ["open"] = new(ModelUse.Allowed, TimeSpan.FromHours(2)),
+        ["selected"] = new(ModelUse.OnlyWhenSelected),
+        ["never"] = new(ModelUse.Never)
+    };
+
+    /// <summary>A kept section with one story per data-use case; "gone" names an account the user no longer has.</summary>
+    private static TodayPaperEdition SourcesEdition(out ITodayPaperContributor owner)
+    {
+        PaperStory[] stories =
+        [
+            new PaperArticle("Open story", "Shared.") { SourceAccount = "open" },
+            new PaperArticle("Selected story", "Selected only.") { SourceAccount = "selected" },
+            new PaperArticle("Never story", "Display only.") { SourceAccount = "never" },
+            new PaperArticle("Gone story", "Account removed.") { SourceAccount = "gone" },
+            new PaperArticle("Sensitive story", "Presence detail.") { Sensitive = true }
+        ];
+        var descriptor = new PaperSectionDescriptor("sources-test", "Sources", 40, KeepAll: true);
+        owner = Substitute.For<ITodayPaperContributor>();
+        owner.Section.Returns(descriptor);
+        owner.Candidates(Arg.Any<PaperSection<PaperStory>>(), Arg.Any<PaperReadContext>()).Returns(call =>
+            call.Arg<PaperSection<PaperStory>>().Items.Select((story, index) =>
+                new PaperCandidate($"s{index}", story, JsonSerializer.SerializeToElement(((PaperArticle)story).Title), CanEnrich: true)));
+        owner.HasAccessAsync(Arg.Any<IReadOnlyList<PaperStory>>(), Arg.Any<CancellationToken>()).Returns(true);
+        return TodayPaperEdition.FromSections(Now, Pacific, null, [new(descriptor, new(stories, []))], null);
+    }
+
     private static CalendarEvent Event(string title, DateTimeOffset start) =>
         new(title, null, title, start, start.AddMinutes(45), null, null, "busy", "accepted", false);
 
@@ -529,7 +680,8 @@ public sealed class TodayPaperCurationTests
         private readonly Guid _owner = Guid.NewGuid();
 
         public CurationHost(TodayPaperEdition edition, string reply, PaperCorrespondence[] current, bool mail = true,
-            ITodayPaperContributor? extra = null, IUserAccountGrants? grants = null)
+            ITodayPaperContributor? extra = null, IUserAccountGrants? grants = null,
+            IReadOnlyDictionary<string, AccountDataUse>? accounts = null)
         {
             var source = Substitute.For<ITodayPaperSource>();
             Chat = new RecordingChatClient(reply);
@@ -548,6 +700,15 @@ public sealed class TodayPaperCurationTests
             if (grants is not null)
                 userFeatures.Set(grants);
             userFeatures.AddKeyed("office", account);
+            // The Tasks fixtures' account is bound unrestricted unless a test sets its policy.
+            var policies = new Dictionary<string, AccountDataUse>(accounts ?? new Dictionary<string, AccountDataUse>());
+            policies.TryAdd("test-account", AccountDataUse.Unrestricted);
+            foreach (var (alias, policy) in policies)
+            {
+                var restricted = Substitute.For<IConnectedAccount>();
+                restricted.Features.Returns(new FeatureCollection { [typeof(AccountDataUse)] = policy });
+                userFeatures.AddKeyed(alias, restricted);
+            }
             userFeatures.Set<IChatClient>(Chat);
             if (mail)
                 userFeatures.Set(MailFor(Inbox));

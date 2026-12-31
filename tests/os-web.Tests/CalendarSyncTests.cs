@@ -116,8 +116,9 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(owner, gmailAlias));
         await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(other, graphAlias));
         // A scheduled refresh and a manual one of the same connection share a job.
-        var recent = TimeProvider.System.GetUtcNow().AddMinutes(-15);
-        var due = Assert.Single(await systemJobs.ListDueAsync(CalendarJobKinds.SyncCalendar, recent, default),
+        var schedulingTime = TimeProvider.System.GetUtcNow();
+        var recent = schedulingTime.AddMinutes(-15);
+        var due = Assert.Single(await systemJobs.ListDueAsync(CalendarJobKinds.SyncCalendar, recent, schedulingTime, default),
             due => due.OwnerId == owner && due.Alias == graphAlias);
         var scheduled = await orchestrator.QueueAsync(new TabWorkRequest($"account-sync:SyncCalendar:{due.Alias}:0", "Today",
             "Scheduled calendar refresh", Kind: CalendarJobKinds.SyncCalendar, ConnectionAlias: due.Alias));
@@ -135,7 +136,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         Assert.False(google.SupportsChanges);
         Assert.True((await ReadCalendarAccountAsync(graphAlias)).SupportsChanges);
         // Synced connections aren't due again within the interval.
-        Assert.DoesNotContain(await systemJobs.ListDueAsync(CalendarJobKinds.SyncCalendar, recent, default),
+        Assert.DoesNotContain(await systemJobs.ListDueAsync(CalendarJobKinds.SyncCalendar, recent, schedulingTime, default),
             due => due.Alias == graphAlias || due.Alias == secondAlias || due.Alias == otherAlias || due.Alias == googleAlias);
 
         var saved = await ReadCalendarAccountAsync(graphAlias);

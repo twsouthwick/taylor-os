@@ -101,6 +101,7 @@ internal class JobStateStore(ProtectedJobData cache) : IJobStateStore, IJobLifec
     public async Task OnAccountReconnectedAsync(TayOsDbContextBase db, string alias,
         IEnumerable<JobRegistration> registrations, CancellationToken ct)
     {
+        await AccountSyncStore.ClearCursorsAsync(db, alias, ct);
         var jobs = registrations.ToArray();
         var deleteAll = jobs.Where(job => job.Reconnect == JobReconnect.DeleteAll).Select(job => job.Kind).Distinct().ToArray();
         var deleteQueued = jobs.Where(job => job.Reconnect == JobReconnect.DeleteQueued).Select(job => job.Kind).Distinct().ToArray();

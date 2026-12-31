@@ -16,7 +16,7 @@ partial class JobsMigrationsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261230184523_InitialCreate";
+    public override string LastMigrationId => "20261231064033_AddAccountSyncState";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -55,6 +55,35 @@ partial class JobsMigrationsDbContextModelSnapshot : ModelSnapshot
                     {
                         t.ExcludeFromMigrations();
                     });
+            });
+
+        modelBuilder.Entity("TayOs.Jobs.AccountSyncState", b =>
+            {
+                b.Property<Guid>("OwnerId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("ConnectionAlias")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<string>("Kind")
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)");
+
+                b.Property<Guid>("GrantRevision")
+                    .HasColumnType("uuid");
+
+                b.Property<DateTimeOffset?>("NotBeforeUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("ProtectedCursor")
+                    .HasColumnType("text");
+
+                b.HasKey("OwnerId", "ConnectionAlias", "Kind");
+
+                b.ToTable("account_sync_state", "jobs");
+
+                b.HasAnnotation("TayOs:ModelPlugin", "jobs");
             });
 
         modelBuilder.Entity("TayOs.Jobs.Job", b =>
@@ -214,6 +243,15 @@ partial class JobsMigrationsDbContextModelSnapshot : ModelSnapshot
                     {
                         t.ExcludeFromMigrations();
                     });
+            });
+
+        modelBuilder.Entity("TayOs.Jobs.AccountSyncState", b =>
+            {
+                b.HasOne("TayOs.Data.AccountConnection", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerId", "ConnectionAlias")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("TayOs.Jobs.Job", b =>

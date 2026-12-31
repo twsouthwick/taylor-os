@@ -22,22 +22,57 @@ public sealed class SkiResortHostTests
         var resorts = new FakeResorts([Stevens, Crystal]);
         await using var host = CreateHost(resorts);
         await using var user = await host.OpenUserAsync();
-        Assert.Equal(0, resorts.Reads);
+        var readsBeforeListing = resorts.Reads;
 
         // Act
         var listed = await user.SkiResorts.ListAsync(default);
 
         // Assert
+        Assert.Equal(0, readsBeforeListing);
         Assert.Equal(1, resorts.Reads);
         Assert.Equal([(1L, "Stevens Pass"), (2L, "Crystal Mountain")], listed.Select(resort => (resort.Id, resort.Name)));
         var stevens = listed[0];
         Assert.Equal((47.71, -121.33, (double?)1241, new Uri("https://www.stevenspass.com/")),
             (stevens.Latitude, stevens.Longitude, stevens.Elevation, stevens.Link));
         Assert.Same(stevens, user.Features.GetKeyed<ISkiResort>("1"));
-        Assert.Same(stevens, await user.SkiResorts.GetAsync(1, default));
-        Assert.Null(await user.SkiResorts.GetAsync(3, default));
         Assert.Equal(user.Id, stevens.Features.GetRequiredFeature<Probe>().OwnerId);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public async Task LookingUpAResortUsesTheAlreadyLoadedEntries(long id)
+    {
+        // Arrange
+        var resorts = new FakeResorts([Stevens, Crystal]);
+        await using var host = CreateHost(resorts);
+        await using var user = await host.OpenUserAsync();
+        var listed = await user.SkiResorts.ListAsync(default);
+        var expected = listed.SingleOrDefault(resort => resort.Id == id);
+
+        // Act
+        var found = await user.SkiResorts.GetAsync(id, default);
+
+        // Assert
+        Assert.Same(expected, found);
         Assert.Equal(1, resorts.Reads);
+    }
+
+    [Fact]
+    public async Task AnUnannouncedStoreChangeLeavesTheLoadedResortUnchanged()
+    {
+        // Arrange
+        var resorts = new FakeResorts([Stevens, Crystal]);
+        await using var host = CreateHost(resorts);
+        await using var user = await host.OpenUserAsync();
+        var before = await user.SkiResorts.ListAsync(default);
+        resorts.Saved = [Stevens, Crystal with { Name = "Crystal" }];
+
+        // Act
+        var after = await user.SkiResorts.ListAsync(default);
+
+        // Assert
+        Assert.Same(before[1], after[1]);
     }
 
     [Fact]
@@ -52,16 +87,15 @@ public sealed class SkiResortHostTests
         var crystalProbe = before[1].Features.GetRequiredFeature<Probe>();
 
         resorts.Saved = [Stevens, Crystal with { Name = "Crystal" }, Whistler];
-        Assert.Same(before[1], (await user.SkiResorts.ListAsync(default))[1]);
         host.Changes.Publish(user.Id, ISkiResorts.Resort(2));
         host.Changes.Publish(user.Id, ISkiResorts.Resort(3));
-
-        Assert.False(before[1].ChangeToken.HasChanged);
+        var changedBeforeListing = before[1].ChangeToken.HasChanged;
 
         // Act
         var after = await user.SkiResorts.ListAsync(default);
 
         // Assert
+        Assert.False(changedBeforeListing);
         Assert.True(before[1].ChangeToken.HasChanged);
         Assert.False(before[0].ChangeToken.HasChanged);
         Assert.Equal(["Stevens Pass", "Crystal", "Whistler"], after.Select(resort => resort.Name));
@@ -102,7 +136,7 @@ public sealed class SkiResortHostTests
         var resorts = new FakeResorts([Stevens]);
         await using var host = CreateHost(resorts);
         await using var user = await host.OpenUserAsync();
-        var before = Assert.Single(await user.SkiResorts.ListAsync(default));
+        var before = (await user.SkiResorts.ListAsync(default)).Single();
         host.Changes.Expire(user.Id, ISkiResorts.Changed);
 
         // Act
@@ -112,6 +146,22 @@ public sealed class SkiResortHostTests
         Assert.Same(before, Assert.Single(after));
         Assert.Equal(2, resorts.Reads);
         Assert.False(before.Features.GetRequiredFeature<Probe>().Disposed);
+    }
+
+    [Fact]
+    public async Task AProviderNotificationWithoutAnEnablementChangeKeepsEveryResort()
+    {
+        // Arrange
+        await using var host = CreateHost(new FakeResorts([Stevens, Crystal]));
+        await using var user = await host.OpenUserAsync();
+        var before = await user.SkiResorts.ListAsync(default);
+        host.Changes.Publish(user.Id, IUserProviders.Changed);
+
+        // Act
+        var after = await user.SkiResorts.ListAsync(default);
+
+        // Assert
+        Assert.Equal(before, after);
     }
 
     [Fact]
@@ -160,8 +210,6 @@ public sealed class SkiResortHostTests
         await using var host = CreateHost(new FakeResorts([Stevens, Crystal]), providers);
         await using var user = await host.OpenUserAsync();
         var before = await user.SkiResorts.ListAsync(default);
-        host.Changes.Publish(user.Id, IUserProviders.Changed);
-        Assert.Equal(before, await user.SkiResorts.ListAsync(default));
         providers.Enabled.Add("snow");
         host.Changes.Publish(user.Id, IUserProviders.Changed);
 

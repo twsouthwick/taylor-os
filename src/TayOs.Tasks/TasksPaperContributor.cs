@@ -63,7 +63,10 @@ internal sealed class TasksPaperContributor : ITodayPaperContributor
         {
             var when = row.Date < today ? $"Overdue ({row.Date.ToString("MMM d", CultureInfo.CurrentCulture)})" : "Due today";
             return (PaperStory)new PaperArticle(Compact(row.task.Fields.Title, 80),
-                $"{when} · {Compact(row.source.DisplayName, 40)} · {Compact(row.List.Name, 40)}");
+                $"{when} · {Compact(row.source.DisplayName, 40)} · {Compact(row.List.Name, 40)}")
+            {
+                SourceAccount = row.List.Key.AccountAlias
+            };
         }).ToArray(), notices) { MoreCount = Math.Max(0, due.Length - MaxTasks) };
     }
 
