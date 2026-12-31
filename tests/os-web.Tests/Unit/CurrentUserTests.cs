@@ -70,104 +70,195 @@ public sealed class CurrentUserTests
     [Fact]
     public async Task HttpOpensTheOwnersUserForOnlyThatRequestAndDisposesItAfterwards()
     {
+        // Arrange
         using var services = UserFeatureServices();
         using var first = services.CreateScope();
-        using var second = services.CreateScope();
         var builds = services.GetRequiredService<Builds>();
         var owner = Guid.NewGuid();
         var context = new DefaultHttpContext { RequestServices = first.ServiceProvider, User = Principal(owner) };
-
         ITayOsUser? opened = null;
+        ITayOsUser? feature = null;
+        ITayOsUser? service = null;
+        var disposedDuringRequest = -1;
+
+        // Act
         await HttpCurrentUser.BindAsync(context, request =>
         {
             opened = request.GetTayOsUser();
-            Assert.Equal(owner, opened.Id);
-            Assert.Same(opened, request.Features.Get<ITayOsUser>());
-            Assert.Null(request.RequestServices.GetService<ITayOsUser>());
-            Assert.Equal(0, builds.Disposed);
+            feature = request.Features.Get<ITayOsUser>();
+            service = request.RequestServices.GetService<ITayOsUser>();
+            disposedDuringRequest = builds.Disposed;
             return Task.CompletedTask;
         });
+
+        // Assert
         Assert.NotNull(opened);
+        Assert.Equal(owner, opened.Id);
+        Assert.Same(opened, feature);
+        Assert.Null(service);
+        Assert.Equal(0, disposedDuringRequest);
         Assert.Equal(1, builds.Value);
         Assert.Equal(1, builds.Disposed);
         Assert.Null(context.Features.Get<ITayOsUser>());
+    }
 
-        context = new DefaultHttpContext { RequestServices = second.ServiceProvider };
+    [Fact]
+    public async Task AnAnonymousRequestCannotOpenAUser()
+    {
+        // Arrange
+        using var services = UserFeatureServices();
+        using var scope = services.CreateScope();
+        var context = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        Exception? error = null;
+        ITayOsUser? service = null;
+
+        // Act
         await HttpCurrentUser.BindAsync(context, request =>
         {
-            Assert.Throws<UnauthorizedAccessException>(() => request.GetTayOsUser());
-            Assert.Null(request.RequestServices.GetService<ITayOsUser>());
+            error = Record.Exception(() => request.GetTayOsUser());
+            service = request.RequestServices.GetService<ITayOsUser>();
             return Task.CompletedTask;
         });
-        Assert.Equal(1, builds.Value);
+
+        // Assert
+        Assert.IsType<UnauthorizedAccessException>(error);
+        Assert.Null(service);
+        Assert.Equal(0, services.GetRequiredService<Builds>().Value);
     }
 
     [Fact]
     public async Task HttpDisposesTheUserWhenTheRequestFails()
     {
+        // Arrange
         using var services = UserFeatureServices();
         using var scope = services.CreateScope();
         var context = new DefaultHttpContext { RequestServices = scope.ServiceProvider, User = Principal(Guid.NewGuid()) };
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        // Act
+        var error = await Record.ExceptionAsync(() =>
             HttpCurrentUser.BindAsync(context, _ => throw new InvalidOperationException("Failed.")));
 
+        // Assert
+        Assert.IsType<InvalidOperationException>(error);
         Assert.Equal(1, services.GetRequiredService<Builds>().Disposed);
         Assert.Null(context.Features.Get<ITayOsUser>());
     }
 
     [Fact]
-    public async Task CircuitOnlyVerifiesItsOwnerAndRejectsAnOwnerChange()
+    public async Task OpeningACircuitDoesNotBuildAUser()
     {
+        // Arrange
         var owner = Guid.NewGuid();
         using var services = UserFeatureServices();
         var authentication = new TestAuthentication(Principal(owner));
         using var circuit = new CircuitCurrentUser(authentication);
-        await circuit.OnCircuitOpenedAsync(null!, default);
-        // Opening the circuit verifies the owner without building a user; the user boundary opens it.
-        Assert.Equal(0, services.GetRequiredService<Builds>().Value);
 
+        // Act
+        await circuit.OnCircuitOpenedAsync(null!, default);
+
+        // Assert
+        Assert.Equal(0, services.GetRequiredService<Builds>().Value);
+    }
+
+    [Fact]
+    public async Task InboundActivityWaitsUntilTheOriginalOwnerIsVerified()
+    {
+        // Arrange
+        var owner = Guid.NewGuid();
+        var authentication = new TestAuthentication(Principal(owner));
+        using var circuit = new CircuitCurrentUser(authentication);
+        await circuit.OnCircuitOpenedAsync(null!, default);
         var verified = new TaskCompletionSource<AuthenticationState>();
         authentication.Set(verified.Task);
         var calls = 0;
         var dispatch = circuit.CreateInboundActivityHandler(_ => { calls++; return Task.CompletedTask; });
+
+        // Act
         var pending = dispatch(null!);
-        Assert.False(pending.IsCompleted);
-        Assert.Equal(0, calls);
+        var completedBeforeVerification = pending.IsCompleted;
+        var callsBeforeVerification = calls;
         verified.SetResult(new(Principal(owner)));
         await pending;
-        await circuit.OnConnectionUpAsync(null!, default);
-        Assert.Equal(1, calls);
 
+        // Assert
+        Assert.False(completedBeforeVerification);
+        Assert.Equal(0, callsBeforeVerification);
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public async Task ACircuitReconnectsWhenTheOriginalOwnerIsVerified()
+    {
+        // Arrange
+        var owner = Guid.NewGuid();
+        var authentication = new TestAuthentication(Principal(owner));
+        using var circuit = new CircuitCurrentUser(authentication);
+        await circuit.OnCircuitOpenedAsync(null!, default);
+        authentication.Set(Task.FromResult(new AuthenticationState(Principal(owner))));
+
+        // Act
+        var error = await Record.ExceptionAsync(() => circuit.OnConnectionUpAsync(null!, default));
+
+        // Assert
+        Assert.Null(error);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ACircuitRejectsActivityAndReconnectAfterAnOwnerChange(bool reconnect)
+    {
+        // Arrange
+        var owner = Guid.NewGuid();
+        var authentication = new TestAuthentication(Principal(owner));
+        using var circuit = new CircuitCurrentUser(authentication);
+        await circuit.OnCircuitOpenedAsync(null!, default);
+        var calls = 0;
+        var dispatch = circuit.CreateInboundActivityHandler(_ => { calls++; return Task.CompletedTask; });
         authentication.Set(Task.FromResult(new AuthenticationState(Principal(Guid.NewGuid()))));
         authentication.Set(Task.FromResult(new AuthenticationState(Principal(owner))));
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => dispatch(null!));
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => circuit.OnConnectionUpAsync(null!, default));
-        Assert.Equal(1, calls);
-        Assert.Equal(0, services.GetRequiredService<Builds>().Value);
+
+        // Act
+        var error = await Record.ExceptionAsync(() =>
+            reconnect ? circuit.OnConnectionUpAsync(null!, default) : dispatch(null!));
+
+        // Assert
+        Assert.IsType<UnauthorizedAccessException>(error);
+        Assert.Equal(0, calls);
     }
 
     [Fact]
     public async Task PaneReadsTheCascadedUser()
     {
+        // Arrange
         await using var ui = new BunitContext();
         var user = TestUsers.Features(Guid.NewGuid());
         ui.Services.AddCascadingValue(_ => user);
 
+        // Act
         var pane = ui.Render<UserPane>(p => p.Add(c => c.Context, new PaneViewContext([], null, default, default)));
 
+        // Assert
         Assert.Equal(user.Id.ToString(), pane.Markup);
     }
 
     [Fact]
     public void UserHasNoApplicationAccessibleConstructorOrPublicRawIdFactory()
     {
-        Assert.All(typeof(TayOsUser).GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance),
-            constructor => Assert.True(constructor.IsPrivate));
-        Assert.DoesNotContain(typeof(TayOsUser).GetMethods(BindingFlags.Public | BindingFlags.Static),
+        // Arrange
+        var userType = typeof(TayOsUser);
+
+        // Act
+        var surface = (
+            Constructors: userType.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance),
+            PublicStaticMethods: userType.GetMethods(BindingFlags.Public | BindingFlags.Static),
+            Friends: userType.Assembly.GetCustomAttributes<InternalsVisibleToAttribute>());
+
+        // Assert
+        Assert.All(surface.Constructors, constructor => Assert.True(constructor.IsPrivate));
+        Assert.DoesNotContain(surface.PublicStaticMethods,
             method => method.ReturnType == typeof(TayOsUser) && method.GetParameters().Any(p => p.ParameterType == typeof(Guid)));
-        Assert.Equal(["TayOs.Data"], typeof(TayOsUser).Assembly
-            .GetCustomAttributes<InternalsVisibleToAttribute>().Select(friend => friend.AssemblyName)
+        Assert.Equal(["TayOs.Data"], surface.Friends.Select(friend => friend.AssemblyName)
             .Order(StringComparer.OrdinalIgnoreCase));
     }
 

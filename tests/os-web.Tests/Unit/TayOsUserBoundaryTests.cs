@@ -18,97 +18,139 @@ public sealed class TayOsUserBoundaryTests
 {
     private static readonly Guid Owner = Guid.NewGuid();
 
-    [Fact]
-    public async Task ShowsLoadingWhileTheCircuitOpensTheUserThenCascadesItAndDisposesItWithTheCircuit()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AWaitingCircuitShowsLoadingOnlyWithoutPrerenderedContent(bool prerendered)
     {
+        // Arrange
         var users = new PendingUsers();
-        await using var ui = CreateContext(users);
+        await using var ui = CreateContext(users, prerendered);
 
+        // Act
         var boundary = Render(ui);
 
-        Assert.Equal("Opening your dashboard…", boundary.Find("p.user-loading[role=status]").TextContent);
+        // Assert
+        if (prerendered)
+            Assert.Empty(boundary.FindAll(".user-loading"));
+        else
+            Assert.Equal("Opening your dashboard…", boundary.Find("p.user-loading[role=status]").TextContent);
         Assert.Empty(boundary.FindAll("output"));
         Assert.Equal(Owner, Assert.Single(users.Opened).Id);
+    }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ACompletedCircuitOpenCascadesTheUser(bool prerendered)
+    {
+        // Arrange
+        var users = new PendingUsers();
+        await using var ui = CreateContext(users, prerendered);
+        var boundary = Render(ui);
+
+        // Act
         var user = users.Complete();
+
+        // Assert
         boundary.WaitForAssertion(() => Assert.Equal(Owner.ToString(), boundary.Find("output").TextContent));
         Assert.Empty(boundary.FindAll(".user-loading"));
         Assert.Same(user, boundary.FindComponent<UserReader>().Instance.User);
         Assert.False(user.Disposed);
-
-        await ui.DisposeComponentsAsync();
-
-        Assert.True(user.Disposed);
     }
 
     [Fact]
-    public async Task ACircuitContinuingAPrerenderOpensTheUserBeforeItsFirstRender()
+    public async Task DisposingTheCircuitDisposesItsUser()
     {
+        // Arrange
         var users = new PendingUsers();
-        await using var ui = CreateContext(users, prerendered: true);
-
+        await using var ui = CreateContext(users);
         var boundary = Render(ui);
+        var user = users.Complete();
+        boundary.WaitForElement("output");
 
-        // Rendering nothing keeps the prerendered markup on screen rather than replacing it with the loading state.
-        Assert.Empty(boundary.FindAll(".user-loading"));
-        Assert.Empty(boundary.FindAll("output"));
+        // Act
+        await ui.DisposeComponentsAsync();
 
-        users.Complete();
-        boundary.WaitForAssertion(() => Assert.Equal(Owner.ToString(), boundary.Find("output").TextContent));
-        Assert.Empty(boundary.FindAll(".user-loading"));
+        // Assert
+        Assert.True(user.Disposed);
     }
 
     [Fact]
     public async Task AParameterDeliveryDuringAPendingOpenSharesItInsteadOfOpeningAnotherUser()
     {
+        // Arrange
         var users = new PendingUsers();
         await using var ui = CreateContext(users, prerendered: true);
         var boundary = Render(ui);
 
+        // Act
         // The first delivery still awaits the open when the next one reaches the component's lifecycle.
         boundary.Render(parameters => parameters.Add(p => p.ChildContent, ReadUser));
         var user = users.Complete();
 
+        // Assert
         boundary.WaitForAssertion(() => Assert.Equal(Owner.ToString(), boundary.Find("output").TextContent));
         Assert.Single(users.Opened);
         Assert.Same(user, boundary.FindComponent<UserReader>().Instance.User);
-        await ui.DisposeComponentsAsync();
-        Assert.True(user.Disposed);
     }
 
     [Fact]
-    public async Task APrerenderUsesTheRequestsUserWithoutOpeningOrDisposingOne()
+    public async Task APrerenderUsesTheRequestsUserWithoutOpeningOne()
     {
+        // Arrange
         var users = new PendingUsers();
         await using var ui = CreateContext(users);
         var requestUser = new OpenedUser(Owner);
         var http = new DefaultHttpContext();
         http.Features.Set<ITayOsUser>(requestUser);
 
-        var boundary = ui.Render<TayOsUserBoundary>(parameters => parameters
+        // Act
+        var boundary = RenderRequest(ui, http);
+
+        // Assert
+        Assert.Empty(boundary.FindAll(".user-loading"));
+        Assert.Equal(Owner.ToString(), boundary.Find("output").TextContent);
+        Assert.Empty(users.Opened);
+    }
+
+    [Fact]
+    public async Task DisposingAPrerenderLeavesTheRequestsUserOpen()
+    {
+        // Arrange
+        var users = new PendingUsers();
+        await using var ui = CreateContext(users);
+        var requestUser = new OpenedUser(Owner);
+        var http = new DefaultHttpContext();
+        http.Features.Set<ITayOsUser>(requestUser);
+        RenderRequest(ui, http);
+
+        // Act
+        await ui.DisposeComponentsAsync();
+
+        // Assert
+        Assert.False(requestUser.Disposed);
+    }
+
+    private static IRenderedComponent<TayOsUserBoundary> RenderRequest(BunitContext ui, HttpContext http) =>
+        ui.Render<TayOsUserBoundary>(parameters => parameters
             .AddCascadingValue(http)
             .AddCascadingValue(Authentication(Owner))
             .Add(p => p.ChildContent, ReadUser));
 
-        Assert.Empty(boundary.FindAll(".user-loading"));
-        Assert.Equal(Owner.ToString(), boundary.Find("output").TextContent);
-        Assert.Empty(users.Opened);
-
-        await ui.DisposeComponentsAsync();
-
-        Assert.False(requestUser.Disposed);
-    }
-
     [Fact]
     public async Task WithoutAnOwnerTheContentRendersWithNoUser()
     {
+        // Arrange
         var users = new PendingUsers();
         await using var ui = CreateContext(users);
 
+        // Act
         var boundary = ui.Render<TayOsUserBoundary>(parameters => parameters
             .AddCascadingValue(Task.FromResult(new AuthenticationState(new ClaimsPrincipal(new ClaimsIdentity()))))
             .Add(p => p.ChildContent, ReadUser));
 
+        // Assert
         boundary.WaitForAssertion(() => Assert.Equal("none", boundary.Find("output").TextContent));
         Assert.Empty(users.Opened);
     }

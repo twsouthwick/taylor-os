@@ -66,6 +66,7 @@ public sealed class FeatureChainTests
     [Fact]
     public async Task PropagatesTheLinkExceptionAndDoesNotRunLaterLinks()
     {
+        // Arrange
         var builder = CreateBuilder();
         builder.Services.AddScoped<ScopedValue>();
         builder.TayOs
@@ -79,17 +80,22 @@ public sealed class FeatureChainTests
         var context = new TestFeatureContext(scope.ServiceProvider, lifetime.CreateFeatures());
         var chain = services.GetRequiredService<IFeatureChain<ITestContext>>();
 
+        // Act
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             chain.AddFeaturesAsync(context, CancellationToken.None).AsTask());
 
+        // Assert
         Assert.Same(Fail.Error, error);
         Assert.Null(context.Host.Features.Get<IFeature>());
         Assert.True(context.Host.Features.GetRequiredFeature<Resource>().Disposed);
     }
 
-    [Fact]
-    public async Task ReplacingAndRemovingKeyedHostsReleaseOnlyTheirOwnResourcesInReverseOrder()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SettingAKeyedHostDisposesOnlyAReplacedHostInReverseOrder(bool replace)
     {
+        // Arrange
         var failures = new List<Exception>();
         var released = new List<string>();
         var lifetime = new FeatureHostLifetime(failures.Add);
@@ -113,19 +119,72 @@ public sealed class FeatureChainTests
         var features = parent.Host.Features;
         features.AddKeyed("entry", original.Host);
         features.AddKeyed("other", other.Host);
-        await features.SetKeyedAsync("entry", original.Host);
-        Assert.Empty(released);
+        var next = replace ? replacement : original;
 
-        await features.SetKeyedAsync("entry", replacement.Host);
-        Assert.Equal(["third", "second", "first"], released);
-        Assert.Same(failure, Assert.Single(failures));
-        Assert.Equal([replacement.Host, other.Host], features.GetAll<TestHost>());
+        // Act
+        await features.SetKeyedAsync("entry", next.Host);
 
-        Assert.True(features.RemoveKeyed<TestHost>("entry"));
-        Assert.Equal(["third", "second", "first", "replacement"], released);
+        // Assert
+        Assert.Equal([next.Host, other.Host], features.GetAll<TestHost>());
+        if (replace)
+        {
+            Assert.Equal(["third", "second", "first"], released);
+            Assert.Same(failure, Assert.Single(failures));
+        }
+        else
+        {
+            Assert.Empty(released);
+            Assert.Empty(failures);
+        }
+    }
 
+    [Fact]
+    public void RemovingAKeyedHostReleasesOnlyItsResources()
+    {
+        // Arrange
+        var released = new List<string>();
+        var lifetime = new FeatureHostLifetime(error => throw new InvalidOperationException("Unexpected disposal error.", error));
+        ITestContext parent = new TestFeatureContext(null!, lifetime.CreateFeatures());
+        ITestContext entry = new TestFeatureContext(null!, lifetime.CreateFeatures());
+        ITestContext other = new TestFeatureContext(null!, lifetime.CreateFeatures());
+        parent.RegisterForDispose(new Resource(() => released.Add("parent")));
+        entry.RegisterForDispose(new Resource(() => released.Add("entry")));
+        other.RegisterForDispose(new Resource(() => released.Add("other")));
+        var features = parent.Host.Features;
+        features.AddKeyed("entry", entry.Host);
+        features.AddKeyed("other", other.Host);
+
+        // Act
+        var removed = features.RemoveKeyed<TestHost>("entry");
+
+        // Assert
+        Assert.True(removed);
+        Assert.Equal(["entry"], released);
+    }
+
+    [Fact]
+    public async Task DisposingTheLifetimeReleasesTheRemainingHosts()
+    {
+        // Arrange
+        var released = new List<string>();
+        var lifetime = new FeatureHostLifetime(error => throw new InvalidOperationException("Unexpected disposal error.", error));
+        ITestContext parent = new TestFeatureContext(null!, lifetime.CreateFeatures());
+        ITestContext entry = new TestFeatureContext(null!, lifetime.CreateFeatures());
+        ITestContext other = new TestFeatureContext(null!, lifetime.CreateFeatures());
+        parent.RegisterForDispose(new Resource(() => released.Add("parent")));
+        entry.RegisterForDispose(new Resource(() => released.Add("entry")));
+        other.RegisterForDispose(new Resource(() => released.Add("other")));
+        var features = parent.Host.Features;
+        features.AddKeyed("entry", entry.Host);
+        features.AddKeyed("other", other.Host);
+        features.RemoveKeyed<TestHost>("entry");
+        released.Clear();
+
+        // Act
         await lifetime.DisposeAsync();
-        Assert.Equal(6, released.Count);
+
+        // Assert
+        Assert.Equal(2, released.Count);
         Assert.Contains("parent", released);
         Assert.Contains("other", released);
     }
@@ -133,6 +192,7 @@ public sealed class FeatureChainTests
     [Fact]
     public async Task ScopeDisposalWaitsForAKeyedHostAlreadyBeingReleased()
     {
+        // Arrange
         var lifetime = new FeatureHostLifetime(error => throw new InvalidOperationException("Unexpected disposal error.", error));
         ITestContext context = new TestFeatureContext(null!, lifetime.CreateFeatures());
         var resource = new GatedResource();
@@ -142,7 +202,11 @@ public sealed class FeatureChainTests
 
         var removing = userFeatures.RemoveKeyedAsync<TestHost>("entry").AsTask();
         var releasingAgain = FeatureHostLifetime.ReleaseAsync(context.Host).AsTask();
+
+        // Act
         var closingScope = lifetime.DisposeAsync().AsTask();
+
+        // Assert
         try
         {
             Assert.Equal(1, resource.Disposals);

@@ -12,37 +12,68 @@ namespace TayOs.Tests;
 public sealed class UserPresenceLinkTests
 {
     [Fact]
-    public async Task ReadsOnFirstRefreshAndAgainOnlyAfterAWatchedTopicChanges()
+    public async Task TheLinkWatchesPresenceTopicsWithoutReadingUntilRefresh()
     {
+        // Arrange
         var changes = new Changes();
         using var services = new ServiceCollection().BuildServiceProvider();
         var link = new TestLink();
         var context = new Context(User(changes), services);
 
+        // Act
         await link.AddFeaturesAsync(context, () => ValueTask.CompletedTask, default);
 
+        // Assert
         Assert.Equal([ChangeTopic.Jobs, ChangeTopic.AgentSchedules], context.Watched);
         Assert.Equal(0, link.Reads);
-        Assert.Null(context.Host.Features.Get<Marker>());
-
-        link.Has = true;
-        await context.Host.ReadPresenceAsync<Marker>(default);
-        Assert.Same(TestLink.Instance, context.Host.Features.Get<Marker>());
-
-        link.Has = false;
-        await context.Host.ReadPresenceAsync<Marker>(default);
-        Assert.Equal(1, link.Reads);
-        Assert.NotNull(context.Host.Features.Get<Marker>());
-
-        changes.Fire(ChangeTopic.AgentSchedules);
-        await context.Host.ReadPresenceAsync<Marker>(default);
-        Assert.Equal(2, link.Reads);
         Assert.Null(context.Host.Features.Get<Marker>());
     }
 
     [Fact]
-    public async Task AFailedReadKeepsThePreviousMarkerAndRetries()
+    public async Task TheFirstRefreshReadsAndPublishesTheMarker()
     {
+        // Arrange
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var link = new TestLink { Has = true };
+        var context = new Context(User(new Changes()), services);
+        await link.AddFeaturesAsync(context, () => ValueTask.CompletedTask, default);
+
+        // Act
+        await context.Host.ReadPresenceAsync<Marker>(default);
+
+        // Assert
+        Assert.Equal(1, link.Reads);
+        Assert.Same(TestLink.Instance, context.Host.Features.Get<Marker>());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnExistingMarkerIsReadAgainOnlyAfterAWatchedTopicChanges(bool changed)
+    {
+        // Arrange
+        var changes = new Changes();
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var link = new TestLink { Has = true };
+        var context = new Context(User(changes), services);
+        await link.AddFeaturesAsync(context, () => ValueTask.CompletedTask, default);
+        await context.Host.ReadPresenceAsync<Marker>(default);
+        link.Has = false;
+        if (changed)
+            changes.Fire(ChangeTopic.AgentSchedules);
+
+        // Act
+        await context.Host.ReadPresenceAsync<Marker>(default);
+
+        // Assert
+        Assert.Equal(changed ? 2 : 1, link.Reads);
+        Assert.Same(changed ? null : TestLink.Instance, context.Host.Features.Get<Marker>());
+    }
+
+    [Fact]
+    public async Task AFailedReadKeepsThePreviousMarker()
+    {
+        // Arrange
         var changes = new Changes();
         using var services = new ServiceCollection().BuildServiceProvider();
         var link = new TestLink { Has = true };
@@ -52,18 +83,45 @@ public sealed class UserPresenceLinkTests
 
         changes.Fire(ChangeTopic.Jobs);
         link.Failure = new TimeoutException();
-        await Assert.ThrowsAsync<TimeoutException>(() => context.Host.ReadPresenceAsync<Marker>(default));
-        Assert.NotNull(context.Host.Features.Get<Marker>());
 
-        link.Failure = null;
-        link.Has = false;
-        await context.Host.ReadPresenceAsync<Marker>(default);
-        Assert.Null(context.Host.Features.Get<Marker>());
+        // Act
+        var error = await Record.ExceptionAsync(() => context.Host.ReadPresenceAsync<Marker>(default));
+
+        // Assert
+        Assert.IsType<TimeoutException>(error);
+        Assert.NotNull(context.Host.Features.Get<Marker>());
     }
 
     [Fact]
-    public async Task SingletonPresenceLinkKeepsEachUsersScopeForRefresh()
+    public async Task TheNextRefreshRetriesAFailedPresenceRead()
     {
+        // Arrange
+        var changes = new Changes();
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var link = new TestLink { Has = true };
+        var context = new Context(User(changes), services);
+        await link.AddFeaturesAsync(context, () => ValueTask.CompletedTask, default);
+        await context.Host.ReadPresenceAsync<Marker>(default);
+        changes.Fire(ChangeTopic.Jobs);
+        link.Failure = new TimeoutException();
+        await Record.ExceptionAsync(() => context.Host.ReadPresenceAsync<Marker>(default));
+        link.Failure = null;
+        link.Has = false;
+
+        // Act
+        await context.Host.ReadPresenceAsync<Marker>(default);
+
+        // Assert
+        Assert.Equal(3, link.Reads);
+        Assert.Null(context.Host.Features.Get<Marker>());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SingletonPresenceLinkRefreshesOnlyTheChangedUsersScope(bool refreshChangedUser)
+    {
+        // Arrange
         using var root = new ServiceCollection().BuildServiceProvider(validateScopes: true);
         using var first = root.CreateScope();
         using var second = root.CreateScope();
@@ -77,10 +135,16 @@ public sealed class UserPresenceLinkTests
         await firstContext.Host.ReadPresenceAsync<Marker>(default);
         await secondContext.Host.ReadPresenceAsync<Marker>(default);
         firstChanges.Fire(ChangeTopic.Jobs);
-        await secondContext.Host.ReadPresenceAsync<Marker>(default);
-        await firstContext.Host.ReadPresenceAsync<Marker>(default);
+        var context = refreshChangedUser ? firstContext : secondContext;
 
-        Assert.Equal([first.ServiceProvider, second.ServiceProvider, first.ServiceProvider], link.ReadScopes);
+        // Act
+        await context.Host.ReadPresenceAsync<Marker>(default);
+
+        // Assert
+        IServiceProvider[] expected = refreshChangedUser
+            ? [first.ServiceProvider, second.ServiceProvider, first.ServiceProvider]
+            : [first.ServiceProvider, second.ServiceProvider];
+        Assert.Equal(expected, link.ReadScopes);
     }
 
     private static ITayOsUser User(Changes changes)

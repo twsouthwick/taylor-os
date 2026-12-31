@@ -22,19 +22,26 @@ public sealed class TayOsUserFeaturesTests
     [Fact]
     public void TayOsPropertyCachesOneBuilderWithoutRegisteringServices()
     {
+        // Arrange
         var host = NewBuilder();
         var count = host.Services.Count;
         var builder = host.TayOs;
+        var otherBuilder = NewBuilder().TayOs;
 
-        Assert.Same(builder, host.TayOs);
+        // Act
+        var cached = host.TayOs;
+
+        // Assert
+        Assert.Same(builder, cached);
         Assert.Same(host, builder.Builder);
-        Assert.NotSame(builder, NewBuilder().TayOs);
+        Assert.NotSame(builder, otherBuilder);
         Assert.Equal(count, host.Services.Count);
     }
 
     [Fact]
     public async Task UserScopeRunsTheLinksInOrderAndLetsLaterLinksOverrideAndRemoveFeatures()
     {
+        // Arrange
         var owner = Guid.NewGuid();
         var builder = NewBuilder();
         builder.TayOs.AddUserFeatures()
@@ -43,40 +50,65 @@ public sealed class TayOsUserFeaturesTests
             .AddFeatureProvider<IUserFeatureContext, Provider>();
         using var host = builder.Build();
 
-        await using var scope = await host.Services.OpenUserAsync(owner);
-        var user = scope;
+        // Act
+        await using var user = await host.Services.OpenUserAsync(owner);
 
+        // Assert
         Assert.Equal(owner, user.Id);
         Assert.False(user.Features.IsReadOnly);
         Assert.Equal(new TestFeature(owner, "override of provider"), user.Features.Get<TestFeature>());
         Assert.Null(user.Features.Get<RemovedFeature>());
         Assert.Equal([nameof(Provider), nameof(Override), nameof(Remover)],
-            scope.ServiceProvider.GetRequiredService<LinkLog>().Ran);
+            user.ServiceProvider.GetRequiredService<LinkLog>().Ran);
+    }
 
-        // Features stay writable after the chain, and setting one twice replaces it rather than throwing.
+    [Fact]
+    public async Task OpenedUsersCanReplaceFeaturesAfterTheChainCompletes()
+    {
+        // Arrange
+        var owner = Guid.NewGuid();
+        var builder = NewBuilder();
+        builder.TayOs.AddUserFeatures().AddFeatureProvider<IUserFeatureContext, Provider>();
+        using var host = builder.Build();
+        await using var user = await host.Services.OpenUserAsync(owner);
         user.Features.Set(new TestFeature(owner, "later"));
+
+        // Act
         user.Features.Set(new TestFeature(owner, "latest"));
+
+        // Assert
         Assert.Equal("latest", user.Features.Get<TestFeature>()!.Source);
     }
 
     [Fact]
     public async Task TheUnboundScopeDoesNotRegisterAUser()
     {
+        // Arrange
         var builder = NewBuilder();
         builder.TayOs.AddUserFeatures().AddFeatureProvider<IUserFeatureContext, Provider>();
         using var host = builder.Build();
         await using var scope = host.Services.CreateAsyncScope();
-        Assert.Null(scope.ServiceProvider.GetService<ITayOsUser>());
+
+        // Act
+        var user = scope.ServiceProvider.GetService<ITayOsUser>();
+
+        // Assert
+        Assert.Null(user);
         Assert.Empty(scope.ServiceProvider.GetRequiredService<LinkLog>().Ran);
     }
 
     [Fact]
     public async Task OpeningAUserRunsTheChainOnce()
     {
+        // Arrange
         var builder = NewBuilder();
         builder.TayOs.AddUserFeatures().AddFeatureProvider<IUserFeatureContext, Provider>();
         using var host = builder.Build();
+
+        // Act
         await using var scope = await host.Services.OpenUserAsync(Guid.NewGuid());
+
+        // Assert
         Assert.Equal([nameof(Provider)], scope.ServiceProvider.GetRequiredService<LinkLog>().Ran);
     }
 
@@ -85,36 +117,60 @@ public sealed class TayOsUserFeaturesTests
     [InlineData("alias")]
     public async Task ChangesInvalidateOnlyTheAffectedOwnersUser(string? alias)
     {
+        // Arrange
         var alice = Guid.NewGuid();
         var bob = Guid.NewGuid();
         var builder = NewBuilder();
         builder.TayOs.AddUserFeatures().AddFeatureProvider<IUserFeatureContext, Provider>();
         using var host = builder.Build();
-        await using var a = await host.Services.OpenUserAsync(alice);
-        await using var b = await host.Services.OpenUserAsync(bob);
-        var aliceUser = a;
-        var bobUser = b;
-
-        Assert.NotSame(aliceUser, bobUser);
-        Assert.Equal(alice, aliceUser.Features.Get<TestFeature>()!.Owner);
-        Assert.Equal(bob, bobUser.Features.Get<TestFeature>()!.Owner);
+        await using var aliceUser = await host.Services.OpenUserAsync(alice);
+        await using var bobUser = await host.Services.OpenUserAsync(bob);
         var changes = host.Services.GetRequiredService<IOwnerChangePublisher>();
         var topic = new ChangeTopic("test.feature", alias);
         var aliceToken = aliceUser.ChangeToken;
         var bobToken = bobUser.ChangeToken;
+        // Act
         changes.Publish(alice, topic);
 
+        // Assert
+        Assert.NotSame(aliceUser, bobUser);
+        Assert.Equal(alice, aliceUser.Features.Get<TestFeature>()!.Owner);
+        Assert.Equal(bob, bobUser.Features.Get<TestFeature>()!.Owner);
         Assert.True(aliceToken.HasChanged);
         Assert.False(bobToken.HasChanged);
-        var nextToken = aliceUser.ChangeToken;
-        Assert.False(nextToken.HasChanged);
-        changes.Publish(alice, topic);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("alias")]
+    public async Task AReplacementUserTokenWatchesForTheNextChange(string? alias)
+    {
+        // Arrange
+        var builder = NewBuilder();
+        builder.TayOs.AddUserFeatures().AddFeatureProvider<IUserFeatureContext, Provider>();
+        using var host = builder.Build();
+        var owner = Guid.NewGuid();
+        await using var user = await host.Services.OpenUserAsync(owner);
+        var changes = host.Services.GetRequiredService<IOwnerChangePublisher>();
+        var topic = new ChangeTopic("test.feature", alias);
+        var firstToken = user.ChangeToken;
+        changes.Publish(owner, topic);
+        var nextToken = user.ChangeToken;
+        var nextTokenAlreadyChanged = nextToken.HasChanged;
+
+        // Act
+        changes.Publish(owner, topic);
+
+        // Assert
+        Assert.True(firstToken.HasChanged);
+        Assert.False(nextTokenAlreadyChanged);
         Assert.True(nextToken.HasChanged);
     }
 
     [Fact]
     public async Task OpenedUsersWatchOnlyTheirOwnersChangesFromTheFirstLink()
     {
+        // Arrange
         var (alice, bob) = (Guid.NewGuid(), Guid.NewGuid());
         var builder = NewBuilder();
         builder.TayOs.AddUserFeatures().AddFeatureProvider<IUserFeatureContext, SeededChangesLink>(order: -10);
@@ -127,8 +183,12 @@ public sealed class TayOsUserFeaturesTests
         var seeded = aliceUser.Features.Get<IChangeToken>()!;
         var aliceToken = aliceUser.Changes.Watch(topic);
         var bobToken = bobUser.Changes.Watch(topic);
-        host.Services.GetRequiredService<IOwnerChangePublisher>().Publish(alice, topic);
+        var publisher = host.Services.GetRequiredService<IOwnerChangePublisher>();
 
+        // Act
+        publisher.Publish(alice, topic);
+
+        // Assert
         Assert.Equal(alice, aliceUser.Id);
         Assert.True(seeded.HasChanged);
         Assert.True(aliceToken.HasChanged);
@@ -136,9 +196,12 @@ public sealed class TayOsUserFeaturesTests
         Assert.False(bobUser.Features.Get<IChangeToken>()!.HasChanged);
     }
 
-    [Fact]
-    public async Task DisposingAnOpenedUserDisposesItsResourcesInReverseOrderBeforeItsScope()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DisposingAnOpenedUserDisposesItsResourcesOnceInReverseOrderBeforeItsScope(bool alreadyDisposed)
     {
+        // Arrange
         var builder = NewBuilder();
         builder.TayOs.AddUserFeatures().AddFeatureProvider<IUserFeatureContext, DisposableLink>();
         builder.Services.AddScoped<ScopedService>();
@@ -146,17 +209,22 @@ public sealed class TayOsUserFeaturesTests
 
         var user = await host.Services.GetRequiredService<TayOsUsers>().OpenAsync(TestUsers.Identity(Guid.NewGuid()));
         var resources = user.Features.Get<DisposalLog>()!;
-        Assert.Empty(resources.Disposed);
+        var before = resources.Disposed.ToArray();
+        if (alreadyDisposed)
+            await user.DisposeAsync();
 
-        await user.DisposeAsync();
+        // Act
         await user.DisposeAsync();
 
+        // Assert
+        Assert.Empty(before);
         Assert.Equal(["second", "first", "scope"], resources.Disposed);
     }
 
     [Fact]
     public async Task AFailedOpenReleasesKeyedHostsBeforeItsScope()
     {
+        // Arrange
         var builder = NewBuilder();
         builder.TayOs.AddUserFeatures()
             .AddFeatureProvider<IUserFeatureContext, ChildHostLink>()
@@ -164,48 +232,61 @@ public sealed class TayOsUserFeaturesTests
         builder.Services.AddScoped<ScopedService>();
         builder.Services.AddSingleton<DisposalLog>();
         using var host = builder.Build();
+        var users = host.Services.GetRequiredService<TayOsUsers>();
+        var identity = TestUsers.Identity(Guid.NewGuid());
 
-        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
-            await host.Services.GetRequiredService<TayOsUsers>().OpenAsync(TestUsers.Identity(Guid.NewGuid())));
+        // Act
+        var error = await Record.ExceptionAsync(async () => { await users.OpenAsync(identity); });
 
+        // Assert
+        Assert.IsType<InvalidOperationException>(error);
         Assert.Equal(["child", "scope"], host.Services.GetRequiredService<DisposalLog>().Disposed);
     }
 
     [Fact]
     public async Task DisposingAUserScopeDisposesItsOpenedUsersResources()
     {
+        // Arrange
         var builder = NewBuilder();
         builder.TayOs.AddUserFeatures().AddFeatureProvider<IUserFeatureContext, DisposableLink>();
         builder.Services.AddScoped<ScopedService>();
         using var host = builder.Build();
 
-        DisposalLog resources;
-        await using (var scope = await host.Services.OpenUserAsync(Guid.NewGuid()))
-        {
-            resources = scope.Features.Get<DisposalLog>()!;
-            Assert.Empty(resources.Disposed);
-        }
+        var scope = await host.Services.OpenUserAsync(Guid.NewGuid());
+        var resources = scope.Features.Get<DisposalLog>()!;
+        var before = resources.Disposed.ToArray();
 
+        // Act
+        await scope.DisposeAsync();
+
+        // Assert
+        Assert.Empty(before);
         Assert.Equal(["second", "first", "scope"], resources.Disposed);
     }
 
     [Fact]
     public async Task ScopeLoadsEachProviderOnceAndLaterLinksSeeAndExtendTheKeyedEntries()
     {
+        // Arrange
         var builder = NewAccountBuilder();
         var work = AddAccountStore(builder, "work", Grant("b", "work"));
         var home = AddAccountStore(builder, "home", Grant("a", "home"), Grant("aa", "home"));
         AddAccountBinder(builder);
         builder.TayOs.AddFeatureProvider<IUserFeatureContext, SyntheticAccountLink>(order: 10);
         using var host = builder.Build();
+        await using var user = await host.Services.OpenUserAsync(Guid.NewGuid());
+        var initial = user.Accounts;
+        var first = user.Account("a");
+        var synthetic = user.Account("synthetic");
 
-        await using var scope = await host.Services.OpenUserAsync(Guid.NewGuid());
-        var user = scope;
+        // Act
+        var current = await user.ReadAccountsAsync(default);
 
-        Assert.Equal(["a", "aa", "b", "synthetic"], user.Accounts.Select(account => account.Alias));
-        Assert.Same(user.Accounts[0], user.Account("a"));
-        Assert.Equal("a", user.Account("synthetic")?.DisplayName);
-        Assert.Equal(user.Accounts, await user.ReadAccountsAsync(default));
+        // Assert
+        Assert.Equal(["a", "aa", "b", "synthetic"], initial.Select(account => account.Alias));
+        Assert.Same(initial[0], first);
+        Assert.Equal("a", synthetic?.DisplayName);
+        Assert.Equal(initial, current);
         foreach (var store in new[] { home, work })
         {
             await store.Received(1).LoadAllAsync(Arg.Any<CancellationToken>());
@@ -216,42 +297,57 @@ public sealed class TayOsUserFeaturesTests
     [Fact]
     public async Task ScopeCanOpenWithoutAccountBindingDependenciesWhenThereAreNoReadableGrants()
     {
+        // Arrange
         var builder = NewAccountBuilder();
         AddAccountStore(builder, "home");
         using var host = builder.Build();
 
+        // Act
         await using var scope = await host.Services.OpenUserAsync(Guid.NewGuid());
 
+        // Assert
         Assert.Empty(scope.Accounts);
     }
 
-    [Fact]
-    public async Task FencedBindingIgnoresStaleKeyedEntriesEvenBeforeInvalidation()
+    [Theory]
+    [InlineData(AccountGrantBindingStatus.RevisionChanged)]
+    [InlineData(AccountGrantBindingStatus.Bound)]
+    [InlineData(AccountGrantBindingStatus.GrantMissing)]
+    public async Task FencedBindingIgnoresStaleKeyedEntriesEvenBeforeInvalidation(AccountGrantBindingStatus expected)
     {
+        // Arrange
         var builder = NewAccountBuilder();
         var grant = Grant("a", "home");
         var store = AddAccountStore(builder, "home", grant);
         AddAccountBinder(builder);
         using var host = builder.Build();
         await using var user = await host.Services.OpenUserAsync(Guid.NewGuid());
-        var cached = Assert.IsAssignableFrom<IConnectedAccount>(user.Account(grant.ConnectionId));
+        var cached = user.Account(grant.ConnectionId);
 
         var changed = grant with { Revision = Guid.NewGuid() };
-        store.GetGrantAsync(grant.ConnectionId, Arg.Any<CancellationToken>()).Returns(changed);
-        Assert.Equal((null, AccountGrantBindingStatus.RevisionChanged),
-            await user.BindAccountAsync(grant.ConnectionId, grant.Revision, default));
-        Assert.Equal(AccountGrantBindingStatus.Bound,
-            (await user.BindAccountAsync(grant.ConnectionId, changed.Revision, default)).Status);
+        store.GetGrantAsync(grant.ConnectionId, Arg.Any<CancellationToken>())
+            .Returns(expected == AccountGrantBindingStatus.GrantMissing ? null : changed);
+        var revision = expected == AccountGrantBindingStatus.RevisionChanged ? grant.Revision : changed.Revision;
 
-        store.GetGrantAsync(grant.ConnectionId, Arg.Any<CancellationToken>()).Returns((AccountGrant?)null);
-        Assert.Equal((null, AccountGrantBindingStatus.GrantMissing),
-            await user.BindAccountAsync(grant.ConnectionId, changed.Revision, default));
+        // Act
+        var (bound, status) = await user.BindAccountAsync(grant.ConnectionId, revision, default);
+
+        // Assert
+        Assert.Equal(expected, status);
+        if (expected == AccountGrantBindingStatus.Bound)
+            Assert.NotNull(bound);
+        else
+            Assert.Null(bound);
+        Assert.NotNull(cached);
         Assert.Same(cached, user.Account(grant.ConnectionId));
     }
 
-    [Fact]
-    public async Task AccountChangesReplaceOnlyTheInvalidatedEntryAndReconcileConnections()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AccountChangesReplaceOnlyTheInvalidatedEntry(bool revisionChanges)
     {
+        // Arrange
         var owner = Guid.NewGuid();
         var builder = NewAccountBuilder();
         var edited = Grant("a", "home");
@@ -261,36 +357,59 @@ public sealed class TayOsUserFeaturesTests
         AddAccountBinder(builder);
         builder.TayOs.AddFeatureProvider<IUserFeatureContext, SyntheticAccountLink>(order: 10);
         using var host = builder.Build();
-        await using var scope = await host.Services.OpenUserAsync(owner);
-        var user = scope;
+        await using var user = await host.Services.OpenUserAsync(owner);
         var publisher = host.Services.GetRequiredService<IOwnerChangePublisher>();
         var before = user.Account("a")!;
         var kept = user.Account("b");
-        var custom = user.Account("c");
-        var synthetic = user.Account("synthetic");
 
-        var renewed = edited with { Revision = Guid.NewGuid(), DisplayName = "Updated", Access = CalendarAccountAccess.Read };
+        var renewed = revisionChanges
+            ? edited with { Revision = Guid.NewGuid(), DisplayName = "Updated", Access = CalendarAccountAccess.Read }
+            : edited;
         store.LoadAllAsync(Arg.Any<CancellationToken>()).Returns(new[] { renewed, unchanged, overridden });
         publisher.Publish(owner, ChangeTopic.Account("a"));
-        Assert.True(before.ChangeToken.HasChanged);
-        Assert.False(kept!.ChangeToken.HasChanged);
+        var (editedTokenChanged, keptTokenChanged) = (before.ChangeToken.HasChanged, kept!.ChangeToken.HasChanged);
+
+        // Act
         var rebound = await user.ReadAccountAsync("a", default);
+
+        // Assert
+        Assert.True(editedTokenChanged);
+        Assert.False(keptTokenChanged);
+        Assert.NotNull(rebound);
         Assert.NotSame(before, rebound);
-        Assert.Equal(("Updated", CalendarAccountAccess.Read), (rebound!.DisplayName, rebound.Access));
+        Assert.Equal((renewed.DisplayName, renewed.Access), (rebound.DisplayName, rebound.Access));
         Assert.False(rebound.ChangeToken.HasChanged);
         Assert.Equal(["a", "b", "c", "synthetic"], user.Accounts.Select(account => account.Alias));
-
-        // A settings-only signal rebinds the account even when its grant revision doesn't change.
-        publisher.Publish(owner, ChangeTopic.Account("a"));
-        var settingsRebound = await user.ReadAccountAsync("a", default);
-        Assert.NotSame(rebound, settingsRebound);
         Assert.Same(kept, user.Account("b"));
+    }
 
+    [Fact]
+    public async Task AccountChangesReconcileConnectionsAndKeepCustomEntries()
+    {
+        // Arrange
+        var owner = Guid.NewGuid();
+        var builder = NewAccountBuilder();
+        var unchanged = Grant("b", "home");
+        var overridden = Grant("c", "home");
+        var store = AddAccountStore(builder, "home", Grant("a", "home"), unchanged, overridden);
+        AddAccountBinder(builder);
+        builder.TayOs.AddFeatureProvider<IUserFeatureContext, SyntheticAccountLink>(order: 10);
+        using var host = builder.Build();
+        await using var user = await host.Services.OpenUserAsync(owner);
+        var publisher = host.Services.GetRequiredService<IOwnerChangePublisher>();
+        var kept = user.Account("b");
+        var custom = user.Account("c");
+        var synthetic = user.Account("synthetic");
         store.LoadAllAsync(Arg.Any<CancellationToken>()).Returns(new[] { unchanged, overridden, Grant("new", "home") });
         publisher.Publish(owner, ChangeTopic.Account("a"));
         publisher.Publish(owner, ChangeTopic.Account("c"));
         publisher.Publish(owner, ChangeTopic.Account("new"));
-        Assert.Equal(["b", "c", "synthetic", "new"], (await user.ReadAccountsAsync(default)).Select(account => account.Alias));
+
+        // Act
+        var accounts = await user.ReadAccountsAsync(default);
+
+        // Assert
+        Assert.Equal(["b", "c", "synthetic", "new"], accounts.Select(account => account.Alias));
         Assert.Null(user.Account("a"));
         Assert.Same(kept, user.Account("b"));
         Assert.Same(custom, user.Account("c"));
@@ -298,8 +417,9 @@ public sealed class TayOsUserFeaturesTests
     }
 
     [Fact]
-    public async Task RefreshedAndDisconnectedAccountsReleaseTheirProviderResources()
+    public async Task RefreshingAnAccountReleasesItsPreviousProviderResources()
     {
+        // Arrange
         var owner = Guid.NewGuid();
         var builder = NewAccountBuilder();
         var grant = Grant("a", "home");
@@ -307,97 +427,164 @@ public sealed class TayOsUserFeaturesTests
         var log = new DisposalLog();
         builder.Services.AddSingleton(log).AddScoped<IConnectedAccountBinder, ResourceBinder>();
         using var host = builder.Build();
-        await using var scope = await host.Services.OpenUserAsync(owner);
-        var user = scope;
+        await using var user = await host.Services.OpenUserAsync(owner);
         var publisher = host.Services.GetRequiredService<IOwnerChangePublisher>();
-        Assert.NotNull(user.Account("a"));
-        Assert.Empty(log.Disposed);
-
+        var before = user.Account("a");
+        var disposedBeforeRefresh = log.Disposed.ToArray();
         store.LoadAllAsync(Arg.Any<CancellationToken>()).Returns(new[] { grant with { Revision = Guid.NewGuid() } });
         publisher.Publish(owner, ChangeTopic.Account("a"));
-        Assert.NotNull(await user.ReadAccountAsync("a", default));
-        Assert.Equal(["a:1"], log.Disposed);
 
+        // Act
+        var account = await user.ReadAccountAsync("a", default);
+
+        // Assert
+        Assert.NotNull(before);
+        Assert.Empty(disposedBeforeRefresh);
+        Assert.NotNull(account);
+        Assert.Equal(["a:1"], log.Disposed);
+    }
+
+    [Fact]
+    public async Task DisconnectingARefreshedAccountReleasesItsCurrentProviderResources()
+    {
+        // Arrange
+        var owner = Guid.NewGuid();
+        var builder = NewAccountBuilder();
+        var grant = Grant("a", "home");
+        var store = AddAccountStore(builder, "home", grant);
+        var log = new DisposalLog();
+        builder.Services.AddSingleton(log).AddScoped<IConnectedAccountBinder, ResourceBinder>();
+        using var host = builder.Build();
+        await using var user = await host.Services.OpenUserAsync(owner);
+        var publisher = host.Services.GetRequiredService<IOwnerChangePublisher>();
+        store.LoadAllAsync(Arg.Any<CancellationToken>()).Returns(new[] { grant with { Revision = Guid.NewGuid() } });
+        publisher.Publish(owner, ChangeTopic.Account("a"));
+        await user.ReadAccountAsync("a", default);
         store.LoadAllAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<AccountGrant>());
         publisher.Publish(owner, ChangeTopic.Account("a"));
-        Assert.Empty(await user.ReadAccountsAsync(default));
+
+        // Act
+        var accounts = await user.ReadAccountsAsync(default);
+
+        // Assert
+        Assert.Empty(accounts);
         Assert.Equal(["a:1", "a:2"], log.Disposed);
     }
 
     [Fact]
     public async Task UnavailableGrantsAreMarkedButNotEnumerated()
     {
+        // Arrange
         var builder = NewAccountBuilder();
         var grant = Grant("retired", "retired");
-        var store = AddAccountStore(builder, "retired", grant);
+        AddAccountStore(builder, "retired", grant);
         AddAccountBinder(builder);
         using var host = builder.Build();
-        var owner = Guid.NewGuid();
-        await using var scope = await host.Services.OpenUserAsync(owner);
-        var user = scope;
 
+        // Act
+        await using var user = await host.Services.OpenUserAsync(Guid.NewGuid());
+
+        // Assert
         Assert.Empty(user.Accounts);
         Assert.Null(user.Account("retired"));
         Assert.True(user.IsAccountProviderUnavailable("retired"));
         Assert.False(user.IsAccountProviderUnavailable("missing"));
+    }
 
+    [Fact]
+    public async Task DisconnectingAnUnavailableGrantClearsItsMarker()
+    {
+        // Arrange
+        var builder = NewAccountBuilder();
+        var store = AddAccountStore(builder, "retired", Grant("retired", "retired"));
+        AddAccountBinder(builder);
+        using var host = builder.Build();
+        var owner = Guid.NewGuid();
+        await using var user = await host.Services.OpenUserAsync(owner);
+        var wasUnavailable = user.IsAccountProviderUnavailable("retired");
         store.LoadAllAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<AccountGrant>());
         host.Services.GetRequiredService<IOwnerChangePublisher>().Publish(owner, ChangeTopic.Account("retired"));
-        Assert.Empty(await user.ReadAccountsAsync(default));
+
+        // Act
+        var accounts = await user.ReadAccountsAsync(default);
+
+        // Assert
+        Assert.True(wasUnavailable);
+        Assert.Empty(accounts);
         Assert.False(user.IsAccountProviderUnavailable("retired"));
     }
 
     [Fact]
     public async Task AChangeDuringTheInitialBulkReadInvalidatesTheBoundEntry()
     {
-        var builder = NewAccountBuilder();
-        var grant = Grant("a", "home");
-        var store = AddAccountStore(builder, "home", grant);
-        AddAccountBinder(builder);
-        using var host = builder.Build();
+        // Arrange
         var owner = Guid.NewGuid();
-        var publisher = host.Services.GetRequiredService<IOwnerChangePublisher>();
-        store.LoadAllAsync(Arg.Any<CancellationToken>()).Returns(
-            _ => { publisher.Publish(owner, ChangeTopic.Account("a")); return new[] { grant }; },
-            _ => new[] { grant with { DisplayName = "New name" } });
+        using var host = HostWithChangeDuringInitialBulkRead(owner);
 
-        await using var scope = await host.Services.OpenUserAsync(owner);
-        var user = scope;
+        // Act
+        await using var user = await host.Services.OpenUserAsync(owner);
 
+        // Assert
         Assert.True(user.Account("a")!.ChangeToken.HasChanged);
-        Assert.Equal("New name", (await user.ReadAccountAsync("a", default))?.DisplayName);
+    }
+
+    [Fact]
+    public async Task TheFirstReadAfterAnInvalidatedBulkLoadRefreshesTheAccount()
+    {
+        // Arrange
+        var owner = Guid.NewGuid();
+        using var host = HostWithChangeDuringInitialBulkRead(owner);
+        await using var user = await host.Services.OpenUserAsync(owner);
+
+        // Act
+        var account = await user.ReadAccountAsync("a", default);
+
+        // Assert
+        Assert.Equal("New name", account?.DisplayName);
     }
 
     [Fact]
     public async Task EachOpenedUserGetsItsOwnAccountStoresBeforeOwnerLinksRun()
     {
-        var builder = NewBuilder();
-        builder.Services.AddLogging()
-            .AddSingleton<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(
-                new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider())
-            .AddSingleton(Substitute.For<IJobLifecycleStore>());
-        builder.TayOs.AddGoogle().AddUserFeatures().AddFeatureProvider<IUserFeatureContext, StoreReader>();
-        using var host = builder.Build();
+        // Arrange
+        using var host = HostWithGoogleStore();
         var users = host.Services.GetRequiredService<TayOsUsers>();
         await using var alice = await users.OpenAsync(TestUsers.Identity(Guid.NewGuid()));
+
+        // Act
         await using var bob = await users.OpenAsync(TestUsers.Identity(Guid.NewGuid()));
 
+        // Assert
         var store = alice.AccountStore(ConnectedAccountProviders.Google);
         Assert.Same(store, alice.Features.Get<StoreReader.Seen>()?.Store);
         Assert.Same(store, alice.AccountStore(ConnectedAccountProviders.Google));
         Assert.NotSame(store, bob.AccountStore(ConnectedAccountProviders.Google));
-        Assert.Throws<InvalidOperationException>(() => alice.AccountStore("unregistered"));
-        Assert.Throws<InvalidOperationException>(() => alice.CredentialAccountStore(ConnectedAccountProviders.Google));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RequestingAnUnregisteredAccountStoreThrows(bool credentialStore)
+    {
+        // Arrange
+        using var host = HostWithGoogleStore();
+        var users = host.Services.GetRequiredService<TayOsUsers>();
+        await using var user = await users.OpenAsync(TestUsers.Identity(Guid.NewGuid()));
+        Action requestStore = credentialStore
+            ? () => user.CredentialAccountStore(ConnectedAccountProviders.Google)
+            : () => user.AccountStore("unregistered");
+
+        // Act & Assert
+        Assert.Throws<InvalidOperationException>(requestStore);
     }
 
     [Fact]
-    public async Task AnUnreadableGrantStaysKeyedWithoutProviderFeaturesAndRequiresReconnectForWork()
+    public async Task AnUnreadableGrantStaysKeyedWithoutProviderFeatures()
     {
         // Arrange
         var builder = NewAccountBuilder();
         var grant = AccountGrant.Unreadable("saved", "home", Guid.NewGuid(), MailAccountAccess.Read, "Saved account");
-        var store = AddAccountStore(builder, "home", grant);
-        store.GetGrantAsync(grant.ConnectionId, Arg.Any<CancellationToken>()).Returns(grant);
+        AddAccountStore(builder, "home", grant);
         var clients = Substitute.For<IAccountBindingClients>();
         builder.Services.AddSingleton(clients);
         builder.Services.AddSingleton<ConnectedAccountScopes>();
@@ -415,10 +602,30 @@ public sealed class TayOsUserFeaturesTests
         Assert.Null(account.Conversations);
         Assert.False(user.IsAccountProviderUnavailable(grant.ConnectionId));
         Assert.Empty(clients.ReceivedCalls());
-        Assert.Equal((null, AccountGrantBindingStatus.ReconnectRequired),
-            await user.BindAccountAsync(grant.ConnectionId, grant.Revision, default));
-        Assert.Equal((null, AccountGrantBindingStatus.RevisionChanged),
-            await user.BindAccountAsync(grant.ConnectionId, Guid.NewGuid(), default));
+    }
+
+    [Theory]
+    [InlineData(true, AccountGrantBindingStatus.ReconnectRequired)]
+    [InlineData(false, AccountGrantBindingStatus.RevisionChanged)]
+    public async Task BindingAnUnreadableGrantRequiresReconnectOnlyForItsCurrentRevision(
+        bool current, AccountGrantBindingStatus expected)
+    {
+        // Arrange
+        var builder = NewAccountBuilder();
+        var grant = AccountGrant.Unreadable("saved", "home", Guid.NewGuid(), MailAccountAccess.Read, "Saved account");
+        var store = AddAccountStore(builder, "home", grant);
+        store.GetGrantAsync(grant.ConnectionId, Arg.Any<CancellationToken>()).Returns(grant);
+        builder.Services.AddSingleton(Substitute.For<IAccountBindingClients>());
+        builder.Services.AddSingleton<ConnectedAccountScopes>();
+        using var host = builder.Build();
+        await using var user = await host.Services.OpenUserAsync(Guid.NewGuid());
+        var revision = current ? grant.Revision : Guid.NewGuid();
+
+        // Act
+        var result = await user.BindAccountAsync(grant.ConnectionId, revision, default);
+
+        // Assert
+        Assert.Equal((null, expected), result);
     }
 
     [Fact]
@@ -440,6 +647,31 @@ public sealed class TayOsUserFeaturesTests
 
         // Assert
         Assert.Equal(now.AddHours(-1), cutoff);
+    }
+
+    private static IHost HostWithChangeDuringInitialBulkRead(Guid owner)
+    {
+        var builder = NewAccountBuilder();
+        var grant = Grant("a", "home");
+        var store = AddAccountStore(builder, "home", grant);
+        AddAccountBinder(builder);
+        var host = builder.Build();
+        var publisher = host.Services.GetRequiredService<IOwnerChangePublisher>();
+        store.LoadAllAsync(Arg.Any<CancellationToken>()).Returns(
+            _ => { publisher.Publish(owner, ChangeTopic.Account("a")); return new[] { grant }; },
+            _ => new[] { grant with { DisplayName = "New name" } });
+        return host;
+    }
+
+    private static IHost HostWithGoogleStore()
+    {
+        var builder = NewBuilder();
+        builder.Services.AddLogging()
+            .AddSingleton<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(
+                new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider())
+            .AddSingleton(Substitute.For<IJobLifecycleStore>());
+        builder.TayOs.AddGoogle().AddUserFeatures().AddFeatureProvider<IUserFeatureContext, StoreReader>();
+        return builder.Build();
     }
 
     private sealed class StoreReader : IFeatureProvider<IUserFeatureContext>

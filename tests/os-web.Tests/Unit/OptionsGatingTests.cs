@@ -48,14 +48,25 @@ public sealed class OptionsGatingTests
         Assert.Null(services.GetRequiredService<ConnectedAccountSettings>().Find(ConnectedAccountProviders.Google));
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public void UnconfiguredProvidersDoNotProduceDiagnostics(string? value)
+    {
+        // Arrange
+
+        // Act
+        var settings = TestAccountProviders.Settings(_ => value);
+
+        // Assert
+        Assert.Empty(settings.Enabled);
+        Assert.Empty(settings.Diagnostics);
+    }
+
     [Fact]
     public void InvalidSettingsDisableOnlyThatProviderWithoutLoggingValues()
     {
-        Assert.Empty(TestAccountProviders.Settings().Diagnostics);
-        // Blank values, as an optional Compose pass-through sets them, leave both providers unconfigured without warnings.
-        var blank = TestAccountProviders.Settings(_ => "");
-        Assert.Empty(blank.Enabled);
-        Assert.Empty(blank.Diagnostics);
+        // Arrange
         var env = new Dictionary<string, string?>
         {
             ["GRAPH_CLIENT_ID"] = "invalid-secret-value",
@@ -64,8 +75,10 @@ public sealed class OptionsGatingTests
             ["GOOGLE_CLIENT_SECRET"] = "synthetic-secret",
             ["TAYOS_CONNECTED_ACCOUNTS_ORIGIN"] = AccountsOrigin
         };
+        // Act
         var mixed = TestAccountProviders.Settings(env.GetValueOrDefault);
 
+        // Assert
         Assert.Equal("google", Assert.Single(mixed.Enabled).ProviderId);
         var warning = Assert.Single(mixed.Diagnostics);
         Assert.Contains("GRAPH_CLIENT_ID", warning);
@@ -73,11 +86,23 @@ public sealed class OptionsGatingTests
         Assert.Contains("GRAPH_AUTHORITY", warning);
         Assert.DoesNotContain("invalid-secret-value", warning);
         Assert.DoesNotContain("unexpected.example", warning);
+    }
 
-        env.Remove("GRAPH_CLIENT_ID");
-        env.Remove("GRAPH_AUTHORITY");
-        env["TAYOS_CONNECTED_ACCOUNTS_ORIGIN"] = AccountsOrigin + "/path";
+    [Fact]
+    public void AnOriginWithAPathDisablesTheConfiguredProvider()
+    {
+        // Arrange
+        var env = new Dictionary<string, string?>
+        {
+            ["GOOGLE_CLIENT_ID"] = "synthetic.apps.googleusercontent.com",
+            ["GOOGLE_CLIENT_SECRET"] = "synthetic-secret",
+            ["TAYOS_CONNECTED_ACCOUNTS_ORIGIN"] = AccountsOrigin + "/path"
+        };
+
+        // Act
         var badOrigin = TestAccountProviders.Settings(env.GetValueOrDefault);
+
+        // Assert
         Assert.Empty(badOrigin.Enabled);
         Assert.Contains("TAYOS_CONNECTED_ACCOUNTS_ORIGIN", Assert.Single(badOrigin.Diagnostics));
     }

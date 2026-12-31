@@ -48,9 +48,13 @@ public sealed class OwnerCircuitFilterTests
         Assert.Equal(allowed, canInvoke);
     }
 
-    [Fact]
-    public async Task HubCannotResumeAnotherSessionsCircuitOrContinueAfterItsSessionChanges()
+    [Theory]
+    [InlineData("other session")]
+    [InlineData("own session")]
+    [InlineData("changed session")]
+    public async Task OnlyTheOriginalSessionCanResumeItsOwnCircuit(string scenario)
     {
+        // Arrange
         var sessions = new OwnerSessions(Options.Create(new CircuitOptions()), new FakeTimeProvider());
         var owner = Guid.NewGuid();
         var ticket = OwnerSessionsTests.Ticket(owner);
@@ -69,21 +73,41 @@ public sealed class OwnerCircuitFilterTests
         using var hub = new TestHub();
         await filter.OnConnectedAsync(new HubLifetimeContext(caller, services, hub), _ => Task.CompletedTask);
         var resume = typeof(TestHub).GetMethod(nameof(TestHub.ResumeCircuit))!;
-        var denied = new HubInvocationContext(caller, services, hub, resume, ["other-circuit"]);
-        var allowed = new HubInvocationContext(caller, services, hub, resume, ["owned-circuit"]);
+        var invocation = new HubInvocationContext(caller, services, hub, resume,
+            [scenario == "other session" ? "other-circuit" : "owned-circuit"]);
+        if (scenario == "changed session")
+            caller.User.Returns(ticket.Principal);
+        var dispatched = 0;
+        object? result = null;
 
-        Assert.Null(await filter.InvokeMethodAsync(denied, UnexpectedDispatch));
-        Assert.Equal("replacement-circuit",
-            await filter.InvokeMethodAsync(allowed, _ => ValueTask.FromResult<object?>("replacement-circuit")));
-        Assert.False(sessions.OwnsCircuit("owned-circuit", owner, secondSession));
-        Assert.True(sessions.OwnsCircuit("replacement-circuit", owner, secondSession));
+        // Act
+        var error = await Record.ExceptionAsync(async () =>
+        {
+            result = await filter.InvokeMethodAsync(invocation, _ =>
+            {
+                dispatched++;
+                return ValueTask.FromResult<object?>("replacement-circuit");
+            });
+        });
 
-        caller.User.Returns(ticket.Principal);
-        await Assert.ThrowsAsync<HubException>(async () => await filter.InvokeMethodAsync(allowed, UnexpectedDispatch));
-        caller.Received(1).Abort();
-
-        static ValueTask<object?> UnexpectedDispatch(HubInvocationContext _) =>
-            throw new InvalidOperationException("Unexpected dispatch.");
+        // Assert
+        if (scenario == "changed session")
+        {
+            Assert.IsType<HubException>(error);
+            caller.Received(1).Abort();
+        }
+        else
+        {
+            Assert.Null(error);
+        }
+        var allowed = scenario == "own session";
+        Assert.Equal(allowed ? "replacement-circuit" : null, result);
+        Assert.Equal(allowed ? 1 : 0, dispatched);
+        if (allowed)
+        {
+            Assert.False(sessions.OwnsCircuit("owned-circuit", owner, secondSession));
+            Assert.True(sessions.OwnsCircuit("replacement-circuit", owner, secondSession));
+        }
     }
 
     [Theory]
@@ -94,13 +118,16 @@ public sealed class OwnerCircuitFilterTests
     [InlineData("application/x-www-form-urlencoded", "circuitId=")]
     public async Task MalformedCircuitDisconnectFormsAreBadRequests(string contentType, string? body)
     {
+        // Arrange
         // More fields than FormOptions.ValueCountLimit exercises form reader errors.
         body ??= string.Join('&', Enumerable.Range(0, 1100).Select(i => $"f{i}=1"));
         using var requestBody = new MemoryStream(Encoding.UTF8.GetBytes(body));
         var context = FormRequest(contentType, requestBody);
 
+        // Act
         await OwnerCircuitFilter.AuthorizeDisconnectAsync(context, _ => throw new InvalidOperationException("Unexpected dispatch."));
 
+        // Assert
         Assert.Equal(StatusCodes.Status400BadRequest, context.Response.StatusCode);
     }
 
@@ -111,6 +138,7 @@ public sealed class OwnerCircuitFilterTests
     [InlineData("unknown circuit", false)]
     public async Task OnlyTheOwningSessionCanDispatchDisconnect(string scenario, bool allowed)
     {
+        // Arrange
         var owner = Guid.NewGuid();
         var sessions = new OwnerSessions(Options.Create(new CircuitOptions()), new FakeTimeProvider());
         var ticket = OwnerSessionsTests.Ticket(owner);
@@ -129,8 +157,11 @@ public sealed class OwnerCircuitFilterTests
         context.RequestServices = services;
         context.User = ticket.Principal;
         var reached = false;
+
+        // Act
         await OwnerCircuitFilter.AuthorizeDisconnectAsync(context, _ => { reached = true; return Task.CompletedTask; });
 
+        // Assert
         Assert.Equal(allowed, reached);
         Assert.Equal(allowed ? StatusCodes.Status200OK : StatusCodes.Status404NotFound, context.Response.StatusCode);
     }
