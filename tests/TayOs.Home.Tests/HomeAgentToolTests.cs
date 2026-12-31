@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using TayOs.Accounts;
 using TayOs.Plugins;
 using TayOs.Services;
+using TayOs.Testing.Fakes;
 using Xunit;
 
 namespace TayOs.Home.Tests;
@@ -110,7 +111,7 @@ public sealed class HomeAgentToolTests
     }
 
     [Fact]
-    public async Task APreReadUsesFiveLiveExcerptsWithNoLinks()
+    public async Task APreReadUsesFiveLiveExcerptsAndNotesTheUncheckedMatches()
     {
         // Arrange
         await using var host = HomeTestHost.Create();
@@ -126,13 +127,52 @@ public sealed class HomeAgentToolTests
         // Assert
         Assert.Equal(ids.Take(5), host.Server.Reads);
         Assert.Equal(ids.Take(5), items.Select(item => item.Excerpt.Reference));
+        Assert.Equal("Partial sample. Unchecked saved matches: 2. Area: Hall. State: 12 %.", items[0].Excerpt.Excerpt);
+        Assert.All(items.Skip(1), item => Assert.Equal("Area: Hall. State: 12 %.", item.Excerpt.Excerpt));
         Assert.All(items, item =>
         {
             Assert.Equal("Battery", item.Excerpt.Title);
-            Assert.Equal("Area: Hall. State: 12 %.", item.Excerpt.Excerpt);
             Assert.Equal(Changed, item.Excerpt.Timestamp);
             Assert.Null(item.Link);
         });
+    }
+
+    [Fact]
+    public async Task APreReadWithNoShareableReadingsOnlyReportsPartialCoverage()
+    {
+        // Arrange
+        await using var host = HomeTestHost.Create();
+        var owner = await host.OpenAsync(Alias);
+        var ids = Enumerable.Range(0, 6).Select(index => $"binary_sensor.sensitive_{index}").ToArray();
+        foreach (var id in ids)
+            await SaveAsync(host, owner, id, "Private device", HomeEntityReading.Unavailable with
+            {
+                Sensitivity = HomeEntitySensitivity.Presence
+            });
+        var resource = await SelectAsync(owner);
+
+        // Act
+        var items = await BriefingAsync(owner, resource);
+
+        // Assert
+        Assert.Equal(ids.Take(5), host.Server.Reads);
+        var item = Assert.Single(items);
+        Assert.Equal("Home status coverage", item.Excerpt.Title);
+        Assert.Equal("Partial sample. Unchecked saved matches: 1.", item.Excerpt.Excerpt);
+        Assert.Null(item.Link);
+    }
+
+    [Fact]
+    public async Task AddingHomeTwiceRegistersOneStatesTool()
+    {
+        // Arrange
+        await using var host = new TayOsTestHost();
+
+        // Act
+        var services = host.Configure(builder => builder.AddHome().AddHome()).Services;
+
+        // Assert
+        Assert.Single(services.GetKeyedServices<AgentToolRegistration>(ToolId));
     }
 
     [Theory]

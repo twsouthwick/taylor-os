@@ -312,7 +312,8 @@ road conditions itself. None of these tools is added to existing agents or Daily
 It accepts `limit` (1–10, default 5) and an optional literal `query` against saved IDs, names and areas. It returns
 untrusted names, areas, states and last-change times from the selected account. `omitted` counts saved matches
 left unchecked by the limit; it doesn't count devices excluded as sensitive. The pre-read callback uses the same read
-at the default limit. Selecting this source does not enable device control or add it to Daily Briefing.
+at the default limit and notes when the sample is incomplete. Selecting this source does not enable device control
+or add it to Daily Briefing.
 
 ### Data-use policy and sensitive items
 
