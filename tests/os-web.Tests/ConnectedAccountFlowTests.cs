@@ -23,6 +23,54 @@ namespace TayOs.Tests;
 public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
 {
     [PostgresFact]
+    public async Task TokenRefreshLockBlocksOnlyTheSameOwnersConnectionAndCommitsRefreshedTokens()
+    {
+        // Arrange
+        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
+        var store = test.Alice.AccountStore(ConnectedAccountProviders.Google);
+        await using var otherOwner = await test.Services.OpenUserAsync(test.OtherOwnerId);
+        var otherStore = otherOwner.AccountStore(ConnectedAccountProviders.Google);
+        var (connection, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "refresh-lock-test");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+        // Act
+        var (otherConnection, otherOwnersConnection, acquiredAfterRelease) = await AcquireScopesAsync();
+
+        // Assert
+        Assert.Null(otherConnection);
+        Assert.Null(otherOwnersConnection);
+        var saved = Assert.IsType<AccountGrant>(acquiredAfterRelease);
+        Assert.Equal(connection, saved.ConnectionId);
+        Assert.Equal("rotated-refresh-token", saved.Tokens.RefreshToken);
+
+        async Task<(AccountGrant?, AccountGrant?, AccountGrant?)> AcquireScopesAsync()
+        {
+            AccountGrant? otherConnection;
+            AccountGrant? otherOwnersConnection;
+            await using (await store.OpenTokenRefreshAsync(connection, deadline.Token))
+            {
+                await using var independent = await store.OpenTokenRefreshAsync("another-connection", deadline.Token);
+                await using var independentOwner = await otherStore.OpenTokenRefreshAsync(connection, deadline.Token);
+                otherConnection = await independent.ReadGrantAsync(deadline.Token);
+                otherOwnersConnection = await independentOwner.ReadGrantAsync(deadline.Token);
+
+                using var blocked = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+                {
+                    await using var duplicate = await store.OpenTokenRefreshAsync(connection, blocked.Token);
+                });
+            }
+
+            await using (var released = await store.OpenTokenRefreshAsync(connection, deadline.Token))
+            {
+                var grant = Assert.IsType<AccountGrant>(await released.ReadGrantAsync(deadline.Token));
+                await released.SaveAsync(grant, grant.Tokens with { RefreshToken = "rotated-refresh-token" }, deadline.Token);
+            }
+            return (otherConnection, otherOwnersConnection, await store.GetGrantAsync(connection, deadline.Token));
+        }
+    }
+
+    [PostgresFact]
     public async Task TenGrantsLoadAndBindInOneReadPerProvider()
     {
         var reads = new AccountReads();

@@ -72,6 +72,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
             "TAYOS_CONNECTED_ACCOUNTS_ORIGIN" => "https://accounts.example.test",
             _ => null
         });
+        var graphClientId = settings.Find(ConnectedAccountProviders.Graph)!.Provider.ClientId;
         services.AddSingleton(settings);
         var refresher = Substitute.For<IDelegatedTokenRefresher>();
         refresher.RefreshAsync(default!, default!, default!, default, default).ReturnsForAnyArgs(call =>
@@ -210,7 +211,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
                 var accounts = await connections(owner);
                 var target = await accounts.GetReconnectTargetAsync(ConnectedAccountProviders.Graph, graphAlias, default);
                 Assert.Equal("reconnected", await accounts.SaveAsync(ConnectedAccountProviders.Graph, target, new("outlook", "outlook"),
-                    new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default,
+                    new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), graphClientId), default,
                     access: GraphMailAndCalendar));
             });
         var superseded = await Assert.ThrowsAsync<JobFailedException>(RunNextAsync);
@@ -233,7 +234,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         var secondTarget = await (await connections(owner)).GetReconnectTargetAsync(ConnectedAccountProviders.Graph, secondAlias, default);
         Assert.Equal("reconnected", await (await connections(owner)).SaveAsync(ConnectedAccountProviders.Graph, secondTarget,
             new("second-outlook", "second-outlook"),
-            new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default,
+            new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), graphClientId), default,
             access: GraphMailAndCalendar));
         var calendarJobs = (await orchestrator.GetAllAsync(default))
             .Where(job => job.Kind == CalendarJobKinds.SyncCalendar && job.ConnectionAlias == secondAlias).ToArray();
@@ -244,7 +245,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         var mailOnlyTarget = await (await connections(owner)).GetReconnectTargetAsync(ConnectedAccountProviders.Graph, secondAlias, default);
         Assert.Equal("reconnected", await (await connections(owner)).SaveAsync(ConnectedAccountProviders.Graph, mailOnlyTarget,
             new("second-outlook", "second-outlook"),
-            new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default));
+            new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), graphClientId), default));
         Assert.Equal(MailAccountAccess.Read,
             Assert.Single(await (await connections(owner)).LoadAllAsync(default), a => a.ConnectionId == secondAlias).Access);
         Assert.DoesNotContain(await calendars(owner).ReadAsync(default), account => account.Id == secondAlias);
@@ -265,7 +266,7 @@ public sealed class CalendarSyncTests(PostgresFixture postgres)
         async Task<string> ConnectAsync(Guid id, string providerName, string subject, ConnectedAccountAccess? capabilities = null)
         {
             Assert.Equal("connected", await (await connections(id)).SaveAsync(providerName, null, new(subject, subject),
-                new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), "synthetic-client"), default,
+                new("synthetic-access", "synthetic-refresh", clock.GetUtcNow().AddMinutes(20), settings.Find(providerName)!.Provider.ClientId), default,
                 access: capabilities ?? (providerName == ConnectedAccountProviders.Graph ? GraphMailAndCalendar : MailAccountAccess.Read)));
             return Assert.Single(await (await connections(id)).GetStore(providerName).LoadAllAsync(default),
                 a => a.DisplayName == subject).ConnectionId;
