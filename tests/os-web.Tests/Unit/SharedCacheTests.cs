@@ -409,8 +409,12 @@ public sealed class SharedCacheTests
         // Arrange
         using var cache = new CacheHarness(failOpen: true);
         var (shared, scope) = await FailOpenAsync(cache);
-        cache.Time.Advance(FailOpenDistributedCache.BypassWindow);
+        var tick = TimeSpan.FromTicks(1);
+        cache.Time.Advance(FailOpenDistributedCache.BypassWindow - tick);
         cache.Distributed.Unavailable = false;
+        // A request bypassed just before expiry must not restart the bypass window.
+        await shared.GetOrCreateAsync(CacheFeature.MailBody, scope, "m2", _ => ValueTask.FromResult("still source"));
+        cache.Time.Advance(tick);
 
         // Act
         var value = await shared.GetOrCreateAsync(CacheFeature.MailBody, scope, "m3", _ => ValueTask.FromResult("cached again"));

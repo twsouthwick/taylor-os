@@ -24,8 +24,11 @@ namespace TayOs.Tests;
 [Trait("Category", "Unit")]
 public sealed class ServiceDefaultsTests
 {
-    [Fact]
-    public async Task ReadinessReturnsOnlyAggregateStatusWhileLivenessIgnoresDependencies()
+    [Theory]
+    [InlineData("/alive", HttpStatusCode.OK, "Healthy")]
+    [InlineData("/health", HttpStatusCode.ServiceUnavailable, "Unhealthy")]
+    public async Task ReadinessReturnsOnlyAggregateStatusWhileLivenessIgnoresDependencies(
+        string path, HttpStatusCode expectedStatus, string expectedBody)
     {
         // Arrange
         var builder = CreateBuilder();
@@ -38,16 +41,11 @@ public sealed class ServiceDefaultsTests
         using var client = app.GetTestClient();
 
         // Act
-        using var live = await client.GetAsync("/alive");
-        using var ready = await client.GetAsync("/health");
-        var liveBody = await live.Content.ReadAsStringAsync();
-        var readyBody = await ready.Content.ReadAsStringAsync();
+        using var response = await client.GetAsync(path);
 
         // Assert
-        Assert.Equal(HttpStatusCode.OK, live.StatusCode);
-        Assert.Equal("Healthy", liveBody);
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, ready.StatusCode);
-        Assert.Equal("Unhealthy", readyBody);
+        Assert.Equal(expectedStatus, response.StatusCode);
+        Assert.Equal(expectedBody, await response.Content.ReadAsStringAsync());
     }
 
     [Fact]
