@@ -73,6 +73,8 @@ registers through `builder.TayOs.AddX()`. `TayOs.Plugins` gives it:
   provider-requested pause, and when the latest one asked for a reconnect, until the owner reconnects.
   Keep the default account lane and use `JobCoalescing.SameKindAndConnection` so a manual refresh and
   a scheduled one coalesce, and the worker can recheck the pause before running any sync on that account.
+  If a queued or manual sync reaches the worker during a pause, it reports the pause without calling
+  the provider or keeping other jobs waiting on the account lane.
   The scheduler never depends on a provider: it checks only the saved deadline and the bound features.
 - **Conditional account sync.** A provider can return `AccountSyncResult<T>` with updated data, not
   modified, or deferred. It converts headers such as `X-Poll-Interval` and `Retry-After` into a
@@ -82,11 +84,13 @@ registers through `builder.TayOs.AddX()`. `TayOs.Plugins` gives it:
   registered syncs for that account, but never makes a sync run sooner than its configured interval.
   Bind the current grant by revision, open `JobContext.OpenAccountSyncAsync(revision, ct)`, and
   pass its `Cursor` to the provider for conditional requests. Report any `Hints` as soon as the
-  response arrives, including for not-modified or deferred responses. Apply and publish module data
-  only for an updated response, then call `AdvanceCursorAsync` if it supplies a replacement. Cursors
+  response arrives, including for not-modified or deferred responses. Reporting has its own short
+  deadline so cancelling after a provider response doesn't discard a known pause. Apply and publish
+  module data only for an updated response, then call `AdvanceCursorAsync` if it supplies a replacement. Cursors
   are opaque, protected at rest and isolated by owner, connection and sync kind. Reconnecting clears
-  the cursor and pause for that connection. Never include cursor values or raw headers in job payloads,
-  results or logs.
+  the cursor but preserves any active pause for that account. An unreadable cursor is treated as
+  missing so the provider can return a fresh snapshot. Never include cursor values or raw headers
+  in job payloads, results or logs.
 - **Change topics.** Define a module's topics next to its kinds, as `MailChangeTopics.Inbox(alias)`
   and `CalendarChangeTopics.Calendar(alias)` do, and publish with `IOwnerChangePublisher` only
   after the write commits.

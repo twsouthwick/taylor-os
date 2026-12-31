@@ -12,7 +12,7 @@ internal sealed class WorkerJobContext(JobSnapshot job, ITayOsUser user, JobConn
     public override JobResult? PartialResult { get; } = job.Result is null ? null : leases.ReadResult(job);
 
     public override Task<IAccountSyncRun> OpenAccountSyncAsync(Guid grantRevision, CancellationToken ct) =>
-        sync is null ? base.OpenAccountSyncAsync(grantRevision, ct) : sync.OpenAsync(User, Job, grantRevision, ct);
+        sync is null ? base.OpenAccountSyncAsync(grantRevision, ct) : sync.OpenAsync(User, Job, grantRevision, Log, ct);
 
     protected override Task<bool> SaveCheckpointAsync(int checkpoint, int progress, string message, JobResult partialResult,
         CancellationToken cancellationToken) =>

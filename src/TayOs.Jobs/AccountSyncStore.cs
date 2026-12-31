@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
@@ -21,21 +22,54 @@ internal sealed class AccountSyncStore(IConnectedAccountState accounts, IDataPro
     internal static IQueryable<AccountSyncState> Paused(TayOsDbContextBase db, DateTimeOffset now) =>
         db.Set<AccountSyncState>().Where(state => state.NotBeforeUtc > now);
 
+    // Stage the cursor reset in the reconnect transaction. The provider identity and its pause are unchanged.
+    internal static async Task ClearCursorsAsync(TayOsDbContextBase db, string alias, CancellationToken ct)
+    {
+        var states = await db.Set<AccountSyncState>()
+            .Where(state => state.ConnectionAlias == alias && state.ProtectedCursor != null).ToListAsync(ct);
+        foreach (var state in states)
+            state.ProtectedCursor = null;
+    }
+
     public async Task<bool> IsPausedAsync(ITayOsUser user, string alias, CancellationToken ct)
     {
         await using var db = await user.Data.CreateDbContextAsync(ct);
         return await Paused(db, time.GetUtcNow()).AnyAsync(state => state.ConnectionAlias == alias, ct);
     }
 
-    public async Task<IAccountSyncRun> OpenAsync(ITayOsUser user, JobInfo job, Guid revision, CancellationToken ct)
+    public async Task<IAccountSyncRun> OpenAsync(ITayOsUser user, JobInfo job, Guid revision, ILogger log, CancellationToken ct)
     {
         var alias = RequireAlias(job);
         await using var db = await user.Data.CreateDbContextAsync(ct);
         var sealedCursor = await db.Set<AccountSyncState>()
             .Where(state => state.ConnectionAlias == alias && state.Kind == job.Kind && state.GrantRevision == revision)
             .Select(state => state.ProtectedCursor).SingleOrDefaultAsync(ct);
-        return new Run(this, user, job, revision,
-            sealedCursor is null ? null : Protector(job, revision).Unprotect(sealedCursor));
+        string? cursor = null;
+        if (sealedCursor is not null)
+        {
+            try
+            {
+                cursor = Protector(job, revision).Unprotect(sealedCursor);
+            }
+            catch (Exception exception) when (exception is CryptographicException or FormatException)
+            {
+                log.LogWarning("Could not read the stored sync cursor. The provider will be asked for a fresh snapshot.");
+            }
+        }
+        return new Run(this, user, job, revision, cursor);
+    }
+
+    private async Task ReportHintsAsync(ITayOsUser user, JobInfo job, Guid revision, AccountSyncHints hints)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5), time);
+        try
+        {
+            await SaveAsync(user, job, revision, hints, null, deadline.Token);
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+        {
+            throw new JobFailedException("account_sync_timing_timeout", "The provider's sync timing could not be saved in time.");
+        }
     }
 
     private async Task SaveAsync(ITayOsUser user, JobInfo job, Guid revision, AccountSyncHints? hints, string? cursor,
@@ -54,7 +88,8 @@ internal sealed class AccountSyncStore(IConnectedAccountState accounts, IDataPro
 
         await using var scope = await LockedJobContext.OpenAsync(user.Data, ct);
         var db = scope.Db;
-        if (await db.JobOperations.LockLeaseAsync(db, job.Lease, ct) != JobLeaseState.Held)
+        var lease = await db.JobOperations.LockLeaseAsync(db, job.Lease, ct);
+        if (lease != JobLeaseState.Held && !(cursor is null && lease == JobLeaseState.CancelRequested))
             throw new OperationCanceledException("The account sync lost its job lease.", ct);
         if (!await accounts.Query(db).AnyAsync(account => account.Alias == alias && account.Revision == revision, ct))
             throw new JobFailedException("account_sync_grant_changed", "The account connection changed. Queue a new sync.");
@@ -69,7 +104,6 @@ internal sealed class AccountSyncStore(IConnectedAccountState accounts, IDataPro
         else if (state.GrantRevision != revision)
         {
             state.GrantRevision = revision;
-            state.NotBeforeUtc = null;
             state.ProtectedCursor = null;
         }
 
@@ -92,10 +126,10 @@ internal sealed class AccountSyncStore(IConnectedAccountState accounts, IDataPro
         [JsonIgnore]
         public string? Cursor { get; } = cursor;
 
-        public Task ReportHintsAsync(AccountSyncHints hints, CancellationToken ct)
+        public Task ReportHintsAsync(AccountSyncHints hints)
         {
             ArgumentNullException.ThrowIfNull(hints);
-            return store.SaveAsync(user, job, revision, hints, null, ct);
+            return store.ReportHintsAsync(user, job, revision, hints);
         }
 
         public Task AdvanceCursorAsync(string cursor, CancellationToken ct)
