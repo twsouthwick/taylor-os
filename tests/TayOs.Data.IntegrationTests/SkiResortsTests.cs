@@ -20,162 +20,82 @@ public sealed class SkiResortsTests(PostgresFixture postgres)
     private static readonly NewSkiResort Crystal = new("Crystal Mountain", 46.93, -121.47, null, null);
 
     [PostgresFact]
-    public async Task ResortsAreSavedPrivatelyInTheOrderTheyWereAdded()
+    public async Task ResortsPersistPrivatelyInTheOrderTheyWereAddedAndCanBeRenamedAndRemoved()
     {
         // Arrange
         await using var database = await postgres.CreateEmptyAsync();
         await using var owners = await TwoOwners.OpenAsync(database);
-        var aliceResorts = owners.Alice.SavedSkiResorts;
+        var (resorts, bobResorts) = (owners.Alice.SavedSkiResorts, owners.Bob.SavedSkiResorts);
+        var added = new[]
+        {
+            (await resorts.AddAsync(Stevens with { Name = "  Stevens Pass " }, default)).Outcome,
+            (await resorts.AddAsync(Crystal, default)).Outcome,
+            (await resorts.AddAsync(Crystal with { Name = "Crystal again" }, default)).Outcome,
+        };
+        var saved = await resorts.ListAsync(default);
+        var bobSaw = await bobResorts.ListAsync(default);
+        var bobChanged = new[] { await bobResorts.RenameAsync(saved[0].Id, "Mine", default), await bobResorts.RemoveAsync(saved[0].Id, default) };
+        var renamed = await resorts.RenameAsync(saved[0].Id, " Stevens ", default);
 
         // Act
-        var outcomes = new[]
-        {
-            (await aliceResorts.AddAsync(Stevens with { Name = "  Stevens Pass " }, default)).Outcome,
-            (await aliceResorts.AddAsync(Crystal, default)).Outcome,
-            (await aliceResorts.AddAsync(Crystal with { Name = "Crystal again" }, default)).Outcome,
-        };
+        var (removed, removedAgain) = (await resorts.RemoveAsync(saved[1].Id, default), await resorts.RemoveAsync(saved[1].Id, default));
 
         // Assert
-        Assert.All(outcomes, outcome => Assert.Equal(AddSkiResortResult.Added, outcome));
-        var saved = await aliceResorts.ListAsync(default);
+        Assert.All(added, outcome => Assert.Equal(AddSkiResortResult.Added, outcome));
         Assert.Equal(
             [("Stevens Pass", 47.74, -121.09, (double?)1241, Stevens.Link), ("Crystal Mountain", 46.93, -121.47, null, null),
                 ("Crystal again", 46.93, -121.47, null, null)],
             saved.Select(resort => (resort.Name, resort.Latitude, resort.Longitude, resort.Elevation, resort.Link)));
-        Assert.Equal(saved.Select(resort => resort.Id), (await owners.Alice.SkiResorts.ListAsync(default)).Select(resort => resort.Id));
-        Assert.Empty(await owners.Bob.SavedSkiResorts.ListAsync(default));
-        Assert.Empty(await owners.Bob.SkiResorts.ListAsync(default));
-        Assert.Equal(saved.Select(resort => (owners.AliceId, resort.Id)), owners.Published.Changes);
-    }
-
-    [PostgresFact]
-    public async Task AnotherOwnerCannotRenameOrRemoveAResort()
-    {
-        // Arrange
-        await using var database = await postgres.CreateEmptyAsync();
-        await using var owners = await TwoOwners.OpenAsync(database);
-        await owners.Alice.SavedSkiResorts.AddAsync(Stevens, default);
-        var resortId = Assert.Single(await owners.Alice.SavedSkiResorts.ListAsync(default)).Id;
-        var bobResorts = owners.Bob.SavedSkiResorts;
-
-        // Act
-        var changed = new[] { await bobResorts.RenameAsync(resortId, "Mine", default), await bobResorts.RemoveAsync(resortId, default) };
-
-        // Assert
-        Assert.Equal([false, false], changed);
-        Assert.Equal("Stevens Pass", Assert.Single(await owners.Alice.SavedSkiResorts.ListAsync(default)).Name);
-        Assert.Equal([(owners.AliceId, resortId)], owners.Published.Changes);
-    }
-
-    [PostgresFact]
-    public async Task ARenamedResortKeepsItsPlaceAndLink()
-    {
-        // Arrange
-        await using var database = await postgres.CreateEmptyAsync();
-        await using var owners = await TwoOwners.OpenAsync(database);
-        var resorts = owners.Alice.SavedSkiResorts;
-        await resorts.AddAsync(Stevens, default);
-        await resorts.AddAsync(Crystal, default);
-        var saved = await resorts.ListAsync(default);
-
-        // Act
-        var renamed = await resorts.RenameAsync(saved[0].Id, " Stevens ", default);
-
-        // Assert
-        Assert.True(renamed);
+        Assert.Empty(bobSaw);
+        Assert.Equal([false, false], bobChanged);
+        Assert.Equal((true, true, false), (renamed, removed, removedAgain));
         var listed = await resorts.ListAsync(default);
-        Assert.Equal([("Stevens", Stevens.Link), ("Crystal Mountain", null)], listed.Select(resort => (resort.Name, resort.Link)));
-        Assert.Equal([(saved[0].Id, "Stevens"), (saved[1].Id, "Crystal Mountain")],
+        Assert.Equal([("Stevens", Stevens.Link), ("Crystal again", null)], listed.Select(resort => (resort.Name, resort.Link)));
+        Assert.Equal([(saved[0].Id, "Stevens"), (saved[2].Id, "Crystal again")],
             (await owners.Alice.SkiResorts.ListAsync(default)).Select(resort => (resort.Id, resort.Name)));
-        Assert.Equal((owners.AliceId, saved[0].Id), owners.Published.Changes[^1]);
+        Assert.Empty(await owners.Bob.SkiResorts.ListAsync(default));
+        var alice = owners.AliceId;
+        Assert.Equal(
+            [(alice, saved[0].Id), (alice, saved[1].Id), (alice, saved[2].Id), (alice, saved[0].Id), (alice, saved[1].Id)],
+            owners.Published.Changes);
     }
 
     [PostgresFact]
-    public async Task ARemovedResortLeavesTheSavedListAndItsHostOnce()
+    public async Task EachOwnerCanSaveAtMostTwelveResortsAndInvalidResortsAreRejected()
     {
         // Arrange
         await using var database = await postgres.CreateEmptyAsync();
         await using var owners = await TwoOwners.OpenAsync(database);
-        var resorts = owners.Alice.SavedSkiResorts;
-        await resorts.AddAsync(Stevens, default);
-        await resorts.AddAsync(Crystal, default);
-        await resorts.AddAsync(Crystal with { Name = "Crystal again" }, default);
-        var saved = await resorts.ListAsync(default);
-
-        // Act
-        var removed = await resorts.RemoveAsync(saved[1].Id, default);
-
-        // Assert
-        Assert.True(removed);
-        Assert.False(await resorts.RemoveAsync(saved[1].Id, default));
-        Assert.Equal(["Stevens Pass", "Crystal again"], (await resorts.ListAsync(default)).Select(resort => resort.Name));
-        Assert.Equal([saved[0].Id, saved[2].Id], (await owners.Alice.SkiResorts.ListAsync(default)).Select(resort => resort.Id));
-        Assert.Equal((owners.AliceId, saved[1].Id), owners.Published.Changes[^1]);
-    }
-
-    [PostgresTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task TheTwelveResortLimitAppliesToEachOwner(bool anotherOwner)
-    {
-        // Arrange
-        await using var database = await postgres.CreateEmptyAsync();
-        await using var owners = await TwoOwners.OpenAsync(database);
+        var (resorts, bobResorts) = (owners.Alice.SavedSkiResorts, owners.Bob.SavedSkiResorts);
+        var filled = new List<AddSkiResortResult>();
         for (var index = 1; index <= ISkiResorts.MaxResorts; index++)
-            await owners.Alice.SavedSkiResorts.AddAsync(Crystal with { Name = $"Resort {index}" }, default);
-        var resorts = (anotherOwner ? owners.Bob : owners.Alice).SavedSkiResorts;
-
-        // Act
-        var added = await resorts.AddAsync(Stevens, default);
-
-        // Assert
-        Assert.Equal(anotherOwner ? AddSkiResortResult.Added : AddSkiResortResult.LimitReached, added.Outcome);
-        Assert.Equal(ISkiResorts.MaxResorts, (await owners.Alice.SavedSkiResorts.ListAsync(default)).Count);
-        Assert.Equal(ISkiResorts.MaxResorts + (anotherOwner ? 1 : 0), owners.Published.Changes.Count);
-    }
-
-    [PostgresFact]
-    public async Task RemovingAResortAtTheLimitMakesRoomForAnother()
-    {
-        // Arrange
-        await using var database = await postgres.CreateEmptyAsync();
-        await using var owners = await TwoOwners.OpenAsync(database);
-        var resorts = owners.Alice.SavedSkiResorts;
-        for (var index = 1; index <= ISkiResorts.MaxResorts; index++)
-            await resorts.AddAsync(Crystal with { Name = $"Resort {index}" }, default);
-        await resorts.RemoveAsync((await resorts.ListAsync(default))[0].Id, default);
-
-        // Act
-        var added = await resorts.AddAsync(Stevens, default);
-
-        // Assert
-        Assert.Equal(AddSkiResortResult.Added, added.Outcome);
-        var listed = await resorts.ListAsync(default);
-        Assert.Equal(ISkiResorts.MaxResorts, listed.Count);
-        Assert.Equal("Stevens Pass", listed[^1].Name);
-    }
-
-    [PostgresTheory]
-    [InlineData("insecure link")]
-    [InlineData("long name")]
-    [InlineData("blank rename")]
-    public async Task InvalidResortsAndNamesAreRejected(string invalid)
-    {
-        // Arrange
-        await using var database = await postgres.CreateEmptyAsync();
-        await using var owners = await TwoOwners.OpenAsync(database);
-        var resorts = owners.Alice.SavedSkiResorts;
-        await resorts.AddAsync(Crystal, default);
-        var savedId = Assert.Single(await resorts.ListAsync(default)).Id;
-        Func<Task> save = invalid switch
+            filled.Add((await resorts.AddAsync(Crystal with { Name = $"Resort {index}" }, default)).Outcome);
+        var overLimit = (await resorts.AddAsync(Stevens, default)).Outcome;
+        var bobAdded = (await bobResorts.AddAsync(Stevens, default)).Outcome;
+        var countAtLimit = (await resorts.ListAsync(default)).Count;
+        var publishedAtLimit = owners.Published.Changes.Count;
+        var first = (await resorts.ListAsync(default))[0];
+        var invalid = new[]
         {
-            "insecure link" => () => resorts.AddAsync(Stevens with { Link = new("http://www.stevenspass.com/") }, default),
-            "long name" => () => resorts.AddAsync(Stevens with { Name = new string('n', SkiResortRules.MaxNameLength + 1) }, default),
-            _ => () => resorts.RenameAsync(savedId, " ", default),
+            await Record.ExceptionAsync(() => resorts.AddAsync(Stevens with { Link = new("http://www.stevenspass.com/") }, default)),
+            await Record.ExceptionAsync(() =>
+                bobResorts.AddAsync(Stevens with { Name = new string('n', SkiResortRules.MaxNameLength + 1) }, default)),
+            await Record.ExceptionAsync(() => resorts.RenameAsync(first.Id, " ", default)),
         };
+        var removed = await resorts.RemoveAsync(first.Id, default);
 
-        // Act & Assert
-        await Assert.ThrowsAsync<ArgumentException>(save);
+        // Act
+        var addedAfterRemoval = (await resorts.AddAsync(Stevens, default)).Outcome;
+
+        // Assert
+        Assert.All(filled, outcome => Assert.Equal(AddSkiResortResult.Added, outcome));
+        Assert.Equal((AddSkiResortResult.LimitReached, AddSkiResortResult.Added), (overLimit, bobAdded));
+        Assert.Equal((ISkiResorts.MaxResorts, ISkiResorts.MaxResorts + 1), (countAtLimit, publishedAtLimit));
+        Assert.All(invalid, error => Assert.IsType<ArgumentException>(error));
+        Assert.True(removed);
+        Assert.Equal(AddSkiResortResult.Added, addedAfterRemoval);
+        Assert.Equal("Stevens Pass", (await resorts.ListAsync(default))[^1].Name);
+        Assert.Single(await bobResorts.ListAsync(default));
     }
 
     [PostgresFact]

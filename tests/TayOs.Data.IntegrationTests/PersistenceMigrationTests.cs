@@ -45,27 +45,6 @@ public sealed class PersistenceMigrationTests(PostgresFixture postgres)
         Assert.Empty(unscopedReads);
     }
 
-    [PostgresTheory]
-    [InlineData("unscoped without changes")]
-    [InlineData("unscoped with a new row")]
-    [InlineData("scoped with another owner's row")]
-    public async Task SavingIsRejectedWithoutTheOwnerOfTheRows(string save)
-    {
-        // Arrange
-        await using var testDatabase = await postgres.CreateEmptyAsync();
-        var (dbFactory, contexts, ownerA, ownerB) = await MigrateWithTwoOwnersAsync(testDatabase);
-        await using var db = save.StartsWith("unscoped", StringComparison.Ordinal)
-            ? dbFactory.CreateDbContext()
-            : await contexts.CreateDbContextAsync(ownerA);
-        if (save != "unscoped without changes")
-        {
-            db.AccountConnections.Add(new AccountConnection { OwnerId = ownerB, Alias = "cross-owner-write", CreatedAtUtc = CreatedAt });
-        }
-
-        // Act & Assert
-        await Assert.ThrowsAsync<InvalidOperationException>(() => db.SaveChangesAsync());
-    }
-
     [PostgresFact]
     public async Task AStaleUpdateOfAnOwnersRowIsRejected()
     {

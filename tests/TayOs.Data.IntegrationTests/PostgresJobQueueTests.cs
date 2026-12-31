@@ -236,8 +236,8 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         await SaveJobsAsync(test, test.OtherOwnerId,
             [SourceJob(sync, "personal", WorkItemStatus.Completed), SourceJob(digest, null, WorkItemStatus.Completed)]);
         await SaveJobsAsync(test, test.OwnerId,
-            [.. Enumerable.Range(0, 51).Select(_ => SourceJob(JobKind.AnalyzeDashboard, null, WorkItemStatus.Completed)),
-                SourceJob(sync, "personal", WorkItemStatus.Queued), SourceJob(digest, null, WorkItemStatus.Running)]);
+            [.. Enumerable.Range(0, 51).Select(_ => SourceJob(JobKind.AnalyzeDashboard, null, WorkItemStatus.Completed, hoursLater: 1)),
+                SourceJob(sync, "personal", WorkItemStatus.Queued, hoursLater: 1), SourceJob(digest, null, WorkItemStatus.Running, hoursLater: 1)]);
 
         // Act
         var (syncStatuses, digestStatuses) = (await test.Queue.ReadLatestTerminalStatusesAsync(sync, default),
@@ -257,8 +257,8 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         await using var test = await JobTest.CreateAsync(postgres);
         var digest = NewsJobKinds.DigestNews;
         await SaveJobsAsync(test, test.OwnerId, [SourceJob(digest, null, WorkItemStatus.Failed)]);
-        await SaveJobsAsync(test, test.OwnerId, [SourceJob(digest, null, WorkItemStatus.Running)]);
-        await SaveJobsAsync(test, test.OwnerId, [SourceJob(digest, null, WorkItemStatus.Completed)]);
+        await SaveJobsAsync(test, test.OwnerId, [SourceJob(digest, null, WorkItemStatus.Running, hoursLater: 1)]);
+        await SaveJobsAsync(test, test.OwnerId, [SourceJob(digest, null, WorkItemStatus.Completed, hoursLater: 1)]);
 
         // Act
         var statuses = await test.Queue.ReadLatestTerminalStatusesAsync(digest, default);
@@ -290,30 +290,21 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         Assert.Null(latestCancelled);
     }
 
-    [PostgresFact]
-    public async Task RetryingAFailedDigestWhileAnotherIsActiveIsAcknowledgedAsThatJob()
-    {
-        // Arrange
-        await using var test = await JobTest.CreateAsync(postgres);
-        var (failed, active) = await FailADigestThenStartAnotherAsync(test);
-
-        // Act
-        var retry = await test.Queue.RetryAsync(failed.Id, default);
-
-        // Assert
-        Assert.Equal(active.Id, retry?.Id);
-    }
-
-    [PostgresFact]
-    public async Task RetryingAgainAfterTheAcknowledgedDigestFinishesStillReturnsThatJob()
+    [PostgresTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RetryingAFailedDigestWhileAnotherIsActiveIsAcknowledgedAsThatJob(bool activeFinished)
     {
         // Arrange
         await using var test = await JobTest.CreateAsync(postgres);
         var systemJobs = test.CreateSystemJobs(3);
         var (failed, active) = await FailADigestThenStartAnotherAsync(test);
         await test.Queue.RetryAsync(failed.Id, default);
-        var running = Assert.IsType<JobSnapshot>(await systemJobs.ClaimAsync(default));
-        await systemJobs.FinishAsync(running, WorkItemStatus.Completed, "Done.", null, null, TimeSpan.Zero, default);
+        if (activeFinished)
+        {
+            var running = Assert.IsType<JobSnapshot>(await systemJobs.ClaimAsync(default));
+            await systemJobs.FinishAsync(running, WorkItemStatus.Completed, "Done.", null, null, TimeSpan.Zero, default);
+        }
 
         // Act
         var retry = await test.Queue.RetryAsync(failed.Id, default);
@@ -499,22 +490,6 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
-    public async Task AFinishThatRequiresCancellationFailsUntilTheOwnerCancels()
-    {
-        // Arrange
-        await using var test = await JobTest.CreateAsync(postgres);
-        var running = await ClaimACheckpointedJobAsync(test);
-
-        // Act
-        var finished = await test.SystemJobs.FinishAsync(running, WorkItemStatus.Failed, "Lease lost.", null, null,
-            TimeSpan.Zero, default, requireCancellation: true);
-
-        // Assert
-        Assert.False(finished);
-        Assert.Equal(WorkItemStatus.Running, (await test.Queue.GetAsync(running.Id, default))?.Status);
-    }
-
-    [PostgresFact]
     public async Task CancellingARunningJobSignalsItsCurrentLeaseAndStopsRenewal()
     {
         // Arrange
@@ -531,23 +506,29 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         Assert.False(await test.SystemJobs.RenewAsync(running, default));
     }
 
-    [PostgresFact]
-    public async Task FinalizingACancelledJobKeepsItsLastCheckpoint()
+    [PostgresTheory]
+    [InlineData(false, WorkItemStatus.Running)]
+    [InlineData(true, WorkItemStatus.Cancelled)]
+    public async Task AFinishThatRequiresCancellationAppliesOnlyAfterTheOwnerCancelsAndKeepsTheLastCheckpoint(
+        bool ownerCancelled, WorkItemStatus expected)
     {
         // Arrange
         await using var test = await JobTest.CreateAsync(postgres);
         var running = await ClaimACheckpointedJobAsync(test);
-        await test.Queue.CancelAsync(running.Id, default);
+        if (ownerCancelled)
+        {
+            await test.Queue.CancelAsync(running.Id, default);
+        }
 
         // Act
         var finished = await test.SystemJobs.FinishAsync(running, WorkItemStatus.Failed, "Stopped.", null,
             Partial with { SuccessfulSteps = 2 }, TimeSpan.Zero, default, requireCancellation: true);
 
         // Assert
-        Assert.True(finished);
-        var cancelled = Assert.IsType<JobSnapshot>(await test.Queue.GetAsync(running.Id, default));
-        Assert.Equal((WorkItemStatus.Cancelled, 1, 50), (cancelled.Status, cancelled.Checkpoint, cancelled.Progress));
-        Assert.Equal(1, test.Queue.ReadResult(cancelled)!.SuccessfulSteps);
+        Assert.Equal(ownerCancelled, finished);
+        var job = Assert.IsType<JobSnapshot>(await test.Queue.GetAsync(running.Id, default));
+        Assert.Equal((expected, 1, 50), (job.Status, job.Checkpoint, job.Progress));
+        Assert.Equal(1, test.Queue.ReadResult(job)!.SuccessfulSteps);
     }
 
     [PostgresFact]
@@ -603,20 +584,23 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
-    public async Task AnExplicitRetryOfAFailedJobKeepsItsCheckpointForItsOwnerOnly()
+    public async Task AnExplicitRetryOfAFailedJobKeepsItsCheckpointForItsOwnerOnlyAndQueuesBehindWaitingWork()
     {
         // Arrange
         await using var test = await JobTest.CreateAsync(postgres);
         var first = await RetryAfterATransientFailureAsync(test);
+        var behind = await test.EnqueueAsync("behind", "personal");
         var resumed = Assert.IsType<JobSnapshot>(await test.SystemJobs.ClaimAsync(default));
         await test.SystemJobs.FinishAsync(resumed, WorkItemStatus.Failed, "Retry limit reached.", "transient_failure",
             null, TimeSpan.Zero, default);
-
-        // Act
         var (otherRetry, retry, again) = (await test.QueueFor(test.OtherOwnerId).RetryAsync(first.Id, default),
             await test.Queue.RetryAsync(first.Id, default), await test.Queue.RetryAsync(first.Id, default));
 
+        // Act
+        var next = await test.SystemJobs.ClaimAsync(default);
+
         // Assert
+        Assert.Equal(behind.Id, next?.Id);
         Assert.Null(otherRetry);
         var job = Assert.IsType<JobSnapshot>(retry);
         Assert.NotEqual(first.Id, job.Id);
@@ -630,7 +614,7 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
     private static readonly TabWorkRequest ClassifyRequest =
         new("first", "mail", "First", Kind: MailJobKinds.ClassifyMessages, ConnectionAlias: "personal");
 
-    // Source jobs are stamped with one instant, so the newest is the one saved last.
+    // Source jobs are stamped with this instant, plus any hours later a test asks for.
     private static readonly DateTimeOffset SourceJobTime = new(2026, 12, 21, 0, 0, 0, TimeSpan.Zero);
 
     private static TabWorkRequest Digest(string id) => new(id, "messages", "Refresh Messages digest", Kind: MailJobKinds.DigestMessages);
@@ -641,12 +625,16 @@ public sealed class PostgresJobQueueTests(PostgresFixture postgres)
         .. new ServiceCollection().AddTestModuleJob().BuildServiceProvider().GetServices<JobRegistration>(),
     ];
 
-    private static Job SourceJob(JobKind kind, string? alias, WorkItemStatus status) => new()
+    private static Job SourceJob(JobKind kind, string? alias, WorkItemStatus status, int hoursLater = 0)
     {
-        Id = Guid.NewGuid(), ExecutionId = Guid.NewGuid(), IdempotencyKey = Guid.NewGuid().ToString("N"),
-        Kind = kind, ConnectionAlias = alias, Lane = alias ?? ":test", Status = status, Payload = "{}",
-        CreatedAt = SourceJobTime, UpdatedAt = SourceJobTime, AvailableAt = SourceJobTime,
-    };
+        var time = SourceJobTime.AddHours(hoursLater);
+        return new()
+        {
+            Id = Guid.NewGuid(), ExecutionId = Guid.NewGuid(), IdempotencyKey = Guid.NewGuid().ToString("N"),
+            Kind = kind, ConnectionAlias = alias, Lane = alias ?? ":test", Status = status, Payload = "{}",
+            CreatedAt = time, UpdatedAt = time, AvailableAt = time,
+        };
+    }
 
     private static async Task SaveJobsAsync(JobTest test, Guid owner, Job[] jobs)
     {

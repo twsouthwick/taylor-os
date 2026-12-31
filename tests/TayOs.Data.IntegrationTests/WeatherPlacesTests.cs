@@ -19,186 +19,84 @@ public sealed class WeatherPlacesTests(PostgresFixture postgres)
     private static readonly WeatherLocation Maine = new(2, "Portland", "Maine", "United States", 43.66, -70.26);
 
     [PostgresFact]
-    public async Task TheFirstSavedPlaceIsTheDefaultAndEachPlaceIsSavedOncePerOwner()
+    public async Task PlacesPersistPrivatelyAndDeletingTheDefaultDoesNotPickAnother()
     {
         // Arrange
         await using var database = await postgres.CreateEmptyAsync();
         await using var owners = await TwoOwners.OpenAsync(database);
-        var places = owners.Alice.SavedWeatherPlaces;
-
-        // Act
-        var outcomes = new[]
-        {
-            await places.SaveAsync(Oregon, default), await places.SaveAsync(Maine, default), await places.SaveAsync(Oregon, default),
-        };
-
-        // Assert
-        Assert.Equal([SaveWeatherPlaceResult.SavedAsDefault, SaveWeatherPlaceResult.Saved, SaveWeatherPlaceResult.AlreadySaved], outcomes);
-        Assert.Equal([new SavedWeatherPlace(Oregon, null, true), new SavedWeatherPlace(Maine, null, false)], await ListAsync(places));
-        Assert.Empty(await owners.Bob.SavedWeatherPlaces.ListAsync(default));
-        Assert.Equal([owners.AliceId, owners.AliceId], owners.Published.Owners);
-    }
-
-    [PostgresFact]
-    public async Task AnotherOwnerCannotChangeAPlaceItHasNotSaved()
-    {
-        // Arrange
-        await using var database = await postgres.CreateEmptyAsync();
-        await using var owners = await TwoOwners.OpenAsync(database);
-        await owners.Alice.SavedWeatherPlaces.SaveAsync(Oregon, default);
-        var bobPlaces = owners.Bob.SavedWeatherPlaces;
-
-        // Act
-        var changed = new[]
+        var (places, bobPlaces) = (owners.Alice.SavedWeatherPlaces, owners.Bob.SavedWeatherPlaces);
+        var firstSave = await places.SaveAsync(Oregon, default);
+        var firstIsDefault = Assert.Single(await places.ListAsync(default)).IsDefault;
+        var laterSaves = new[] { await places.SaveAsync(Maine, default), await places.SaveAsync(Oregon, default) };
+        var bobSaw = await bobPlaces.ListAsync(default);
+        var bobChanged = new[]
         {
             await bobPlaces.RenameAsync(Oregon.Id, "Not mine", default), await bobPlaces.SetDefaultAsync(Oregon.Id, default),
             await bobPlaces.RemoveAsync(Oregon.Id, default),
         };
-
-        // Assert
-        Assert.Equal([false, false, false], changed);
-        Assert.Equal(new SavedWeatherPlace(Oregon, null, true), Assert.Single(await ListAsync(owners.Alice.SavedWeatherPlaces)));
-        Assert.Equal([owners.AliceId], owners.Published.Owners);
-    }
-
-    [PostgresFact]
-    public async Task AnotherOwnerSavesTheSameLocationAsItsOwnDefaultAndSource()
-    {
-        // Arrange
-        await using var database = await postgres.CreateEmptyAsync();
-        await using var owners = await TwoOwners.OpenAsync(database);
-        await owners.Alice.SavedWeatherPlaces.SaveAsync(Oregon, default);
+        var bobSave = await bobPlaces.SaveAsync(Oregon, default);
+        var changed = new[]
+        {
+            await bobPlaces.SetDefaultAsync(Oregon.Id, default), await places.RenameAsync(Oregon.Id, "  Home  ", default),
+            await places.SetDefaultAsync(Oregon.Id, default), await places.SetDefaultAsync(Maine.Id, default),
+        };
+        var (aliceBefore, bobBefore) = (await ListAsync(places), await ListAsync(bobPlaces));
+        var revisions = (await places.ListAsync(default)).Concat(await bobPlaces.ListAsync(default)).Select(place => place.Revision).ToArray();
+        var maineRevision = Assert.Single(await places.ListAsync(default), place => place.Location == Maine).Revision;
+        var removed = await places.RemoveAsync(Maine.Id, default);
+        var (aliceAfterRemoval, bobAfterRemoval) = (await ListAsync(places), await ListAsync(bobPlaces));
 
         // Act
-        var saved = await owners.Bob.SavedWeatherPlaces.SaveAsync(Oregon, default);
+        var resave = await places.SaveAsync(Maine, default);
 
         // Assert
-        Assert.Equal(SaveWeatherPlaceResult.SavedAsDefault, saved);
-        var bobPlace = Assert.Single(await owners.Bob.SavedWeatherPlaces.ListAsync(default));
-        var alicePlace = Assert.Single(await owners.Alice.SavedWeatherPlaces.ListAsync(default));
-        Assert.Equal((Oregon, true), (bobPlace.Location, bobPlace.IsDefault));
-        Assert.NotEqual(Guid.Empty, bobPlace.Revision);
-        Assert.NotEqual(alicePlace.Revision, bobPlace.Revision);
-        Assert.Equal([owners.AliceId, owners.BobId], owners.Published.Owners);
-    }
-
-    [PostgresFact]
-    public async Task RenamingAPlaceSavesTheTrimmedName()
-    {
-        // Arrange
-        await using var database = await postgres.CreateEmptyAsync();
-        await using var owners = await TwoOwners.OpenAsync(database);
-        var places = owners.Alice.SavedWeatherPlaces;
-        await places.SaveAsync(Oregon, default);
-
-        // Act
-        var renamed = await places.RenameAsync(Oregon.Id, "  Home  ", default);
-
-        // Assert
-        Assert.True(renamed);
-        Assert.Equal(new SavedWeatherPlace(Oregon, "Home", true), Assert.Single(await ListAsync(places)));
-        Assert.Equal([owners.AliceId, owners.AliceId], owners.Published.Owners);
-    }
-
-    [PostgresFact]
-    public async Task SettingADefaultMovesItFromTheOtherPlace()
-    {
-        // Arrange
-        await using var database = await postgres.CreateEmptyAsync();
-        await using var owners = await TwoOwners.OpenAsync(database);
-        var places = owners.Alice.SavedWeatherPlaces;
-        await places.SaveAsync(Oregon, default);
-        await places.SaveAsync(Maine, default);
-
-        // Act
-        var set = await places.SetDefaultAsync(Maine.Id, default);
-
-        // Assert
-        Assert.True(set);
-        Assert.Equal([new SavedWeatherPlace(Maine, null, true), new SavedWeatherPlace(Oregon, null, false)], await ListAsync(places));
-        var revisions = (await places.ListAsync(default)).Select(place => place.Revision).ToArray();
+        Assert.Equal((SaveWeatherPlaceResult.SavedAsDefault, true), (firstSave, firstIsDefault));
+        Assert.Equal([SaveWeatherPlaceResult.Saved, SaveWeatherPlaceResult.AlreadySaved], laterSaves);
+        Assert.Empty(bobSaw);
+        Assert.Equal([false, false, false], bobChanged);
+        Assert.Equal(SaveWeatherPlaceResult.SavedAsDefault, bobSave);
+        Assert.All(changed, Assert.True);
+        Assert.Equal([new SavedWeatherPlace(Maine, null, true), new SavedWeatherPlace(Oregon, "Home", false)], aliceBefore);
+        Assert.Equal(new SavedWeatherPlace(Oregon, null, true), Assert.Single(bobBefore));
         Assert.DoesNotContain(Guid.Empty, revisions);
         Assert.Equal(revisions.Length, revisions.Distinct().Count());
-        Assert.Equal([owners.AliceId, owners.AliceId, owners.AliceId], owners.Published.Owners);
-    }
-
-    [PostgresFact]
-    public async Task RemovingTheDefaultPlaceDoesNotPickAnother()
-    {
-        // Arrange
-        await using var database = await postgres.CreateEmptyAsync();
-        await using var owners = await TwoOwners.OpenAsync(database);
-        var places = owners.Alice.SavedWeatherPlaces;
-        await places.SaveAsync(Oregon, default);
-        await places.SaveAsync(Maine, default);
-        await places.SetDefaultAsync(Maine.Id, default);
-        await owners.Bob.SavedWeatherPlaces.SaveAsync(Maine, default);
-
-        // Act
-        var removed = await places.RemoveAsync(Maine.Id, default);
-
-        // Assert
         Assert.True(removed);
-        Assert.Equal(new SavedWeatherPlace(Oregon, null, false), Assert.Single(await ListAsync(places)));
-        Assert.True(Assert.Single(await owners.Bob.SavedWeatherPlaces.ListAsync(default)).IsDefault);
-        Assert.Equal(owners.AliceId, owners.Published.Owners[^1]);
-    }
-
-    [PostgresFact]
-    public async Task SavingARemovedPlaceAgainMakesItTheDefaultWithANewRevision()
-    {
-        // Arrange
-        await using var database = await postgres.CreateEmptyAsync();
-        await using var owners = await TwoOwners.OpenAsync(database);
-        var places = owners.Alice.SavedWeatherPlaces;
-        await places.SaveAsync(Maine, default);
-        var removedRevision = Assert.Single(await places.ListAsync(default)).Revision;
-        await places.RemoveAsync(Maine.Id, default);
-
-        // Act
-        var saved = await places.SaveAsync(Maine, default);
-
-        // Assert
-        Assert.Equal(SaveWeatherPlaceResult.SavedAsDefault, saved);
-        var resaved = Assert.Single(await places.ListAsync(default));
-        Assert.Equal((Maine, true), (resaved.Location, resaved.IsDefault));
+        Assert.Equal(new SavedWeatherPlace(Oregon, "Home", false), Assert.Single(aliceAfterRemoval));
+        Assert.True(Assert.Single(bobAfterRemoval).IsDefault);
+        // Oregon is still saved, so a place is the default only because none is.
+        Assert.Equal(SaveWeatherPlaceResult.SavedAsDefault, resave);
+        var resaved = Assert.Single(await places.ListAsync(default), place => place.IsDefault);
+        Assert.Equal(Maine, resaved.Location);
         // Saving the same location again is a new source for agent approvals.
-        Assert.NotEqual(removedRevision, resaved.Revision);
+        Assert.NotEqual(maineRevision, resaved.Revision);
+        var (alice, bob) = (owners.AliceId, owners.BobId);
+        Assert.Equal([alice, alice, bob, bob, alice, alice, alice, alice, alice], owners.Published.Owners);
     }
 
     [PostgresFact]
-    public async Task ChoosingAUnitSavesItOnlyForThatOwner()
-    {
-        // Arrange
-        await using var database = await postgres.CreateEmptyAsync();
-        await using var owners = await TwoOwners.OpenAsync(database);
-
-        // Act
-        var changed = await owners.Alice.SavedWeatherPlaces.SetUnitAsync(TemperatureUnit.Fahrenheit, default);
-
-        // Assert
-        Assert.True(changed);
-        Assert.Equal(TemperatureUnit.Fahrenheit, await owners.Alice.SavedWeatherPlaces.ReadUnitAsync(default));
-        Assert.Null(await owners.Bob.SavedWeatherPlaces.ReadUnitAsync(default));
-    }
-
-    [PostgresTheory]
-    [InlineData(TemperatureUnit.Fahrenheit, false)]
-    [InlineData(TemperatureUnit.Celsius, true)]
-    public async Task ChoosingAUnitAgainReportsWhetherItChanged(TemperatureUnit unit, bool expected)
+    public async Task UnitPreferenceIsPrivateAndUnsetUntilChosen()
     {
         // Arrange
         await using var database = await postgres.CreateEmptyAsync();
         await using var owners = await TwoOwners.OpenAsync(database);
         var places = owners.Alice.SavedWeatherPlaces;
-        await places.SetUnitAsync(TemperatureUnit.Fahrenheit, default);
+        var initially = await places.ReadUnitAsync(default);
+        var chosen = new[]
+        {
+            await places.SetUnitAsync(TemperatureUnit.Fahrenheit, default), await places.SetUnitAsync(TemperatureUnit.Fahrenheit, default),
+        };
+        var (aliceUnit, bobUnit) = (await places.ReadUnitAsync(default), await owners.Bob.SavedWeatherPlaces.ReadUnitAsync(default));
 
         // Act
-        var changed = await places.SetUnitAsync(unit, default);
+        var changed = await places.SetUnitAsync(TemperatureUnit.Celsius, default);
 
         // Assert
-        Assert.Equal(expected, changed);
-        Assert.Equal(unit, await places.ReadUnitAsync(default));
+        Assert.Null(initially);
+        Assert.Equal([true, false], chosen);
+        Assert.Equal(TemperatureUnit.Fahrenheit, aliceUnit);
+        Assert.Null(bobUnit);
+        Assert.True(changed);
+        Assert.Equal(TemperatureUnit.Celsius, await places.ReadUnitAsync(default));
     }
 
     [PostgresFact]
