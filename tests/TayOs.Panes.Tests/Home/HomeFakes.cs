@@ -34,8 +34,8 @@ internal static class HomeFakes
     }
 
     public static HomeEntity Entity(string id, string name, string? room, HomeEntityState? state,
-        HomeEntitySensitivity sensitivity = HomeEntitySensitivity.None) =>
-        new("house", id, name, id[..id.IndexOf('.')], room, sensitivity, state);
+        HomeEntitySensitivity sensitivity = HomeEntitySensitivity.None, string? area = null) =>
+        new("house", id, name, id[..id.IndexOf('.')], room, sensitivity, state, area);
 
     public static HomeEntityState Value(string value, string? unit = null, TimeSpan? changed = null, TimeSpan? read = null,
         HomeSourceStatus status = HomeSourceStatus.Fresh) =>

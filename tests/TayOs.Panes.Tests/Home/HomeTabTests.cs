@@ -41,6 +41,25 @@ public sealed class HomeTabTests
     }
 
     [Fact]
+    public void EntitiesAreGroupedByTheirHomeAssistantAreaUnlessTheOwnerLabelledARoom()
+    {
+        // Arrange
+        var inputs = new HomeInputs(Account(
+            Entity("light.kitchen", "Kitchen light", null, Value("on"), area: "Kitchen"),
+            Entity("sensor.pantry", "Pantry", "Pantry", Value("4"), area: "Kitchen"),
+            Entity("sensor.spare", "Spare", null, Value("1"))));
+        using var ui = CreateContext(_owner, inputs, _jobs, out _);
+        ui.StubPaneShell();
+
+        // Act
+        var tab = Render(ui);
+
+        // Assert
+        Assert.Equal([("Kitchen", "Kitchen light"), ("Pantry", "Pantry"), ("Other", "Spare")],
+            tab.PaneControls().OfType<PaneListControl>().SelectMany(room => room.Rows.Select(row => (room.Title, row.Title))));
+    }
+
+    [Fact]
     public void PresenceEntitiesShowOnlyHomeOrAwayAndAreMarkedPrivate()
     {
         // Arrange

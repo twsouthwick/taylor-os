@@ -16,15 +16,6 @@ TayOs.AI.Tests/Unit/UserCopilotLinkTests.cs
 TayOs.Agents.Tests/AgentRunTests.Schedules.cs
 TayOs.Agents.Tests/AgentRunTests.Subagents.cs
 TayOs.Agents.Tests/AgentRunTests.cs
-TayOs.Data.IntegrationTests/DbModelPluginDatabaseTests.cs
-TayOs.Data.IntegrationTests/Infrastructure/PostgresFixtureTests.cs
-TayOs.Data.IntegrationTests/OwnerLockTests.cs
-TayOs.Data.IntegrationTests/PersistenceMigrationTests.cs
-TayOs.Data.IntegrationTests/PostgresJobQueueTests.cs
-TayOs.Data.IntegrationTests/SkiResortsTests.cs
-TayOs.Data.IntegrationTests/TrafficCamerasTests.cs
-TayOs.Data.IntegrationTests/UserDbContextFactoryTests.cs
-TayOs.Data.IntegrationTests/WeatherPlacesTests.cs
 TayOs.Mountains.Tests/SkiResortHostTests.cs
 TayOs.Mountains.Tests/SkiResortRulesTests.cs
 TayOs.Mountains.Tests/SnotelSnowDepthTests.cs

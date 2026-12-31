@@ -12,6 +12,8 @@ internal sealed class HomeEntityRow : IOwnedEntity
     public required string Name { get; set; }
     public required string Domain { get; init; }
     public string? Room { get; set; }
+    public string? Area { get; set; }
+    public DateTimeOffset? AreaCheckedAt { get; set; }
     public HomeEntitySensitivity Sensitivity { get; init; }
     public DateTimeOffset AddedAt { get; init; }
     public HomeStateRow? State { get; set; }
@@ -45,6 +47,7 @@ internal sealed class HomeModel : IDbModelBuilderPlugin
         entities.Property(row => row.Name).HasMaxLength(HomeLimits.MaxNameLength);
         entities.Property(row => row.Domain).HasMaxLength(HomeLimits.MaxDomainLength).AsOrdinal();
         entities.Property(row => row.Room).HasMaxLength(HomeLimits.MaxRoomLength);
+        entities.Property(row => row.Area).HasMaxLength(HomeLimits.MaxAreaLength);
         entities.HasOne<AccountConnection>().WithMany()
             .HasForeignKey(row => new { row.OwnerId, row.AccountAlias }).OnDelete(DeleteBehavior.Cascade);
 

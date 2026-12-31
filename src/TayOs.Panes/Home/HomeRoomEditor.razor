@@ -5,10 +5,12 @@
         <label for="home-room">Room</label>
         <div class="home-form__row">
             <input id="home-room" value="@Model.Room" @oninput="e => Model.RoomChanged.InvokeAsync(e.Value?.ToString() ?? string.Empty)"
-                   maxlength="@HomeLimits.MaxRoomLength" placeholder="@HomeLimits.OtherRoom" autocomplete="off" disabled="@Model.Busy" />
+                   maxlength="@HomeLimits.MaxRoomLength" placeholder="@(Model.Area ?? HomeLimits.OtherRoom)" autocomplete="off" disabled="@Model.Busy" />
             <button type="submit" class="button-primary" disabled="@Model.Busy">Save room</button>
             <button type="button" class="button-secondary" disabled="@Model.Busy" @onclick="() => Model.Cancel.InvokeAsync()">Cancel</button>
         </div>
-        <small>Leave it empty to show the device under @HomeLimits.OtherRoom.</small>
+        <small>@(Model.Area is { } area
+            ? $"Leave it empty to use its Home Assistant area, {area}."
+            : $"Leave it empty to use its Home Assistant area, or {HomeLimits.OtherRoom} when it has none.")</small>
     </form>
 </PaneCard>

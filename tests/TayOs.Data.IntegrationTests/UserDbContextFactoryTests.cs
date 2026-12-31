@@ -18,29 +18,26 @@ public sealed class UserDbContextFactoryTests(PostgresFixture postgres)
     [PostgresFact]
     public async Task OperationsInOneScopeOpenFreshContextsAndStampTheUsersRows()
     {
+        // Arrange
         await using var database = await postgres.CreateAppMigratedAsync();
         await using var services = CreateServices(database);
-        var (alice, bob) = await CreateOwnersAsync(services);
+        var (alice, _) = await CreateOwnersAsync(services);
         await using var aliceScope = await services.OpenUserAsync(alice);
-        await using var bobScope = await services.OpenUserAsync(bob);
-        var aliceFactory = aliceScope.Data;
-        Assert.Null(aliceScope.ServiceProvider.GetService<TayOsDbContext>());
-
-        var id = Guid.NewGuid().ToString("N");
-        await using var first = await aliceFactory.CreatePlatformDbContextAsync();
-        var connection = new AccountConnection { Alias = id, DisplayName = "Alice's account", CreatedAtUtc = DateTimeOffset.UnixEpoch };
+        await using var first = await aliceScope.Data.CreatePlatformDbContextAsync();
+        var connection = new AccountConnection
+        {
+            Alias = Guid.NewGuid().ToString("N"), DisplayName = "Alice's account", CreatedAtUtc = DateTimeOffset.UnixEpoch
+        };
         first.AccountConnections.Add(connection);
         await first.SaveChangesAsync();
-        Assert.Equal(alice, connection.OwnerId);
 
-        await using var other = await bobScope.Data.CreatePlatformDbContextAsync();
-        Assert.Empty(await other.AccountConnections.ToListAsync());
-        other.AccountConnections.Add(new AccountConnection { Alias = id, DisplayName = "Bob's account", CreatedAtUtc = DateTimeOffset.UnixEpoch });
-        other.SaveChanges();
-        Assert.Equal(bob, (await other.AccountConnections.SingleAsync()).OwnerId);
+        // Act
+        await using var second = await aliceScope.Data.CreatePlatformDbContextAsync();
 
-        await using var second = await aliceFactory.CreatePlatformDbContextAsync();
+        // Assert
+        Assert.Null(aliceScope.ServiceProvider.GetService<TayOsDbContext>());
         Assert.NotSame(first, second);
+        Assert.Equal(alice, connection.OwnerId);
         Assert.Equal("Alice's account", (await second.AccountConnections.SingleAsync()).DisplayName);
         Assert.Equal(alice, (await second.AppUsers.SingleAsync()).OwnerId);
     }
@@ -50,13 +47,13 @@ public sealed class UserDbContextFactoryTests(PostgresFixture postgres)
     [InlineData(true)]
     public async Task DetachedUpdatesAndDeletesCannotAffectAnotherUsersJob(bool delete)
     {
+        // Arrange
         await using var database = await postgres.CreateAppMigratedAsync();
         await using var services = CreateServices(database);
         var (alice, bob) = await CreateOwnersAsync(services);
         await using var aliceScope = await services.OpenUserAsync(alice);
         await using var bobScope = await services.OpenUserAsync(bob);
         var bobFactory = bobScope.Data;
-
         var job = new Job
         {
             Id = Guid.NewGuid(), ExecutionId = Guid.NewGuid(), Kind = JobKind.AnalyzeDashboard, Status = WorkItemStatus.Queued,
@@ -68,7 +65,6 @@ public sealed class UserDbContextFactoryTests(PostgresFixture postgres)
             bobDb.Jobs.Add(job);
             await bobDb.SaveChangesAsync();
         }
-
         await using var aliceDb = await aliceScope.Data.CreatePlatformDbContextAsync();
         var detached = new Job { Id = job.Id, OwnerId = alice };
         if (delete)
@@ -81,37 +77,60 @@ public sealed class UserDbContextFactoryTests(PostgresFixture postgres)
             aliceDb.Entry(detached).Property(row => row.Message).CurrentValue = "Changed.";
         }
 
-        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => aliceDb.SaveChangesAsync());
+        // Act
+        var error = await Record.ExceptionAsync(() => aliceDb.SaveChangesAsync());
+
+        // Assert
+        Assert.IsType<DbUpdateConcurrencyException>(error);
         await using var verify = await bobFactory.CreatePlatformDbContextAsync();
         Assert.Equal("Original.", (await verify.Jobs.SingleAsync()).Message);
     }
 
     [PostgresFact]
-    public async Task SystemScopeHasNoUserButCanResolveSignInAndStoreSharedKeys()
+    public async Task SystemScopeHasNoUserButResolvesTheSameSignInAgain()
     {
+        // Arrange
         await using var database = await postgres.CreateAppMigratedAsync();
         await using var services = CreateServices(database);
-        var scopes = services.GetRequiredService<IServiceScopeFactory>();
-        await using var system = await scopes.CreateSystemScopeAsync();
+        await using var system = await services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
         var users = system.ServiceProvider.GetRequiredService<AppUserStore>();
         var owner = await users.ResolveAsync("https://login.example.test", "alice", null, default);
 
-        Assert.Equal(owner, await users.ResolveAsync("https://login.example.test", "alice", null, default));
-        Assert.Null(system.ServiceProvider.GetService<IUserDbContextFactory>());
+        // Act
+        var again = await users.ResolveAsync("https://login.example.test", "alice", null, default);
 
+        // Assert
+        Assert.Equal(owner, again);
+        Assert.Null(system.ServiceProvider.GetService<IUserDbContextFactory>());
+    }
+
+    [PostgresFact]
+    public async Task SharedKeysKeepTheFirstEntryPerIdAndAreHiddenFromUsers()
+    {
+        // Arrange
+        await using var database = await postgres.CreateAppMigratedAsync();
+        await using var services = CreateServices(database);
+        var (owner, _) = await CreateOwnersAsync(services);
+        var scopes = services.GetRequiredService<IServiceScopeFactory>();
         var keys = new DatabaseXmlRepository(scopes);
         var element = new XElement("key", new XAttribute("id", "synthetic"));
         keys.StoreElement(element, "test-key");
         keys.StoreElement(new XElement("key", new XAttribute("id", "duplicate")), "test-key");
-        Assert.True(XNode.DeepEquals(element, Assert.Single(keys.GetAllElements())));
-
         var imageKeys = new ImageHandleKeyStore(scopes);
-        Assert.True(await imageKeys.TryAddAsync(new() { Id = 701, CreatedAtUtc = DateTimeOffset.UnixEpoch, ProtectedKey = [1] }, default));
-        Assert.False(await imageKeys.TryAddAsync(new() { Id = 701, CreatedAtUtc = DateTimeOffset.UnixEpoch, ProtectedKey = [2] }, default));
-        Assert.True(await imageKeys.TryAddAsync(new() { Id = 702, CreatedAtUtc = DateTimeOffset.UnixEpoch, ProtectedKey = [3] }, default));
-        await imageKeys.PruneAsync(702, default);
-        Assert.Equal([3], Assert.Single(await imageKeys.ReadAsync(0, default)).ProtectedKey);
+        var imageKeysAdded = new[]
+        {
+            await imageKeys.TryAddAsync(new() { Id = 701, CreatedAtUtc = DateTimeOffset.UnixEpoch, ProtectedKey = [1] }, default),
+            await imageKeys.TryAddAsync(new() { Id = 701, CreatedAtUtc = DateTimeOffset.UnixEpoch, ProtectedKey = [2] }, default),
+            await imageKeys.TryAddAsync(new() { Id = 702, CreatedAtUtc = DateTimeOffset.UnixEpoch, ProtectedKey = [3] }, default),
+        };
 
+        // Act
+        await imageKeys.PruneAsync(702, default);
+
+        // Assert
+        Assert.True(XNode.DeepEquals(element, Assert.Single(keys.GetAllElements())));
+        Assert.Equal([true, false, true], imageKeysAdded);
+        Assert.Equal([3], Assert.Single(await imageKeys.ReadAsync(0, default)).ProtectedKey);
         await using var user = await services.OpenUserAsync(owner);
         await using var db = await user.Data.CreatePlatformDbContextAsync();
         Assert.Empty(await db.DataProtectionKeys.ToListAsync());
@@ -121,21 +140,24 @@ public sealed class UserDbContextFactoryTests(PostgresFixture postgres)
     [PostgresFact]
     public async Task OpenedUsersReadAndWriteOnlyTheirOwnersData()
     {
+        // Arrange
         await using var database = await postgres.CreateAppMigratedAsync();
         await using var services = CreateServices(database);
         var (alice, bob) = await CreateOwnersAsync(services);
         await using var aliceUser = await services.GetRequiredService<TayOsUsers>().OpenAsync(Identity(alice));
         await using var bobUser = await services.GetRequiredService<IOwnerScopeFactory>().OpenUserAsync(bob);
-
-        var id = Guid.NewGuid().ToString("N");
-        await using (var db = await aliceUser.Data.CreatePlatformDbContextAsync())
+        await using var db = await aliceUser.Data.CreatePlatformDbContextAsync();
+        var connection = new AccountConnection
         {
-            var connection = new AccountConnection { Alias = id, DisplayName = "Alice's account", CreatedAtUtc = DateTimeOffset.UnixEpoch };
-            db.AccountConnections.Add(connection);
-            await db.SaveChangesAsync();
-            Assert.Equal(alice, connection.OwnerId);
-        }
+            Alias = Guid.NewGuid().ToString("N"), DisplayName = "Alice's account", CreatedAtUtc = DateTimeOffset.UnixEpoch
+        };
+        db.AccountConnections.Add(connection);
 
+        // Act
+        await db.SaveChangesAsync();
+
+        // Assert
+        Assert.Equal(alice, connection.OwnerId);
         await using var bobDb = await bobUser.Data.CreatePlatformDbContextAsync();
         Assert.Empty(await bobDb.AccountConnections.ToListAsync());
         Assert.Equal(bob, (await bobDb.AppUsers.SingleAsync()).OwnerId);

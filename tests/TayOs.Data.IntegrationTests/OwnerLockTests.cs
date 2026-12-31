@@ -11,8 +11,9 @@ namespace TayOs.Data.IntegrationTests;
 public sealed class OwnerLockTests(PostgresFixture postgres)
 {
     [PostgresFact]
-    public async Task TheOwnerStaysLockedUntilTheTransactionEndsAndOtherOwnersAreNotBlocked()
+    public async Task AnOwnerLockedContextBlocksThatOwnerButNotOtherOwners()
     {
+        // Arrange
         await using var database = await postgres.CreateAppMigratedAsync();
         var factory = database.CreateContextFactory();
         var contexts = new OwnerContexts(factory);
@@ -20,24 +21,45 @@ public sealed class OwnerLockTests(PostgresFixture postgres)
         var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
         var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
 
-        await using (var locked = await contexts.CreateOwnerLockedAsync(alice, default))
-        {
-            Assert.NotNull(locked.Db.Database.CurrentTransaction);
-            Assert.False(await TryLockAsync(factory, alice));
-            Assert.True(await TryLockAsync(factory, bob));
-        }
-        Assert.True(await TryLockAsync(factory, alice));
+        // Act
+        await using var locked = await contexts.CreateOwnerLockedAsync(alice, default);
 
-        await using (var locked = await contexts.CreateOwnerLockedAsync(alice, default))
+        // Assert
+        Assert.NotNull(locked.Db.Database.CurrentTransaction);
+        Assert.False(await TryLockAsync(factory, alice));
+        Assert.True(await TryLockAsync(factory, bob));
+    }
+
+    [PostgresTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CommittingOrDisposingReleasesTheOwnerLock(bool commit)
+    {
+        // Arrange
+        await using var database = await postgres.CreateAppMigratedAsync();
+        var factory = database.CreateContextFactory();
+        var contexts = new OwnerContexts(factory);
+        var alice = await new AppUserStore(factory, TimeProvider.System).ResolveAsync("https://login.example.test", "alice", null, default);
+        await using var locked = await contexts.CreateOwnerLockedAsync(alice, default);
+
+        // Act
+        if (commit)
         {
             await locked.CommitAsync(default);
-            Assert.True(await TryLockAsync(factory, alice));
         }
+        else
+        {
+            await locked.DisposeAsync();
+        }
+
+        // Assert
+        Assert.True(await TryLockAsync(factory, alice));
     }
 
     [PostgresFact]
     public async Task DisposingWithoutCommittingRollsBackTheWrites()
     {
+        // Arrange
         await using var database = await postgres.CreateAppMigratedAsync();
         var factory = database.CreateContextFactory();
         var contexts = new OwnerContexts(factory);
@@ -46,13 +68,14 @@ public sealed class OwnerLockTests(PostgresFixture postgres)
         {
             OwnerId = owner, Alias = Guid.NewGuid().ToString("N"), DisplayName = "Synthetic", CreatedAtUtc = DateTimeOffset.UnixEpoch
         };
+        var locked = await contexts.CreateOwnerLockedAsync(owner, default);
+        locked.Db.AccountConnections.Add(connection);
+        await locked.Db.SaveChangesAsync();
 
-        await using (var locked = await contexts.CreateOwnerLockedAsync(owner, default))
-        {
-            locked.Db.AccountConnections.Add(connection);
-            await locked.Db.SaveChangesAsync();
-        }
+        // Act
+        await locked.DisposeAsync();
 
+        // Assert
         await using var db = await contexts.CreateDbContextAsync(owner);
         Assert.False(await db.AccountConnections.AnyAsync(c => c.Alias == connection.Alias));
     }
@@ -60,9 +83,11 @@ public sealed class OwnerLockTests(PostgresFixture postgres)
     [PostgresFact]
     public async Task AMissingOwnerIsRejected()
     {
+        // Arrange
         await using var database = await postgres.CreateAppMigratedAsync();
         var contexts = new OwnerContexts(database.CreateContextFactory());
 
+        // Act & Assert
         await Assert.ThrowsAsync<OwnerMissingException>(() => contexts.CreateOwnerLockedAsync(Guid.NewGuid(), default));
     }
 
