@@ -23,18 +23,28 @@ public sealed class DatabaseDataProtectionTests : IDisposable
     [Fact]
     public void DataProtectionRequiresCertificateOutsideDevelopment()
     {
+        // Arrange
         var configuration = new ConfigurationBuilder().Build();
-        var exception = Assert.Throws<InvalidOperationException>(() =>
+
+        // Act
+        var exception = Record.Exception(() =>
             new ServiceCollection().AddDatabaseDataProtection(configuration, isDevelopment: false));
-        Assert.Contains("DataProtection:CertificatePath", exception.Message);
+
+        // Assert
+        Assert.Contains("DataProtection:CertificatePath", Assert.IsType<InvalidOperationException>(exception).Message);
     }
 
     [Fact]
     public void DevelopmentWithoutCertificateUsesTheDefaultKeyRing()
     {
+        // Arrange
         var services = new ServiceCollection();
         services.AddLogging();
+
+        // Act
         services.AddDatabaseDataProtection(new ConfigurationBuilder().Build(), isDevelopment: true);
+
+        // Assert
         using var provider = services.BuildServiceProvider();
         // Resolving the provider does not read or write the per-user key ring.
         Assert.IsNotType<EphemeralDataProtectionProvider>(provider.GetRequiredService<IDataProtectionProvider>());
@@ -46,14 +56,17 @@ public sealed class DatabaseDataProtectionTests : IDisposable
     [InlineData(true)]
     public void ACertificateEncryptsTheKeyRingStoredInTheDatabase(bool isDevelopment)
     {
+        // Arrange
         using var rsa = RSA.Create(2048);
         WriteCertificate(new CertificateRequest("CN=Taylor OS test", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
         var database = new UnusedDbContextFactory();
         var services = new ServiceCollection().AddLogging().AddSingleton<IDbContextFactory<TayOsDbContext>>(database);
 
+        // Act
         services.AddDatabaseDataProtection(Configuration(), isDevelopment);
-        using var provider = services.BuildServiceProvider();
 
+        // Assert
+        using var provider = services.BuildServiceProvider();
         var options = provider.GetRequiredService<IOptions<KeyManagementOptions>>().Value;
         Assert.IsType<DatabaseXmlRepository>(options.XmlRepository);
         Assert.Same(provider.GetRequiredService<IXmlRepository>(), options.XmlRepository);
@@ -65,33 +78,43 @@ public sealed class DatabaseDataProtectionTests : IDisposable
     [Fact]
     public void KeyRingResolvesItsDatabaseOutsideTheCallerScope()
     {
+        // Arrange
         using var rsa = RSA.Create(2048);
         WriteCertificate(new CertificateRequest("CN=Taylor OS test", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
         var database = new UnusedDbContextFactory();
+        var resolvedWithUser = new List<bool>();
         var services = new ServiceCollection().AddLogging().AddScoped<IDbContextFactory<TayOsDbContext>>(sp =>
         {
-            Assert.Null(sp.GetService<ITayOsUser>());
+            resolvedWithUser.Add(sp.GetService<ITayOsUser>() is not null);
             return database;
         });
         services.AddDatabaseDataProtection(Configuration(), isDevelopment: false);
         using var provider = services.BuildServiceProvider(validateScopes: true);
-
         var keyRing = provider.GetRequiredService<IXmlRepository>();
-        var failure = Assert.Throws<InvalidOperationException>(() => keyRing.GetAllElements());
-        Assert.Equal("Unit tests never open a database.", failure.Message);
+
+        // Act
+        var failure = Record.Exception(() => keyRing.GetAllElements());
+
+        // Assert
+        Assert.Equal("Unit tests never open a database.", Assert.IsType<InvalidOperationException>(failure).Message);
+        Assert.NotEmpty(resolvedWithUser);
+        Assert.DoesNotContain(true, resolvedWithUser);
         Assert.Equal(1, database.Attempts);
     }
 
     [Fact]
     public void ACertificateWithoutAnRsaPrivateKeyIsRejected()
     {
+        // Arrange
         using var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         WriteCertificate(new CertificateRequest("CN=Taylor OS test", ecdsa, HashAlgorithmName.SHA256));
 
-        var exception = Assert.Throws<InvalidOperationException>(() =>
+        // Act
+        var exception = Record.Exception(() =>
             new ServiceCollection().AddDatabaseDataProtection(Configuration(), isDevelopment: false));
 
-        Assert.Contains("RSA private key", exception.Message);
+        // Assert
+        Assert.Contains("RSA private key", Assert.IsType<InvalidOperationException>(exception).Message);
     }
 
     public void Dispose() => File.Delete(_certificatePath);

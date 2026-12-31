@@ -25,6 +25,7 @@ public sealed class PersistenceBoundaryTests
     [Fact]
     public void PersistenceConsumersDoNotRequestConcreteStoresOrContexts()
     {
+        // Arrange
         Type[] consumers =
         [
             typeof(JobWorker), typeof(WorkerJobContext), typeof(AgentOrchestrator), typeof(AccountSyncScheduler),
@@ -36,12 +37,16 @@ public sealed class PersistenceBoundaryTests
             typeof(IDbContextFactory<TayOsDbContext>), typeof(TayOsDbContext)
         ];
         const BindingFlags members = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-        foreach (var consumer in consumers)
-        {
-            var dependencies = consumer.GetConstructors(members).SelectMany(ctor => ctor.GetParameters()).Select(p => p.ParameterType)
-                .Concat(consumer.GetProperties(members).Where(p => p.IsDefined(typeof(InjectAttribute))).Select(p => p.PropertyType));
-            Assert.All(dependencies, dependency =>
-                Assert.False(forbidden.Contains(dependency), $"{consumer.Name} depends on concrete persistence: {dependency.Name}"));
-        }
+
+        // Act
+        var violations = consumers.SelectMany(consumer => consumer.GetConstructors(members)
+                .SelectMany(ctor => ctor.GetParameters()).Select(p => p.ParameterType)
+                .Concat(consumer.GetProperties(members).Where(p => p.IsDefined(typeof(InjectAttribute))).Select(p => p.PropertyType))
+                .Where(forbidden.Contains)
+                .Select(dependency => $"{consumer.Name} depends on concrete persistence: {dependency.Name}"))
+            .ToList();
+
+        // Assert
+        Assert.Empty(violations);
     }
 }

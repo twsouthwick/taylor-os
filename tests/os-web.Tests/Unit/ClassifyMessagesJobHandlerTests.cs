@@ -18,6 +18,7 @@ public sealed class ClassifyMessagesJobHandlerTests
     [Fact]
     public async Task SavesTheVersionedContentIdsItReadForTheJobsOwnerAndMailbox()
     {
+        // Arrange
         // The Inbox store's IDs bind mailbox, content version and message; the handler must return them unchanged.
         var mail = new FakeMailContentSource(Owner).Add(Owner,
             new MailContent("personal:3:b", "a@vendor.example", "Contract to sign", "Please sign."),
@@ -31,8 +32,10 @@ public sealed class ClassifyMessagesJobHandlerTests
             {"id":"m4","category":"reply","suggestion":"keep","reason":"Asks a question."}]}
             """);
 
+        // Act
         var outcome = await Handler(agent, mail).RunAsync(Payload, Execution(), default);
 
+        // Assert
         await _store.Received(1).SaveAsync("personal", Arg.Is<IReadOnlyList<MailClassification>>(saved =>
             saved.Select(c => c.MessageId).SequenceEqual(new[] { "personal:3:b", "personal:0:c", "personal:1:d", "personal:2:e" })
             && saved[1].Suggestion == MailSuggestion.Delete), Arg.Any<CancellationToken>());
@@ -45,8 +48,12 @@ public sealed class ClassifyMessagesJobHandlerTests
     [Fact]
     public async Task AnEmptyInboxSavesNothingAndReportsIt()
     {
+        // Arrange
+
+        // Act
         var outcome = await Handler(new FakeAIAgent(), new FakeMailContentSource(Owner)).RunAsync(Payload, Execution(), default);
 
+        // Assert
         Assert.Equal("No messages to classify.", outcome.Message);
         await _store.Received(1).SaveAsync("personal", Arg.Is<IReadOnlyList<MailClassification>>(c => c.Count == 0),
             Arg.Any<CancellationToken>());
@@ -55,11 +62,15 @@ public sealed class ClassifyMessagesJobHandlerTests
     [Fact]
     public async Task AFailedRunSavesNothing()
     {
+        // Arrange
         var mail = new FakeMailContentSource(Owner).Add(Owner, new MailContent("personal:0:a", "a@example.test", "Subject", "Body"));
+        var handler = Handler(new FakeAIAgent(new InvalidOperationException("Synthetic")), mail);
 
-        await Assert.ThrowsAsync<JobFailedException>(() =>
-            Handler(new FakeAIAgent(new InvalidOperationException("Synthetic")), mail).RunAsync(Payload, Execution(), default));
+        // Act
+        var error = await Record.ExceptionAsync(() => handler.RunAsync(Payload, Execution(), default));
 
+        // Assert
+        Assert.IsType<JobFailedException>(error);
         await _store.DidNotReceiveWithAnyArgs().SaveAsync(default, default!, default);
     }
 

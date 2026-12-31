@@ -143,25 +143,45 @@ public sealed class AccountSyncSchedulerTests
     }
 
     [Fact]
-    public void InboxSyncRegistersItsScheduleOnlyWhenEnabledAndRejectsIntervalsUnderAMinute()
+    public void InboxSyncRegistersItsScheduleByDefault()
     {
         // Arrange
-        static IServiceCollection Add(params (string, string?)[] settings)
-        {
-            var builder = Microsoft.Extensions.Hosting.Host.CreateEmptyApplicationBuilder(null);
-            builder.Configuration.AddInMemoryCollection(settings.Select(s => KeyValuePair.Create(s.Item1, s.Item2)));
-            builder.TayOs.AddMail();
-            return builder.Services;
-        }
 
         // Act
-        var schedule = Assert.Single(Add().Select(d => d.ImplementationInstance).OfType<AccountSyncSchedule>());
-        var disabled = Add(("InboxSync:ScheduleEnabled", "false"));
+        var services = AddMail();
 
         // Assert
+        var schedule = Assert.Single(services.Select(d => d.ImplementationInstance).OfType<AccountSyncSchedule>());
         Assert.Equal((MailJobKinds.SyncInbox, typeof(IInboxChangesFeature)), (schedule.Kind, schedule.Feature));
-        Assert.DoesNotContain(disabled, d => d.ImplementationInstance is AccountSyncSchedule);
-        Assert.Throws<InvalidOperationException>(() => Add(("InboxSync:Interval", "00:00:30")));
+    }
+
+    [Fact]
+    public void InboxSyncRegistersNoScheduleWhenDisabled()
+    {
+        // Arrange
+
+        // Act
+        var services = AddMail(("InboxSync:ScheduleEnabled", "false"));
+
+        // Assert
+        Assert.DoesNotContain(services, d => d.ImplementationInstance is AccountSyncSchedule);
+    }
+
+    [Fact]
+    public void InboxSyncRejectsIntervalsUnderAMinute()
+    {
+        // Arrange
+
+        // Act & Assert
+        Assert.Throws<InvalidOperationException>(() => AddMail(("InboxSync:Interval", "00:00:30")));
+    }
+
+    private static IServiceCollection AddMail(params (string, string?)[] settings)
+    {
+        var builder = Microsoft.Extensions.Hosting.Host.CreateEmptyApplicationBuilder(null);
+        builder.Configuration.AddInMemoryCollection(settings.Select(s => KeyValuePair.Create(s.Item1, s.Item2)));
+        builder.TayOs.AddMail();
+        return builder.Services;
     }
 
     private static IConnectedAccount Account(string alias, params Type[] bound)

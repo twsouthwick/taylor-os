@@ -58,6 +58,21 @@ public sealed class JobRegistrationTests
     }
 
     [Fact]
+    public void AModuleBuildsItsOwnPayloadFromTheRequest()
+    {
+        // Arrange
+        using var provider = new ServiceCollection().AddTestModuleJob().BuildServiceProvider();
+        var registration = Assert.Single(provider.GetServices<JobRegistration>());
+        var request = new TabWorkRequest("request", "module", "Module digest", "synthetic", Kind: TestModuleJobHandler.Kind);
+
+        // Act
+        var payload = registration.CreatePayload(request)!;
+
+        // Assert
+        Assert.Equal(new TestModulePayload("module", "Module digest", "Note: synthetic"), JsonSerializer.Deserialize<TestModulePayload>(payload));
+    }
+
+    [Fact]
     public async Task AModuleBuildsItsOwnPayloadFromTheRequestAndItsHandlerRunsWithIt()
     {
         // Arrange
@@ -71,21 +86,70 @@ public sealed class JobRegistrationTests
         var outcome = await registration.RunAsync(scope.ServiceProvider.GetRequiredService<IJobHandlerResolver>(), payload, _execution, default);
 
         // Assert
-        Assert.Equal(new TestModulePayload("module", "Module digest", "Note: synthetic"), JsonSerializer.Deserialize<TestModulePayload>(payload));
         Assert.Equal("Note: synthetic", outcome.Message);
-        Assert.Equal((":test-module", JobConnection.None), (registration.Lane, registration.Connection));
-        Assert.Null(JobRegistration.For<DashboardJobPayload>(MailJobKinds.SyncInbox).CreatePayload(request));
-        Assert.Throws<ArgumentException>(() => registration.WithPayload(_ => Payload));
     }
 
     [Fact]
-    public void AResultSectionCantReuseAResultPropertyName()
+    public void AModuleJobRunsOnItsOwnLaneWithoutAConnection()
     {
+        // Arrange
+        using var provider = new ServiceCollection().AddTestModuleJob().BuildServiceProvider();
+
+        // Act
+        var registration = Assert.Single(provider.GetServices<JobRegistration>());
+
+        // Assert
+        Assert.Equal((":test-module", JobConnection.None), (registration.Lane, registration.Connection));
+    }
+
+    [Fact]
+    public void AJobWithoutAPayloadBuilderCreatesNoPayloadFromARequest()
+    {
+        // Arrange
+        var registration = JobRegistration.For<DashboardJobPayload>(MailJobKinds.SyncInbox);
+        var request = new TabWorkRequest("request", "module", "Module digest", "synthetic", Kind: TestModuleJobHandler.Kind);
+
+        // Act
+        var payload = registration.CreatePayload(request);
+
+        // Assert
+        Assert.Null(payload);
+    }
+
+    [Fact]
+    public void AJobWithItsOwnPayloadTypeRejectsAPayloadBuilderOfAnotherType()
+    {
+        // Arrange
+        using var provider = new ServiceCollection().AddTestModuleJob().BuildServiceProvider();
+        var registration = Assert.Single(provider.GetServices<JobRegistration>());
+
+        // Act & Assert
+        Assert.Throws<ArgumentException>(() => registration.WithPayload(_ => Payload));
+    }
+
+    [Theory]
+    [InlineData("Recommendations")]
+    [InlineData("summaries")]
+    public void AResultSectionCantReuseAResultPropertyName(string name)
+    {
+        // Arrange
         var result = new JobResult([], [], 0, 0);
 
-        Assert.Throws<ArgumentException>(() => result.WithSection("Recommendations", Payload));
-        Assert.Throws<ArgumentException>(() => result.WithSection("summaries", Payload));
-        Assert.Equal(Payload, result.WithSection("Module", Payload).GetSection<DashboardJobPayload>("Module"));
+        // Act & Assert
+        Assert.Throws<ArgumentException>(() => result.WithSection(name, Payload));
+    }
+
+    [Fact]
+    public void AResultSectionReturnsItsTypedPayload()
+    {
+        // Arrange
+        var result = new JobResult([], [], 0, 0);
+
+        // Act
+        var section = result.WithSection("Module", Payload).GetSection<DashboardJobPayload>("Module");
+
+        // Assert
+        Assert.Equal(Payload, section);
     }
 
     [Fact]
@@ -131,8 +195,13 @@ public sealed class JobRegistrationTests
     [Theory]
     [InlineData("""{"Source":"module","Title":"Review"}""")]
     [InlineData("""{"Source":"module","Title":"Review","Input":null}""")]
-    public void AJobPayloadRequiresInput(string json) =>
+    public void AJobPayloadRequiresInput(string json)
+    {
+        // Arrange
+
+        // Act & Assert
         Assert.Throws<JsonException>(() => JobPayload<Guid>.Read(json));
+    }
 
     private sealed class ExplicitHandler(IJobHandler<DashboardJobPayload> handler) : IJobHandler<DashboardJobPayload>
     {
