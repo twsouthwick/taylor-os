@@ -23,6 +23,7 @@ internal static class PostgresPluginMigrations
         services.AddPostgresPluginMigrations<MicrosoftMigrationsDbContext>(MicrosoftMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<MountainsMigrationsDbContext>(MountainsMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<NewsMigrationsDbContext>(NewsMigrationsDbContext.PluginName);
+        services.AddPostgresPluginMigrations<PhotosMigrationsDbContext>(PhotosMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<RssMigrationsDbContext>(RssMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<TasksMigrationsDbContext>(TasksMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<TestProviderMigrationsDbContext>(TestProviderMigrationsDbContext.PluginName);
@@ -133,6 +134,13 @@ internal sealed class ImmichMigrationsDbContext(
     : PluginMigrationsDbContext(options, PostgresPluginMigrations.ModelPlugin(plugins, PluginName))
 {
     internal const string PluginName = "immich";
+}
+
+internal sealed class PhotosMigrationsDbContext(
+    DbContextOptions<PhotosMigrationsDbContext> options, IEnumerable<IDbModelBuilderPlugin> plugins)
+    : PluginMigrationsDbContext(options, PostgresPluginMigrations.ModelPlugin(plugins, PluginName))
+{
+    internal const string PluginName = "photos";
 }
 
 internal sealed class JellyfinMigrationsDbContext(

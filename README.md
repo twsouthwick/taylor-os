@@ -119,7 +119,15 @@ these permissions: `user.read`, `memory.read`, `album.read`, `asset.read` and `a
 refuses keys with any other permission, including `all`, admin, write, share and download permissions.
 In Taylor OS, go to **Connections → Connect an account → Immich**, enter the server's base URL and
 the key, and select **Read photos**. Taylor OS supports Immich 4.x. Each household member connects
-separately. This setup verifies and saves the connection; showing photos isn't available yet.
+separately.
+
+With **Read photos** granted, Today shows an **On this day** card with up to four thumbnails for
+each earlier year from Immich's own "On this day" memories. Selecting a thumbnail opens the photo in
+Immich. Memories are checked once a day per account, in your display time zone; birthday memories,
+and locked, hidden and trashed photos, are skipped, and no people or location details are read or
+shown. Thumbnails load through Taylor OS's private image links, never directly from Immich. A server
+on plain HTTP (such as a LAN address) still shows thumbnails, but they don't link to Immich, because
+Taylor OS only opens HTTPS links. The card is hidden when there are no memories for today.
 
 Use public HTTPS, or an operator-allowed LAN address (for example `http://immich.local:2283`) with
 [private credential accounts](deploy/OPERATIONS.md#private-credential-accounts) enabled. Review and
