@@ -6,11 +6,13 @@ namespace TayOs.Services;
 /// The delegated access token for one job attempt. It is refreshed before it expires and at most once after a rejection.
 /// </summary>
 internal sealed class DelegatedAccessTokens(IProviderAccountStore accounts, ConnectedAccountSettings settings,
-    IDelegatedTokenRefresher tokenRefresher, TimeProvider time, ILogger logger, AccountGrant grant, HttpClient client,
+    IDelegatedTokenRefresher tokenRefresher, TimeProvider time, AccountGrant grant, HttpClient client,
     Func<CancellationToken, Task>? checkProvider = null)
     : IAccessTokenSource
 {
     private static readonly TimeSpan RefreshMargin = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan RefreshDeadline = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan LockWait = TimeSpan.FromSeconds(30);
     private bool _retried;
 
     public bool CanRetryRejected => !_retried && !string.IsNullOrEmpty(grant.Tokens.RefreshToken);
@@ -19,36 +21,104 @@ internal sealed class DelegatedAccessTokens(IProviderAccountStore accounts, Conn
     {
         if (checkProvider is not null)
             await checkProvider(ct);
-        return grant.Tokens.ExpiresAtUtc > time.GetUtcNow() + RefreshMargin ? grant.Tokens.AccessToken : await RenewAsync(ct);
+        var observed = grant;
+        return observed.Tokens.ExpiresAtUtc > time.GetUtcNow() + RefreshMargin
+            ? observed.Tokens.AccessToken
+            : await RenewAsync(observed, ct);
     }
 
     public async Task<string> RefreshAsync(CancellationToken ct)
     {
+        var observed = grant;
         if (checkProvider is not null)
             await checkProvider(ct);
         _retried = true;
-        return await RenewAsync(ct);
+        return await RenewAsync(observed, ct);
     }
 
-    private async Task<string> RenewAsync(CancellationToken ct)
+    private async Task<string> RenewAsync(AccountGrant observed, CancellationToken ct)
     {
-        var registration = settings.Find(grant.Provider) ?? throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
-        var refreshed = await tokenRefresher.RefreshAsync(client, registration.Provider, grant.Tokens, time.GetUtcNow(), ct);
-        var saved = await accounts.SaveRefreshedTokensAsync(grant, refreshed, ct);
-        if (saved is null)
+        var registration = settings.Find(observed.Provider)?.Provider
+            ?? throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
+        AccountGrant? attempted = null;
+        try
         {
-            // A different attempt may have saved tokens, or the connection may have changed.
-            if (checkProvider is not null)
-                await checkProvider(ct);
-            logger.LogInformation("The stored tokens changed during refresh; the newer stored tokens were kept.");
+            await using var scope = await OpenRefreshScopeAsync(observed.ConnectionId, ct);
+            if (scope is not null)
+            {
+                using var deadline = new CancellationTokenSource(RefreshDeadline, time);
+                using var refreshing = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
+                try
+                {
+                    var current = CurrentGrant(await scope.ReadGrantAsync(refreshing.Token), observed, registration);
+                    if (IsNewerUsableGrant(current, observed))
+                        return Use(current);
+
+                    attempted = current;
+                    var refreshed = await tokenRefresher.RefreshAsync(client, registration, current.Tokens, time.GetUtcNow(), refreshing.Token);
+                    if (await scope.SaveAsync(current, refreshed, refreshing.Token) is { } saved)
+                        return Use(saved);
+                }
+                catch (OperationCanceledException) when (deadline.IsCancellationRequested && !ct.IsCancellationRequested)
+                {
+                    // Check for a committed winner after releasing the lock.
+                }
+            }
         }
-        grant = saved ?? grant with { Tokens = refreshed };
-        return refreshed.AccessToken;
+        catch (AccountProviderException error) when (attempted is not null && error.Failure == AccountProviderFailure.ReconnectRequired)
+        {
+            var current = CurrentGrant(await accounts.GetGrantAsync(observed.ConnectionId, ct), observed, registration);
+            if (string.Equals(current.Tokens.RefreshToken, attempted.Tokens.RefreshToken, StringComparison.Ordinal))
+                throw;
+            if (current.Tokens.ExpiresAtUtc > time.GetUtcNow())
+                return Use(current);
+            throw new AccountProviderException(AccountProviderFailure.Transient);
+        }
+
+        var winner = CurrentGrant(await accounts.GetGrantAsync(observed.ConnectionId, ct), observed, registration);
+        return IsNewerUsableGrant(winner, attempted ?? observed)
+            ? Use(winner)
+            : throw new AccountProviderException(AccountProviderFailure.Transient);
+    }
+
+    private async Task<IAccountTokenRefreshScope?> OpenRefreshScopeAsync(string connectionId, CancellationToken ct)
+    {
+        using var wait = new CancellationTokenSource(LockWait, time);
+        using var waiting = CancellationTokenSource.CreateLinkedTokenSource(ct, wait.Token);
+        try
+        {
+            return await accounts.OpenTokenRefreshAsync(connectionId, waiting.Token);
+        }
+        catch (OperationCanceledException) when (wait.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
+
+    private bool IsNewerUsableGrant(AccountGrant current, AccountGrant previous) =>
+        current.Tokens != previous.Tokens && current.Tokens.ExpiresAtUtc > time.GetUtcNow();
+
+    private static AccountGrant CurrentGrant(AccountGrant? current, AccountGrant observed, AccountProviderRegistration registration)
+    {
+        if (current is null)
+            throw new AccountProviderException(AccountProviderFailure.NotFound);
+        if (current.ConnectionId != observed.ConnectionId || current.Provider != observed.Provider || current.Revision != observed.Revision)
+            throw new AccountProviderException(AccountProviderFailure.ConnectionChanged);
+        if (current.IsUnreadable || current.Credential is not null || current.ProviderAccountId != observed.ProviderAccountId
+            || current.Tokens.ClientId != registration.ClientId)
+            throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
+        return current;
+    }
+
+    private string Use(AccountGrant current)
+    {
+        grant = current;
+        return current.Tokens.AccessToken;
     }
 }
 
 internal sealed class AccountBindingClients(ConnectedAccountSettings settings, IDelegatedTokenRefresher tokenRefresher,
-    IHttpClientFactory http, CredentialAccountHttp credentials, TimeProvider time, ILogger<ConnectedAccountResolver> logger,
+    IHttpClientFactory http, CredentialAccountHttp credentials, TimeProvider time,
     CredentialAccessTokens credentialTokens) : IAccountBindingClients
 {
     internal const string HttpClientName = "TaylorOS.InboxSync";
@@ -74,7 +144,7 @@ internal sealed class AccountBindingClients(ConnectedAccountSettings settings, I
         IProviderAccountStore store, AccountGrant grant, Func<CancellationToken, Task> checkConnection)
     {
         var client = http.CreateClient(HttpClientName);
-        var tokens = new DelegatedAccessTokens(store, settings, tokenRefresher, time, logger, grant, client, checkConnection);
+        var tokens = new DelegatedAccessTokens(store, settings, tokenRefresher, time, grant, client, checkConnection);
         return (client, tokens, settings.Find(grant.Provider)?.Provider.ClientId == grant.Tokens.ClientId);
     }
 }

@@ -47,6 +47,9 @@ internal sealed class TayOsDbContext(
 
     public override Task LockOwnerAsync(CancellationToken ct) => Operations.LockOwnerAsync(this, ct);
 
+    public override Task LockTokenRefreshAsync(string connectionId, CancellationToken ct) =>
+        Operations.LockTokenRefreshAsync(this, connectionId, ct);
+
     public override IJobDatabaseOperations JobOperations => Operations.Jobs;
 
     public override IOwnedRowLockStore RowLocks => Operations.RowLocks;
@@ -109,6 +112,7 @@ internal interface IPlatformDatabaseOperations
     IOwnedRowLockStore RowLocks { get; }
     ICopilotSessionDatabaseOperations CopilotSessions { get; }
     Task LockOwnerAsync(TayOsDbContext db, CancellationToken ct);
+    Task LockTokenRefreshAsync(TayOsDbContext db, string connectionId, CancellationToken ct);
     bool IsUniqueViolation(DbUpdateException exception, string constraintName);
     int StoreDataProtectionKey(TayOsDbContext db, string friendlyName, string xml);
 }

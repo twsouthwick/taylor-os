@@ -1002,6 +1002,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         public IOwnedRowLockStore RowLocks => throw new NotSupportedException();
         public ICopilotSessionDatabaseOperations CopilotSessions => throw new NotSupportedException();
         public Task LockOwnerAsync(TayOsDbContext db, CancellationToken ct) => Task.CompletedTask;
+        public Task LockTokenRefreshAsync(TayOsDbContext db, string connectionId, CancellationToken ct) => throw new NotSupportedException();
         public bool IsUniqueViolation(DbUpdateException exception, string constraintName) => false;
         public int StoreDataProtectionKey(TayOsDbContext db, string friendlyName, string xml) => throw new NotSupportedException();
     }

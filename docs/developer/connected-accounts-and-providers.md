@@ -160,7 +160,10 @@ features. Its static `ReadConfiguration` builds an
 `AccountProviderRegistration` (client, authorization, token and user info endpoints, sign-in scopes and
 extra authorization parameters) from its environment variables. Providers never run OAuth: the host's
 `ConnectedAccountOAuthHandler` maps the registration onto `OAuthOptions` and runs the PKCE code
-exchange and user info read, and `DelegatedTokenRefresher` refreshes tokens from the same record. Only
+exchange and user info read, and `DelegatedTokenRefresher` refreshes tokens from the same record.
+Refreshes serialize by owner and connection across replicas, without holding the owner row lock
+while calling the provider. A waiting or rejected attempt re-reads the protected grant and uses
+the newer usable tokens when the connection revision still matches. Only
 the host uses the ASP.NET Core OAuth types. The host enables each account provider only when its OAuth
 settings and the callback origin are valid.
 
