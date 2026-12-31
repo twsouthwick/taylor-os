@@ -18,17 +18,30 @@ public sealed class SkiResortRulesTests
     [InlineData("https://user:secret@example.com/", false, null)]
     public void ConditionsLinksMustBeAbsoluteHttpsWithoutCredentials(string? text, bool valid, string? expected)
     {
-        Assert.Equal(valid, SkiResortRules.TryParseLink(text, out var link));
+        // Arrange
+
+        // Act
+        var parsed = SkiResortRules.TryParseLink(text, out var link);
+
+        // Assert
+        Assert.Equal(valid, parsed);
         Assert.Equal(expected, link?.AbsoluteUri);
     }
 
-    [Fact]
-    public void ConditionsLinksAreLimitedInLength()
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(1, false)]
+    public void ConditionsLinksAreLimitedInLength(int extraCharacters, bool valid)
     {
-        var longest = "https://example.com/" + new string('a', SkiResortRules.MaxLinkLength - "https://example.com/".Length);
+        // Arrange
+        const string prefix = "https://example.com/";
+        var text = prefix + new string('a', SkiResortRules.MaxLinkLength - prefix.Length + extraCharacters);
 
-        Assert.True(SkiResortRules.TryParseLink(longest, out _));
-        Assert.False(SkiResortRules.TryParseLink(longest + "a", out _));
+        // Act
+        var parsed = SkiResortRules.TryParseLink(text, out _);
+
+        // Assert
+        Assert.Equal(valid, parsed);
     }
 
     [Theory]
@@ -38,21 +51,47 @@ public sealed class SkiResortRulesTests
     [InlineData(" Stevens Pass ", true)]
     public void NamesAreOneToEightyCharactersAfterTrimming(string name, bool valid)
     {
-        Assert.Equal(valid, SkiResortRules.IsValidName(name));
-        Assert.True(SkiResortRules.IsValidName(new string('n', SkiResortRules.MaxNameLength)));
-        Assert.False(SkiResortRules.IsValidName(new string('n', SkiResortRules.MaxNameLength + 1)));
+        // Arrange
+
+        // Act
+        var isValid = SkiResortRules.IsValidName(name);
+
+        // Assert
+        Assert.Equal(valid, isValid);
     }
 
-    [Fact]
-    public void ANewResortRejectsAnHttpLinkAndOutOfRangeCoordinates()
+    [Theory]
+    [InlineData(80, true)]
+    [InlineData(81, false)]
+    public void NamesHaveAtMostEightyCharactersAfterTrimming(int length, bool valid)
     {
-        var resort = new NewSkiResort("Stevens Pass", 47.71, -121.33, 1241, new("https://www.stevenspass.com/"));
+        // Arrange
+        var name = $" {new string('n', length)} ";
 
-        Assert.True(resort.IsValid);
-        Assert.True((resort with { Elevation = null, Link = null }).IsValid);
-        Assert.False((resort with { Link = new("http://www.stevenspass.com/") }).IsValid);
-        Assert.False((resort with { Latitude = 91 }).IsValid);
-        Assert.False((resort with { Longitude = -181 }).IsValid);
-        Assert.False((resort with { Name = " " }).IsValid);
+        // Act
+        var isValid = SkiResortRules.IsValidName(name);
+
+        // Assert
+        Assert.Equal(valid, isValid);
+    }
+
+    [Theory]
+    [InlineData("Stevens Pass", 47.71, -121.33, 1241.0, "https://www.stevenspass.com/", true)]
+    [InlineData("Stevens Pass", 47.71, -121.33, null, null, true)]
+    [InlineData("Stevens Pass", 47.71, -121.33, 1241.0, "http://www.stevenspass.com/", false)]
+    [InlineData("Stevens Pass", 91.0, -121.33, 1241.0, "https://www.stevenspass.com/", false)]
+    [InlineData("Stevens Pass", 47.71, -181.0, 1241.0, "https://www.stevenspass.com/", false)]
+    [InlineData(" ", 47.71, -121.33, 1241.0, "https://www.stevenspass.com/", false)]
+    public void ANewResortRequiresAValidNameCoordinatesAndAnyProvidedLink(
+        string name, double latitude, double longitude, double? elevation, string? link, bool valid)
+    {
+        // Arrange
+        var resort = new NewSkiResort(name, latitude, longitude, elevation, link is null ? null : new Uri(link));
+
+        // Act
+        var isValid = resort.IsValid;
+
+        // Assert
+        Assert.Equal(valid, isValid);
     }
 }
