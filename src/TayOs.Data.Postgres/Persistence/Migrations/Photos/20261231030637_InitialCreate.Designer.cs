@@ -12,8 +12,8 @@ using TayOs.Data;
 namespace TayOs.Data.Postgres.Persistence.Migrations.Photos;
 
 [DbContext(typeof(PhotosMigrationsDbContext))]
-[Migration("20261231025342_InitialCreate")]
-partial class _20261231025342_InitialCreate
+[Migration("20261231030637_InitialCreate")]
+partial class _20261231030637_InitialCreate
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -95,16 +95,19 @@ partial class _20261231025342_InitialCreate
                 b.Property<string>("AccountAlias")
                     .HasColumnType("character varying(64)");
 
+                b.Property<DateOnly>("AttemptedFor")
+                    .HasColumnType("date");
+
                 b.Property<Guid>("Revision")
                     .HasColumnType("uuid");
 
                 b.Property<int>("Status")
                     .HasColumnType("integer");
 
-                b.Property<DateTimeOffset>("SyncedAt")
+                b.Property<DateTimeOffset?>("SyncedAt")
                     .HasColumnType("timestamp with time zone");
 
-                b.Property<DateOnly>("SyncedFor")
+                b.Property<DateOnly?>("SyncedFor")
                     .HasColumnType("date");
 
                 b.HasKey("OwnerId", "AccountAlias");

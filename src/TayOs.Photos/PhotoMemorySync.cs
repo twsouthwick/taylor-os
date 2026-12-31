@@ -10,7 +10,8 @@ namespace TayOs.Photos;
 
 /// <summary>
 /// Saves one account's "On this day" memories for the owner's current date. The provider is read at most once per account
-/// per date: a run for a date that already synced saves nothing and doesn't contact it.
+/// per date and grant: a run for a date that was already attempted, whether or not it succeeded, saves nothing and doesn't
+/// contact it. A reconnect gives the account a new grant, so it can be read again.
 /// </summary>
 internal sealed class PhotoMemorySync(TimeProvider clock, IOwnerChangePublisher changes) : IJobHandler<DashboardJobPayload>
 {
@@ -20,9 +21,8 @@ internal sealed class PhotoMemorySync(TimeProvider clock, IOwnerChangePublisher 
         var alias = context.Connection?.Alias ?? throw ConnectionChanged();
         var account = (await store.ReadAccountsAsync(ct)).FirstOrDefault(account => account.Alias == alias) ?? throw Unavailable();
         var today = await PhotoDates.TodayAsync(context.User, clock, ct);
-        if ((await store.ReadSourcesAsync(ct)).Any(source => source.Alias == alias && source.SyncedFor == today
-                && source.Status == PhotoMemoryStatus.Fresh))
-            return new(new([], [], 1, 0), "Memories are already up to date for today.");
+        if ((await store.ReadSourcesAsync(ct)).Any(source => source.Alias == alias && source.AttemptedFor == today))
+            return new(new([], [], 1, 0), "Memories were already checked today.");
 
         var lease = context.Job.Lease;
         var fence = new PhotoJobFence(lease.OwnerId, lease.JobId, lease.Token);
@@ -59,7 +59,7 @@ internal sealed class PhotoMemorySync(TimeProvider clock, IOwnerChangePublisher 
             // Provider exceptions can contain private response data. Do not attach them to job failures.
             context.Log.LogWarning("Photo memories sync failed ({FailureType}).", ex.GetType().Name);
             await MarkAsync(PhotoMemoryStatus.Unavailable);
-            throw new JobFailedException("photos_unavailable", "Memories couldn't be read. The last memories were kept.");
+            throw new JobFailedException("photos_unavailable", "Memories couldn't be read. They'll be checked again tomorrow.");
         }
 
         Check(await store.RecordMemoriesAsync(alias, account.Revision, fence, today, clock.GetUtcNow(), memories, ct));
@@ -68,7 +68,7 @@ internal sealed class PhotoMemorySync(TimeProvider clock, IOwnerChangePublisher 
 
         async Task MarkAsync(PhotoMemoryStatus status)
         {
-            Check(await store.MarkStatusAsync(alias, account.Revision, fence, status, ct));
+            Check(await store.MarkStatusAsync(alias, account.Revision, fence, today, status, ct));
             changes.Publish(context.User.Id, PhotosChangeTopics.Memories(alias));
         }
 

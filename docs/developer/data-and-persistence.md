@@ -158,12 +158,13 @@ provider reads, and Tasks jobs read the same stores from `JobContext.User`. Watc
 `TaskChangeTopics.Sources()` and account changes when displaying that data.
 
 `TayOs.Photos` owns `photos.memory_sources` and `photos.memories`, with its own `photos.__ef_migrations_photos`
-history. Each account with Photos read access keeps one set of "On this day" memories: the date it was synced for, the
-grant revision it was read through, its status and at most 10 years of 4 photo keys and placeholders each, replaced
-wholesale by each sync. No URLs, server addresses, people or places are stored. `PhotosJobKinds.SyncMemories` runs hourly
-through `AddAccountSync` and reads the provider's `IPhotoMemoriesFeature` only when the owner's date (in their display
-time zone, otherwise UTC) differs from the saved set's, so each account is read at most once a day. A reconnect or a
-revoked grant hides the saved set. Persistence sits behind Core's owner-scoped `IPhotoMemoryStore`; an
+history. Each account with Photos read access keeps one set of "On this day" memories: the date of its latest sync
+attempt and that attempt's status, the date it last synced for, the grant revision it was read through and at most 10
+years of 4 photo keys and placeholders each, replaced wholesale by each successful sync. No URLs, server addresses,
+people or places are stored. `PhotosJobKinds.SyncMemories` runs hourly through `AddAccountSync` and reads the provider's
+`IPhotoMemoriesFeature` only when the owner's date (in their display time zone, otherwise UTC) differs from the latest
+attempt's, so each account is read at most once a day, even when that read fails. A reconnect gives the account a new
+revision, so it can be read again the same day; a reconnect or a revoked grant hides the saved set. Persistence sits behind Core's owner-scoped `IPhotoMemoryStore`; an
 `IPhotoMemoryStore` registered before `AddPhotos()` replaces the PostgreSQL store, as `TayOs.Photos.Tests` does with
 `InMemoryPhotoMemoryStore`.
 

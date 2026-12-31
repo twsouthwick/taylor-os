@@ -16,7 +16,7 @@ partial class PhotosMigrationsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261231025342_InitialCreate";
+    public override string LastMigrationId => "20261231030637_InitialCreate";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -97,16 +97,19 @@ partial class PhotosMigrationsDbContextModelSnapshot : ModelSnapshot
                 b.Property<string>("AccountAlias")
                     .HasColumnType("character varying(64)");
 
+                b.Property<DateOnly>("AttemptedFor")
+                    .HasColumnType("date");
+
                 b.Property<Guid>("Revision")
                     .HasColumnType("uuid");
 
                 b.Property<int>("Status")
                     .HasColumnType("integer");
 
-                b.Property<DateTimeOffset>("SyncedAt")
+                b.Property<DateTimeOffset?>("SyncedAt")
                     .HasColumnType("timestamp with time zone");
 
-                b.Property<DateOnly>("SyncedFor")
+                b.Property<DateOnly?>("SyncedFor")
                     .HasColumnType("date");
 
                 b.HasKey("OwnerId", "AccountAlias");

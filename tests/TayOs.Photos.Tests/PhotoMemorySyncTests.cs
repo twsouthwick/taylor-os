@@ -122,6 +122,46 @@ public sealed class PhotoMemorySyncTests
     }
 
     [Fact]
+    public async Task AFailedReadIsNotRetriedUntilTheOwnersDateChanges()
+    {
+        // Arrange
+        await using var host = PhotosTestHost.Create();
+        var owner = await host.OpenAsync("immich");
+        host.Server.Failure = new AccountProviderException(AccountProviderFailure.Throttled);
+        await Record.ExceptionAsync(() => owner.SyncAsync("immich"));
+        host.Server.Failure = null;
+        host.Clock.Advance(TimeSpan.FromHours(1));
+        await owner.SyncAsync("immich");
+
+        // Act
+        host.Clock.Advance(TimeSpan.FromHours(5));
+        await owner.SyncAsync("immich");
+
+        // Assert
+        Assert.Equal([PhotosTestHost.Today, PhotosTestHost.Today.AddDays(1)], host.Server.Reads);
+        Assert.Equal(PhotosTestHost.Today.AddDays(1), owner.Store.Find("immich")!.SyncedFor);
+    }
+
+    [Fact]
+    public async Task AReconnectedAccountIsReadAgainTheSameDay()
+    {
+        // Arrange
+        await using var host = PhotosTestHost.Create();
+        var owner = await host.OpenAsync("immich");
+        host.Server.Failure = new AccountProviderException(AccountProviderFailure.ReconnectRequired);
+        await Record.ExceptionAsync(() => owner.SyncAsync("immich"));
+        host.Server.Failure = null;
+        owner.Reconnect("immich");
+
+        // Act
+        await owner.SyncAsync("immich");
+
+        // Assert
+        Assert.Equal([PhotosTestHost.Today, PhotosTestHost.Today], host.Server.Reads);
+        Assert.Equal(PhotoMemoryStatus.Fresh, owner.Store.Find("immich")!.Status);
+    }
+
+    [Fact]
     public async Task ARevokedGrantIsNotRead()
     {
         // Arrange

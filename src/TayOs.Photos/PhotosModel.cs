@@ -4,14 +4,18 @@ using TayOs.Plugins;
 
 namespace TayOs.Photos;
 
-/// <summary>An account's latest memories sync: the date it read, when, how it went and the grant it read through.</summary>
+/// <summary>
+/// An account's memories sync: the date its latest attempt was for and how it went, the date and time of its latest
+/// successful read, and the grant both were made through.
+/// </summary>
 internal sealed class PhotoMemorySourceRow : IOwnedEntity
 {
     public Guid OwnerId { get; set; }
     public required string AccountAlias { get; init; }
     public Guid Revision { get; set; }
-    public DateOnly SyncedFor { get; set; }
-    public DateTimeOffset SyncedAt { get; set; }
+    public DateOnly AttemptedFor { get; set; }
+    public DateOnly? SyncedFor { get; set; }
+    public DateTimeOffset? SyncedAt { get; set; }
     public PhotoMemoryStatus Status { get; set; }
     public List<PhotoMemoryRow> Photos { get; set; } = [];
 }

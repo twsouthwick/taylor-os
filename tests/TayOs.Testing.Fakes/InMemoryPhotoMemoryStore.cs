@@ -3,8 +3,8 @@ using TayOs.Photos;
 namespace TayOs.Testing.Fakes;
 
 /// <summary>
-/// One owner's saved memories. <see cref="Connect"/> stands in for an account with Photos read access; a reconnect gives it a
-/// new revision, which hides memories synced under the old one. Writes to an account that isn't connected, with a changed
+/// One owner's saved memories. <see cref="Connect"/> stands in for an account with Photos read access; connecting it again
+/// gives it a new revision, which hides memories synced under the old one. Writes to an account that isn't connected, with a changed
 /// revision, or from a job in <see cref="LostLeases"/> save nothing.
 /// </summary>
 public sealed class InMemoryPhotoMemoryStore : IPhotoMemoryStore
@@ -26,7 +26,7 @@ public sealed class InMemoryPhotoMemoryStore : IPhotoMemoryStore
 
     /// <summary>Saves <paramref name="memories"/> as if a sync for <paramref name="date"/> had already run.</summary>
     public void Seed(string alias, DateOnly date, params PhotoMemory[] memories) =>
-        _sources[alias] = (_accounts[alias].Revision, new(alias, date, DateTimeOffset.UnixEpoch, PhotoMemoryStatus.Fresh, memories));
+        _sources[alias] = (_accounts[alias].Revision, new(alias, date, date, DateTimeOffset.UnixEpoch, PhotoMemoryStatus.Fresh, memories));
 
     public PhotoMemorySource? Find(string alias) =>
         _sources.TryGetValue(alias, out var saved) && _accounts.TryGetValue(alias, out var account) && account.Revision == saved.Revision
@@ -45,17 +45,18 @@ public sealed class InMemoryPhotoMemoryStore : IPhotoMemoryStore
     {
         if (Check(alias, revision, fence) is var result and not PhotoRecordResult.Saved)
             return Task.FromResult(result);
-        _sources[alias] = (revision, new(alias, date, syncedAt, PhotoMemoryStatus.Fresh, [.. memories]));
+        _sources[alias] = (revision, new(alias, date, date, syncedAt, PhotoMemoryStatus.Fresh, [.. memories]));
         return Task.FromResult(PhotoRecordResult.Saved);
     }
 
-    public Task<PhotoRecordResult> MarkStatusAsync(string alias, Guid revision, PhotoJobFence fence, PhotoMemoryStatus status,
-        CancellationToken ct)
+    public Task<PhotoRecordResult> MarkStatusAsync(string alias, Guid revision, PhotoJobFence fence, DateOnly date,
+        PhotoMemoryStatus status, CancellationToken ct)
     {
         if (Check(alias, revision, fence) is var result and not PhotoRecordResult.Saved)
             return Task.FromResult(result);
-        if (_sources.TryGetValue(alias, out var saved) && saved.Revision == revision)
-            _sources[alias] = saved with { Source = saved.Source with { Status = status } };
+        _sources[alias] = _sources.TryGetValue(alias, out var saved) && saved.Revision == revision
+            ? saved with { Source = saved.Source with { AttemptedFor = date, Status = status } }
+            : (revision, new(alias, date, null, null, status, []));
         return Task.FromResult(PhotoRecordResult.Saved);
     }
 

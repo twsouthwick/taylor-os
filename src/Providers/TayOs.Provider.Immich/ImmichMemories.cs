@@ -61,13 +61,16 @@ internal sealed class ImmichPhotoMemories(HttpClient client) : IPhotoMemoriesFea
                 years[year] = photos = [];
             foreach (var asset in assets.EnumerateArray())
             {
+                if (photos.Count == PhotoMemoryLimits.MaxPhotosPerYear)
+                    break;
+                // At most a few photos are kept per year, so checking them for duplicates stays cheap.
                 if (ReadPhoto(asset) is { } photo && photos.All(saved => saved.Key != photo.Key))
                     photos.Add(photo);
             }
         }
 
         return [.. years.Where(year => year.Value.Count > 0).Take(PhotoMemoryLimits.MaxYears)
-            .Select(year => new PhotoMemory(year.Key, [.. year.Value.Take(PhotoMemoryLimits.MaxPhotosPerYear)]))];
+            .Select(year => new PhotoMemory(year.Key, year.Value))];
     }
 
     private static MemoryPhoto? ReadPhoto(JsonElement asset)

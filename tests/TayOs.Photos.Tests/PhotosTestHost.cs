@@ -72,6 +72,9 @@ internal sealed class PhotosTestHost : IAsyncDisposable
             Bind(alias, revision, features);
         }
 
+        /// <summary>Reconnects the account, which gives its grant a new revision.</summary>
+        public void Reconnect(string alias) => Connect(alias);
+
         /// <summary>Keeps the account but narrows its grant so it no longer binds memories, as revoking Photos read does.</summary>
         public void RevokePhotos(string alias) =>
             Bind(alias, store.ReadAccountsAsync(default).Result.Single(account => account.Alias == alias).Revision, new FeatureCollection());

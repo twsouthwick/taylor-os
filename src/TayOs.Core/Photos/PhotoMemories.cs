@@ -33,11 +33,12 @@ public enum PhotoMemoryStatus { Fresh, Unavailable, Reconnect }
 public sealed record PhotoMemoryAccount(string Alias, Guid Revision);
 
 /// <summary>
-/// An account's saved memories for <see cref="SyncedFor"/>, replaced by each sync. A failed sync keeps the last memories
-/// and records its <see cref="Status"/>.
+/// An account's saved memories for <see cref="SyncedFor"/>, replaced by each sync, and the date its latest sync attempt was
+/// for. A failed attempt keeps the last memories and records its <see cref="Status"/>; <see cref="SyncedFor"/> is null until
+/// an attempt succeeds.
 /// </summary>
-public sealed record PhotoMemorySource(string Alias, DateOnly SyncedFor, DateTimeOffset SyncedAt, PhotoMemoryStatus Status,
-    IReadOnlyList<PhotoMemory> Memories);
+public sealed record PhotoMemorySource(string Alias, DateOnly AttemptedFor, DateOnly? SyncedFor, DateTimeOffset? SyncedAt,
+    PhotoMemoryStatus Status, IReadOnlyList<PhotoMemory> Memories);
 
 /// <summary>The sync attempt whose job lease must still be held when its memories or status are saved.</summary>
 public sealed record PhotoJobFence(Guid OwnerId, Guid JobId, Guid? LeaseToken);
@@ -56,7 +57,7 @@ public interface IPhotoMemoryStore
 {
     Task<IReadOnlyList<PhotoMemoryAccount>> ReadAccountsAsync(CancellationToken ct);
 
-    /// <summary>Each readable account's saved memories, or none for an account that hasn't synced.</summary>
+    /// <summary>Each readable account's saved memories, or none for an account that hasn't attempted a sync under its grant.</summary>
     Task<IReadOnlyList<PhotoMemorySource>> ReadSourcesAsync(CancellationToken ct);
 
     /// <summary>
@@ -67,8 +68,11 @@ public interface IPhotoMemoryStore
     Task<PhotoRecordResult> RecordMemoriesAsync(string alias, Guid revision, PhotoJobFence fence, DateOnly date,
         DateTimeOffset syncedAt, IReadOnlyList<PhotoMemory> memories, CancellationToken ct);
 
-    /// <summary>Records a failed sync's status, keeping the saved memories. It's fenced like <see cref="RecordMemoriesAsync"/>.</summary>
-    Task<PhotoRecordResult> MarkStatusAsync(string alias, Guid revision, PhotoJobFence fence, PhotoMemoryStatus status,
+    /// <summary>
+    /// Records a failed sync attempt for <paramref name="date"/> and its status, keeping memories saved under
+    /// <paramref name="revision"/>. It's fenced like <see cref="RecordMemoriesAsync"/>.
+    /// </summary>
+    Task<PhotoRecordResult> MarkStatusAsync(string alias, Guid revision, PhotoJobFence fence, DateOnly date, PhotoMemoryStatus status,
         CancellationToken ct);
 }
 
