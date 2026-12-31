@@ -146,6 +146,7 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
         host.Clock.Advance(TimeSpan.FromMinutes(90));
         await host.RefreshAsync(owner, recent);
         host.Clock.Advance(TimeSpan.FromMinutes(40));
+        var generation = await host.ReadGenerationAsync(owner, old);
 
         // Act
         await host.RunRetentionSweepAsync();
@@ -154,6 +155,7 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
         var purged = await SourceAsync(owner, old);
         Assert.Equal((TaskSourceStatus.NotRefreshed, null), (purged.Status, purged.LastGoodAt));
         Assert.Empty(purged.Lists);
+        Assert.NotEqual(generation, await host.ReadGenerationAsync(owner, old));
         Assert.Equal(TaskSourceStatus.Fresh, (await SourceAsync(owner, recent)).Status);
         Assert.Equal("Recent: Primary", Item(await SourceAsync(owner, recent)).Fields.Title);
     }
@@ -375,6 +377,15 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
             var store = owner.AccountConnections();
             Assert.Equal(target is null ? "connected" : "reconnected", await store.SaveAsync(Provider.Kind.Id, target, new(account, account),
                 new("synthetic-access", "synthetic-refresh", Clock.GetUtcNow().AddHours(1), "synthetic-client"), default, access: access));
+        }
+
+        /// <summary>The fence pending mutations and list-refresh receipts carry, which Tasks keeps internal.</summary>
+        internal async Task<Guid> ReadGenerationAsync(ITayOsUser owner, string alias)
+        {
+            await using var db = await _factory.CreateDbContextAsync();
+            return await db.Database.SqlQuery<Guid>(
+                $"""SELECT "Generation" AS "Value" FROM tasks.sources WHERE "OwnerId" = {owner.Id} AND "AccountAlias" = {alias}""")
+                .SingleAsync();
         }
 
         /// <summary>Runs the hourly retention sweep once, as the platform does in a system scope.</summary>

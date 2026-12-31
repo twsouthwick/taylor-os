@@ -19,16 +19,28 @@ internal sealed class TodayPaperRetention(IJobStateStore jobs, IOwnerChangePubli
         await using var db = await user.Data.CreateDbContextAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.LockOwnerAsync(ct);
+        await ScrubEditionsAsync(user, await Editions(store.Query(db)).ToListAsync(ct), now,
+            (id, result) => store.SetResultAsync(db, id, result, ct), () => transaction.CommitAsync(ct), ct);
+    }
+
+    /// <summary>
+    /// Saves each edition that changes through <paramref name="save"/>, then commits and tells the owner's readers once if
+    /// any did. An edition that can't be read is cleared rather than kept.
+    /// </summary>
+    internal async Task ScrubEditionsAsync(ITayOsUser user, IReadOnlyList<JobState> editions, DateTimeOffset now,
+        Func<Guid, JobResult, Task<bool>> save, Func<Task> commit, CancellationToken ct)
+    {
+        var store = user.JobStates;
         var cutoffs = new Dictionary<string, DateTimeOffset?>(StringComparer.Ordinal);
         var changed = false;
-        foreach (var job in await Editions(store.Query(db)).ToListAsync(ct))
+        foreach (var job in editions)
         {
             if (job.Result is null)
                 continue;
             if (!store.TryReadResult(job, out var saved) || saved is null)
             {
                 // A result that can't be read can't be scrubbed, so it isn't kept.
-                changed |= await store.SetResultAsync(db, job.Id, new([], [], 0, 0), ct);
+                changed |= await save(job.Id, new([], [], 0, 0));
                 continue;
             }
             TodayPaperSnapshot scrubbed;
@@ -46,14 +58,14 @@ internal sealed class TodayPaperRetention(IJobStateStore jobs, IOwnerChangePubli
             {
                 logger.LogWarning("A saved Today Paper could not be read for retention and was cleared ({FailureType}).",
                     exception.GetType().Name);
-                changed |= await store.SetResultAsync(db, job.Id, WithoutEdition(saved), ct);
+                changed |= await save(job.Id, WithoutEdition(saved));
                 continue;
             }
-            changed |= await store.SetResultAsync(db, job.Id, saved.WithSection(TodayPaperSnapshot.SectionName, scrubbed), ct);
+            changed |= await save(job.Id, saved.WithSection(TodayPaperSnapshot.SectionName, scrubbed));
         }
         if (!changed)
             return;
-        await transaction.CommitAsync(ct);
+        await commit();
         changes.Publish(user.Id, ChangeTopic.Jobs);
     }
 
