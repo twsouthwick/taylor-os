@@ -1,6 +1,7 @@
 using System.Net;
 using TayOs.Accounts;
 using TayOs.Images;
+using TayOs.Photos;
 using TayOs.Services;
 
 namespace TayOs.Provider.Immich;
@@ -55,7 +56,10 @@ internal sealed class ImmichAccountFeatures : IFeatureProvider<IAccountFeatureCo
     public ValueTask AddFeaturesAsync(IAccountFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {
         if (context.ProviderRow<ImmichAccountRow>() is not null)
+        {
             context.Bind<IAccountImageFeature>(() => new ImmichImageFeature(context.Http));
+            context.Bind<IPhotoMemoriesFeature>(() => new ImmichPhotoMemories(context.Http));
+        }
         return next();
     }
 }

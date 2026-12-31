@@ -6,6 +6,10 @@
         {
             <div class="task-note-actions" role="group" aria-label="Task actions"><PaneActionGroup Actions="ActionButtons" /></div>
         }
+        @if (Model.Link is { } link)
+        {
+            <p><a href="@link.AbsoluteUri" target="_blank" rel="noopener noreferrer">Open in source</a></p>
+        }
         <section class="task-notes-section" aria-labelledby="task-notes-heading">
             <h4 id="task-notes-heading" class="task-notes-section__heading">Notes</h4>
             @if (string.IsNullOrWhiteSpace(Model.Notes))

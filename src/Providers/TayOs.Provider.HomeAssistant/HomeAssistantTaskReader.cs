@@ -93,7 +93,10 @@ internal sealed class HomeAssistantTaskReader(HttpClient client, ICredentialSock
         // A registry entry with no state is usually stale: its integration is down or the list was removed. Keep the last
         // good snapshot until the owner removes or disables the entity in Home Assistant.
         using var json = await GetJsonOrMissingAsync(client, $"api/states/{entity}", ct)
-            ?? throw new AccountProviderException(AccountProviderFailure.Transient);
+            ?? throw new AccountProviderException(AccountProviderFailure.Transient)
+            {
+                Detail = AccountProviderFailureDetail.MissingSource(Hash(entity)),
+            };
         var root = json.RootElement;
         if (root.ValueKind != JsonValueKind.Object || !string.Equals(Raw(root, "entity_id"), entity, StringComparison.Ordinal))
             throw Incomplete();

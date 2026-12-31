@@ -351,6 +351,32 @@ public sealed class AdaptiveCardTests
         Assert.Equal(2, links.Requests.Count);
     }
 
+    [Fact]
+    public void AnAccountImageWithASelectActionOpensItsLinkInANewTab()
+    {
+        // Arrange
+        using var ui = new BunitContext();
+        ui.Services.AddCascadingValue<ITayOsUser>(services =>
+        {
+            var user = new TestCurrentUser(Guid.NewGuid(), services);
+            user.Features.Set<IAccountImageLinks>(new FakeAccountImageLinks());
+            return user;
+        });
+        var link = CardAction.OpenUrl("Open in Photos", new Uri("https://photos.example.test/photos/asset-1"));
+        var card = Card.Create().AccountImage(new("photos", new ImageRef("asset-1"), "A beach"), selectAction: link)
+            .AccountImage(new("photos", new ImageRef("asset-2"), "A lake")).Build();
+
+        // Act
+        var rendered = RenderPane(ui, card);
+
+        // Assert
+        var anchor = Assert.Single(rendered.FindAll("a.card-account-image-link"));
+        Assert.Equal(("https://photos.example.test/photos/asset-1", "_blank", "noopener noreferrer", "A beach. Open in Photos"),
+            (anchor.GetAttribute("href"), anchor.GetAttribute("target"), anchor.GetAttribute("rel"), anchor.GetAttribute("aria-label")));
+        Assert.Equal("/images/v1.asset-1", anchor.QuerySelector("img.account-image")?.GetAttribute("src"));
+        Assert.Equal(2, rendered.FindAll("img.account-image").Count);
+    }
+
     private sealed class FakeAccountImageLinks : IAccountImageLinks
     {
         public List<AccountImageReference> Requests { get; } = [];

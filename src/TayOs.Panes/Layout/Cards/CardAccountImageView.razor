@@ -1,9 +1,22 @@
 @using TayOs.Components.Panes.Layout
 
 <div class="card-account-image card-account-image--@Image.Size.ToString().ToLowerInvariant()">
-    <AccountImageView Source="Image.Source" AltText="@Image.AltText" />
+    @if (Link is { } link)
+    {
+        <a class="card-account-image-link" href="@link.Url.AbsoluteUri" target="_blank" rel="noopener noreferrer"
+           title="@link.Title" aria-label="@($"{Image.AltText}. {link.Title}")">
+            <AccountImageView Source="Image.Source" AltText="@Image.AltText" />
+        </a>
+    }
+    else
+    {
+        <AccountImageView Source="Image.Source" AltText="@Image.AltText" />
+    }
 </div>
 
 @code {
     [Parameter, EditorRequired] public AccountImage Image { get; set; } = default!;
+
+    // The model only admits enabled https links; check again so a hand-built model can't render another scheme.
+    private OpenUrlAction? Link => Image.SelectAction is { Enabled: true } link && CardActionRules.IsAllowedUrl(link.Url) ? link : null;
 }

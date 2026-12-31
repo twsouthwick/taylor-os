@@ -10,6 +10,7 @@ using TayOs.Accounts;
 using TayOs.Plugins;
 using TayOs.Provider.GitHub;
 using TayOs.Services;
+using TayOs.Tasks;
 using TayOs.Testing.Fakes;
 using TayOs.Tests.Infrastructure;
 using Xunit;
@@ -607,6 +608,25 @@ public sealed class ConnectedAccountOAuthTests
 
         // Assert
         Assert.Equal(new ConnectedAccountAccess(expected.Split(',', StringSplitOptions.RemoveEmptyEntries)), granted);
+    }
+
+    [Fact]
+    public void GitHubTasksConsentDoesNotGrantUnselectedAreasEvenWhenTheTokenHasRepositoryScope()
+    {
+        // Arrange
+        var builder = Host.CreateApplicationBuilder();
+        builder.TayOs.AddTasks().AddGitHub();
+        using var services = builder.Services.BuildServiceProvider();
+        var scopes = new ConnectedAccountScopes(services.GetRequiredService<IOptions<ConnectedAccountScopeOptions>>());
+        using var response = System.Text.Json.JsonDocument.Parse("""{"scope":"read:user,repo"}""");
+
+        // Act
+        var granted = scopes.Granted(response.RootElement, "github", TasksAccountAccess.Read, ',');
+
+        // Assert
+        Assert.Equal(TasksAccountAccess.Read, granted);
+        Assert.True(scopes.Allows("github", granted, typeof(ITaskReadFeature)));
+        Assert.False(scopes.Allows("github", granted, typeof(ITaskWriteFeature)));
     }
 
     [Fact]

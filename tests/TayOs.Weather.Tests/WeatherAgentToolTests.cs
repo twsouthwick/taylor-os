@@ -21,36 +21,89 @@ public sealed class WeatherAgentToolTests
     private static readonly IntegrationProvider Forecasts = new("forecasts", "Forecasts") { Capabilities = [typeof(IForecastFeature)] };
     private static readonly IntegrationProvider Alerts = new("alerts", "Alerts") { Capabilities = [typeof(IAlertFeature)] };
 
-    [Fact]
-    public async Task ToolsAndPlaceChoicesFollowEachPlacesBoundCapability()
+    [Theory]
+    [InlineData(ForecastTool)]
+    [InlineData(AlertTool)]
+    public async Task EachWeatherToolReadsBriefings(string id)
     {
+        // Arrange
         await using var weather = await WeatherAsync(new FakeReads());
 
-        Assert.All(new[] { ForecastTool, AlertTool }, id => Assert.True(weather.Tool(id).HasBriefingReader));
-        var forecast = weather.Scope(ForecastTool);
-        var alerts = weather.Scope(AlertTool);
-        Assert.Equal(new[] { "Weather forecast", "Weather alerts" }, new[] { forecast.ToolLabel, alerts.ToolLabel });
-        Assert.Equal(new AgentToolScopeOption[] { new("1", "Home"), new("2", "Paris") }, await forecast.ListAsync(default));
+        // Act
+        var tool = weather.Tool(id);
+
+        // Assert
+        Assert.True(tool.HasBriefingReader);
+    }
+
+    [Theory]
+    [InlineData(ForecastTool, "Weather forecast")]
+    [InlineData(AlertTool, "Weather alerts")]
+    public async Task EachWeatherToolScopeHasItsLabel(string id, string label)
+    {
+        // Arrange
+        await using var weather = await WeatherAsync(new FakeReads());
+
+        // Act
+        var scope = weather.Scope(id);
+
+        // Assert
+        Assert.Equal(label, scope.ToolLabel);
+    }
+
+    [Fact]
+    public async Task ForecastChoicesListEveryPlaceWithAForecast()
+    {
+        // Arrange
+        await using var weather = await WeatherAsync(new FakeReads());
+
+        // Act
+        var options = await weather.Scope(ForecastTool).ListAsync(default);
+
+        // Assert
+        Assert.Equal(new AgentToolScopeOption[] { new("1", "Home"), new("2", "Paris") }, options);
+    }
+
+    [Fact]
+    public async Task AlertChoicesDisablePlacesOutsideAlertCoverage()
+    {
+        // Arrange
         // Only Seattle is inside the fake alert provider's coverage.
-        Assert.Equal(new AgentToolScopeOption[] { new("1", "Home"), new("2", "Paris", Disabled: true) }, await alerts.ListAsync(default));
-        Assert.Null(await alerts.ResolveResourceAsync(weather.User.Id, "2", default));
+        await using var weather = await WeatherAsync(new FakeReads());
+
+        // Act
+        var options = await weather.Scope(AlertTool).ListAsync(default);
+
+        // Assert
+        Assert.Equal(new AgentToolScopeOption[] { new("1", "Home"), new("2", "Paris", Disabled: true) }, options);
+    }
+
+    [Fact]
+    public async Task APlaceOutsideAlertCoverageDoesNotResolveForAlerts()
+    {
+        // Arrange
+        await using var weather = await WeatherAsync(new FakeReads());
+
+        // Act
+        var grant = await weather.ResolveAsync(AlertTool, "2");
+
+        // Assert
+        Assert.Null(grant);
     }
 
     [Fact]
     public async Task ForecastReadsOnlyTheBoundPlaceInTheOwnersUnitWithAttribution()
     {
-        var reads = new FakeReads
-        {
-            Forecast = new(Now, new(Now, 10, 8, 18, 80, 2.54) { Condition = WeatherCondition.Rain },
-                new(TimeZoneInfo.Utc, [], [.. Enumerable.Range(0, 5).Select(day =>
-                    new DailyForecast(new DateOnly(2026, 12, 21).AddDays(day), 10, 0, 40, 16.09344, null, null, null))]))
-        };
+        // Arrange
+        var reads = ForecastReads();
         await using var weather = await WeatherAsync(reads, TemperatureUnit.Fahrenheit);
         var grant = await weather.ResolveAsync(ForecastTool, "2");
 
+        // Act
         var result = await weather.Tool(ForecastTool).ReadAsync(weather.Handlers, weather.User, grant!.Resource,
             JsonSerializer.SerializeToElement(new { days = 2 }), default);
 
+        // Assert
         Assert.Equal(new[] { Paris.Id }, reads.Places);
         Assert.Equal("Paris", result.GetProperty("place").GetString());
         Assert.Equal("available", result.GetProperty("status").GetString());
@@ -67,13 +120,34 @@ public sealed class WeatherAgentToolTests
         Assert.Equal("CC BY 4.0", result.GetProperty("attribution").GetProperty("licence").GetString());
         Assert.Equal("https://creativecommons.org/licenses/by/4.0/",
             result.GetProperty("attribution").GetProperty("licenceLink").GetString());
-        await Assert.ThrowsAsync<AgentToolContractException>(() => weather.Tool(ForecastTool).ReadAsync(weather.Handlers,
-            weather.User, grant.Resource, JsonSerializer.SerializeToElement(new { days = 8 }), default));
-        await Assert.ThrowsAsync<AgentToolContractException>(() => weather.Tool(ForecastTool).ReadAsync(weather.Handlers,
-            weather.User, grant.Resource, JsonSerializer.SerializeToElement(new { placeId = 1 }), default));
+    }
 
-        var briefing = Assert.Single(await weather.Tool(ForecastTool).ReadBriefingAsync(weather.Handlers, weather.User,
-            grant.Resource, default));
+    [Theory]
+    [InlineData("""{"days":8}""")]
+    [InlineData("""{"placeId":1}""")]
+    public async Task ForecastArgumentsOutsideTheToolContractAreRejected(string arguments)
+    {
+        // Arrange
+        await using var weather = await WeatherAsync(ForecastReads());
+        var grant = await weather.ResolveAsync(ForecastTool, "2");
+
+        // Act & Assert
+        await Assert.ThrowsAsync<AgentToolContractException>(() => weather.Tool(ForecastTool).ReadAsync(weather.Handlers,
+            weather.User, grant!.Resource, JsonSerializer.Deserialize<JsonElement>(arguments), default));
+    }
+
+    [Fact]
+    public async Task TheForecastBriefingNamesThePlaceAndCreditsTheSource()
+    {
+        // Arrange
+        await using var weather = await WeatherAsync(ForecastReads(), TemperatureUnit.Fahrenheit);
+        var grant = await weather.ResolveAsync(ForecastTool, "2");
+
+        // Act
+        var briefings = await weather.Tool(ForecastTool).ReadBriefingAsync(weather.Handlers, weather.User, grant!.Resource, default);
+
+        // Assert
+        var briefing = Assert.Single(briefings);
         Assert.Equal("Forecast for Paris", briefing.Excerpt.Title);
         Assert.Equal("https://weather.example.com/", briefing.Link);
         Assert.Contains("licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)", briefing.Excerpt.Excerpt);
@@ -82,36 +156,58 @@ public sealed class WeatherAgentToolTests
     [Fact]
     public async Task LongProviderTextIsBoundedWithoutDroppingAlertDetails()
     {
-        var alert = Alert(new string('x', 159) + " y", Now.AddHours(6)) with { Headline = new string('h', 399) + " z" };
-        await using var weather = await WeatherAsync(new FakeReads { Alerts = new(Now, AlertCoverage.Covered, [alert]) });
+        // Arrange
+        await using var weather = await WeatherAsync(LongAlertReads());
         var grant = await weather.ResolveAsync(AlertTool, "1");
 
+        // Act
         var result = await weather.Tool(AlertTool).ReadAsync(weather.Handlers, weather.User, grant!.Resource,
             JsonSerializer.SerializeToElement(new { }), default);
 
+        // Assert
         Assert.Equal(159, result.GetProperty("alerts")[0].GetProperty("event").GetString()!.Length);
         Assert.Equal(399, result.GetProperty("alerts")[0].GetProperty("headline").GetString()!.Length);
-        var excerpt = Assert.Single(await weather.Tool(AlertTool).ReadBriefingAsync(weather.Handlers, weather.User,
-            grant.Resource, default)).Excerpt.Excerpt;
-        Assert.StartsWith("Severity: severe. Until 2026-12-21 20:00 UTC. Issued by NWS Seattle WA. hhh", excerpt);
+    }
+
+    [Fact]
+    public async Task ALongAlertBriefingKeepsTheSeverityExpiryAndIssuerBeforeTheHeadline()
+    {
+        // Arrange
+        await using var weather = await WeatherAsync(LongAlertReads());
+        var grant = await weather.ResolveAsync(AlertTool, "1");
+
+        // Act
+        var briefings = await weather.Tool(AlertTool).ReadBriefingAsync(weather.Handlers, weather.User, grant!.Resource, default);
+
+        // Assert
+        Assert.StartsWith("Severity: severe. Until 2026-12-21 20:00 UTC. Issued by NWS Seattle WA. hhh",
+            Assert.Single(briefings).Excerpt.Excerpt);
     }
 
     [Fact]
     public async Task APlaceWithoutAServableForecastIsNotSelectable()
     {
-        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
-        builder.Configuration["Weather:AllowNonCommercialOpenMeteo"] = "false";
-        var places = new FakePlaces([new(Seattle, "Home", true) { Revision = Guid.NewGuid() }]);
-        WeatherTestUser.Register(builder.TayOs, places, new());
-        builder.TayOs.AddWeather().AddOpenMeteo();
-        await using var services = builder.Services.BuildServiceProvider();
-        await using var user = await WeatherTestUser.OpenAsync(services);
-        user.Features.Set<IUserProviders>(new Choices());
-        var tool = services.GetRequiredKeyedService<AgentToolRegistration>(ForecastTool);
-        var scope = user.GetAgentToolScope(tool.ResourceType)!;
+        // Arrange
+        await using var weather = await NonCommercialForecastAsync();
 
-        Assert.True(Assert.Single(await scope.ListAsync(default)).Disabled);
-        Assert.Null(await scope.ResolveResourceAsync(user.Id, "1", default));
+        // Act
+        var options = await weather.Scope(ForecastTool).ListAsync(default);
+
+        // Assert
+        Assert.True(Assert.Single(options).Disabled);
+    }
+
+    [Fact]
+    public async Task APlaceWithoutAServableForecastDoesNotResolve()
+    {
+        // Arrange
+        await using var weather = await NonCommercialForecastAsync();
+
+        // Act
+        var grant = await weather.ResolveAsync(ForecastTool, "1");
+
+        // Assert
+        Assert.Null(grant);
     }
 
     [Theory]
@@ -121,23 +217,15 @@ public sealed class WeatherAgentToolTests
     [InlineData("unavailable", null)]
     public async Task AlertsDistinguishActiveNoneActiveNotCoveredAndUnavailable(string status, string? alert)
     {
-        var expired = Alert("Expired", Now.AddHours(-1));
-        var reads = new FakeReads
-        {
-            Alerts = status switch
-            {
-                "active" => new(Now, AlertCoverage.Covered, [Alert("Winter Storm Warning", Now.AddHours(6)), expired]),
-                "none-active" => new(Now, AlertCoverage.Covered, [expired]),
-                "not-covered" => AlertReport.NotCovered(Now),
-                _ => null
-            }
-        };
-        await using var weather = await WeatherAsync(reads);
+        // Arrange
+        await using var weather = await WeatherAsync(AlertReads(status));
         var grant = await weather.ResolveAsync(AlertTool, "1");
 
+        // Act
         var result = await weather.Tool(AlertTool).ReadAsync(weather.Handlers, weather.User, grant!.Resource,
             JsonSerializer.SerializeToElement(new { }), default);
 
+        // Assert
         Assert.Equal(status, result.GetProperty("status").GetString());
         Assert.Equal(alert is null ? Array.Empty<string?>() : [alert], result.GetProperty("alerts").EnumerateArray()
             .Select(item => item.GetProperty("event").GetString()));
@@ -147,52 +235,166 @@ public sealed class WeatherAgentToolTests
             Assert.Equal("NWS Seattle WA", issuer.GetProperty("text").GetString());
             Assert.Equal("https://alerts.example.gov/seattle", issuer.GetProperty("link").GetString());
         }
-        var briefing = await weather.Tool(AlertTool).ReadBriefingAsync(weather.Handlers, weather.User, grant.Resource, default);
+    }
+
+    [Theory]
+    [InlineData("active")]
+    [InlineData("none-active")]
+    [InlineData("not-covered")]
+    [InlineData("unavailable")]
+    public async Task EveryAlertStatusBriefsUnderThePlaceName(string status)
+    {
+        // Arrange
+        await using var weather = await WeatherAsync(AlertReads(status));
+        var grant = await weather.ResolveAsync(AlertTool, "1");
+
+        // Act
+        var briefing = await weather.Tool(AlertTool).ReadBriefingAsync(weather.Handlers, weather.User, grant!.Resource, default);
+
+        // Assert
         Assert.NotEmpty(briefing);
         Assert.All(briefing, item => Assert.Contains("Home", item.Excerpt.Title));
     }
 
     [Fact]
-    public async Task ResolutionFailsClosedForOtherOwnersAndUnavailableSources()
+    public async Task TheOwnersPlaceResolvesAtItsCurrentRevision()
     {
-        var reads = new FakeReads();
-        await using var weather = await WeatherAsync(reads);
-        var forecast = weather.Scope(ForecastTool);
-        var alerts = weather.Scope(AlertTool);
-        var revision = weather.Places.Places[0].Revision;
+        // Arrange
+        await using var weather = await WeatherAsync(new FakeReads());
 
-        Assert.Equal(revision, (await forecast.ResolveResourceAsync(weather.User.Id, "1", default))?.Revision);
-        Assert.Null(await forecast.ResolveResourceAsync(Guid.NewGuid(), "1", default));
-        Assert.Null(await forecast.ResolveResourceAsync(weather.User.Id, "01", default));
-        Assert.Null(await forecast.ResolveResourceAsync(weather.User.Id, "3", default));
+        // Act
+        var grant = await weather.ResolveAsync(ForecastTool, "1");
 
-        // Turning the providers off removes the sources until they're set up again.
+        // Assert
+        Assert.Equal(weather.Places.Places[0].Revision, grant?.Revision);
+    }
+
+    [Theory]
+    [InlineData(true, "1")]
+    [InlineData(false, "01")]
+    [InlineData(false, "3")]
+    public async Task ResolutionFailsClosedForOtherOwnersAndUnknownPlaces(bool otherOwner, string value)
+    {
+        // Arrange
+        await using var weather = await WeatherAsync(new FakeReads());
+        var owner = otherOwner ? Guid.NewGuid() : weather.User.Id;
+
+        // Act
+        var grant = await weather.Scope(ForecastTool).ResolveResourceAsync(owner, value, default);
+
+        // Assert
+        Assert.Null(grant);
+    }
+
+    [Theory]
+    [InlineData(ForecastTool)]
+    [InlineData(AlertTool)]
+    public async Task TurningTheProvidersOffStopsResolvingTheirSources(string id)
+    {
+        // Arrange
+        await using var weather = await WeatherAsync(new FakeReads());
         weather.Providers.Enabled = false;
-        Assert.Null(await forecast.ResolveResourceAsync(weather.User.Id, "1", default));
-        Assert.Null(await alerts.ResolveResourceAsync(weather.User.Id, "1", default));
-        Assert.All(await forecast.ListAsync(default), option => Assert.True(option.Disabled));
+
+        // Act
+        var grant = await weather.ResolveAsync(id, "1");
+
+        // Assert
+        Assert.Null(grant);
     }
 
     [Fact]
-    public async Task ReadsFailClosedWhenTheBoundPlaceIsRemovedOrItsProviderIsTurnedOff()
+    public async Task TurningTheProvidersOffDisablesEveryForecastChoice()
     {
+        // Arrange
+        await using var weather = await WeatherAsync(new FakeReads());
+        weather.Providers.Enabled = false;
+
+        // Act
+        var options = await weather.Scope(ForecastTool).ListAsync(default);
+
+        // Assert
+        Assert.All(options, option => Assert.True(option.Disabled));
+    }
+
+    [Theory]
+    [InlineData(ForecastTool)]
+    [InlineData(AlertTool)]
+    public async Task ReadsFailClosedWhenTheBoundPlacesProviderIsTurnedOff(string id)
+    {
+        // Arrange
+        var reads = new FakeReads();
+        await using var weather = await WeatherAsync(reads);
+        var resource = (await weather.ResolveAsync(id, "1"))!.Resource;
+        reads.Disabled = true;
+
+        // Act
+        await Assert.ThrowsAsync<AgentToolAccessException>(() => weather.Tool(id).ReadAsync(weather.Handlers,
+            weather.User, resource, JsonSerializer.SerializeToElement(new { }), default));
+
+        // Assert
+        Assert.Empty(reads.Places);
+    }
+
+    [Fact]
+    public async Task ReadsFailClosedWhenTheBoundPlaceIsRemoved()
+    {
+        // Arrange
         var reads = new FakeReads();
         await using var weather = await WeatherAsync(reads);
         var forecast = (await weather.ResolveAsync(ForecastTool, "1"))!.Resource;
-        var alerts = (await weather.ResolveAsync(AlertTool, "1"))!.Resource;
-
-        reads.Disabled = true;
-        await Assert.ThrowsAsync<AgentToolAccessException>(() => weather.Tool(ForecastTool).ReadAsync(weather.Handlers,
-            weather.User, forecast, JsonSerializer.SerializeToElement(new { }), default));
-        await Assert.ThrowsAsync<AgentToolAccessException>(() => weather.Tool(AlertTool).ReadAsync(weather.Handlers,
-            weather.User, alerts, JsonSerializer.SerializeToElement(new { }), default));
-
-        reads.Disabled = false;
         weather.Places.Places = [weather.Places.Places[1]];
         weather.Owner.PlacesChanged();
+
+        // Act
         await Assert.ThrowsAsync<AgentToolAccessException>(() => weather.Tool(ForecastTool).ReadAsync(weather.Handlers,
             weather.User, forecast, JsonSerializer.SerializeToElement(new { }), default));
+
+        // Assert
         Assert.Empty(reads.Places);
+    }
+
+    private static FakeReads ForecastReads() => new()
+    {
+        Forecast = new(Now, new(Now, 10, 8, 18, 80, 2.54) { Condition = WeatherCondition.Rain },
+            new(TimeZoneInfo.Utc, [], [.. Enumerable.Range(0, 5).Select(day =>
+                new DailyForecast(new DateOnly(2026, 12, 21).AddDays(day), 10, 0, 40, 16.09344, null, null, null))]))
+    };
+
+    private static FakeReads LongAlertReads()
+    {
+        var alert = Alert(new string('x', 159) + " y", Now.AddHours(6)) with { Headline = new string('h', 399) + " z" };
+        return new() { Alerts = new(Now, AlertCoverage.Covered, [alert]) };
+    }
+
+    private static FakeReads AlertReads(string status)
+    {
+        var expired = Alert("Expired", Now.AddHours(-1));
+        return new()
+        {
+            Alerts = status switch
+            {
+                "active" => new(Now, AlertCoverage.Covered, [Alert("Winter Storm Warning", Now.AddHours(6)), expired]),
+                "none-active" => new(Now, AlertCoverage.Covered, [expired]),
+                "not-covered" => AlertReport.NotCovered(Now),
+                _ => null
+            }
+        };
+    }
+
+    /// <summary>Opens a user with one place, where only the non-commercial Open-Meteo forecast is registered and it's turned off.</summary>
+    private static async Task<TestWeather> NonCommercialForecastAsync()
+    {
+        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
+        builder.Configuration["Weather:AllowNonCommercialOpenMeteo"] = "false";
+        var places = new FakePlaces([new(Seattle, "Home", true) { Revision = Guid.NewGuid() }]);
+        var owner = new WeatherTestUser();
+        WeatherTestUser.Register(builder.TayOs, places, owner);
+        builder.TayOs.AddWeather().AddOpenMeteo();
+        var services = builder.Services.BuildServiceProvider();
+        var user = await WeatherTestUser.OpenAsync(services);
+        var providers = new Choices();
+        user.Features.Set<IUserProviders>(providers);
+        return new(services, user, places, owner, providers);
     }
 
     private static WeatherAlert Alert(string name, DateTimeOffset expires) => new($"alert-{name}", name, AlertSeverity.Severe,

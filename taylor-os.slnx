@@ -76,6 +76,7 @@
     <Project Path="tests/TayOs.Today.Tests/TayOs.Today.Tests.csproj" />
     <Project Path="tests/TayOs.Home.Tests/TayOs.Home.Tests.csproj" />
     <Project Path="tests/TayOs.Media.Tests/TayOs.Media.Tests.csproj" />
+    <Project Path="tests/TayOs.Photos.Tests/TayOs.Photos.Tests.csproj" />
     <Project Path="tests/TayOs.Mail.Tests/TayOs.Mail.Tests.csproj" />
     <Project Path="tests/TayOs.Mountains.Tests/TayOs.Mountains.Tests.csproj" />
     <Project Path="tests/TayOs.Tasks.Tests/TayOs.Tasks.Tests.csproj" />
