@@ -40,9 +40,12 @@ public sealed class SkiResortsSectionTests
         var requirement = checkPaneVisibility ? new SkiPaneView().Visibility.Requirement! : new SkiResortsSection().ConfiguredWhen;
 
         // Act
+        var initialResorts = features.GetAll<ISkiResort>().ToArray();
         var met = await requirement.ReadAsync(user, failures, NullLogger.Instance, default);
 
         // Assert
+        if (saved)
+            Assert.Empty(initialResorts);
         Assert.Equal(saved, met);
     }
 }

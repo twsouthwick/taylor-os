@@ -108,6 +108,7 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
         await using var raw = await factory.CreateDbContextAsync();
         var stored = await raw.CopilotSessionEvents.IgnoreQueryFilters().Select(e => e.Payload).SingleAsync();
         Assert.DoesNotContain(entry.Payload.ToJsonString(), stored, StringComparison.Ordinal);
+        Assert.DoesNotContain("Synthetic", stored, StringComparison.Ordinal);
         Assert.DoesNotContain(Secret, stored, StringComparison.Ordinal);
     }
 
@@ -125,18 +126,25 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
         await AddJobAsync(stores.Contexts, bob, WorkItemStatus.Running, attempts: 1);
         var writer = stores.For(alice);
         var session = await writer.StartAsync(job, 1, "synthetic-agent", null, default);
-        foreach (var sequence in new[] { 3, 1, 2 })
-        {
-            Assert.True(await writer.AppendAsync(session, sequence, CopilotSessionEventType.AssistantMessage,
-                new JsonObject { ["text"] = "Synthetic reply." }, default));
-        }
         var reader = stores.For(isOwner ? alice : bob);
 
         // Act
-        var events = await reader.ReadEventsAsync(session, after, 10, default);
+        var (writes, events) = await ReadPageAsync();
 
         // Assert
+        Assert.All(writes, accepted => Assert.True(accepted));
         Assert.Equal(expected, events.Select(e => e.Sequence));
+
+        async Task<(List<bool> Writes, IReadOnlyList<CopilotSessionEventView> Events)> ReadPageAsync()
+        {
+            List<bool> writes = [];
+            foreach (var sequence in new[] { 3, 1, 2 })
+            {
+                writes.Add(await writer.AppendAsync(session, sequence, CopilotSessionEventType.AssistantMessage,
+                    new JsonObject { ["text"] = "Synthetic reply." }, default));
+            }
+            return (writes, await reader.ReadEventsAsync(session, after, 10, default));
+        }
     }
 
     [PostgresTheory]
@@ -362,21 +370,29 @@ public sealed class CopilotSessionStoreTests(PostgresFixture postgres)
         var session = await sessions(owner).StartAsync(claim.Id, claim.Attempts, "synthetic-agent", null, default);
         var otherJob = await queue(other).EnqueueAsync(Request(), replaySafe: true, default);
         var otherSession = await sessions(other).StartAsync(otherJob.Id, 1, "synthetic-agent", null, default);
-        if (cancel)
-        {
-            Assert.True(await queue(owner).CancelAsync(claim.Id, default));
-        }
-
         // Act
-        var finished = await systemJobs.FinishAsync(claim, status, "Done.", null, null, TimeSpan.Zero, default,
-            requireCancellation);
+        var (cancelled, finished, view, appended, otherView) = await FinishAndAppendAsync();
 
         // Assert
+        Assert.Equal(cancel ? true : (bool?)null, cancelled);
         Assert.Equal(expected != "Running", finished);
-        var view = (await sessions(owner).GetAsync(session, default))!;
+        Assert.NotNull(view);
         Assert.Equal(expected, view.Status.ToString());
         Assert.Equal(expected != "Running", view.EndedAtUtc is not null);
-        Assert.Equal(CopilotSessionStatus.Running, (await sessions(other).GetAsync(otherSession, default))!.Status);
+        Assert.Equal(expected == "Running", appended);
+        Assert.Equal(CopilotSessionStatus.Running, otherView?.Status);
+
+        async Task<(bool? Cancelled, bool Finished, CopilotSessionView? View, bool Appended, CopilotSessionView? OtherView)> FinishAndAppendAsync()
+        {
+            bool? cancelled = cancel ? await queue(owner).CancelAsync(claim.Id, default) : null;
+            var finished = await systemJobs.FinishAsync(claim, status, "Done.", null, null, TimeSpan.Zero, default,
+                requireCancellation);
+            var store = sessions(owner);
+            var view = await store.GetAsync(session, default);
+            var appended = await store.AppendAsync(session, 1, CopilotSessionEventType.AssistantMessage,
+                new JsonObject { ["text"] = "Late." }, default);
+            return (cancelled, finished, view, appended, await sessions(other).GetAsync(otherSession, default));
+        }
     }
 
     private sealed class SessionStores(IDbContextFactory<TayOsDbContext> factory)

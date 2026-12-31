@@ -28,22 +28,26 @@ public sealed class PrivateAgentTreeTests
         Assert.Empty((await agents.LoadAsync(default)).Agents);
     }
 
-    [Fact]
-    public async Task PinningAnAgentThatPinsAnEarlierRevisionOfItselfIsRejectedAsACycle()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PinningAnAgentThatPinsAnEarlierRevisionOfItselfIsRejectedAsACycle(bool earlierPin)
     {
         // Arrange
         await using var host = new AgentUnitHost { PrivateAgents = new InMemoryPrivateAgentStore() }.Build();
         await using var user = await host.OpenUserAsync();
         var root = await SaveAsync(user, "Root");
         var child = await SaveAsync(user, "Child", ("old_root", root));
+        var other = await SaveAsync(user, "Other");
+        var pins = earlierPin ? new[] { Pin("other", other), Pin("child", child) } : [Pin("child", child)];
 
         // Act
-        var error = await Record.ExceptionAsync(() => user.Agents.PrivateAgents.SaveAsync(root with { Subagents = [Pin("child", child)] }, default));
+        var error = await Record.ExceptionAsync(() => user.Agents.PrivateAgents.SaveAsync(root with { Subagents = pins }, default));
 
         // Assert
         var rejected = Assert.IsType<PrivateAgentException>(error);
         Assert.Contains("cycle", rejected.Message);
-        Assert.Equal(0, rejected.SubagentIndex);
+        Assert.Equal(earlierPin ? 1 : 0, rejected.SubagentIndex);
         Assert.Equal(1, Card(await user.Agents.PrivateAgents.LoadAsync(default), "Root").Draft.Revision);
     }
 

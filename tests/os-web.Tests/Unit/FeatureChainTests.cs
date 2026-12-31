@@ -167,26 +167,39 @@ public sealed class FeatureChainTests
     {
         // Arrange
         var released = new List<string>();
-        var lifetime = new FeatureHostLifetime(error => throw new InvalidOperationException("Unexpected disposal error.", error));
+        var failures = new List<Exception>();
+        var lifetime = new FeatureHostLifetime(failures.Add);
         ITestContext parent = new TestFeatureContext(null!, lifetime.CreateFeatures());
-        ITestContext entry = new TestFeatureContext(null!, lifetime.CreateFeatures());
+        ITestContext original = new TestFeatureContext(null!, lifetime.CreateFeatures());
+        ITestContext replacement = new TestFeatureContext(null!, lifetime.CreateFeatures());
         ITestContext other = new TestFeatureContext(null!, lifetime.CreateFeatures());
         parent.RegisterForDispose(new Resource(() => released.Add("parent")));
-        entry.RegisterForDispose(new Resource(() => released.Add("entry")));
+        original.RegisterForDispose(new Resource(() => released.Add("first")));
+        var failure = new InvalidOperationException("Disposal failed.");
+        original.RegisterForDispose(new Resource(() =>
+        {
+            released.Add("second");
+            throw failure;
+        }));
+        original.RegisterForDispose(new Resource(() => released.Add("third")));
+        replacement.RegisterForDispose(new Resource(() => released.Add("replacement")));
         other.RegisterForDispose(new Resource(() => released.Add("other")));
         var features = parent.Host.Features;
-        features.AddKeyed("entry", entry.Host);
+        features.AddKeyed("entry", original.Host);
         features.AddKeyed("other", other.Host);
-        features.RemoveKeyed<TestHost>("entry");
-        released.Clear();
+        await features.SetKeyedAsync("entry", replacement.Host);
+        var removed = features.RemoveKeyed<TestHost>("entry");
+        var beforeDisposal = released.ToArray();
 
         // Act
         await lifetime.DisposeAsync();
 
         // Assert
-        Assert.Equal(2, released.Count);
-        Assert.Contains("parent", released);
-        Assert.Contains("other", released);
+        Assert.True(removed);
+        Assert.Same(failure, Assert.Single(failures));
+        Assert.Equal(["third", "second", "first", "replacement"], beforeDisposal);
+        Assert.Equal(6, released.Count);
+        Assert.Equal(["other", "parent"], released.Skip(beforeDisposal.Length).Order(StringComparer.Ordinal));
     }
 
     [Fact]

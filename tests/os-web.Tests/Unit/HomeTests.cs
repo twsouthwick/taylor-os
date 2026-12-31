@@ -82,6 +82,12 @@ public sealed class HomeTests
         // Arrange
         await using var reader = new ReaderVisibilityFixture();
         reader.Render();
+        reader.Configured = true;
+        reader.Refresh();
+        reader.Home.WaitForState(() => reader.Home.FindAll(ReaderVisibilityFixture.Link).Count == 1);
+        reader.Configured = false;
+        reader.Refresh();
+        reader.Home.WaitForState(() => reader.Home.FindAll(ReaderVisibilityFixture.Link).Count == 0);
         reader.Readable = false;
 
         // Act

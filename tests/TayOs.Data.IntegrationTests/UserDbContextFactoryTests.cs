@@ -21,7 +21,7 @@ public sealed class UserDbContextFactoryTests(PostgresFixture postgres)
         // Arrange
         await using var database = await postgres.CreateAppMigratedAsync();
         await using var services = CreateServices(database);
-        var (alice, _) = await CreateOwnersAsync(services);
+        var (alice, bob) = await CreateOwnersAsync(services);
         await using var aliceScope = await services.OpenUserAsync(alice);
         await using var first = await aliceScope.Data.CreatePlatformDbContextAsync();
         var connection = new AccountConnection
@@ -30,6 +30,14 @@ public sealed class UserDbContextFactoryTests(PostgresFixture postgres)
         };
         first.AccountConnections.Add(connection);
         await first.SaveChangesAsync();
+        await using var bobScope = await services.OpenUserAsync(bob);
+        await using var bobDb = await bobScope.Data.CreatePlatformDbContextAsync();
+        var bobBeforeSave = await bobDb.AccountConnections.ToListAsync();
+        bobDb.AccountConnections.Add(new AccountConnection
+        {
+            Alias = connection.Alias, DisplayName = "Bob's account", CreatedAtUtc = DateTimeOffset.UnixEpoch
+        });
+        await bobDb.SaveChangesAsync();
 
         // Act
         await using var second = await aliceScope.Data.CreatePlatformDbContextAsync();
@@ -38,6 +46,8 @@ public sealed class UserDbContextFactoryTests(PostgresFixture postgres)
         Assert.Null(aliceScope.ServiceProvider.GetService<TayOsDbContext>());
         Assert.NotSame(first, second);
         Assert.Equal(alice, connection.OwnerId);
+        Assert.Empty(bobBeforeSave);
+        Assert.Equal(bob, (await bobDb.AccountConnections.SingleAsync()).OwnerId);
         Assert.Equal("Alice's account", (await second.AccountConnections.SingleAsync()).DisplayName);
         Assert.Equal(alice, (await second.AppUsers.SingleAsync()).OwnerId);
     }

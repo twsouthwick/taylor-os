@@ -126,6 +126,24 @@ public sealed class CardImageCacheTests
     }
 
     [Fact]
+    public async Task AnExpiredImageCanNoLongerBeReadUnderItsOldKey()
+    {
+        // Arrange
+        var clock = new FakeTimeProvider();
+        var transport = new Transport(_ => Image(Png, "image/png", maxAge: TimeSpan.FromMinutes(10)));
+        using var cache = Cache(transport, clock, new CardImagePolicy(["images.test"]));
+        var direct = await cache.LoadAsync(Owner, new Uri("https://images.test/a.png"), default);
+        await cache.LoadAsync(Guid.NewGuid(), new Uri("https://images.test/a.png"), default);
+        clock.Advance(TimeSpan.FromMinutes(11));
+
+        // Act
+        var expired = cache.Read(Key(direct), Owner);
+
+        // Assert
+        Assert.Null(expired);
+    }
+
+    [Fact]
     public async Task AnExpiredImageIsFetchedAgainUnderANewKey()
     {
         // Arrange

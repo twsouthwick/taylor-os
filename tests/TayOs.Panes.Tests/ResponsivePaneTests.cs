@@ -265,9 +265,11 @@ public sealed class ResponsivePaneTests
         await pane.Find("button[aria-label='Open Second item']").ClickAsync(new());
 
         // Act
+        var originalView = pane.Find(".pane-layout__grid").GetAttribute("data-view");
         pane.Render(parameters => parameters.Add(test => test.State, TestState.Error));
 
         // Assert
+        Assert.Equal("detail", originalView);
         Assert.Equal("list", pane.Find(".pane-layout__grid").GetAttribute("data-view"));
         Assert.NotNull(pane.Find(".pane-layout__main"));
     }
@@ -287,10 +289,12 @@ public sealed class ResponsivePaneTests
         await pane.Find("button[aria-label='Open Second item']").ClickAsync(new());
 
         // Act
+        var originalView = pane.Find(".pane-layout__grid").GetAttribute("data-view");
         selection.SetResult(false);
         pane.Render(parameters => parameters.Add(test => test.Forget, true));
 
         // Assert
+        Assert.Equal("detail", originalView);
         pane.WaitForAssertion(() => Assert.Equal("list", pane.Find(".pane-layout__grid").GetAttribute("data-view")));
         Assert.Single(module.Invocations, invocation => invocation.Identifier == "restoreList");
     }

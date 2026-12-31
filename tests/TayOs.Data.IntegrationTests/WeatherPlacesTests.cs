@@ -26,7 +26,7 @@ public sealed class WeatherPlacesTests(PostgresFixture postgres)
         await using var owners = await TwoOwners.OpenAsync(database);
         var (places, bobPlaces) = (owners.Alice.SavedWeatherPlaces, owners.Bob.SavedWeatherPlaces);
         var firstSave = await places.SaveAsync(Oregon, default);
-        var firstIsDefault = Assert.Single(await places.ListAsync(default)).IsDefault;
+        var firstPlaces = await places.ListAsync(default);
         var laterSaves = new[] { await places.SaveAsync(Maine, default), await places.SaveAsync(Oregon, default) };
         var bobSaw = await bobPlaces.ListAsync(default);
         var bobChanged = new[]
@@ -41,8 +41,8 @@ public sealed class WeatherPlacesTests(PostgresFixture postgres)
             await places.SetDefaultAsync(Oregon.Id, default), await places.SetDefaultAsync(Maine.Id, default),
         };
         var (aliceBefore, bobBefore) = (await ListAsync(places), await ListAsync(bobPlaces));
-        var revisions = (await places.ListAsync(default)).Concat(await bobPlaces.ListAsync(default)).Select(place => place.Revision).ToArray();
-        var maineRevision = Assert.Single(await places.ListAsync(default), place => place.Location == Maine).Revision;
+        var aliceRevisions = await places.ListAsync(default);
+        var revisions = aliceRevisions.Concat(await bobPlaces.ListAsync(default)).Select(place => place.Revision).ToArray();
         var removed = await places.RemoveAsync(Maine.Id, default);
         var (aliceAfterRemoval, bobAfterRemoval) = (await ListAsync(places), await ListAsync(bobPlaces));
 
@@ -50,7 +50,7 @@ public sealed class WeatherPlacesTests(PostgresFixture postgres)
         var resave = await places.SaveAsync(Maine, default);
 
         // Assert
-        Assert.Equal((SaveWeatherPlaceResult.SavedAsDefault, true), (firstSave, firstIsDefault));
+        Assert.Equal((SaveWeatherPlaceResult.SavedAsDefault, true), (firstSave, Assert.Single(firstPlaces).IsDefault));
         Assert.Equal([SaveWeatherPlaceResult.Saved, SaveWeatherPlaceResult.AlreadySaved], laterSaves);
         Assert.Empty(bobSaw);
         Assert.Equal([false, false, false], bobChanged);
@@ -68,7 +68,7 @@ public sealed class WeatherPlacesTests(PostgresFixture postgres)
         var resaved = Assert.Single(await places.ListAsync(default), place => place.IsDefault);
         Assert.Equal(Maine, resaved.Location);
         // Saving the same location again is a new source for agent approvals.
-        Assert.NotEqual(maineRevision, resaved.Revision);
+        Assert.NotEqual(Assert.Single(aliceRevisions, place => place.Location == Maine).Revision, resaved.Revision);
         var (alice, bob) = (owners.AliceId, owners.BobId);
         Assert.Equal([alice, alice, bob, bob, alice, alice, alice, alice, alice], owners.Published.Owners);
     }

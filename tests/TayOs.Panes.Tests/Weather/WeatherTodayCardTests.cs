@@ -233,9 +233,11 @@ public sealed class WeatherTodayCardTests
         inputs.Unit = TemperatureUnit.Fahrenheit;
 
         // Act
+        var beforePreferenceChange = card.Find(".weather-today__now").TextContent;
         changes.Publish(OwnerId, WeatherPaneView.PreferencesChanged);
 
         // Assert
+        Assert.Contains("10 °C", beforePreferenceChange);
         card.WaitForAssertion(() => Assert.Contains("50 °F", card.Find(".weather-today__now").TextContent));
         Assert.Single(inputs.Reads);
     }
@@ -268,9 +270,11 @@ public sealed class WeatherTodayCardTests
 
         // The estimate is 45 minutes old when loaded, so it ages first; the retrieval follows an hour after loading.
         // Act
+        var beforeAging = card.Markup;
         clock.Advance(TimeSpan.FromMinutes(minutesElapsed));
 
         // Assert
+        Assert.DoesNotContain("Stale", beforeAging);
         card.WaitForAssertion(() => Assert.Equal("Stale", card.Find(".weather-today__now .status-chip").TextContent));
         Assert.Equal(retrievalIsStale, card.Find(".weather-today__updated").TextContent.Contains("Stale", StringComparison.Ordinal));
         Assert.Equal("12 °C", card.FindAll(".weather-today__facts dd")[0].TextContent);

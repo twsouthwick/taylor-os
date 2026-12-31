@@ -99,14 +99,15 @@ public sealed class EmbeddingRegistrationTests
     {
         // Arrange
         var services = new ServiceCollection();
-        services.AddTayOsEmbeddings(Configuration());
-        using var provider = services.BuildServiceProvider();
 
         // Act
-        var client = provider.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(EndpointEmbeddingGenerator));
+        var diagnostic = services.AddTayOsEmbeddings(Configuration());
 
         // Assert
-        var handler = provider.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler(nameof(EndpointEmbeddingGenerator));
+        Assert.Null(diagnostic);
+        using var provider = services.BuildServiceProvider();
+        var client = provider.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(EndpointEmbeddingGenerator));
+        using var handler = provider.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler(nameof(EndpointEmbeddingGenerator));
 
         Assert.Equal(TimeSpan.FromSeconds(30), client.Timeout);
         Assert.Equal(2 * 1024 * 1024, client.MaxResponseContentBufferSize);
