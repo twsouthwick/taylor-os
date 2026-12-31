@@ -13,8 +13,13 @@ public sealed class PostgresFixtureTests
     [Fact]
     public async Task PostgresFixtureKeepsTheAppHostDatabaseButNoOtherRunnableResources()
     {
+        // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+        // Act
         await using var app = await PostgresFixture.BuildAppAsync(timeout.Token);
+
+        // Assert
         var model = app.Services.GetRequiredService<DistributedApplicationModel>();
         var resource = Assert.Single(model.Resources, resource => resource is not ParameterResource);
         Assert.IsType<PostgresServerResource>(resource);
