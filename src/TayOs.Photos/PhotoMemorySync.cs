@@ -9,19 +9,22 @@ using TayOs.Services;
 namespace TayOs.Photos;
 
 /// <summary>
-/// Saves one account's "On this day" memories for the owner's current date. The provider is read at most once per account
-/// per date and grant: a run for a date that was already attempted, whether or not it succeeded, saves nothing and doesn't
-/// contact it. A reconnect gives the account a new grant, so it can be read again.
+/// Saves one account's "On this day" memories for the owner's current date. Under one grant, the provider is read at most
+/// once per date after a successful, throttled or rejected read; after the server was unavailable, it's read again the same
+/// day once <see cref="RetryAfterUnavailable"/> has passed. A reconnect gives the account a new grant, so it can be read again.
 /// </summary>
 internal sealed class PhotoMemorySync(TimeProvider clock, IOwnerChangePublisher changes) : IJobHandler<DashboardJobPayload>
 {
+    /// <summary>How long after an unavailable server a sync tries the same date again.</summary>
+    internal static readonly TimeSpan RetryAfterUnavailable = TimeSpan.FromHours(6);
+
     public async Task<JobOutcome> RunAsync(DashboardJobPayload payload, JobContext context, CancellationToken ct)
     {
         var store = UserPhotos.Of(context.User).Store;
         var alias = context.Connection?.Alias ?? throw ConnectionChanged();
         var account = (await store.ReadAccountsAsync(ct)).FirstOrDefault(account => account.Alias == alias) ?? throw Unavailable();
         var today = await PhotoDates.TodayAsync(context.User, clock, ct);
-        if ((await store.ReadSourcesAsync(ct)).Any(source => source.Alias == alias && source.AttemptedFor == today))
+        if ((await store.ReadSourcesAsync(ct)).FirstOrDefault(source => source.Alias == alias) is { } last && !CanRead(last, today))
             return new(new([], [], 1, 0), "Memories were already checked today.");
 
         var lease = context.Job.Lease;
@@ -53,13 +56,18 @@ internal sealed class PhotoMemorySync(TimeProvider clock, IOwnerChangePublisher 
             await MarkAsync(PhotoMemoryStatus.Reconnect);
             throw Reconnect();
         }
+        catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.Throttled)
+        {
+            await MarkAsync(PhotoMemoryStatus.Throttled);
+            throw new JobFailedException("photos_throttled", "The photo server asked Taylor OS to slow down. Memories will be checked again tomorrow.");
+        }
         catch (Exception ex) when (ex is not ProviderDisabledException &&
             (ex is not OperationCanceledException || !ct.IsCancellationRequested))
         {
             // Provider exceptions can contain private response data. Do not attach them to job failures.
             context.Log.LogWarning("Photo memories sync failed ({FailureType}).", ex.GetType().Name);
             await MarkAsync(PhotoMemoryStatus.Unavailable);
-            throw new JobFailedException("photos_unavailable", "Memories couldn't be read. They'll be checked again tomorrow.");
+            throw new JobFailedException("photos_unavailable", "Memories couldn't be read. They'll be checked again in a few hours.");
         }
 
         Check(await store.RecordMemoriesAsync(alias, account.Revision, fence, today, clock.GetUtcNow(), memories, ct));
@@ -68,7 +76,7 @@ internal sealed class PhotoMemorySync(TimeProvider clock, IOwnerChangePublisher 
 
         async Task MarkAsync(PhotoMemoryStatus status)
         {
-            Check(await store.MarkStatusAsync(alias, account.Revision, fence, today, status, ct));
+            Check(await store.MarkStatusAsync(alias, account.Revision, fence, today, clock.GetUtcNow(), status, ct));
             changes.Publish(context.User.Id, PhotosChangeTopics.Memories(alias));
         }
 
@@ -80,6 +88,12 @@ internal sealed class PhotoMemorySync(TimeProvider clock, IOwnerChangePublisher 
                 throw ConnectionChanged();
         }
     }
+
+    /// <summary>Whether <paramref name="last"/>, the account's latest attempt under its current grant, allows reading
+    /// <paramref name="today"/>.</summary>
+    private bool CanRead(PhotoMemorySource last, DateOnly today) =>
+        last.AttemptedFor != today
+        || (last.Status == PhotoMemoryStatus.Unavailable && clock.GetUtcNow() - last.AttemptedAt >= RetryAfterUnavailable);
 
     /// <summary>Keeps only earlier years with valid photos, newest first, within the per-account limits.</summary>
     internal static IReadOnlyList<PhotoMemory> Clean(IReadOnlyList<PhotoMemory> memories, DateOnly today) =>

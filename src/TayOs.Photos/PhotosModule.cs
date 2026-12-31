@@ -7,15 +7,15 @@ namespace TayOs.Photos;
 
 public static class PhotosModule
 {
-    // Hourly checks catch the owner's date changing; each account's memories are read at most once per date.
+    // Hourly checks catch the owner's date changing and same-day retries after an unavailable server.
     internal static readonly TimeSpan SyncInterval = TimeSpan.FromHours(1);
 
     extension(ITayOsBuilder tayOs)
     {
         /// <summary>
         /// Adds the Photos read area and each owner's "On this day" memories in the <c>photos</c> schema. A provider binds
-        /// <see cref="IPhotoMemoriesFeature"/> on accounts with Photos read access; memories sync at most once a day per
-        /// account and show on Today through private image handles.
+        /// <see cref="IPhotoMemoriesFeature"/> on accounts with Photos read access; memories are read successfully at most once a
+        /// day per account and show on Today through private image handles.
         /// </summary>
         public ITayOsBuilder AddPhotos()
         {

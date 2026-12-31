@@ -122,7 +122,7 @@ public sealed class PhotoMemorySyncTests
     }
 
     [Fact]
-    public async Task AFailedReadIsNotRetriedUntilTheOwnersDateChanges()
+    public async Task AThrottledReadIsNotRetriedUntilTheOwnersDateChanges()
     {
         // Arrange
         await using var host = PhotosTestHost.Create();
@@ -140,6 +140,52 @@ public sealed class PhotoMemorySyncTests
         // Assert
         Assert.Equal([PhotosTestHost.Today, PhotosTestHost.Today.AddDays(1)], host.Server.Reads);
         Assert.Equal(PhotosTestHost.Today.AddDays(1), owner.Store.Find("immich")!.SyncedFor);
+    }
+
+    [Fact]
+    public async Task AnUnavailableServerIsReadAgainTheSameDaySixHoursAfterTheFailedAttempt()
+    {
+        // Arrange
+        await using var host = PhotosTestHost.Create();
+        var owner = await host.OpenAsync("immich");
+        host.Clock.Advance(TimeSpan.FromHours(7));
+        host.Server.Memories.Add(new(2024, [new(Beach)]));
+        host.Server.Failure = new AccountProviderException(AccountProviderFailure.Transient);
+        await Record.ExceptionAsync(() => owner.SyncAsync("immich"));
+        host.Server.Failure = null;
+        host.Clock.Advance(TimeSpan.FromHours(6) - TimeSpan.FromMinutes(1));
+        await owner.SyncAsync("immich");
+
+        // Act
+        host.Clock.Advance(TimeSpan.FromMinutes(1));
+        await owner.SyncAsync("immich");
+
+        // Assert
+        Assert.Equal([PhotosTestHost.Today.AddDays(1), PhotosTestHost.Today.AddDays(1)], host.Server.Reads);
+        var source = owner.Store.Find("immich")!;
+        Assert.Equal((PhotosTestHost.Today.AddDays(1), PhotoMemoryStatus.Fresh), (source.SyncedFor, source.Status));
+        Assert.Single(source.Memories);
+    }
+
+    [Fact]
+    public async Task ASuccessfulReadIsNotRepeatedTheSameDayAfterARetry()
+    {
+        // Arrange
+        await using var host = PhotosTestHost.Create();
+        var owner = await host.OpenAsync("immich");
+        host.Clock.Advance(TimeSpan.FromHours(7));
+        host.Server.Failure = new AccountProviderException(AccountProviderFailure.Transient);
+        await Record.ExceptionAsync(() => owner.SyncAsync("immich"));
+        host.Server.Failure = null;
+        host.Clock.Advance(TimeSpan.FromHours(6));
+        await owner.SyncAsync("immich");
+
+        // Act
+        host.Clock.Advance(TimeSpan.FromHours(6));
+        await owner.SyncAsync("immich");
+
+        // Assert
+        Assert.Equal([PhotosTestHost.Today.AddDays(1), PhotosTestHost.Today.AddDays(1)], host.Server.Reads);
     }
 
     [Fact]

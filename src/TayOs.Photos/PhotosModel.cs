@@ -5,7 +5,7 @@ using TayOs.Plugins;
 namespace TayOs.Photos;
 
 /// <summary>
-/// An account's memories sync: the date its latest attempt was for and how it went, the date and time of its latest
+/// An account's memories sync: the date its latest attempt was for, when it ran and how it went, the date and time of its latest
 /// successful read, and the grant both were made through.
 /// </summary>
 internal sealed class PhotoMemorySourceRow : IOwnedEntity
@@ -14,6 +14,7 @@ internal sealed class PhotoMemorySourceRow : IOwnedEntity
     public required string AccountAlias { get; init; }
     public Guid Revision { get; set; }
     public DateOnly AttemptedFor { get; set; }
+    public DateTimeOffset AttemptedAt { get; set; }
     public DateOnly? SyncedFor { get; set; }
     public DateTimeOffset? SyncedAt { get; set; }
     public PhotoMemoryStatus Status { get; set; }

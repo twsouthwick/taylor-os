@@ -38,8 +38,8 @@ internal sealed class PhotoMemoryStore(ITayOsUser user, IConnectedAccountState a
         var source = await db.Set<PhotoMemorySourceRow>().SingleOrDefaultAsync(row => row.AccountAlias == alias, ct);
         if (source is null)
             db.Set<PhotoMemorySourceRow>().Add(source = new() { OwnerId = user.Id, AccountAlias = alias });
-        (source.Revision, source.AttemptedFor, source.SyncedFor, source.SyncedAt, source.Status) =
-            (revision, date, date, syncedAt, PhotoMemoryStatus.Fresh);
+        (source.Revision, source.AttemptedFor, source.AttemptedAt, source.SyncedFor, source.SyncedAt, source.Status) =
+            (revision, date, syncedAt, date, syncedAt, PhotoMemoryStatus.Fresh);
         db.Set<PhotoMemoryRow>().AddRange(memories.SelectMany(memory => memory.Photos.Select((photo, position) => new PhotoMemoryRow
         {
             OwnerId = user.Id,
@@ -55,7 +55,7 @@ internal sealed class PhotoMemoryStore(ITayOsUser user, IConnectedAccountState a
     }
 
     public async Task<PhotoRecordResult> MarkStatusAsync(string alias, Guid revision, PhotoJobFence fence, DateOnly date,
-        PhotoMemoryStatus status, CancellationToken ct)
+        DateTimeOffset attemptedAt, PhotoMemoryStatus status, CancellationToken ct)
     {
         await using var db = await OpenAsync(ct, locked: true);
         if (await CheckFenceAsync(db, alias, revision, fence, ct) is var result and not PhotoRecordResult.Saved)
@@ -69,7 +69,7 @@ internal sealed class PhotoMemoryStore(ITayOsUser user, IConnectedAccountState a
             await db.Set<PhotoMemoryRow>().Where(row => row.AccountAlias == alias).ExecuteDeleteAsync(ct);
             (source.Revision, source.SyncedFor, source.SyncedAt) = (revision, null, null);
         }
-        (source.AttemptedFor, source.Status) = (date, status);
+        (source.AttemptedFor, source.AttemptedAt, source.Status) = (date, attemptedAt, status);
         await db.SaveChangesAsync(ct);
         await db.Database.CommitTransactionAsync(ct);
         return PhotoRecordResult.Saved;
@@ -87,7 +87,7 @@ internal sealed class PhotoMemoryStore(ITayOsUser user, IConnectedAccountState a
             : PhotoRecordResult.SourceChanged;
     }
 
-    private static PhotoMemorySource ToSource(PhotoMemorySourceRow row) => new(row.AccountAlias, row.AttemptedFor, row.SyncedFor,
+    private static PhotoMemorySource ToSource(PhotoMemorySourceRow row) => new(row.AccountAlias, row.AttemptedFor, row.AttemptedAt, row.SyncedFor,
         row.SyncedAt, row.Status,
         [.. row.Photos.GroupBy(photo => photo.Year).OrderByDescending(year => year.Key).Select(year => new PhotoMemory(year.Key,
             [.. year.OrderBy(photo => photo.Position).Select(photo => new MemoryPhoto(photo.PhotoKey, photo.Placeholder))]))]);

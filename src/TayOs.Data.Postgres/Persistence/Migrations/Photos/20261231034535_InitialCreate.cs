@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace TayOs.Data.Postgres.Persistence.Migrations.Photos;
 
 /// <inheritdoc />
-internal partial class _20261231030637_InitialCreate : Migration
+internal partial class _20261231034535_InitialCreate : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
@@ -23,6 +23,7 @@ internal partial class _20261231030637_InitialCreate : Migration
                 AccountAlias = table.Column<string>(type: "character varying(64)", nullable: false),
                 Revision = table.Column<Guid>(type: "uuid", nullable: false),
                 AttemptedFor = table.Column<DateOnly>(type: "date", nullable: false),
+                AttemptedAt = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false),
                 SyncedFor = table.Column<DateOnly>(type: "date", nullable: true),
                 SyncedAt = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
                 Status = table.Column<int>(type: "integer", nullable: false)

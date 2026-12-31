@@ -123,8 +123,9 @@ separately.
 
 With **Read photos** granted, Today shows an **On this day** card with up to four thumbnails for
 each earlier year from Immich's own "On this day" memories. Selecting a thumbnail opens the photo in
-Immich. Memories are checked once a day per account, in your display time zone. If Immich can't be
-reached, Taylor OS tries again the next day, or sooner if you reconnect. Birthday memories,
+Immich. Memories are read once a day per account, in your display time zone. If Immich can't be
+reached, Taylor OS tries again six hours later the same day; if Immich asks it to slow down, it waits
+until the next day. Reconnecting the account allows a fresh read right away. Birthday memories,
 and locked, hidden and trashed photos, are skipped, and no people or location details are read or
 shown. Thumbnails load through Taylor OS's private image links, never directly from Immich. A server
 on plain HTTP (such as a LAN address) still shows thumbnails, but they don't link to Immich, because

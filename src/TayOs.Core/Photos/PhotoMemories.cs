@@ -27,18 +27,18 @@ public interface IPhotoMemoriesFeature
 }
 
 /// <summary>How the latest memories sync of an account went.</summary>
-public enum PhotoMemoryStatus { Fresh, Unavailable, Reconnect }
+public enum PhotoMemoryStatus { Fresh, Unavailable, Reconnect, Throttled }
 
 /// <summary>An owner's account with Photos read access.</summary>
 public sealed record PhotoMemoryAccount(string Alias, Guid Revision);
 
 /// <summary>
-/// An account's saved memories for <see cref="SyncedFor"/>, replaced by each sync, and the date its latest sync attempt was
-/// for. A failed attempt keeps the last memories and records its <see cref="Status"/>; <see cref="SyncedFor"/> is null until
-/// an attempt succeeds.
+/// An account's saved memories for <see cref="SyncedFor"/>, replaced by each sync, and the date and time of its latest sync
+/// attempt. A failed attempt keeps the last memories and records its <see cref="Status"/>; <see cref="SyncedFor"/> is null
+/// until an attempt succeeds.
 /// </summary>
-public sealed record PhotoMemorySource(string Alias, DateOnly AttemptedFor, DateOnly? SyncedFor, DateTimeOffset? SyncedAt,
-    PhotoMemoryStatus Status, IReadOnlyList<PhotoMemory> Memories);
+public sealed record PhotoMemorySource(string Alias, DateOnly AttemptedFor, DateTimeOffset AttemptedAt, DateOnly? SyncedFor,
+    DateTimeOffset? SyncedAt, PhotoMemoryStatus Status, IReadOnlyList<PhotoMemory> Memories);
 
 /// <summary>The sync attempt whose job lease must still be held when its memories or status are saved.</summary>
 public sealed record PhotoJobFence(Guid OwnerId, Guid JobId, Guid? LeaseToken);
@@ -69,11 +69,11 @@ public interface IPhotoMemoryStore
         DateTimeOffset syncedAt, IReadOnlyList<PhotoMemory> memories, CancellationToken ct);
 
     /// <summary>
-    /// Records a failed sync attempt for <paramref name="date"/> and its status, keeping memories saved under
-    /// <paramref name="revision"/>. It's fenced like <see cref="RecordMemoriesAsync"/>.
+    /// Records a failed sync attempt for <paramref name="date"/>, made at <paramref name="attemptedAt"/>, and its status,
+    /// keeping memories saved under <paramref name="revision"/>. It's fenced like <see cref="RecordMemoriesAsync"/>.
     /// </summary>
-    Task<PhotoRecordResult> MarkStatusAsync(string alias, Guid revision, PhotoJobFence fence, DateOnly date, PhotoMemoryStatus status,
-        CancellationToken ct);
+    Task<PhotoRecordResult> MarkStatusAsync(string alias, Guid revision, PhotoJobFence fence, DateOnly date,
+        DateTimeOffset attemptedAt, PhotoMemoryStatus status, CancellationToken ct);
 }
 
 public static class PhotoMemoryLimits
