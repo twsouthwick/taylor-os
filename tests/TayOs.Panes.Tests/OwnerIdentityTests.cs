@@ -8,43 +8,75 @@ namespace TayOs.Panes.Tests;
 [Trait("Category", "Unit")]
 public sealed class OwnerIdentityTests
 {
+    public static TheoryData<bool, string[]> InvalidOwnerClaims => new()
+    {
+        { false, ["7295cadb-6e05-4749-b57c-a12b633191b0"] },
+        { true, ["7295cadb-6e05-4749-b57c-a12b633191b0", "7295cadb-6e05-4749-b57c-a12b633191b0"] },
+        { true, ["not-an-owner-id"] },
+        { true, ["00000000-0000-0000-0000-000000000000"] },
+        { true, [] },
+    };
+
     [Theory]
-    [InlineData(false, "7295cadb-6e05-4749-b57c-a12b633191b0")]
-    [InlineData(true, "7295cadb-6e05-4749-b57c-a12b633191b0", "7295cadb-6e05-4749-b57c-a12b633191b0")]
-    [InlineData(true, "not-an-owner-id")]
-    [InlineData(true, "00000000-0000-0000-0000-000000000000")]
-    [InlineData(true)]
-    public async Task OwnerRequiresAnAuthenticatedUnambiguousNonEmptyClaim(bool authenticated, params string[] claims)
+    [MemberData(nameof(InvalidOwnerClaims))]
+    public void OwnerRequiresAnAuthenticatedUnambiguousNonEmptyClaim(bool authenticated, string[] claims)
     {
         // Arrange
-        var principal = new ClaimsPrincipal(new ClaimsIdentity(
-            claims.Select(id => new Claim(OwnerIdentity.ClaimType, id)), authenticated ? "test" : null));
+        var principal = Principal(authenticated, claims.Select(id => new Claim(OwnerIdentity.ClaimType, id)));
 
         // Act
         var owner = OwnerIdentity.GetOwnerId(principal);
+
+        // Assert
+        Assert.Null(owner);
+    }
+
+    [Theory]
+    [MemberData(nameof(InvalidOwnerClaims))]
+    public async Task RequiringAnOwnerWithoutAnAuthenticatedUnambiguousNonEmptyClaimIsUnauthorized(bool authenticated, string[] claims)
+    {
+        // Arrange
+        var principal = Principal(authenticated, claims.Select(id => new Claim(OwnerIdentity.ClaimType, id)));
+
+        // Act
         var required = await Record.ExceptionAsync(() =>
             OwnerIdentity.RequireOwnerAsync(Task.FromResult(new AuthenticationState(principal))));
 
         // Assert
-        Assert.Null(owner);
         Assert.IsType<UnauthorizedAccessException>(required);
     }
 
     [Fact]
-    public async Task OwnerComesFromTheOwnerClaimNotTheDisplayIdentity()
+    public void OwnerComesFromTheOwnerClaimNotTheDisplayIdentity()
     {
         // Arrange
         var owner = Guid.NewGuid();
-        var principal = new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()), new Claim(OwnerIdentity.ClaimType, owner.ToString())],
-            "test"));
+        var principal = OwnerWithDisplayIdentity(owner);
 
         // Act
         var found = OwnerIdentity.GetOwnerId(principal);
-        var required = await OwnerIdentity.RequireOwnerAsync(Task.FromResult(new AuthenticationState(principal)));
 
         // Assert
         Assert.Equal(owner, found);
+    }
+
+    [Fact]
+    public async Task RequiredOwnerComesFromTheOwnerClaimNotTheDisplayIdentity()
+    {
+        // Arrange
+        var owner = Guid.NewGuid();
+        var principal = OwnerWithDisplayIdentity(owner);
+
+        // Act
+        var required = await OwnerIdentity.RequireOwnerAsync(Task.FromResult(new AuthenticationState(principal)));
+
+        // Assert
         Assert.Equal(owner, required);
     }
+
+    private static ClaimsPrincipal OwnerWithDisplayIdentity(Guid owner) => Principal(true,
+        [new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()), new Claim(OwnerIdentity.ClaimType, owner.ToString())]);
+
+    private static ClaimsPrincipal Principal(bool authenticated, IEnumerable<Claim> claims) =>
+        new(new ClaimsIdentity(claims, authenticated ? "test" : null));
 }
