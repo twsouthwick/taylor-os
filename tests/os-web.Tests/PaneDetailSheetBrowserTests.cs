@@ -102,7 +102,7 @@ public sealed class PaneDetailSheetBrowserTests(ChromiumFixture chromium) : ICla
     [InlineData(390, "fluent")]
     [InlineData(360, "cupertino")]
     [InlineData(390, "cupertino")]
-    public async Task ClosingFromDotNetKeepsTheRenamedRegionAndNeverShowsTheDetailInline(int width, string design)
+    public async Task ClosingFromDotNetKeepsTheRenamedRegionAndNeedsNoCallback(int width, string design)
     {
         // Arrange
         await using var context = await OpenAsync(width, design, PaneDetailPresentation.Sheet);
@@ -114,18 +114,37 @@ public sealed class PaneDetailSheetBrowserTests(ChromiumFixture chromium) : ICla
         // Act
         // The close button and browser Back close the sheet from .NET, which needs no callback.
         await page.EvaluateAsync("() => window.paneLayout.closeDetailSheet(document.querySelector('.pane-layout'))");
-        var closed = await SheetAsync(page);
-        // A closed sheet's detail never shows inline below the list, even once the pane stops requesting it.
+
+        // Assert
+        Assert.False((await SheetAsync(page)).Open);
+        Assert.Equal("First item details", await page.EvaluateAsync<string>(
+            "() => document.querySelector('.pane-layout__detail').getAttribute('aria-label')"));
+        Assert.Equal("second", await page.EvaluateAsync<string>("() => document.activeElement.dataset.row"));
+        Assert.Equal(0, await page.EvaluateAsync<int>("() => window.sheetCalls.length"));
+    }
+
+    [BrowserTheory]
+    [InlineData(360, "material")]
+    [InlineData(390, "material")]
+    [InlineData(360, "fluent")]
+    [InlineData(390, "fluent")]
+    [InlineData(360, "cupertino")]
+    [InlineData(390, "cupertino")]
+    public async Task AClosedSheetsDetailNeverShowsInlineOnceThePaneStopsRequestingIt(int width, string design)
+    {
+        // Arrange
+        await using var context = await OpenAsync(width, design, PaneDetailPresentation.Sheet);
+        var page = context.Pages.Single();
+        await page.EvaluateAsync<bool>(Script, new { open = true });
+        await page.EvaluateAsync("() => window.paneLayout.closeDetailSheet(document.querySelector('.pane-layout'))");
+
+        // Act
         await page.EvaluateAsync("() => document.querySelector('.pane-layout__grid').removeAttribute('data-list-detail')");
 
         // Assert
-        Assert.False(closed.Open);
-        Assert.Equal("First item details", await page.EvaluateAsync<string>(
-            "() => document.querySelector('.pane-layout__detail').getAttribute('aria-label')"));
         Assert.Equal(0, await page.EvaluateAsync<int>(
             "() => document.querySelector('.pane-layout__detail').getClientRects().length"));
         Assert.Equal("second", await page.EvaluateAsync<string>("() => document.activeElement.dataset.row"));
-        Assert.Equal(0, await page.EvaluateAsync<int>("() => window.sheetCalls.length"));
     }
 
     [BrowserTheory]
