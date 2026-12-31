@@ -62,6 +62,12 @@ internal sealed class UserMedia(ITayOsUser user, TimeProvider clock) : IUserMedi
         {
             var (libraryStatus, items) = await ReadAsync(
                 () => reader.ReadRecentlyAddedAsync(library.Id, MediaLimits.RecentlyAdded, deadline), deadline, ct);
+            if (libraryStatus == MediaSourceStatus.Reconnect)
+            {
+                // A rejected sign-in affects the whole account, so its other libraries aren't read.
+                status = MediaSourceStatus.Reconnect;
+                break;
+            }
             shelves.Add(new(library, libraryStatus, Clean(items, MediaLimits.RecentlyAdded)));
         }
         return new(account.Alias, name, status, Clean(continueWatching, MediaLimits.ContinueWatching), shelves);

@@ -99,6 +99,27 @@ public sealed class UserMediaTests
     }
 
     [Fact]
+    public async Task ARejectedSignInWhileReadingALibraryMarksTheWholeAccountForReconnect()
+    {
+        // Arrange
+        await using var host = new MediaHost();
+        var server = new FakeMediaServer
+        {
+            ContinueWatching = [Item("a1", "Halfway")],
+            Libraries = [Movies, Shows],
+            LibraryFailure = new AccountProviderException(AccountProviderFailure.ReconnectRequired)
+        };
+        var user = await host.OpenAsync(("living-room", server));
+
+        // Act
+        var account = Assert.Single(await user.Media.ReadOverviewAsync(default));
+
+        // Assert
+        Assert.Equal(MediaSourceStatus.Reconnect, account.Status);
+        Assert.Equal(["resume", "libraries", "latest:movies1"], server.Calls);
+    }
+
+    [Fact]
     public async Task LibrariesThatMissTheReadDeadlineAreUnavailableAndTheRestStillShow()
     {
         // Arrange
@@ -175,6 +196,7 @@ public sealed class UserMediaTests
         public Dictionary<string, IReadOnlyList<MediaItem>> Recent { get; } = [];
         public Exception? Failure { get; init; }
         public string? Hangs { get; init; }
+        public Exception? LibraryFailure { get; init; }
         public TaskCompletionSource Hung { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public List<string> Calls { get; } = [];
 
@@ -193,6 +215,8 @@ public sealed class UserMediaTests
         public async Task<IReadOnlyList<MediaItem>> ReadRecentlyAddedAsync(string libraryId, int limit, CancellationToken ct)
         {
             Calls.Add($"latest:{libraryId}");
+            if (LibraryFailure is { } failure)
+                throw failure;
             if (libraryId == Hangs)
             {
                 Hung.TrySetResult();

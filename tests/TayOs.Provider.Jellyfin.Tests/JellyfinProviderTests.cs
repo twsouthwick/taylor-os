@@ -257,6 +257,8 @@ public sealed class JellyfinProviderTests
     [Theory]
     [InlineData(HttpStatusCode.Unauthorized, AccountProviderFailure.ReconnectRequired)]
     [InlineData(HttpStatusCode.BadGateway, AccountProviderFailure.Transient)]
+    [InlineData(HttpStatusCode.NotFound, AccountProviderFailure.NotFound)]
+    [InlineData(HttpStatusCode.BadRequest, AccountProviderFailure.Incomplete)]
     public async Task AnUnavailableServerOrRejectedTokenIsATypedFailure(HttpStatusCode status, AccountProviderFailure expected)
     {
         // Arrange
@@ -270,6 +272,24 @@ public sealed class JellyfinProviderTests
         // Assert
         Assert.Equal(expected, failure.Failure);
         Assert.DoesNotContain(Token, failure.Message);
+    }
+
+    [Fact]
+    public async Task AnUnreadableListIsAFailureRatherThanAnEmptyList()
+    {
+        // Arrange
+        await using var host = CreateHost();
+        using var client = Client(SavedToken(), (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("<html>not json</html>")
+        }));
+        var reader = (await BindAsync(host, client)).Features.GetRequiredFeature<IMediaLibraryReader>();
+
+        // Act
+        var failure = await Assert.ThrowsAsync<AccountProviderException>(() => reader.ReadLibrariesAsync(default));
+
+        // Assert
+        Assert.Equal(AccountProviderFailure.Incomplete, failure.Failure);
     }
 
     [Fact]

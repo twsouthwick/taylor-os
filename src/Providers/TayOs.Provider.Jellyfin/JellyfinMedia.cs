@@ -33,13 +33,13 @@ internal sealed class JellyfinMediaReader(HttpClient client, Guid server, Guid u
     {
         var result = await GetAsync<ItemsResult>(
             $"UserItems/Resume?userId={user:N}&Limit={Limit(limit)}&MediaTypes=Video&{ItemFields}", ct);
-        return Map(result?.Items, limit);
+        return Map(result.Items, limit);
     }
 
     public async Task<IReadOnlyList<MediaLibrary>> ReadLibrariesAsync(CancellationToken ct)
     {
         var result = await GetAsync<ItemsResult>($"UserViews?userId={user:N}", ct);
-        return [.. (result?.Items ?? [])
+        return [.. (result.Items ?? [])
             .Where(view => view.CollectionType is null || VideoCollections.Contains(view.CollectionType))
             .Select(view => Guid.TryParse(view.Id, out var id) && id != Guid.Empty
                 ? new MediaLibrary(id.ToString("N"), view.Name ?? "Library") : null)
@@ -106,19 +106,23 @@ internal sealed class JellyfinMediaReader(HttpClient client, Guid server, Guid u
         };
     }
 
-    private async Task<T?> GetAsync<T>(string path, CancellationToken ct)
+    private async Task<T> GetAsync<T>(string path, CancellationToken ct)
     {
         using var response = await client.GetAsync(path, ct);
         JellyfinResponses.ThrowOnFailure(response);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+            throw new AccountProviderException(AccountProviderFailure.NotFound);
+        // A failed or unreadable list must not look like an empty one.
         if (!response.IsSuccessStatusCode)
-            return default;
+            throw new AccountProviderException(AccountProviderFailure.Incomplete);
         try
         {
-            return await response.Content.ReadFromJsonAsync<T>(ct);
+            return await response.Content.ReadFromJsonAsync<T>(ct)
+                ?? throw new AccountProviderException(AccountProviderFailure.Incomplete);
         }
         catch (JsonException)
         {
-            return default;
+            throw new AccountProviderException(AccountProviderFailure.Incomplete);
         }
     }
 
