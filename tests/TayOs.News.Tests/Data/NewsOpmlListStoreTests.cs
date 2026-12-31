@@ -29,13 +29,14 @@ public sealed class NewsOpmlListStoreTests(PostgresFixture postgres)
         // Arrange
         await using var scenario = await Scenario.StartAsync(postgres);
         await scenario.RefreshAsync("first");
-        Assert.Equal("\"v1\"", Assert.Single(await scenario.ReadRssStatesAsync(), row => row.OpmlListId == scenario.ListId).ETag);
+        var original = await scenario.ReadRssStatesAsync();
         scenario.Listed = [Member, Direct, Unreachable];
 
         // Act
         await scenario.RefreshAsync("pending");
 
         // Assert
+        Assert.Equal("\"v1\"", Assert.Single(original, row => row.OpmlListId == scenario.ListId).ETag);
         var states = await scenario.ReadRssStatesAsync();
         Assert.DoesNotContain(states, row => row.OpmlListId == scenario.ListId);
         Assert.Contains(states, row => row.ValidatorUrl == Member);

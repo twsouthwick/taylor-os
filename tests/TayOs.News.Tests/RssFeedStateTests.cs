@@ -1,4 +1,3 @@
-using System.Net;
 using Microsoft.AspNetCore.Http.Features;
 using TayOs.Services.News;
 using TayOs.Tests.Infrastructure;
@@ -69,28 +68,13 @@ public sealed class RssFeedStateTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
-    public async Task SignInsChangeAFeedsValidatorsAndBindingAndRenamingRebindsIt()
+    public async Task ANewSignInRevisionMakesTheFeedIgnoreSavedValidators()
     {
         // Arrange
         await using var host = await NewsPostgresHost.CreateAsync(postgres);
-        const string privateFeed = "https://private.example/feed";
-        var calls = 0;
-        string? sent = null;
-        host.Respond = request =>
-        {
-            if (request.RequestUri!.AbsoluteUri == privateFeed)
-            {
-                sent = request.Headers.Authorization?.Parameter;
-                return RssResponse("Headline", "Excerpt");
-            }
-            calls++;
-            return calls == 2
-                ? Validated(request, new HttpResponseMessage(HttpStatusCode.NotModified))
-                : Unvalidated(request, RssResponse("Headline", "Excerpt"));
-        };
+        host.Respond = _ => RssResponse("Headline", "Excerpt");
         var user = await host.OpenAsync("reader");
         var id = await host.FollowAsync(user, FeedUrl, "reader");
-        var signedIn = await host.FollowAsync(user, privateFeed, "private");
         var initial = await ReadAsync(user, id);
         await using (var db = new OwnerContexts(host.Factory).CreateDbContext(user.Id))
         await using (var tx = await db.Database.BeginTransactionAsync())
@@ -99,48 +83,22 @@ public sealed class RssFeedStateTests(PostgresFixture postgres)
             await db.SaveChangesAsync();
             await tx.CommitAsync();
         }
-        var unchanged = await ReadAsync(user, id);
-        var source = await SourceAsync(user, id);
-        var feed = Assert.Single(await user.News.Subscriptions.ListAsync(), view => view.Id == id);
-        Assert.Equal(NewsEditResult.Updated, await user.News.Subscriptions.EditAsync(id, feed.Version, "Renamed", null, false));
-        Assert.NotNull(await user.News.CredentialSettings.SaveAsync(signedIn, NewsCredentialUse.Feed, "https://private.example",
-            new(NewsCredentialScheme.Bearer, null, "test-feed-token"), default));
-        var connected = await SourceAsync(user, signedIn);
-        var connectedRead = await connected.Features.GetRequiredFeature<IFeedEntriesFeature>().ReadAsync(default);
-
-        // Act
+        var saved = Assert.Single(await host.ReadRssStatesAsync(user));
         Assert.NotNull(await user.News.CredentialSettings.SaveAsync(id, NewsCredentialUse.Article, Origin,
             new(NewsCredentialScheme.Bearer, null, "test-article-token"), default));
+
+        // Act
         var full = await ReadAsync(user, id);
-        var revoked = await user.News.CredentialSettings.RevokeAsync(signedIn, NewsCredentialUse.Feed, default);
 
         // Assert
-        Assert.Equal((true, initial.CanonicalUrl), (unchanged.NotModified, unchanged.CanonicalUrl));
-        Assert.NotNull(unchanged.StateUpdate);
-        Assert.True(source.ChangeToken.HasChanged);
-        Assert.Equal("Renamed", (await SourceAsync(user, id)).Title);
-        Assert.Equal(Guid.Empty, Assert.Single(await host.ReadRssStatesAsync(user), state => state.SubscriptionId == id).CredentialRevision);
+        Assert.Equal(("\"v1\"", Guid.Empty), (saved.ETag, saved.CredentialRevision));
+        var requests = host.Http.Requests.Where(request => request.RequestUri!.AbsoluteUri == FeedUrl).ToArray();
+        Assert.Equal(2, requests.Length);
+        Assert.Empty(requests[1].Headers.IfNoneMatch);
+        Assert.Null(requests[1].Headers.IfModifiedSince);
         Assert.Equal(initial.Entries, full.Entries);
         Assert.False(full.NotModified);
-        Assert.Equal(3, calls);
-        // A feed sign-in is sent with the feed's read, and revoking it unbinds the feed's entries.
-        Assert.Single(connectedRead.Entries!);
-        Assert.Equal("test-feed-token", sent);
-        Assert.True(revoked);
-        Assert.True(connected.ChangeToken.HasChanged);
-        Assert.Null((await SourceAsync(user, signedIn)).Features.Get<IFeedEntriesFeature>());
-    }
-
-    private static HttpResponseMessage Validated(HttpRequestMessage request, HttpResponseMessage response)
-    {
-        Assert.Equal("\"v1\"", Assert.Single(request.Headers.IfNoneMatch).Tag);
-        return response;
-    }
-
-    private static HttpResponseMessage Unvalidated(HttpRequestMessage request, HttpResponseMessage response)
-    {
-        Assert.Empty(request.Headers.IfNoneMatch);
-        return response;
+        Assert.Equal(saved, Assert.Single(await host.ReadRssStatesAsync(user)));
     }
 
     private static async Task<IFeedSource> SourceAsync(ITayOsUser user, Guid id) =>

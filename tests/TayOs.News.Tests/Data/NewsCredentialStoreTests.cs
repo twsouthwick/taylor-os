@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.Http.Features;
 using TayOs.Models;
 using TayOs.News.Tests;
 using TayOs.Services.News;
@@ -70,6 +71,7 @@ public sealed class NewsCredentialStoreTests(PostgresFixture postgres)
         const string privateFeed = "https://private.example.test/feed.xml";
         var reading = await host.FollowAsync(alice, privateFeed, "Private");
         Assert.NotNull(await alice.News.CredentialSettings.SaveAsync(reading, NewsCredentialUse.Feed, privateFeed, Input, default));
+        var connected = Assert.IsAssignableFrom<IFeedSource>(await alice.ReadFeedAsync(reading, default));
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         host.RespondAsync = (request, ct) =>
@@ -92,6 +94,11 @@ public sealed class NewsCredentialStoreTests(PostgresFixture postgres)
         Assert.Equal((false, true, true), (revokedByBob, revokedArticle, revokedFeed));
         await run;
         Assert.True(cancelled.Task.IsCompleted);
+        Assert.Equal(Token, Assert.Single(host.Http.Requests,
+            request => request.RequestUri!.AbsoluteUri == privateFeed).Headers.Authorization?.Parameter);
+        Assert.True(connected.ChangeToken.HasChanged);
+        var disconnected = Assert.IsAssignableFrom<IFeedSource>(await alice.ReadFeedAsync(reading, default));
+        Assert.Null(disconnected.Features.Get<IFeedEntriesFeature>());
         Assert.All(await ProtectedCredentialsAsync(host, alice), Assert.Null);
         Assert.Null(await host.Store<INewsFetchCredentials>(alice)
             .ReadForFetchAsync(subscription, revision, NewsCredentialUse.Article, Origin, default));
