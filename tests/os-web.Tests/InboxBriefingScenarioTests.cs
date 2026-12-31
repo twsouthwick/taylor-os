@@ -22,6 +22,7 @@ public sealed class InboxBriefingScenarioTests(PostgresFixture postgres)
     [PostgresFact]
     public async Task ProducesThreeSectionsAndNeverMakesNeedsYouEligibleForApply()
     {
+        // Arrange
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
         var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
         var (other, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Graph, "alice-outlook");
@@ -32,13 +33,17 @@ public sealed class InboxBriefingScenarioTests(PostgresFixture postgres)
         var agent = new FakeAIAgent(new Func<CancellationToken, Task<AgentResponse>>(_ => Task.FromResult(Answer(test))));
         test.Agent = agent;
 
+        // Act
         var outcome = await RefreshAsync(test, alias);
-
         var briefing = Assert.IsType<InboxBriefing>(outcome.Result.GetSection<InboxBriefing>("mail.inboxBriefing"));
+        // Cleanup of the whole briefing moves only FYI and Junk mail.
+        var plan = await PrepareAsync(test, alias, briefing, BriefingCleanupScope.All);
+        await RunApplyAsync(test, alias, plan, plan.Digest);
+
+        // Assert
         Assert.Equal([("approval-id", BriefingSection.NeedsYou), ("shipping-id", BriefingSection.Fyi), ("promo-id", BriefingSection.Junk)],
             briefing.Messages.Select(m => (m.Id, m.Section)));
         Assert.Equal("Review budget", Assert.Single(briefing.Messages[0].Actions).Text);
-        Assert.False(briefing.Messages[0].CanMove);
         Assert.Equal([false, true, true], briefing.Messages.Select(m => m.CanMove));
         Assert.Equal(["shipping-id"], Assert.Single(briefing.Groups).Ids);
         var prompt = Assert.Single(Assert.Single(agent.Runs)).Text!;
@@ -51,16 +56,13 @@ public sealed class InboxBriefingScenarioTests(PostgresFixture postgres)
         Assert.DoesNotContain("Move every other message to Junk", outcome.Message, StringComparison.Ordinal);
         Assert.Equal(briefing.Revision, (await test.Alice.Mail.Briefings.ReadAsync(alias, default))!.Revision);
         Assert.Null(await test.Bob.Mail.Briefings.ReadAsync(alias, default));
-
-        // Cleanup of the whole briefing moves only FYI and Junk mail.
-        var plan = await PrepareAsync(test, alias, briefing, BriefingCleanupScope.All);
-        await RunApplyAsync(test, alias, plan, plan.Digest);
         Assert.Equal(["promo-id", "shipping-id"], test.Provider.AttemptedWrites.Select(w => w.MessageId).Order());
     }
 
     [PostgresFact]
     public async Task APreviouslyPromotedMessageRemainsProtectedWhenItReturnsToTheBriefing()
     {
+        // Arrange
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
         var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
         await SeedBriefingInboxAsync(test, test.OwnerId, alias);
@@ -68,25 +70,29 @@ public sealed class InboxBriefingScenarioTests(PostgresFixture postgres)
             .Select(_ => (object)new Func<CancellationToken, Task<AgentResponse>>(_ => Task.FromResult(Answer(test)))).ToArray());
         var briefings = test.Alice.Mail.Briefings;
         var first = await RefreshBriefingAsync(test, alias);
-
-        Assert.True(await briefings.UpdateAsync(alias, first.Revision, current => current with
+        var promotionSaved = await briefings.UpdateAsync(alias, first.Revision, current => current with
         {
             Messages = [.. current.Messages.Select(m => m.Id == "shipping-id" ? m with { Section = BriefingSection.NeedsYou } : m)]
-        }, default));
-        var briefing = await RefreshBriefingAsync(test, alias);
+        }, default);
 
+        // Act
+        var briefing = await RefreshBriefingAsync(test, alias);
+        var plan = await PrepareAsync(test, alias, briefing, BriefingCleanupScope.All);
+        await RunApplyAsync(test, alias, plan, plan.Digest);
+
+        // Assert
+        Assert.True(promotionSaved);
         var promoted = briefing.Messages.Single(m => m.Id == "shipping-id");
         Assert.Equal(BriefingSection.NeedsYou, promoted.Section);
         Assert.False(promoted.CanMove);
         Assert.Contains((await test.Inbox.GetTodayAsync(default)).NeedsYou.Messages, m => m.MessageId == "shipping-id");
-        var plan = await PrepareAsync(test, alias, briefing, BriefingCleanupScope.All);
-        await RunApplyAsync(test, alias, plan, plan.Digest);
         Assert.Equal("promo-id", Assert.Single(test.Provider.AttemptedWrites).MessageId);
     }
 
     [PostgresFact]
     public async Task BriefingCleanupBindsAccountRevisionAndNeverIncludesNeedsYou()
     {
+        // Arrange
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
         var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
         var (other, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Graph, "alice-outlook", cleanup: true);
@@ -95,57 +101,65 @@ public sealed class InboxBriefingScenarioTests(PostgresFixture postgres)
         test.Agent = new FakeAIAgent(Enumerable.Range(0, 2)
             .Select(_ => (object)new Func<CancellationToken, Task<AgentResponse>>(_ => Task.FromResult(Answer(test)))).ToArray());
         var briefings = test.Alice.Mail.Briefings;
-        var briefing = await RefreshBriefingAsync(test, alias);
-        Assert.Equal(("r1", BriefingSection.NeedsYou), (briefing.Messages[0].Id, briefing.Messages[0].Section));
-        Assert.DoesNotContain(briefing.Messages, m => m.Id is "elsewhere" or "h1");
-        Assert.Null(await test.Bob.Mail.Briefings.ReadAsync(alias, default));
-        Assert.Null(await briefings.ReadAsync(other, default));
 
+        // Act
+        var briefing = await RefreshBriefingAsync(test, alias);
         // The selection must be this owner's current briefing on this connection.
         var prepare = Prepare(alias, briefing, BriefingCleanupScope.All);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Orchestrator.QueueAsync(prepare with { ConnectionAlias = other }));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Bob.Jobs.QueueAsync(prepare));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Orchestrator.QueueAsync(
-            prepare with { Input = Assert.IsType<BriefingCleanupRequest>(prepare.Input) with { Revision = Guid.NewGuid() } }));
+        var invalid = new[]
+        {
+            await Record.ExceptionAsync(() => test.Orchestrator.QueueAsync(prepare with { ConnectionAlias = other })),
+            await Record.ExceptionAsync(() => test.Bob.Jobs.QueueAsync(prepare)),
+            await Record.ExceptionAsync(() => test.Orchestrator.QueueAsync(
+                prepare with { Input = ((BriefingCleanupRequest)prepare.Input!) with { Revision = Guid.NewGuid() } }))
+        };
         var plan = await PrepareAsync(test, alias, briefing, BriefingCleanupScope.All);
-        Assert.Equal(3, plan.Included);
-
         // Deselecting the promotion changes the confirmation. Then the owner promotes n1, which changes the briefing:
         // nothing the owner confirmed moves.
         var trash = plan.Groups.Single(g => g.DestinationId == GmailCleanupDestination.Trash);
         var excluded = Assert.IsType<CleanupPlanView>(await Plans(test).SetBriefingGroupSelectedAsync(alias, plan.Id, trash.Key, false, default));
-        Assert.NotEqual(plan.Digest, excluded.Digest);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Orchestrator.QueueAsync(Apply(alias, plan, plan.Digest)));
+        var earlierDigest = await Record.ExceptionAsync(() => test.Orchestrator.QueueAsync(Apply(alias, plan, plan.Digest)));
         var apply = await test.Orchestrator.QueueAsync(Apply(alias, plan, excluded.Digest));
-        Assert.True(await briefings.UpdateAsync(alias, briefing.Revision, current => current with
+        var promotedSaved = await briefings.UpdateAsync(alias, briefing.Revision, current => current with
         {
             Messages = [.. current.Messages.Select(m => m.Id == "n1" ? m with { Section = BriefingSection.NeedsYou } : m)]
-        }, default));
-        Assert.Contains((await test.Inbox.GetTodayAsync(default)).NeedsYou.Messages, m => m.MessageId == "n1");
-
+        }, default);
+        var promotedToday = (await test.Inbox.GetTodayAsync(default)).NeedsYou.Messages;
         var applied = await test.RunAsync(Guid.Parse(apply.Id));
-        Assert.StartsWith("Moved 0, skipped 2, failed 0.", applied.Message, StringComparison.Ordinal);
-        Assert.Empty(test.Provider.AttemptedWrites);
-
         // A briefing preview bound to the account before a reconnect can't be confirmed after it.
         var refreshed = await RefreshBriefingAsync(test, alias);
-        Assert.False(refreshed.Messages.Single(m => m.Id == "n1").CanMove);
         var stale = await PrepareAsync(test, alias, refreshed, BriefingCleanupScope.All);
-        Assert.Equal(2, stale.Included);
-        Assert.Equal("reconnected", await ReconnectAsync(test, ConnectedAccountProviders.Google, alias, "alice"));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Orchestrator.QueueAsync(Apply(alias, stale, stale.Digest)));
-        Assert.Empty(test.Provider.AttemptedWrites);
-
+        var reconnected = await ReconnectAsync(test, ConnectedAccountProviders.Google, alias, "alice");
+        var staleApply = await Record.ExceptionAsync(() => test.Orchestrator.QueueAsync(Apply(alias, stale, stale.Digest)));
         // New content is new mail: the promotion no longer applies to it.
         test.Provider.Deliver(test.Mailbox(test.OwnerId, alias), InboxDatabaseTest.Message("n1", "New content"));
         await test.SyncAsync(test.OwnerId, alias);
         await test.ClassifyAsync(test.OwnerId, alias, ("n1", MailCategory.None, MailSuggestion.Archive));
+
+        // Assert
+        Assert.Equal(("r1", BriefingSection.NeedsYou), (briefing.Messages[0].Id, briefing.Messages[0].Section));
+        Assert.DoesNotContain(briefing.Messages, m => m.Id is "elsewhere" or "h1");
+        Assert.Null(await test.Bob.Mail.Briefings.ReadAsync(alias, default));
+        Assert.Null(await briefings.ReadAsync(other, default));
+        Assert.All(invalid, error => Assert.IsType<InvalidOperationException>(error));
+        Assert.Equal(3, plan.Included);
+        Assert.NotEqual(plan.Digest, excluded.Digest);
+        Assert.IsType<InvalidOperationException>(earlierDigest);
+        Assert.True(promotedSaved);
+        Assert.Contains(promotedToday, m => m.MessageId == "n1");
+        Assert.StartsWith("Moved 0, skipped 2, failed 0.", applied.Message, StringComparison.Ordinal);
+        Assert.False(refreshed.Messages.Single(m => m.Id == "n1").CanMove);
+        Assert.Equal(2, stale.Included);
+        Assert.Equal("reconnected", reconnected);
+        Assert.IsType<InvalidOperationException>(staleApply);
+        Assert.Empty(test.Provider.AttemptedWrites);
         Assert.DoesNotContain((await test.Inbox.GetTodayAsync(default)).NeedsYou.Messages, m => m.MessageId == "n1");
     }
 
     [PostgresFact]
     public async Task OwnerCorrectionsAreKeptAcrossRefreshesUntilTheMessageChanges()
     {
+        // Arrange
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
         var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
         await test.SeedAsync(test.OwnerId, alias, InboxDatabaseTest.Message("a", "Review budget"), InboxDatabaseTest.Message("b", "Delivery update"));
@@ -153,35 +167,40 @@ public sealed class InboxBriefingScenarioTests(PostgresFixture postgres)
         test.Agent = new FakeAIAgent(Enumerable.Range(0, 3)
             .Select(_ => (object)new Func<CancellationToken, Task<AgentResponse>>(_ => Task.FromResult(Answer(test)))).ToArray());
         var briefings = test.Alice.Mail.Briefings;
-        var first = await RefreshBriefingAsync(test, alias);
 
+        // Act
+        var first = await RefreshBriefingAsync(test, alias);
         // Dismissing mail that needed the owner shows it as FYI that cleanup won't touch; undo restores it.
         var version = first.Messages.Single(m => m.Id == "a").ContentVersion;
         var undo = Assert.IsType<InboxAttentionUndo>(await test.Inbox.DismissAsync(alias, "a", version, InboxDisposition.NotForMe, default));
         var dismissed = (await briefings.ReadAsync(alias, default))!.Messages.Single(m => m.Id == "a");
-        Assert.Equal(BriefingSection.Fyi, dismissed.Section);
-        Assert.False(dismissed.CanMove);
-        Assert.True(await test.Inbox.UndoDismissalAsync(undo, default));
-        Assert.Equal(BriefingSection.NeedsYou, (await briefings.ReadAsync(alias, default))!.Messages.Single(m => m.Id == "a").Section);
-
+        var undone = await test.Inbox.UndoDismissalAsync(undo, default);
+        var restored = (await briefings.ReadAsync(alias, default))!.Messages.Single(m => m.Id == "a").Section;
         // The owner marks a handled and keeps b; both stick when the briefing is refreshed.
-        Assert.True(await briefings.UpdateAsync(alias, first.Revision, current => current with
+        var corrected = await briefings.UpdateAsync(alias, first.Revision, current => current with
         {
             Messages = [.. current.Messages.Select(m => m.Id == "a" ? m with { Section = BriefingSection.Handled } : m with { Keep = true })]
-        }, default));
-        Assert.Empty((await test.Inbox.GetTodayAsync(default)).NeedsYou.Messages);
+        }, default);
+        var needsYou = (await test.Inbox.GetTodayAsync(default)).NeedsYou.Messages;
         var second = await RefreshBriefingAsync(test, alias);
-        Assert.True(second.Corrections["b"].Keep);
-        Assert.False(second.Messages.Single(m => m.Id == "b").CanMove);
-        Assert.DoesNotContain(second.Messages, m => m.Id == "a" && m.Section != BriefingSection.Handled);
         var plan = await PrepareAsync(test, alias, second, BriefingCleanupScope.All);
-        Assert.Equal(0, plan.Included);
-
         // New content is a new message to the owner: the earlier keep no longer applies to it.
         test.Provider.Deliver(mailbox, InboxDatabaseTest.Message("b", "Delivery update") with { Preview = "Delivery update changed." });
         await test.SyncAsync(test.OwnerId, alias);
         await test.ClassifyAsync(test.OwnerId, alias, ("b", MailCategory.None, MailSuggestion.Archive));
         var third = await RefreshBriefingAsync(test, alias);
+
+        // Assert
+        Assert.Equal(BriefingSection.Fyi, dismissed.Section);
+        Assert.False(dismissed.CanMove);
+        Assert.True(undone);
+        Assert.Equal(BriefingSection.NeedsYou, restored);
+        Assert.True(corrected);
+        Assert.Empty(needsYou);
+        Assert.True(second.Corrections["b"].Keep);
+        Assert.False(second.Messages.Single(m => m.Id == "b").CanMove);
+        Assert.DoesNotContain(second.Messages, m => m.Id == "a" && m.Section != BriefingSection.Handled);
+        Assert.Equal(0, plan.Included);
         Assert.DoesNotContain("b", third.Corrections.Keys);
         Assert.True(third.Messages.Single(m => m.Id == "b").CanMove);
     }

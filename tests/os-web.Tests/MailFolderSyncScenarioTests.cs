@@ -21,6 +21,7 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
     [PostgresFact]
     public async Task BrowsingUsesTheOwnerFolderAndLiteralSearchAndReadsOnlyItsMessages()
     {
+        // Arrange
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
         var folders = FakeFolders.Standard();
         var raw = new FakeFolderBody();
@@ -28,55 +29,74 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
         test.Provider.RawMessages = _ => raw;
         var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         var selection = test.Alice.Mail.FolderSelection;
-        Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "receipts", true, default));
-        Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "archive", true, default));
+        var watchedReceipts = await selection.SetWatchedAsync(alias, "receipts", true, default);
+        var watchedArchive = await selection.SetWatchedAsync(alias, "archive", true, default);
         folders.Add("receipts", Message("r1", "50%_ off"), Message("r2", "50XY off", isRead: true), Message("r3", "Receipt"));
         folders.Add("archive", Message("a1", "50%_ off"));
         await test.SyncAsync(test.OwnerId, alias);
-
         var browsing = test.Alice.Mail.Folders;
+        var other = test.Bob.Mail.Folders;
         var key = new MailFolderKey(alias, "receipts");
-        Assert.Equal([("archive", 1), ("receipts", 2)],
-            (await browsing.ListAsync(default)).Select(f => (f.Key.FolderId, f.UnreadCount)));
-        Assert.Equal(["Archive", "Receipts"], (await browsing.GetPathAsync(key, default))!.Select(f => f.Name));
-        folders.LookupFailure = new HttpRequestException();
-        Assert.Null(await browsing.GetPathAsync(key, default));
-        folders.LookupFailure = new TaskCanceledException();
-        Assert.Null(await browsing.GetPathAsync(key, default));
+        using var canceled = new CancellationTokenSource();
+        canceled.Cancel();
+
+        // Act
+        var list = await browsing.ListAsync(default);
+        var path = await browsing.GetPathAsync(key, default);
+        var pathFailures = new List<IReadOnlyList<MailFolderPathItem>?>();
+        foreach (var failure in new Exception[] { new HttpRequestException(), new TaskCanceledException() })
+        {
+            folders.LookupFailure = failure;
+            pathFailures.Add(await browsing.GetPathAsync(key, default));
+        }
         folders.LookupFailure = null;
         var page = await browsing.SearchAsync(key, " OFF ", 1, 1, default);
-        Assert.Equal(2, page.Total);
-        Assert.Equal("r2", Assert.Single(page.Messages).Id);
-        Assert.Equal("r1", Assert.Single((await browsing.SearchAsync(key, "%_", 0, 10, default)).Messages).Id);
-        Assert.Equal("r2", Assert.Single((await browsing.SearchAsync(key, "r2@example.test", 0, 10, default)).Messages).Id);
-        Assert.Null(await browsing.ReadAsync(key, "a1", default));
-
-        var other = test.Bob.Mail.Folders;
-        Assert.Empty(await other.ListAsync(default));
-        Assert.Empty((await other.SearchAsync(key, "", 0, 10, default)).Messages);
-        Assert.Null(await other.ReadAsync(key, "r1", default));
-        Assert.Equal(0, raw.Reads);
-
-        var reading = Assert.IsType<SavedFolderReading>(await browsing.ReadAsync(key, "r1", default));
-        Assert.False(reading.IsPreview);
-        Assert.Equal("Your receipt is ready.", reading.Text?.Trim());
-        Assert.False(reading.Message.IsRead);
-        Assert.Equal(1, raw.Reads);
-
+        var literal = await browsing.SearchAsync(key, "%_", 0, 10, default);
+        var bySender = await browsing.SearchAsync(key, "r2@example.test", 0, 10, default);
+        var otherFolder = await browsing.ReadAsync(key, "a1", default);
+        var bobList = await other.ListAsync(default);
+        var bobSearch = await other.SearchAsync(key, "", 0, 10, default);
+        var bobRead = await other.ReadAsync(key, "r1", default);
+        var readsBeforeOpening = raw.Reads;
+        var reading = await browsing.ReadAsync(key, "r1", default);
+        var readsAfterOpening = raw.Reads;
         raw.Result = RawMessage.TooLarge;
-        var preview = Assert.IsType<SavedFolderReading>(await browsing.ReadAsync(key, "r1", default));
-        Assert.True(preview.IsPreview);
-        Assert.Equal("Preview of 50%_ off", preview.Text);
+        var preview = await browsing.ReadAsync(key, "r1", default);
+        var failedReads = new List<SavedFolderReading?>();
         foreach (var failure in new Exception[] { new HttpRequestException(), new TaskCanceledException() })
         {
             raw.Failure = failure;
-            Assert.Equal(preview, await browsing.ReadAsync(key, "r1", default));
+            failedReads.Add(await browsing.ReadAsync(key, "r1", default));
         }
-        using var canceled = new CancellationTokenSource();
-        canceled.Cancel();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => browsing.GetPathAsync(key, canceled.Token));
-        Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "receipts", false, default));
-        Assert.Null(await browsing.ReadPreviewAsync(key, "r1", default));
+        var cancelledPath = await Record.ExceptionAsync(() => browsing.GetPathAsync(key, canceled.Token));
+        var unwatchResult = await selection.SetWatchedAsync(alias, "receipts", false, default);
+        var unwatched = await browsing.ReadPreviewAsync(key, "r1", default);
+
+        // Assert
+        Assert.Equal((MailFolderWatchResult.Saved, MailFolderWatchResult.Saved), (watchedReceipts, watchedArchive));
+        Assert.Equal([("archive", 1), ("receipts", 2)], list.Select(f => (f.Key.FolderId, f.UnreadCount)));
+        Assert.Equal(["Archive", "Receipts"], path!.Select(f => f.Name));
+        Assert.All(pathFailures, Assert.Null);
+        Assert.Equal(2, page.Total);
+        Assert.Equal("r2", Assert.Single(page.Messages).Id);
+        Assert.Equal("r1", Assert.Single(literal.Messages).Id);
+        Assert.Equal("r2", Assert.Single(bySender.Messages).Id);
+        Assert.Null(otherFolder);
+        Assert.Empty(bobList);
+        Assert.Empty(bobSearch.Messages);
+        Assert.Null(bobRead);
+        Assert.Equal((0, 1), (readsBeforeOpening, readsAfterOpening));
+        var opened = Assert.IsType<SavedFolderReading>(reading);
+        Assert.False(opened.IsPreview);
+        Assert.Equal("Your receipt is ready.", opened.Text?.Trim());
+        Assert.False(opened.Message.IsRead);
+        var tooLarge = Assert.IsType<SavedFolderReading>(preview);
+        Assert.True(tooLarge.IsPreview);
+        Assert.Equal("Preview of 50%_ off", tooLarge.Text);
+        Assert.All(failedReads, read => Assert.Equal(tooLarge, read));
+        Assert.IsAssignableFrom<OperationCanceledException>(cancelledPath);
+        Assert.Equal(MailFolderWatchResult.Saved, unwatchResult);
+        Assert.Null(unwatched);
     }
 
     private sealed class FakeFolderBody : IRawMessageFeature
@@ -105,13 +125,14 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
     [PostgresFact]
     public async Task InboxAndFolderDeltasLeaveUnmentionedSavedMessagesUnreadAndUnchanged()
     {
+        // Arrange
         var reads = new MailMessageReads();
         await using var test = await CreateAsync(postgres, services => services.AddSingleton<IInterceptor>(reads));
         var folders = FakeFolders.Standard();
         test.Provider.Folders = _ => folders;
         var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         var selection = test.Alice.Mail.FolderSelection;
-        Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "archive", true, default));
+        var watchResult = await selection.SetWatchedAsync(alias, "archive", true, default);
         folders.Add("archive", Message("folder-keep", "Keep in archive"), Message("folder-update", "Old folder subject"));
         await test.SeedAsync(test.OwnerId, alias, Message("inbox-keep", "Keep in Inbox"), Message("inbox-update", "Old Inbox subject"));
 
@@ -121,11 +142,14 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
             await Column(db, $"""SELECT to_jsonb(m)::text AS "Value" FROM mail.folder_messages m WHERE "ProviderMessageId" = 'folder-keep'"""));
         var before = await SavedRowsAsync();
         reads.Ids.Clear();
-
         test.Provider.Deliver(mailbox, Message("inbox-update", "New Inbox subject"));
         folders.Add("archive", Message("folder-update", "New folder subject"));
+
+        // Act
         await test.SyncAsync(test.OwnerId, alias);
 
+        // Assert
+        Assert.Equal(MailFolderWatchResult.Saved, watchResult);
         Assert.Equal(["folder-update", "inbox-update"], reads.Ids.Order(StringComparer.Ordinal));
         Assert.Equal(before, await SavedRowsAsync());
     }
@@ -158,9 +182,10 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
         var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         var selection = test.Alice.Mail.FolderSelection;
         var fromInbox = change.StartsWith("inbox-", StringComparison.Ordinal);
-        if (!fromInbox)
-            Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "archive", true, default));
-        Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "receipts", true, default));
+        var archiveWatch = fromInbox
+            ? MailFolderWatchResult.Saved
+            : await selection.SetWatchedAsync(alias, "archive", true, default);
+        var receiptsWatch = await selection.SetWatchedAsync(alias, "receipts", true, default);
         var message = Message("m1", "Labelled receipt");
         if (change is "inbox-with-overlap" or "global-removal")
             folders.Add("receipts", message);
@@ -172,8 +197,8 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
         else
             folders.Add("archive", message);
         await test.SyncAsync(test.OwnerId, alias);
-        Assert.True(await test.Inbox.SetHandledAsync(alias, message.Id, true, default));
-        var before = Assert.Single((await test.Inbox.GetOverviewAsync(new(), default)).Messages);
+        var handled = await test.Inbox.SetHandledAsync(alias, message.Id, true, default);
+        var beforeMessages = (await test.Inbox.GetOverviewAsync(new(), default)).Messages;
         if (fromInbox)
         {
             folders.Remove("INBOX", message.Id);
@@ -194,6 +219,8 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
         await using var db = await test.Services.GetRequiredService<OwnerContexts>().CreateDbContextAsync(test.OwnerId);
         var memberships = await db.Database.SqlQuery<string>(
             $"""SELECT "FolderId" AS "Value" FROM mail.folder_messages WHERE "ProviderMessageId" = {message.Id}""").ToListAsync();
+        Assert.Equal((MailFolderWatchResult.Saved, MailFolderWatchResult.Saved, true), (archiveWatch, receiptsWatch, handled));
+        var before = Assert.Single(beforeMessages);
         if (change == "global-removal")
         {
             Assert.Empty(memberships);
@@ -203,6 +230,7 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
         Assert.Equal("receipts", Assert.Single(memberships));
         var watched = Assert.Single(overview.Messages);
         Assert.Equal((before.MessageId, "Receipts"), (watched.MessageId, watched.FolderName));
+        Assert.NotNull(before.HandledAtUtc);
         Assert.Equal(before.HandledAtUtc, watched.HandledAtUtc);
         Assert.True(watched.ContentVersion > before.ContentVersion);
     }
@@ -231,13 +259,15 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
 
         // Act
         var outcome = await test.SyncAsync(test.OwnerId, alias);
+        var rowsAfterRace = await FolderRowsAsync(test, test.OwnerId);
+        var watchedAfterRace = await selection.GetWatchedAsync(alias, default);
+        folders.Reads.Clear();
+        await test.SyncAsync(test.OwnerId, alias);
 
         // Assert
         Assert.Equal("0 new, 0 updated, 0 removed", Assert.Single(outcome.Result.Summaries).Value);
-        Assert.Empty(await FolderRowsAsync(test, test.OwnerId));
-        Assert.Equal(InboxSyncStatus.NeverSynced, Assert.Single(await selection.GetWatchedAsync(alias, default)).Status);
-        folders.Reads.Clear();
-        await test.SyncAsync(test.OwnerId, alias);
+        Assert.Empty(rowsAfterRace);
+        Assert.Equal(InboxSyncStatus.NeverSynced, Assert.Single(watchedAfterRace).Status);
         Assert.Equal([("archive", null)], folders.Reads);
         Assert.Equal(["archive/a1"], await FolderRowsAsync(test, test.OwnerId));
     }
