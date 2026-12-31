@@ -157,10 +157,34 @@ public sealed class DelegatedAccessTokensTests
         async Task<(AccountProviderFailure, string)> RefreshAfterTimeoutAsync()
         {
             var refreshing = stalled.GetAsync(default);
-            _time.Advance(TimeSpan.FromSeconds(30));
+            _time.Advance(TimeSpan.FromSeconds(25));
             var error = await Assert.ThrowsAsync<AccountProviderException>(() => refreshing);
             return (error.Failure, await next.GetAsync(default));
         }
+    }
+
+    [Fact]
+    public async Task RotatedTokensStillCommitAfterCallerCancellationAndPastTheProviderDeadline()
+    {
+        // Arrange
+        var initial = InitialGrant();
+        var winner = RenewedGrant(initial);
+        using var client = new HttpClient();
+        using var caller = new CancellationTokenSource();
+        using var store = new RefreshStore(initial, () => _time.Advance(TimeSpan.FromSeconds(3)));
+        var source = CreateSource(store, initial, client, (_, ct) =>
+        {
+            _time.Advance(TimeSpan.FromSeconds(24));
+            ct.ThrowIfCancellationRequested();
+            caller.Cancel();
+            return Task.FromResult(winner.Tokens);
+        });
+
+        // Act
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => source.GetAsync(caller.Token));
+
+        // Assert
+        Assert.Equal(winner, store.Grant);
     }
 
     private AccountGrant InitialGrant() => new("connection", Registration.Kind.Id, "subject", Guid.NewGuid(),
@@ -187,9 +211,11 @@ public sealed class DelegatedAccessTokensTests
     private sealed class RefreshStore : IDisposable
     {
         private readonly SemaphoreSlim _lock = new(1);
+        private readonly Action? _beforeSave;
 
-        public RefreshStore(AccountGrant grant)
+        public RefreshStore(AccountGrant grant, Action? beforeSave = null)
         {
+            _beforeSave = beforeSave;
             Grant = grant;
             Store.GetGrantAsync(grant.ConnectionId, Arg.Any<CancellationToken>()).Returns(_ => Grant);
             Store.OpenTokenRefreshAsync(grant.ConnectionId, Arg.Any<CancellationToken>())
@@ -213,6 +239,8 @@ public sealed class DelegatedAccessTokensTests
 
             public Task<AccountGrant?> SaveAsync(AccountGrant grant, DelegatedTokens tokens, CancellationToken ct)
             {
+                store._beforeSave?.Invoke();
+                ct.ThrowIfCancellationRequested();
                 store.Grant = grant with { Tokens = tokens };
                 return Task.FromResult<AccountGrant?>(store.Grant);
             }

@@ -12,6 +12,7 @@ internal sealed class DelegatedAccessTokens(IProviderAccountStore accounts, Conn
 {
     private static readonly TimeSpan RefreshMargin = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan RefreshDeadline = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan PersistenceBudget = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan LockWait = TimeSpan.FromSeconds(30);
     private bool _retried;
 
@@ -46,7 +47,7 @@ internal sealed class DelegatedAccessTokens(IProviderAccountStore accounts, Conn
             await using var scope = await OpenRefreshScopeAsync(observed.ConnectionId, ct);
             if (scope is not null)
             {
-                using var deadline = new CancellationTokenSource(RefreshDeadline, time);
+                using var deadline = new CancellationTokenSource(RefreshDeadline - PersistenceBudget, time);
                 using var refreshing = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
                 try
                 {
@@ -56,7 +57,9 @@ internal sealed class DelegatedAccessTokens(IProviderAccountStore accounts, Conn
 
                     attempted = current;
                     var refreshed = await tokenRefresher.RefreshAsync(client, registration, current.Tokens, time.GetUtcNow(), refreshing.Token);
-                    if (await scope.SaveAsync(current, refreshed, refreshing.Token) is { } saved)
+                    var saved = await PersistAsync(scope, current, refreshed);
+                    ct.ThrowIfCancellationRequested();
+                    if (saved is not null)
                         return Use(saved);
                 }
                 catch (OperationCanceledException) when (deadline.IsCancellationRequested && !ct.IsCancellationRequested)
@@ -79,6 +82,20 @@ internal sealed class DelegatedAccessTokens(IProviderAccountStore accounts, Conn
         return IsNewerUsableGrant(winner, attempted ?? observed)
             ? Use(winner)
             : throw new AccountProviderException(AccountProviderFailure.Transient);
+    }
+
+    private async Task<AccountGrant?> PersistAsync(IAccountTokenRefreshScope scope, AccountGrant current, DelegatedTokens refreshed)
+    {
+        // The provider may already have consumed the old token. Reserve time to save even if the caller cancels.
+        using var deadline = new CancellationTokenSource(PersistenceBudget, time);
+        try
+        {
+            return await scope.SaveAsync(current, refreshed, deadline.Token);
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+        {
+            return null;
+        }
     }
 
     private async Task<IAccountTokenRefreshScope?> OpenRefreshScopeAsync(string connectionId, CancellationToken ct)
