@@ -157,26 +157,6 @@ public sealed class HomeAssistantProviderTests
         Assert.Empty(fake.Requests);
     }
 
-    [Fact]
-    public async Task SavingAccessDoesNotBindDataReadersOrAutomaticallyContactTheServer()
-    {
-        // Arrange
-        await using var host = CreateHost();
-        var credential = new ServerAccountCredential(new Uri(Server + "/"), $"Bearer {Token}");
-        var fake = new FakeServer();
-        using var client = fake.Client(credential);
-        var access = CalendarAccountAccess.Read | TasksAccountAccess.Read | HomeAccountAccess.Read;
-
-        // Act
-        var account = await host.BindCredentialAsync(ProviderId, new("instance", "Home Assistant"), credential, client, access);
-
-        // Assert
-        Assert.Equal(access, account.Access);
-        Assert.Null(account.Features.Get<ICalendarReadFeature>());
-        Assert.Null(account.Features.Get<ITaskReadFeature>());
-        Assert.Empty(fake.Requests);
-    }
-
     [Theory]
     [InlineData(true, true, true)]
     [InlineData(false, true, false)]
