@@ -8,10 +8,13 @@ namespace TayOs.Components.Panes.Today;
 /// <summary>
 /// Reads the owner's current Today Paper edition for the read-only edition block, as /today/paper shows it: the curated
 /// edition for the same day, or else the edition built from saved sources. Curation and scheduling stay on /today/paper.
+/// While a curated edition has stories that expire, one timer calls <see cref="Expired"/> at the next expiry.
 /// </summary>
 internal sealed class TodayPaperEditionReader(ITodayPaperSource source, ITodayPaperCurations curations, IPaneFailures failures,
-    TimeProvider clock, ILogger logger)
+    TimeProvider clock, ILogger logger) : IDisposable
 {
+    private ITimer? _expiry;
+    private bool _disposed;
     private ITayOsUser? _user;
     private TodayPaperEdition? _baseline;
     private TodayPaperCurationState? _curation;
@@ -27,6 +30,16 @@ internal sealed class TodayPaperEditionReader(ITodayPaperSource source, ITodayPa
             : _curation?.Completed is { } curated && curated.Date == baseline.Date ? curated : baseline;
 
     public string? Error(ITayOsUser user) => ReferenceEquals(user, _user) ? _error : null;
+
+    /// <summary>Called from a timer thread when a story in the curated edition expires; the owner rereads with <see cref="RefreshAsync"/>.</summary>
+    public Action? Expired { get; set; }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _expiry?.Dispose();
+        _expiry = null;
+    }
 
     /// <summary>Whether <paramref name="user"/>'s edition is read for the current local day and nothing has changed since.</summary>
     public bool IsCurrent(ITayOsUser user, DateTimeOffset now) => ReferenceEquals(user, _user) && !_stale && _baseline is { } baseline
@@ -107,7 +120,22 @@ internal sealed class TodayPaperEditionReader(ITodayPaperSource source, ITodayPa
         }
 
         if (version == _curationRead && ReferenceEquals(user, _user))
+        {
             _curation = curation;
+            ScheduleExpiry(curation.Completed?.NextExpiresAt);
+        }
+    }
+
+    // One timer per reader, replaced after every curation read.
+    private void ScheduleExpiry(DateTimeOffset? at)
+    {
+        _expiry?.Dispose();
+        _expiry = null;
+        if (_disposed || at is not { } expires)
+            return;
+        var due = expires - clock.GetUtcNow();
+        _expiry = clock.CreateTimer(static state => ((TodayPaperEditionReader)state!).Expired?.Invoke(), this,
+            due > TimeSpan.Zero ? due : TimeSpan.Zero, Timeout.InfiniteTimeSpan);
     }
 
     private void Bind(ITayOsUser user)
@@ -117,6 +145,7 @@ internal sealed class TodayPaperEditionReader(ITodayPaperSource source, ITodayPa
         _user = user;
         _baseline = null;
         _curation = null;
+        ScheduleExpiry(null);
         _error = null;
         _watched = false;
         _stale = false;

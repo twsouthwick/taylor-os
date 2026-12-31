@@ -1,5 +1,6 @@
 using Bunit;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Today;
@@ -232,6 +233,79 @@ public sealed partial class TodayTabTests
         Assert.Single(tab.FindAll(".today-edition a[href='today/paper']"));
     }
 
+    [Fact]
+    public async Task ACuratedStoryLeavesTheEditionBlockWhenItsSourcesCacheLimitPasses()
+    {
+        // Arrange
+        var (context, _, _, _) = EditorContext();
+        await using var _ = context;
+        var clock = new TimerCountingClock(Now);
+        context.Services.AddSingleton<TimeProvider>(clock);
+        var paper = AddPaper(context);
+        paper.Clock = clock;
+        paper.Edition = Edition(Now, lead: null);
+        paper.Curation = new(Edition(Now.AddMinutes(-30), Mail("Contract review") with { ExpiresAt = Now.AddHours(1) }),
+            new(WorkItemStatus.Completed, "Done", Now.AddMinutes(-30)));
+        var tab = RenderNewspaper(context);
+        tab.WaitForAssertion(() => Assert.Equal("Contract review", tab.Find(".today-edition__lead h4").TextContent));
+
+        // Act
+        clock.Advance(TimeSpan.FromHours(1));
+
+        // Assert
+        tab.WaitForAssertion(() => Assert.Empty(tab.FindAll(".today-edition__lead")));
+        Assert.Equal(["Morning headline"], tab.FindAll(".today-edition__section li").Select(item => item.TextContent));
+        Assert.Single(paper.EditionReads);
+    }
+
+    [Fact]
+    public async Task AnEditionWithNothingThatExpiresIsNotRereadAsTimePasses()
+    {
+        // Arrange
+        var (context, _, _, _) = EditorContext();
+        await using var _ = context;
+        var clock = new TimerCountingClock(Now);
+        context.Services.AddSingleton<TimeProvider>(clock);
+        var paper = AddPaper(context);
+        paper.Clock = clock;
+        paper.Edition = Edition(Now, lead: null);
+        paper.Curation = new(Edition(Now.AddMinutes(-30), Mail("Contract review")),
+            new(WorkItemStatus.Completed, "Done", Now.AddMinutes(-30)));
+        var tab = RenderNewspaper(context);
+        tab.WaitForAssertion(() => Assert.Single(tab.FindAll(".today-edition__lead")));
+
+        // Act
+        clock.Advance(TimeSpan.FromHours(12));
+
+        // Assert
+        Assert.Equal(0, clock.ActiveTimers);
+        Assert.Single(paper.CurationReads);
+        Assert.Single(tab.FindAll(".today-edition__lead"));
+    }
+
+    [Fact]
+    public async Task DisposingTheEditionBlockReleasesItsExpiryTimer()
+    {
+        // Arrange
+        var (context, _, _, _) = EditorContext();
+        await using var _ = context;
+        var clock = new TimerCountingClock(Now);
+        context.Services.AddSingleton<TimeProvider>(clock);
+        var paper = AddPaper(context);
+        paper.Clock = clock;
+        paper.Edition = Edition(Now, lead: null);
+        paper.Curation = new(Edition(Now.AddMinutes(-30), Mail("Contract review") with { ExpiresAt = Now.AddHours(1) }),
+            new(WorkItemStatus.Completed, "Done", Now.AddMinutes(-30)));
+        var tab = RenderNewspaper(context);
+        tab.WaitForAssertion(() => Assert.Equal(1, clock.ActiveTimers));
+
+        // Act
+        await context.DisposeComponentsAsync();
+
+        // Assert
+        Assert.Equal(0, clock.ActiveTimers);
+    }
+
     private static FakePaper AddPaper(BunitContext context)
     {
         var paper = new FakePaper();
@@ -264,6 +338,8 @@ public sealed partial class TodayTabTests
         public List<string> EditionZones { get; } = [];
         public List<Guid> CurationReads { get; } = [];
         public TaskCompletionSource? PendingEdition { get; set; }
+        /// <summary>When set, curation reads hide stories past their expiry, as the saved-edition reader does.</summary>
+        public TimeProvider? Clock { get; set; }
 
         public async Task<TodayPaperEdition> ReadAsync(ITayOsUser user, TimeZoneInfo zone, string? zoneNotice, CancellationToken ct)
         {
@@ -277,7 +353,21 @@ public sealed partial class TodayTabTests
         public Task<TodayPaperCurationState> ReadAsync(ITayOsUser user, CancellationToken ct)
         {
             CurationReads.Add(user.Id);
-            return Task.FromResult(Curation);
+            if (Clock is not { } clock || Curation.Completed is not { } edition)
+                return Task.FromResult(Curation);
+            var now = clock.GetUtcNow();
+            bool Current(PaperStory? story) => story?.ExpiresAt is not { } expires || expires > now;
+            return Task.FromResult(Curation with
+            {
+                Completed = edition with
+                {
+                    Sections = edition.Sections.Select(section => section with
+                    {
+                        Content = section.Content with { Items = section.Content.Items.Where(Current).ToArray() }
+                    }).ToArray(),
+                    Lead = Current(edition.Lead) ? edition.Lead : null
+                }
+            });
         }
 
         public Task QueueAsync(ITayOsUser user, TimeZoneInfo zone, CancellationToken ct) =>
@@ -285,5 +375,39 @@ public sealed partial class TodayTabTests
 
         public Task QueueDailyAsync(ITayOsUser user, TimeZoneInfo zone, DateOnly editionDate, CancellationToken ct) =>
             throw new InvalidOperationException("The edition block is read-only.");
+    }
+
+    /// <summary>A fake clock that counts its timers that haven't been disposed.</summary>
+    private sealed class TimerCountingClock(DateTimeOffset start) : FakeTimeProvider(start)
+    {
+        private int _active;
+
+        public int ActiveTimers => Volatile.Read(ref _active);
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Interlocked.Increment(ref _active);
+            return new Counted(base.CreateTimer(callback, state, dueTime, period), this);
+        }
+
+        private sealed class Counted(ITimer inner, TimerCountingClock clock) : ITimer
+        {
+            private int _disposed;
+
+            public bool Change(TimeSpan dueTime, TimeSpan period) => inner.Change(dueTime, period);
+
+            public void Dispose()
+            {
+                if (Interlocked.Exchange(ref _disposed, 1) == 0)
+                    Interlocked.Decrement(ref clock._active);
+                inner.Dispose();
+            }
+
+            public ValueTask DisposeAsync()
+            {
+                Dispose();
+                return ValueTask.CompletedTask;
+            }
+        }
     }
 }

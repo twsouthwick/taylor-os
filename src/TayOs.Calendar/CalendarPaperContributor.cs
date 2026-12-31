@@ -90,7 +90,10 @@ internal sealed class CalendarPaperContributor(ITransientFailureDetector transie
         if (included.Any(snapshot => snapshot.From > day.Bounds.Start || snapshot.Until < day.Bounds.End))
             notes.Add(new(Stale, "The saved calendar data does not cover the whole day."));
 
-        return new(day.Events.Select(entry => (PaperStory)new PaperAppointment(origins[entry], entry)).ToArray(), notes);
+        return new(day.Events.Select(entry => (PaperStory)new PaperAppointment(origins[entry], entry)
+            {
+                SourceAccount = origins[entry].AccountAlias
+            }).ToArray(), notes);
     }
 
     private static Task<CalendarAccount[]> ReadPaperAccountsAsync(ICalendarAgenda calendars, CancellationToken ct) =>
