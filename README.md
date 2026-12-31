@@ -97,7 +97,8 @@ calendars shows none found. With task read access, its to-do lists appear in Tas
 read-only source; complete or edit items in Home Assistant. Taylor OS finds to-do lists in Home
 Assistant's entity registry, so YAML to-do lists without a `unique_id` don't appear. While any to-do
 list is offline, or the registry lists one that no longer exists, Tasks keeps the last refreshed lists;
-remove or disable to-do entities that no longer exist in Home Assistant.
+remove or disable to-do entities that no longer exist in Home Assistant. When a list Tasks already
+shows no longer exists, the failed refresh in **Queue** names it.
 
 With **Read home status** granted, open **Home devices** to search your server by name or entity ID
 and choose up to 50 devices per account. Search results aren't saved. People, device trackers,
