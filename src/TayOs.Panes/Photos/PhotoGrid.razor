@@ -1,0 +1,71 @@
+@using Microsoft.AspNetCore.Components.Web.Virtualization
+@using TayOs.Images
+@inherits PaneControlComponent<PhotoGridModel>
+
+<section class="photo-grid" aria-labelledby="@Model.HeadingId">
+    <h3 id="@Model.HeadingId" class="photo-grid__title">@Model.Title</h3>
+    <div class="photo-grid__rows" role="list" tabindex="0" @key="Model.Key">
+        <Virtualize @ref="_virtualize" TItem="IReadOnlyList<PhotoItem>" ItemsProvider="LoadAsync" ItemComparer="RowComparer.Instance" ItemSize="RowHeight" OverscanCount="2" Context="row">
+            <ItemContent>
+                <div class="photo-grid__row" @key="row[0].Key">
+                    @foreach (var item in row)
+                    {
+                        var label = PhotoCaptions.Describe(item);
+                        <div role="listitem" class="photo-grid__cell" @key="item.Key">
+                            <button type="button" class="photo-grid__photo" aria-label="@($"Open {label}")" @onclick="Model.Open(item)">
+                                <AccountImageView Source="@(new AccountImageReference(Model.AccountAlias, new ImageRef(item.Key, ImageVariant.Thumbnail, item.Placeholder), label))"
+                                                  AltText="@label" Class="photo-grid__image" AltClass="photo-grid__alt" />
+                                @if (item.Kind == PhotoKind.Video)
+                                {
+                                    <span class="photo-grid__badge">Video</span>
+                                }
+                            </button>
+                        </div>
+                    }
+                </div>
+            </ItemContent>
+            <Placeholder>
+                <div class="photo-grid__row photo-grid__row--loading" aria-hidden="true"></div>
+            </Placeholder>
+        </Virtualize>
+    </div>
+</section>
+
+@code {
+    private const float RowHeight = 160;
+    private Virtualize<IReadOnlyList<PhotoItem>>? _virtualize;
+    private (string Key, int Revision)? _shown;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var shown = (Model.Key, Model.Revision);
+        // A new key remounts the virtualizer; a new revision of the same grid refreshes its rows where they are.
+        if (_shown is { } previous && previous.Key == shown.Key && previous.Revision != shown.Revision && _virtualize is not null)
+            await _virtualize.RefreshDataAsync();
+        _shown = shown;
+    }
+
+    private async ValueTask<ItemsProviderResult<IReadOnlyList<PhotoItem>>> LoadAsync(ItemsProviderRequest request)
+    {
+        var rows = await Model.LoadRows(request.StartIndex, request.Count, request.CancellationToken);
+        return new(rows.Rows, rows.TotalRows);
+    }
+
+    // A row is the same row only with the same photos; the last row can gain photos when a later page loads.
+    private sealed class RowComparer : IEqualityComparer<IReadOnlyList<PhotoItem>>
+    {
+        public static readonly RowComparer Instance = new();
+
+        public bool Equals(IReadOnlyList<PhotoItem>? x, IReadOnlyList<PhotoItem>? y) =>
+            ReferenceEquals(x, y) || x is not null && y is not null
+                && x.Select(item => item.Key).SequenceEqual(y.Select(item => item.Key), StringComparer.Ordinal);
+
+        public int GetHashCode(IReadOnlyList<PhotoItem> row)
+        {
+            var hash = new HashCode();
+            foreach (var item in row)
+                hash.Add(item.Key, StringComparer.Ordinal);
+            return hash.ToHashCode();
+        }
+    }
+}

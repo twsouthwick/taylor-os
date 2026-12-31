@@ -13,24 +13,21 @@ public sealed record PhotoMemory(int Year, IReadOnlyList<MemoryPhoto> Photos);
 /// Reads an account's "On this day" memories. Providers return only photo keys, years and placeholders; they never return
 /// people, places or other photo metadata.
 /// </summary>
-public interface IPhotoMemoriesFeature
+public interface IPhotoMemoriesFeature : IPhotoLinks
 {
     /// <summary>The memories the provider shows on <paramref name="date"/>, one or more per earlier year.</summary>
     /// <exception cref="Accounts.AccountProviderException">The provider failed or rejected the credential.</exception>
     Task<IReadOnlyList<PhotoMemory>> ReadOnThisDayAsync(DateOnly date, CancellationToken ct);
-
-    /// <summary>
-    /// The https link that opens the photo in the provider's own app, or null when there is no such link. It never contacts
-    /// the provider.
-    /// </summary>
-    Uri? WebLink(string photoKey);
 }
 
 /// <summary>How the latest memories sync of an account went.</summary>
 public enum PhotoMemoryStatus { Fresh, Unavailable, Reconnect, Throttled }
 
-/// <summary>An owner's account with Photos read access.</summary>
-public sealed record PhotoMemoryAccount(string Alias, Guid Revision);
+/// <summary>
+/// An owner's account with Photos read access, with the grant revision and shared-cache generation it's currently connected
+/// under.
+/// </summary>
+public sealed record PhotoMemoryAccount(string Alias, Guid Revision, long CacheGeneration = 0);
 
 /// <summary>
 /// An account's saved memories for <see cref="SyncedFor"/>, replaced by each sync, and the date and time of its latest sync

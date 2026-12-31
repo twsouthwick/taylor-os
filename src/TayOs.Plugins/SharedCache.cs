@@ -7,6 +7,7 @@ public enum CacheFeature
     Agenda = 2,
     Article = 3,
     JobLog = 4,
+    PhotoListing = 5,
 }
 
 /// <summary>
