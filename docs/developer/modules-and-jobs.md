@@ -333,6 +333,12 @@ left unchecked by the limit; it doesn't count devices excluded as sensitive. The
 at the default limit and notes when the sample is incomplete. Selecting this source does not enable device control
 or add it to Daily Briefing.
 
+`tayos.photos` reads `albums` (default) or already-synced `memories` from the selected Photos account
+with `limit` 1–10 (default 5). It returns only untrusted titles, dates when available, counts, and the
+number of additional items in the bounded list. Memory counts describe the saved sample, not totals.
+The pre-read callback selects up to five of each, with no photo or album links. No image data or
+provider identifiers are returned, and the tool doesn't start a memory sync.
+
 ### Data-use policy and sensitive items
 
 A provider declares whether its accounts' data may reach the model with
