@@ -659,6 +659,39 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
 
     [Fact]
     [Trait("Category", "Unit")]
+    public async Task AProviderRefusalOfTheSubmittedKeyIsShownBeforeAnythingIsSent()
+    {
+        // Arrange
+        var owner = Guid.NewGuid();
+        var server = new PrivateWire("200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nverified");
+        var store = Substitute.For<IProviderAccountStore, ICredentialAccountStore>();
+        await using var host = await ConnectedAccountTestHost.StartAsync(new OwnerStores(), new FakeTimeProvider(), configure: tayOs =>
+        {
+            tayOs.AddCredentialAccountProvider<RefusingProvider, CredentialRow>(FakeProvider.ServerKind, FakeProvider.Fields)
+                .AddCredentialAccountAccess(ProviderId, CalendarAccountAccess.ReadId, typeof(CalendarProbe))
+                .UseAccountStores((id, provider) => id == owner && provider == ProviderId ? store : null)
+                .AddAccountBindingClients();
+            tayOs.Builder.Services.AddSingleton(server.Network);
+        }, optIn: false);
+        using var browser = await host.SignInAsync(owner);
+
+        // Act
+        using var response = await PostAsync(browser, Connect, "http://calendar.lan:8090/private/embedded-secret", OldSecret);
+
+        // Assert
+        var page = await response.Content.ReadAsStringAsync();
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("Key refused", page);
+        Assert.Contains(RefusingProvider.Reason, page);
+        Assert.DoesNotContain(OldSecret, page);
+        Assert.Equal(0, server.Lookups);
+        Assert.Empty(server.Dials);
+        await ((ICredentialAccountStore)store).DidNotReceiveWithAnyArgs()
+            .SaveCredentialAsync(default, default!, default!, default, default);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
     public async Task AProviderDeclaredHeaderCarriesTheKeyInsteadOfAuthorization()
     {
         // Arrange
@@ -1034,6 +1067,20 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         public async Task<ProviderAccount?> VerifyAsync(HttpClient client, ConnectedAccountAccess access, CancellationToken ct) =>
             await client.GetStringAsync(client.BaseAddress!, ct) == "verified"
                 ? new("stable-user-id", client.BaseAddress!.GetLeftPart(UriPartial.Authority)) : null;
+    }
+
+    private sealed class RefusingProvider : ICredentialAccountProvider
+    {
+        public const string Reason = "This kind of key is refused for calendars.";
+        public AccountProviderKind Kind => FakeProvider.ServerKind;
+
+        public string? RefuseInput(IReadOnlyDictionary<string, string> fields) => Reason;
+
+        public ServerAccountCredential? Validate(IReadOnlyDictionary<string, string> fields) =>
+            throw new InvalidOperationException("A refused key isn't validated.");
+
+        public Task<ProviderAccount?> VerifyAsync(HttpClient client, ConnectedAccountAccess access, CancellationToken ct) =>
+            throw new InvalidOperationException("A refused key isn't verified.");
     }
 
     private sealed class HeaderProvider(string header) : ICredentialAccountProvider

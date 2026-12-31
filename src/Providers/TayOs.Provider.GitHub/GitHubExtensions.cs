@@ -9,8 +9,9 @@ public static class GitHubExtensions
     extension(ITayOsBuilder tayOs)
     {
         /// <summary>
-        /// Adds GitHub.com accounts connected through an OAuth app. Taylor OS binds no write features, even when the owner
-        /// grants the Private repositories area, which GitHub only offers with write access.
+        /// Adds GitHub.com accounts connected through an OAuth app or with a classic personal access token. Both bind the
+        /// same features. Taylor OS binds no write features, even when the owner grants the Private repositories area, which
+        /// GitHub only offers with write access.
         /// </summary>
         public ITayOsBuilder AddGitHub()
         {
@@ -20,9 +21,13 @@ public static class GitHubExtensions
             }
 
             const string provider = GitHubAccountProvider.ProviderId;
+            const string pat = GitHubPatAccountProvider.ProviderId;
             return tayOs.AddDbModelPlugin<GitHubAccountModel>()
                 .AddAccountProvider<GitHubAccountProvider, GitHubAccountRow>(GitHubAccountProvider.ProviderKind,
                     GitHubAccountProvider.ReadConfiguration, "GitHub activity and notifications.", [typeof(GitHubApi)])
+                .AddCredentialAccountProvider<GitHubPatAccountProvider, GitHubPatAccountRow>(GitHubPatAccountProvider.ProviderKind,
+                    GitHubPatAccountProvider.Fields, "GitHub activity and notifications with a classic personal access token.",
+                    [typeof(GitHubApi)])
                 .AddAccountAccessArea(GitHubAccountProvider.Activity)
                 // The Notifications module takes over this definition, with the same ID, once it exists.
                 .AddAccountAccessArea(GitHubAccountProvider.Notifications)
@@ -33,6 +38,10 @@ public static class GitHubExtensions
                     [GitHubAccountProvider.NotificationsScope], typeof(GitHubApi))
                 .AddAccountScopes(provider, GitHubAccountProvider.PrivateRepositoriesAccessId,
                     [GitHubAccountProvider.PrivateRepositoriesScope], includesWriteAccess: true, typeof(GitHubApi))
+                .AddCredentialAccountAccess(pat, GitHubAccountProvider.ActivityAccessId, typeof(GitHubApi))
+                .AddCredentialAccountAccess(pat, NotificationsAccountAccess.ReadId, typeof(GitHubApi))
+                .AddCredentialAccountAccess(pat, GitHubAccountProvider.PrivateRepositoriesAccessId, includesWriteAccess: true,
+                    typeof(GitHubApi))
                 .AddFeatureProvider<IAccountFeatureContext, GitHubAccountFeatures>()
                 .AddProviderHttpClient(ApiClientName);
         }

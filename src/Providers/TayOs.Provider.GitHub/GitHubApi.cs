@@ -6,10 +6,12 @@ using System.Text.Json;
 namespace TayOs.Provider.GitHub;
 
 /// <summary>
-/// Reads the GitHub REST API with the account's delegated token. Only relative paths on <c>api.github.com</c> are sent, so the
-/// token never leaves GitHub. A rejected token asks the owner to reconnect, and rate limits are reported as throttling.
+/// Reads the GitHub REST API for one account. Only relative paths on <c>api.github.com</c> are sent, so the token never
+/// leaves GitHub. An OAuth account sends its delegated token; a personal access token account sends through the host's
+/// authenticated, origin-bound client, which adds the saved key. A rejected token asks the owner to reconnect or update
+/// the key, and rate limits are reported as throttling.
 /// </summary>
-internal sealed class GitHubApi(IAccountFeatureContext context, HttpClient client)
+internal sealed class GitHubApi
 {
     internal static readonly Uri BaseAddress = new("https://api.github.com/");
     internal const string MediaType = "application/vnd.github+json";
@@ -19,6 +21,21 @@ internal sealed class GitHubApi(IAccountFeatureContext context, HttpClient clien
     private const long MaxResponseBytes = 4 * 1024 * 1024;
     private const long MaxErrorBytes = 64 * 1024;
 
+    private readonly HttpClient _client;
+    private readonly IAccountFeatureContext? _delegated;
+
+    private GitHubApi(HttpClient client, IAccountFeatureContext? delegated)
+    {
+        _client = client;
+        _delegated = delegated;
+    }
+
+    /// <summary>An OAuth account: each request carries the context's delegated token.</summary>
+    internal static GitHubApi ForDelegated(IAccountFeatureContext context, HttpClient client) => new(client, context);
+
+    /// <summary>A personal access token account: the host's client adds the saved key to each request.</summary>
+    internal static GitHubApi ForCredential(HttpClient client) => new(client, null);
+
     /// <summary>GETs <paramref name="path"/>, relative to the API root, and returns its JSON body.</summary>
     public Task<JsonDocument> GetAsync(string path, CancellationToken ct)
     {
@@ -26,7 +43,7 @@ internal sealed class GitHubApi(IAccountFeatureContext context, HttpClient clien
         {
             throw new ArgumentException("Use a path relative to the GitHub API root.", nameof(path));
         }
-        if (!context.IsCurrentClient)
+        if (_delegated is { IsCurrentClient: false })
         {
             throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
         }
@@ -36,19 +53,36 @@ internal sealed class GitHubApi(IAccountFeatureContext context, HttpClient clien
         {
             throw new ArgumentException("Use a path relative to the GitHub API root.", nameof(path));
         }
-        return context.Tokens.ReadWithRetryAsync(token => SendAsync(uri, token, ct), ct);
+        return _delegated is { } context
+            ? context.Tokens.ReadWithRetryAsync(token => SendAsync(uri, token, ct), ct)
+            : SendAsync(uri, null, ct);
     }
 
-    private async Task<JsonDocument> SendAsync(Uri uri, string accessToken, CancellationToken ct)
+    /// <summary>Creates a GET with GitHub's media type, API version and user agent, and an optional bearer token.</summary>
+    internal static HttpRequestMessage CreateRequest(Uri uri, string? accessToken)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        var request = new HttpRequestMessage(HttpMethod.Get, uri);
+        if (accessToken is not null)
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        }
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(MediaType));
         request.Headers.Add(VersionHeader, Version);
         request.Headers.UserAgent.ParseAdd(UserAgent);
-        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
-        await ThrowIfFailedAsync(response, ct);
+        return request;
+    }
 
+    private async Task<JsonDocument> SendAsync(Uri uri, string? accessToken, CancellationToken ct)
+    {
+        using var request = CreateRequest(uri, accessToken);
+        using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        await ThrowIfFailedAsync(response, ct);
+        return await ReadJsonAsync(response, ct);
+    }
+
+    /// <summary>Reads a bounded JSON body, reporting an oversized or malformed body as a transient failure.</summary>
+    internal static async Task<JsonDocument> ReadJsonAsync(HttpResponseMessage response, CancellationToken ct)
+    {
         var body = await BoundedContent.ReadAsync(response.Content, MaxResponseBytes, ct)
             ?? throw new AccountProviderException(AccountProviderFailure.Transient);
         try
