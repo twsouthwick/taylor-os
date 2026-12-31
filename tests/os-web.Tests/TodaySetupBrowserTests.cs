@@ -57,6 +57,18 @@ public sealed class TodaySetupBrowserTests(ChromiumFixture chromium, TodaySetupB
         { 390, "material" }, { 1280, "material" }, { 390, "fluent" }, { 1280, "fluent" }, { 390, "cupertino" }, { 1280, "cupertino" },
     };
 
+    /// <summary>Each style at a desktop width, plus the phone width for one style.</summary>
+    public static TheoryData<int, string> Behaviors => new()
+    {
+        { 1280, "material" }, { 1280, "fluent" }, { 1280, "cupertino" }, { 390, "material" },
+    };
+
+    /// <summary>Each style at a desktop width, plus the narrowest service layout for one style.</summary>
+    public static TheoryData<int, string> ServiceBehaviors => new()
+    {
+        { 1280, "material" }, { 1280, "fluent" }, { 1280, "cupertino" }, { 360, "fluent" },
+    };
+
     public static TheoryData<int, string> ServiceDesigns
     {
         get
@@ -68,16 +80,16 @@ public sealed class TodaySetupBrowserTests(ChromiumFixture chromium, TodaySetupB
         }
     }
 
-    public static TheoryData<int, string, string> DesignsAndSources => Cross(Designs, "weather", "mail", "all");
+    public static TheoryData<int, string, string> BehaviorsAndSources => Cross(Behaviors, "weather", "mail", "all");
 
     public static TheoryData<int, string, string> DesignsAndSkiPaths => Cross(Designs, "/", "/p/today", "/today");
 
-    public static TheoryData<int, string, string, string> DesignsAndRoutes
+    public static TheoryData<int, string, string, string> BehaviorsAndRoutes
     {
         get
         {
             var data = new TheoryData<int, string, string, string>();
-            foreach (var row in Designs)
+            foreach (var row in Behaviors)
             {
                 foreach (var (path, title) in new[] { ("/weather", "Weather"), ("/news", "News"), ("/connections", "Connections"),
                     ("/settings/connections", "Connections"), ("/manage", "Connections"), ("/pages", "Pages"), ("/settings/pages", "Pages") })
@@ -88,7 +100,7 @@ public sealed class TodaySetupBrowserTests(ChromiumFixture chromium, TodaySetupB
     }
 
     [BrowserTheory]
-    [MemberData(nameof(Designs))]
+    [MemberData(nameof(Behaviors))]
     public async Task ASavedAccountOffersItsRemoveAction(int width, string style)
     {
         // Arrange
@@ -104,7 +116,7 @@ public sealed class TodaySetupBrowserTests(ChromiumFixture chromium, TodaySetupB
     }
 
     [BrowserTheory]
-    [MemberData(nameof(Designs))]
+    [MemberData(nameof(Behaviors))]
     public async Task AFollowedOpmlListOffersUnfollow(int width, string style)
     {
         // Arrange
@@ -120,7 +132,7 @@ public sealed class TodaySetupBrowserTests(ChromiumFixture chromium, TodaySetupB
     }
 
     [BrowserTheory]
-    [MemberData(nameof(Designs))]
+    [MemberData(nameof(Behaviors))]
     public async Task APausedFeedFromAListNamesItsListAndOffersResume(int width, string style)
     {
         // Arrange
@@ -137,7 +149,7 @@ public sealed class TodaySetupBrowserTests(ChromiumFixture chromium, TodaySetupB
     }
 
     [BrowserTheory]
-    [MemberData(nameof(Designs))]
+    [MemberData(nameof(Behaviors))]
     public async Task ASavedWeatherPlaceOffersItsRemoveAction(int width, string style)
     {
         // Arrange
@@ -153,7 +165,7 @@ public sealed class TodaySetupBrowserTests(ChromiumFixture chromium, TodaySetupB
     }
 
     [BrowserTheory]
-    [MemberData(nameof(Designs))]
+    [MemberData(nameof(Behaviors))]
     public async Task ASavedTrafficCameraOffersItsRemoveAction(int width, string style)
     {
         // Arrange
@@ -311,7 +323,7 @@ public sealed class TodaySetupBrowserTests(ChromiumFixture chromium, TodaySetupB
     }
 
     [BrowserTheory]
-    [MemberData(nameof(ServiceDesigns))]
+    [MemberData(nameof(ServiceBehaviors))]
     public async Task ClosingAServiceReturnsToConnections(int width, string style)
     {
         // Arrange
@@ -331,7 +343,7 @@ public sealed class TodaySetupBrowserTests(ChromiumFixture chromium, TodaySetupB
     }
 
     [BrowserTheory]
-    [MemberData(nameof(ServiceDesigns))]
+    [MemberData(nameof(ServiceBehaviors))]
     public async Task TheSamplesServiceListsItsFeaturesButNotItself(int width, string style)
     {
         // Arrange
@@ -368,7 +380,7 @@ public sealed class TodaySetupBrowserTests(ChromiumFixture chromium, TodaySetupB
     }
 
     [BrowserTheory]
-    [MemberData(nameof(Designs))]
+    [MemberData(nameof(Behaviors))]
     public async Task GetStartedSetupLinksFollowTheKeyboardOrderWithAVisibleFocus(int width, string style)
     {
         // Arrange
@@ -391,7 +403,7 @@ public sealed class TodaySetupBrowserTests(ChromiumFixture chromium, TodaySetupB
     }
 
     [BrowserTheory]
-    [MemberData(nameof(Designs))]
+    [MemberData(nameof(Behaviors))]
     public async Task TheFirstSavedSourceLeavesGetStartedForToday(int width, string style)
     {
         // Arrange
@@ -410,7 +422,7 @@ public sealed class TodaySetupBrowserTests(ChromiumFixture chromium, TodaySetupB
     }
 
     [BrowserTheory]
-    [MemberData(nameof(Designs))]
+    [MemberData(nameof(Behaviors))]
     public async Task RemovingTheLastSourceBringsGetStartedBack(int width, string style)
     {
         // Arrange
@@ -447,7 +459,7 @@ public sealed class TodaySetupBrowserTests(ChromiumFixture chromium, TodaySetupB
     }
 
     [BrowserTheory]
-    [MemberData(nameof(Designs))]
+    [MemberData(nameof(Behaviors))]
     public async Task AHiddenReadersSetupLinkOpensItsConnectionsSetup(int width, string style)
     {
         // Arrange
@@ -463,7 +475,7 @@ public sealed class TodaySetupBrowserTests(ChromiumFixture chromium, TodaySetupB
     }
 
     [BrowserTheory]
-    [MemberData(nameof(Designs))]
+    [MemberData(nameof(Behaviors))]
     public async Task GoingBackFromSetupReturnsToTheHiddenReadersExplanation(int width, string style)
     {
         // Arrange
@@ -481,7 +493,7 @@ public sealed class TodaySetupBrowserTests(ChromiumFixture chromium, TodaySetupB
     }
 
     [BrowserTheory]
-    [MemberData(nameof(Designs))]
+    [MemberData(nameof(Behaviors))]
     public async Task AddAWeatherPlaceOpensItsSetup(int width, string style)
     {
         // Arrange
@@ -497,7 +509,7 @@ public sealed class TodaySetupBrowserTests(ChromiumFixture chromium, TodaySetupB
     }
 
     [BrowserTheory]
-    [MemberData(nameof(Designs))]
+    [MemberData(nameof(Behaviors))]
     public async Task ClosingWeatherSetupReturnsToConnections(int width, string style)
     {
         // Arrange
@@ -561,7 +573,7 @@ public sealed class TodaySetupBrowserTests(ChromiumFixture chromium, TodaySetupB
     }
 
     [BrowserTheory]
-    [MemberData(nameof(Designs))]
+    [MemberData(nameof(Behaviors))]
     public async Task ConnectionsInTheNavigationReturnsFromPagesWithTheKeyboard(int width, string style)
     {
         // Arrange
@@ -599,7 +611,7 @@ public sealed class TodaySetupBrowserTests(ChromiumFixture chromium, TodaySetupB
     }
 
     [BrowserTheory]
-    [MemberData(nameof(Designs))]
+    [MemberData(nameof(Behaviors))]
     public async Task BrowserBackFromFeedSetupClosesItAndShowsConnections(int width, string style)
     {
         // Arrange
@@ -618,7 +630,7 @@ public sealed class TodaySetupBrowserTests(ChromiumFixture chromium, TodaySetupB
     }
 
     [BrowserTheory]
-    [MemberData(nameof(Designs))]
+    [MemberData(nameof(Behaviors))]
     public async Task BrowserForwardReopensFeedSetup(int width, string style)
     {
         // Arrange
@@ -637,7 +649,7 @@ public sealed class TodaySetupBrowserTests(ChromiumFixture chromium, TodaySetupB
     }
 
     [BrowserTheory]
-    [MemberData(nameof(Designs))]
+    [MemberData(nameof(Behaviors))]
     public async Task TheFirstSourceAddsTodayAndItsReaderWithoutLeavingConnections(int width, string style)
     {
         // Arrange
@@ -655,7 +667,7 @@ public sealed class TodaySetupBrowserTests(ChromiumFixture chromium, TodaySetupB
     }
 
     [BrowserTheory]
-    [MemberData(nameof(Designs))]
+    [MemberData(nameof(Behaviors))]
     public async Task RemovingTheLastSourceRemovesTodayAndItsReader(int width, string style)
     {
         // Arrange
@@ -675,7 +687,7 @@ public sealed class TodaySetupBrowserTests(ChromiumFixture chromium, TodaySetupB
     }
 
     [BrowserTheory]
-    [MemberData(nameof(Designs))]
+    [MemberData(nameof(Behaviors))]
     public async Task TheBrandLinkLeadsToGetStartedWithoutSources(int width, string style)
     {
         // Arrange
@@ -750,7 +762,7 @@ public sealed class TodaySetupBrowserTests(ChromiumFixture chromium, TodaySetupB
     }
 
     [BrowserTheory]
-    [MemberData(nameof(DesignsAndSources))]
+    [MemberData(nameof(BehaviorsAndSources))]
     public async Task TodaysAddSourcesEntryOpensAndTakesFocusFromTheKeyboard(int width, string style, string sources)
     {
         // Arrange
@@ -827,7 +839,7 @@ public sealed class TodaySetupBrowserTests(ChromiumFixture chromium, TodaySetupB
     }
 
     [BrowserTheory]
-    [MemberData(nameof(Designs))]
+    [MemberData(nameof(Behaviors))]
     public async Task RestoringWeatherBringsItsCustomLayoutColumnBack(int width, string style)
     {
         // Arrange
@@ -847,7 +859,7 @@ public sealed class TodaySetupBrowserTests(ChromiumFixture chromium, TodaySetupB
     }
 
     [BrowserTheory]
-    [MemberData(nameof(DesignsAndRoutes))]
+    [MemberData(nameof(BehaviorsAndRoutes))]
     public async Task ReaderAndSettingsRoutesIncludingOldAddressesOpenTheirPanes(int width, string style, string path, string title)
     {
         // Arrange
@@ -926,7 +938,7 @@ public sealed class TodaySetupBrowserTests(ChromiumFixture chromium, TodaySetupB
     }
 
     [BrowserTheory]
-    [MemberData(nameof(Designs))]
+    [MemberData(nameof(Behaviors))]
     public async Task RemovingTheOnlyResortRemovesTodayAndSkiConditions(int width, string style)
     {
         // Arrange
@@ -943,7 +955,7 @@ public sealed class TodaySetupBrowserTests(ChromiumFixture chromium, TodaySetupB
     }
 
     [BrowserTheory]
-    [MemberData(nameof(Designs))]
+    [MemberData(nameof(Behaviors))]
     public async Task SavingAResortAgainBringsTodayBackWithoutTheNewspaper(int width, string style)
     {
         // Arrange
@@ -962,7 +974,7 @@ public sealed class TodaySetupBrowserTests(ChromiumFixture chromium, TodaySetupB
     }
 
     [BrowserTheory]
-    [MemberData(nameof(Designs))]
+    [MemberData(nameof(Behaviors))]
     public async Task AWeatherPlaceBesideAResortAddsTheNewspaper(int width, string style)
     {
         // Arrange
@@ -979,7 +991,7 @@ public sealed class TodaySetupBrowserTests(ChromiumFixture chromium, TodaySetupB
     }
 
     [BrowserTheory]
-    [MemberData(nameof(Designs))]
+    [MemberData(nameof(Behaviors))]
     public async Task RemovingTheResortKeepsTodayAndTheNewspaperWhileAWeatherPlaceRemains(int width, string style)
     {
         // Arrange

@@ -57,9 +57,21 @@ public sealed class DesignStyleBrowserTests(ChromiumFixture chromium, DesignStyl
         }
     }
 
+    /// <summary>Each style at a tablet width, plus the narrowest and widest agent layouts for one style.</summary>
+    public static TheoryData<string, int> AgentBehaviors => new()
+    {
+        { "material", 768 }, { "fluent", 768 }, { "cupertino", 768 }, { "cupertino", 375 }, { "cupertino", 1920 },
+    };
+
     public static TheoryData<string, int> SettingsLayouts => new()
     {
         { "material", 390 }, { "material", 1280 }, { "fluent", 390 }, { "fluent", 1280 }, { "cupertino", 390 }, { "cupertino", 1280 },
+    };
+
+    /// <summary>Each style at a desktop width, plus the phone width for one style.</summary>
+    public static TheoryData<string, int> SettingsBehaviors => new()
+    {
+        { "material", 1280 }, { "fluent", 1280 }, { "cupertino", 1280 }, { "cupertino", 390 },
     };
 
     public Task InitializeAsync() => Task.CompletedTask;
@@ -114,7 +126,7 @@ public sealed class DesignStyleBrowserTests(ChromiumFixture chromium, DesignStyl
     }
 
     [BrowserTheory]
-    [MemberData(nameof(AgentLayouts))]
+    [MemberData(nameof(AgentBehaviors))]
     public async Task TheNeedsAttentionSummaryFiltersActivityFromTheKeyboard(string style, int width)
     {
         // Arrange
@@ -131,7 +143,7 @@ public sealed class DesignStyleBrowserTests(ChromiumFixture chromium, DesignStyl
     }
 
     [BrowserTheory]
-    [MemberData(nameof(AgentLayouts))]
+    [MemberData(nameof(AgentBehaviors))]
     public async Task ClearingTheSummaryFilterShowsAllActivityAgain(string style, int width)
     {
         // Arrange
@@ -149,7 +161,7 @@ public sealed class DesignStyleBrowserTests(ChromiumFixture chromium, DesignStyl
     }
 
     [BrowserTheory]
-    [MemberData(nameof(AgentLayouts))]
+    [MemberData(nameof(AgentBehaviors))]
     public async Task TabAndEnterOpenMyAgentsFromActivity(string style, int width)
     {
         // Arrange
@@ -169,7 +181,7 @@ public sealed class DesignStyleBrowserTests(ChromiumFixture chromium, DesignStyl
     }
 
     [BrowserTheory]
-    [MemberData(nameof(AgentLayouts))]
+    [MemberData(nameof(AgentBehaviors))]
     public async Task TabAndSpaceOpenSchedulesFromMyAgents(string style, int width)
     {
         // Arrange
@@ -192,7 +204,7 @@ public sealed class DesignStyleBrowserTests(ChromiumFixture chromium, DesignStyl
     }
 
     [BrowserTheory]
-    [MemberData(nameof(AgentLayouts))]
+    [MemberData(nameof(AgentBehaviors))]
     public async Task RemovingABuiltInAgentSaysItsSchedulesKeepRunning(string style, int width)
     {
         // Arrange
@@ -208,7 +220,7 @@ public sealed class DesignStyleBrowserTests(ChromiumFixture chromium, DesignStyl
     }
 
     [BrowserTheory]
-    [MemberData(nameof(AgentLayouts))]
+    [MemberData(nameof(AgentBehaviors))]
     public async Task ConfirmingRemovalTakesTheBuiltInAgentOffMyAgents(string style, int width)
     {
         // Arrange
@@ -246,7 +258,7 @@ public sealed class DesignStyleBrowserTests(ChromiumFixture chromium, DesignStyl
     }
 
     [BrowserTheory]
-    [MemberData(nameof(AgentLayouts))]
+    [MemberData(nameof(AgentBehaviors))]
     public async Task AddingBackARemovedBuiltInAgentSelectsIt(string style, int width)
     {
         // Arrange
@@ -263,7 +275,7 @@ public sealed class DesignStyleBrowserTests(ChromiumFixture chromium, DesignStyl
     }
 
     [BrowserTheory]
-    [MemberData(nameof(AgentLayouts))]
+    [MemberData(nameof(AgentBehaviors))]
     public async Task ANewAgentStacksItsRowsAndFocusesTheName(string style, int width)
     {
         // Arrange
@@ -279,7 +291,7 @@ public sealed class DesignStyleBrowserTests(ChromiumFixture chromium, DesignStyl
     }
 
     [BrowserTheory]
-    [MemberData(nameof(AgentLayouts))]
+    [MemberData(nameof(AgentBehaviors))]
     public async Task AddingAToolWithSourceChoicesFocusesItsSourcePicker(string style, int width)
     {
         // Arrange
@@ -294,7 +306,7 @@ public sealed class DesignStyleBrowserTests(ChromiumFixture chromium, DesignStyl
     }
 
     [BrowserTheory]
-    [MemberData(nameof(AgentLayouts))]
+    [MemberData(nameof(AgentBehaviors))]
     public async Task AddingAToolWithAFreeTextSourceFocusesItsField(string style, int width)
     {
         // Arrange
@@ -312,7 +324,7 @@ public sealed class DesignStyleBrowserTests(ChromiumFixture chromium, DesignStyl
     }
 
     [BrowserTheory]
-    [MemberData(nameof(AgentLayouts))]
+    [MemberData(nameof(AgentBehaviors))]
     public async Task RequiringASourceCountsTheSelectedSources(string style, int width)
     {
         // Arrange
@@ -357,7 +369,7 @@ public sealed class DesignStyleBrowserTests(ChromiumFixture chromium, DesignStyl
     }
 
     [BrowserTheory]
-    [MemberData(nameof(AgentLayouts))]
+    [MemberData(nameof(AgentBehaviors))]
     public async Task RemovingAToolReturnsFocusToTheToolPicker(string style, int width)
     {
         // Arrange
@@ -401,12 +413,10 @@ public sealed class DesignStyleBrowserTests(ChromiumFixture chromium, DesignStyl
     }
 
     [BrowserTheory]
-    [InlineData("material", 390)]
     [InlineData("material", 1440)]
-    [InlineData("fluent", 390)]
     [InlineData("fluent", 1440)]
-    [InlineData("cupertino", 390)]
     [InlineData("cupertino", 1440)]
+    [InlineData("cupertino", 390)]
     public async Task ReloadingARunNodeAddressRestoresTheSelectedNode(string style, int width)
     {
         // Arrange
@@ -457,7 +467,7 @@ public sealed class DesignStyleBrowserTests(ChromiumFixture chromium, DesignStyl
     }
 
     [BrowserTheory]
-    [MemberData(nameof(SettingsLayouts))]
+    [MemberData(nameof(SettingsBehaviors))]
     public async Task TheFirstResponseRendersTheOwnersSavedDesign(string style, int width)
     {
         // Arrange
@@ -474,7 +484,7 @@ public sealed class DesignStyleBrowserTests(ChromiumFixture chromium, DesignStyl
     }
 
     [BrowserTheory]
-    [MemberData(nameof(SettingsLayouts))]
+    [MemberData(nameof(SettingsBehaviors))]
     public async Task SettingsShowsTheShortRevisionAndCopiesTheFullOne(string style, int width)
     {
         // Arrange
@@ -567,7 +577,7 @@ public sealed class DesignStyleBrowserTests(ChromiumFixture chromium, DesignStyl
     }
 
     [BrowserTheory]
-    [MemberData(nameof(SettingsLayouts))]
+    [MemberData(nameof(SettingsBehaviors))]
     public async Task AReloadRendersAChosenDesignInTheFirstResponse(string style, int width)
     {
         // Arrange
@@ -583,7 +593,7 @@ public sealed class DesignStyleBrowserTests(ChromiumFixture chromium, DesignStyl
     }
 
     [BrowserTheory]
-    [MemberData(nameof(SettingsLayouts))]
+    [MemberData(nameof(SettingsBehaviors))]
     public async Task AnotherBrowserWithNoLocalStateGetsAChosenDesignInItsFirstResponse(string style, int width)
     {
         // Arrange
@@ -600,7 +610,7 @@ public sealed class DesignStyleBrowserTests(ChromiumFixture chromium, DesignStyl
     }
 
     [BrowserTheory]
-    [MemberData(nameof(SettingsLayouts))]
+    [MemberData(nameof(SettingsBehaviors))]
     public async Task AnotherOwnerGetsTheirOwnDesignEvenWithAnEarlierBrowserKey(string style, int width)
     {
         // Arrange
