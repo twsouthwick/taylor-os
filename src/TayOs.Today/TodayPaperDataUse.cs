@@ -36,24 +36,33 @@ internal sealed class TodayPaperDataUse
         : _accounts.GetValueOrDefault(alias);
 
     /// <summary>The snapshot without stories it may not keep, with each kept story's expiry and the lead's new position.</summary>
-    internal TodayPaperSnapshot Seal(TodayPaperSnapshot draft)
+    internal TodayPaperSnapshot Seal(TodayPaperSnapshot draft) =>
+        draft.Keep(story => CanSave(story) ? Saved(story, draft.PreparedAt) : null);
+}
+
+internal static class TodayPaperSnapshotEdits
+{
+    /// <summary>
+    /// The snapshot with each story replaced by <paramref name="keep"/>'s result, or removed when it returns null. The lead
+    /// moves with its story and is cleared when that story is removed.
+    /// </summary>
+    internal static TodayPaperSnapshot Keep(this TodayPaperSnapshot snapshot, Func<PaperStory, PaperStory?> keep)
     {
         PaperStoryRef? lead = null;
-        var sections = draft.Sections.Select(section =>
+        var sections = snapshot.Sections.Select(section =>
         {
             var kept = new List<PaperStory>();
             for (var i = 0; i < section.Content.Items.Count; i++)
             {
-                var story = section.Content.Items[i];
-                if (!CanSave(story))
+                if (keep(section.Content.Items[i]) is not { } story)
                     continue;
-                if (draft.Lead is { } reference && reference.SectionId == section.Descriptor.Id && reference.Index == i)
+                if (snapshot.Lead is { } reference && reference.SectionId == section.Descriptor.Id && reference.Index == i)
                     lead = new(section.Descriptor.Id, kept.Count);
-                kept.Add(Saved(story, draft.PreparedAt));
+                kept.Add(story);
             }
             return section with { Content = section.Content with { Items = kept } };
         }).ToArray();
-        return draft with { Sections = sections, Lead = lead };
+        return snapshot with { Sections = sections, Lead = lead };
     }
 }
 

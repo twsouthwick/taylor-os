@@ -21,6 +21,7 @@ public static class TasksModule
                     "See tasks and create, edit, complete or reopen them.")
                     { ChoiceLabel = "Read and change", SummaryLabel = "read and change", SelectedByDefault = false })
                 .AddDbModelPlugin<TaskModel>()
+                .AddAccountDataRetention<TaskRetention>()
                 .AddTodayAccountSource<ITaskReadFeature>()
                 .AddTodayPaperContributor<TasksPaperContributor>()
                 .AddJob<DashboardJobPayload, TaskRefresh>(TaskJobKinds.Refresh, replaySafe: true,

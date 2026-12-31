@@ -133,6 +133,58 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
         Assert.Equal(1, host.Provider.Creates);
     }
 
+    [PostgresFact]
+    public async Task TheRetentionSweepRemovesListsReadBeforeTheAccountsMaximumCacheAge()
+    {
+        // Arrange
+        await using var host = await TasksHost.CreateAsync(postgres, tayOs =>
+            tayOs.AddAccountDataUse(FakeProvider.KindId, new(ModelUse.Allowed, TimeSpan.FromHours(2))));
+        await using var owner = await host.OpenAsync("alice");
+        var old = await host.ConnectAsync(owner, "Old", Read);
+        var recent = await host.ConnectAsync(owner, "Recent", Read);
+        await host.RefreshAsync(owner, old);
+        host.Clock.Advance(TimeSpan.FromMinutes(90));
+        await host.RefreshAsync(owner, recent);
+        host.Clock.Advance(TimeSpan.FromMinutes(40));
+
+        // Act
+        await host.RunRetentionSweepAsync();
+
+        // Assert
+        var purged = await SourceAsync(owner, old);
+        Assert.Equal((TaskSourceStatus.NotRefreshed, null), (purged.Status, purged.LastGoodAt));
+        Assert.Empty(purged.Lists);
+        Assert.Equal(TaskSourceStatus.Fresh, (await SourceAsync(owner, recent)).Status);
+        Assert.Equal("Recent: Primary", Item(await SourceAsync(owner, recent)).Fields.Title);
+    }
+
+    [PostgresFact]
+    public async Task ADisconnectSucceedsWhenItsPurgeFailsAfterTheCommitAndTheSweepStillRemovesTheData()
+    {
+        // Arrange
+        var held = new HeldAccountData();
+        await using var host = await TasksHost.CreateAsync(postgres, tayOs =>
+        {
+            tayOs.Builder.Services.AddSingleton(held);
+            tayOs.AddAccountDataRetention<FlakyRetention>();
+        });
+        await using var owner = await host.OpenAsync("alice");
+        var gone = await host.ConnectAsync(owner, "Gone", Read);
+        var kept = await host.ConnectAsync(owner, "Kept", Read);
+        held.Removed = gone;
+        held.Aliases.AddRange([gone, kept]);
+        var removed = await owner.AccountConnections().RemoveAsync(gone, default);
+
+        // Act
+        await host.RunRetentionSweepAsync();
+
+        // Assert
+        Assert.Equal(host.Provider.Kind.Id, removed);
+        Assert.Equal(kept, Assert.Single(await owner.AccountConnections().LoadAllAsync(default)).ConnectionId);
+        Assert.Equal([false], held.ConnectionSeenByImmediatePurge);
+        Assert.Equal([kept], held.Aliases);
+    }
+
     private static async Task<TaskSourceSnapshot> SourceAsync(ITayOsUser owner, string alias) =>
         Assert.Single(await owner.Tasks.Snapshots.ReadAsync(default), source => source.Source.AccountAlias == alias);
 
@@ -144,7 +196,8 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
 
     private sealed class FakeProvider : IAccountProvider, IFeatureProvider<IAccountFeatureContext>
     {
-        public AccountProviderKind Kind { get; } = new("fake-tasks", "Synthetic tasks");
+        public const string KindId = "fake-tasks";
+        public AccountProviderKind Kind { get; } = new(KindId, "Synthetic tasks");
         public Func<string, string, Task>? AfterList { get; set; }
         public Func<Task>? AfterCreate { get; set; }
         public Exception? WriteFailure { get; set; }
@@ -217,6 +270,36 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
         }
     }
 
+    private sealed class HeldAccountData
+    {
+        public string? Removed { get; set; }
+        public List<string> Aliases { get; } = [];
+        public List<bool> ConnectionSeenByImmediatePurge { get; } = [];
+    }
+
+    /// <summary>A module's account data kept in memory. Its first purge records whether the removal committed, then fails.</summary>
+    private sealed class FlakyRetention(HeldAccountData held) : IAccountDataRetention
+    {
+        public IQueryable<Guid> Owners(TayOsDbContextBase db) =>
+            db.Set<AccountConnection>().IgnoreQueryFilters().Select(connection => connection.OwnerId);
+
+        public async Task PurgeAsync(ITayOsUser user, DateTimeOffset now, CancellationToken ct)
+        {
+            if (held.ConnectionSeenByImmediatePurge.Count == 0)
+            {
+                await using var db = await user.Data.CreateDbContextAsync(ct);
+                held.ConnectionSeenByImmediatePurge.Add(
+                    await db.Set<AccountConnection>().AnyAsync(connection => connection.Alias == held.Removed, ct));
+                throw new InvalidOperationException("Synthetic purge failure.");
+            }
+            foreach (var alias in held.Aliases.ToArray())
+            {
+                if (await user.ReadCacheCutoffAsync(alias, now, ct) is not null)
+                    held.Aliases.Remove(alias);
+            }
+        }
+    }
+
     private sealed class TasksHost(PostgresTestDatabase database) : IAsyncDisposable
     {
         internal FakeProvider Provider { get; } = new();
@@ -226,12 +309,12 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
         private IDbContextFactory<TayOsDbContext> _factory = null!;
         private AsyncServiceScope _system;
 
-        internal static async Task<TasksHost> CreateAsync(PostgresFixture postgres)
+        internal static async Task<TasksHost> CreateAsync(PostgresFixture postgres, Action<ITayOsBuilder>? configure = null)
         {
             var host = new TasksHost(await postgres.CreateEmptyAsync());
             try
             {
-                await host.InitializeAsync();
+                await host.InitializeAsync(configure);
                 return host;
             }
             catch
@@ -241,10 +324,11 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
             }
         }
 
-        private async Task InitializeAsync()
+        private async Task InitializeAsync(Action<ITayOsBuilder>? configure)
         {
             var builder = Host.CreateApplicationBuilder();
             builder.TayOs.AddTasks().AddJobs().AddUserFeatures().AddSystemDbContextFactory().AddJobStateStore().AddConnectedAccountState();
+            configure?.Invoke(builder.TayOs);
             var services = builder.Services;
             SyntheticAccountModel.Register(builder.TayOs);
             builder.TayOs.AddAccountProvider<FakeProvider, SyntheticAccountRow>(Provider.Kind,
@@ -291,6 +375,14 @@ public sealed class TaskModuleTests(PostgresFixture postgres)
             var store = owner.AccountConnections();
             Assert.Equal(target is null ? "connected" : "reconnected", await store.SaveAsync(Provider.Kind.Id, target, new(account, account),
                 new("synthetic-access", "synthetic-refresh", Clock.GetUtcNow().AddHours(1), "synthetic-client"), default, access: access));
+        }
+
+        /// <summary>Runs the hourly retention sweep once, as the platform does in a system scope.</summary>
+        internal async Task RunRetentionSweepAsync()
+        {
+            await using var scope = await _services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
+            foreach (var policy in scope.ServiceProvider.GetServices<IRetentionPolicy>())
+                await policy.PruneAsync(Clock.GetUtcNow(), default);
         }
 
         internal async Task RefreshAsync(ITayOsUser owner, string alias) =>

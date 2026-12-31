@@ -331,6 +331,14 @@ An account whose provider declares nothing is `AccountDataUse.Unrestricted`.
   curation expires with the earliest-expiring story Copilot saw. Readers of the saved edition hide expired stories and
   show an expired curation's edition as uncurated. `/today/paper` and the Today edition block keep one `TimeProvider`
   timer for the edition's `NextExpiresAt`, reread when it fires and dispose it with the component.
+- A module whose account data doesn't cascade from the connection, or that must honor the maximum cache age, registers
+  an `IAccountDataRetention` with `tayOs.AddAccountDataRetention<T>()`. `Owners` lists, on a system context, the owners
+  that may hold its data. `PurgeAsync` removes the user's data that `user.ReadCacheCutoffAsync(alias, now, ct)` says to
+  remove: everything when the account no longer resolves, and anything read before the maximum cache age. The
+  platform runs every retention for the owner through `IAccountDisconnectObserver` once an account removal commits.
+  This is best effort, and a failure logs only its exception type. The hourly retention sweep runs each retention for
+  every owner it lists and is the guaranteed path. Today scrubs saved editions, Home deletes stale readings, Tasks
+  deletes stale lists, and Calendar caps its cached agenda's lifetime at the maximum cache age.
 
 ### Image results
 
