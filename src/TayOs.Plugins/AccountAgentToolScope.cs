@@ -5,7 +5,11 @@ using TayOs.Services;
 namespace TayOs.Plugins;
 
 /// <summary>The selected account and the grant revision approved for this tool's feature.</summary>
-public sealed record AgentAccountResource<TFeature>(string Alias, Guid Revision) : AgentToolResource where TFeature : class;
+public sealed record AgentAccountResource<TFeature>(string Alias, Guid Revision) : AgentToolResource, IAccountSourceResource
+    where TFeature : class
+{
+    string IAccountSourceResource.AccountAlias => Alias;
+}
 
 public static class AccountAgentToolScopeExtensions
 {
@@ -35,7 +39,7 @@ public static class AccountAgentToolScopeExtensions
                 var (bound, status) = await user.BindAccountAsync(resource.Alias, resource.Revision, ct);
                 account = bound;
                 if (status != AccountGrantBindingStatus.Bound || account?.Alias != resource.Alias
-                    || account.Features.Get<TFeature>() is not { } feature)
+                    || !account.DataUse.AllowsSelectedUse || account.Features.Get<TFeature>() is not { } feature)
                 {
                     throw new AgentToolAccessException();
                 }
@@ -73,7 +77,8 @@ internal sealed class AccountAgentToolScope<TFeature>(ITayOsUser user, string to
         var choices = new List<AgentToolScopeOption>();
         foreach (var account in await user.ReadAccountsAsync(ct))
         {
-            if (account.Features.Get<TFeature>() is not null && await ResolveAsync(user.Id, account.Alias, ct) is not null)
+            if (account.DataUse.AllowsSelectedUse && account.Features.Get<TFeature>() is not null
+                && await ResolveAsync(user.Id, account.Alias, ct) is not null)
                 choices.Add(new(account.Alias, account.DisplayName));
         }
         return choices;
