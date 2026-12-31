@@ -99,7 +99,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         Assert.Equal([CalendarAccountAccess.ReadId, HomeAccountAccess.ReadId, TasksAccountAccess.ReadId],
             provider.Areas.Select(area => area.Id).Order(StringComparer.Ordinal));
         Assert.All(provider.Areas, area => Assert.False(area.IncludesWriteAccess));
-        Assert.Empty(provider.Areas.Where(area => area.GrantOnly));
+        Assert.DoesNotContain(provider.Areas, area => area.GrantOnly);
         Assert.True(provider.SupportsSetup(CalendarAccountAccess.Read));
         Assert.True(provider.SupportsSetup(TasksAccountAccess.Read));
         Assert.True(provider.SupportsSetup(HomeAccountAccess.Read));
