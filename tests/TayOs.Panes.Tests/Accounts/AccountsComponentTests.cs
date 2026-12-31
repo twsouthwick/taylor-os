@@ -45,22 +45,31 @@ public sealed class AccountsComponentTests
     [InlineData(false, "tasks.write")]
     public async Task TasksAccessIsOptInForNewConnectionsAndReflectsExistingConsent(bool addingAccount, string initialChoice)
     {
+        // Arrange
         await using var context = CreateContext();
-        var provider = AccountsTabTests.Outlook with
-        {
-            Areas = [.. AccountsTabTests.Outlook.Areas, new(AccountsTabTests.TasksRead, ["Tasks.Read"]),
-                new(AccountsTabTests.TasksWrite, ["Tasks.ReadWrite"])]
-        };
-        var chooser = context.Render<AccountAccessChooser>(parameters => parameters
-            .Add(form => form.Provider, provider)
-            .Add(form => form.Action, "/fake/access")
-            .Add(form => form.Initial, MailAccountAccess.Read | TasksAccountAccess.Write)
-            .Add(form => form.AddingAccount, addingAccount));
 
+        // Act
+        var chooser = RenderTasksChooser(context, addingAccount);
+
+        // Assert
         Assert.Equal(initialChoice, chooser.Find("input[name='access.tasks.read'][checked]").GetAttribute("value"));
         Assert.Equal(["Read and change", "Read only", "Off"],
             chooser.FindAll("[aria-label=Tasks] label span").Select(label => label.TextContent));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ChoosingReadOnlyTasksAccessKeepsTheOtherAreaChoices(bool addingAccount)
+    {
+        // Arrange
+        await using var context = CreateContext();
+        var chooser = RenderTasksChooser(context, addingAccount);
+
+        // Act
         await chooser.Find("input[name='access.tasks.read'][value='tasks.read']").ChangeAsync("tasks.read");
+
+        // Assert
         Assert.True(chooser.Find("input[name='access.tasks.read'][value='tasks.read']").HasAttribute("checked"));
         Assert.True(chooser.Find("input[name='access.mail.read'][value='mail.read']").HasAttribute("checked"));
     }
@@ -95,17 +104,21 @@ public sealed class AccountsComponentTests
     [Fact]
     public async Task AccessChooserNamesTasksScopesInTheTechnicalDetails()
     {
+        // Arrange
         await using var context = CreateContext();
         var provider = AccountsTabTests.Gmail with
         {
             Areas = [.. AccountsTabTests.Gmail.Areas, new(AccountsTabTests.TasksRead, ["tasks.readonly"]),
                 new(AccountsTabTests.TasksWrite, ["tasks"])]
         };
+
+        // Act
         var chooser = context.Render<AccountAccessChooser>(parameters => parameters
             .Add(form => form.Provider, provider)
             .Add(form => form.Action, "/fake/connect")
             .Add(form => form.Initial, MailAccountAccess.Read));
 
+        // Assert
         var labels = chooser.FindAll("details th").Select(header => header.TextContent).ToArray();
         Assert.Contains("Read tasks", labels);
         Assert.Contains("Change tasks", labels);
@@ -114,12 +127,16 @@ public sealed class AccountsComponentTests
     [Fact]
     public async Task AccessChooserKeepsLabelsPrimaryAndScopesWhole()
     {
+        // Arrange
         await using var context = CreateContext();
+
+        // Act
         var chooser = context.Render<AccountAccessChooser>(parameters => parameters
             .Add(form => form.Provider, AccountsTabTests.Gmail)
             .Add(form => form.Action, "/fake/connect")
             .Add(form => form.Initial, MailAccountAccess.Read));
 
+        // Assert
         var read = chooser.Find("label:has(input[name='access.mail.read'][value='mail.read'])");
         Assert.Equal("Read only", read.QuerySelector("span")?.TextContent);
         var details = chooser.Find("details");
@@ -142,11 +159,14 @@ public sealed class AccountsComponentTests
     [InlineData(AccountActionKind.Secondary, null)]
     public async Task ActionFormStylesItsButtonByKind(AccountActionKind kind, string? expectedClass)
     {
+        // Arrange
         await using var context = CreateContext();
 
+        // Act
         var form = context.Render<AccountActionForm>(parameters => parameters
             .Add(f => f.Action, "/fake/act").Add(f => f.Label, "Act").Add(f => f.Kind, kind));
 
+        // Assert
         AccountsTabTests.AssertPost(form, "/fake/act", "Act");
         Assert.Equal(expectedClass, form.Find("button").GetAttribute("class"));
     }
@@ -154,18 +174,31 @@ public sealed class AccountsComponentTests
     [Fact]
     public async Task CardSetsRemoveApartAsTheOnlyDangerAction()
     {
+        // Arrange
         await using var context = CreateContext();
 
-        var card = context.Render<AccountCard>(parameters => parameters.Add(c => c.Account,
-            new PaneAccount("work", "Work mail", "Outlook", "/fake/reconnect/work", "/fake/remove/work",
-                CalendarAccountAccess.Read, AccountsTabTests.Outlook)));
+        // Act
+        var card = RenderRemovableCard(context);
 
+        // Assert
         var remove = card.Find("button[aria-label='Remove account Work mail']");
         Assert.Equal("destructive", remove.GetAttribute("data-action"));
         Assert.Empty(card.FindAll("form[action='/fake/remove/work']"));
         Assert.Equal("Continue to Microsoft sign-in", Assert.Single(card.FindAll("button.button-primary")).TextContent);
         Assert.Empty(card.FindAll("[role=status]"));
-        await remove.ClickAsync(new());
+    }
+
+    [Fact]
+    public async Task RemovingAnAccountAsksForConfirmationBeforePosting()
+    {
+        // Arrange
+        await using var context = CreateContext();
+        var card = RenderRemovableCard(context);
+
+        // Act
+        await card.Find("button[aria-label='Remove account Work mail']").ClickAsync(new());
+
+        // Assert
         Assert.Contains("Disconnect Work mail", card.Find("[role=status]").TextContent);
         AccountsTabTests.AssertPost(card, "/fake/remove/work", "Confirm removal");
     }
@@ -244,11 +277,14 @@ public sealed class AccountsComponentTests
     [Fact]
     public async Task CardHeaderShowsTheNameProviderAndAccessAboveCollapsedSections()
     {
+        // Arrange
         await using var context = CreateContext();
 
+        // Act
         var card = RenderCard(context, new("work", "taylor@contoso.example.com", "Outlook", "/fake/reconnect/work", "/fake/remove/work",
             MailAccountAccess.Read | MailAccountAccess.Write | CalendarAccountAccess.Read, AccountsTabTests.Outlook));
 
+        // Assert
         var header = card.Find(".account-card__header");
         Assert.Equal("taylor@contoso.example.com", header.QuerySelector("h3.account-card__name")?.TextContent);
         Assert.Equal("Outlook", header.QuerySelector(".account-card__title > .account-card__provider")?.TextContent);
@@ -274,12 +310,15 @@ public sealed class AccountsComponentTests
     [Fact]
     public async Task CardKeepsLongAccountIdentityFullyReadableWithoutATooltip()
     {
+        // Arrange
         await using var context = CreateContext();
         const string name = "taylor.southwick+long-identifier@contoso-example-organization.onmicrosoft.example";
 
+        // Act
         var card = RenderCard(context, new("work", name, "Outlook", "/fake/reconnect/work", "/fake/remove/work",
             MailAccountAccess.Read | CalendarAccountAccess.Read, AccountsTabTests.Outlook));
 
+        // Assert
         var header = card.Find(".account-card__header");
         Assert.Equal(name, header.QuerySelector(".account-card__name")?.TextContent);
         Assert.Null(header.QuerySelector(".account-card__name")?.GetAttribute("title"));
@@ -288,30 +327,53 @@ public sealed class AccountsComponentTests
     }
 
     [Fact]
-    public async Task SectionsExpandAndRememberTheirStatePerAccountAndSection()
+    public async Task SectionsStartCollapsedAndControlTheirBodies()
     {
+        // Arrange
         await using var context = CreateContext();
-        const string key = "tayos.dashboard.disclosure.account-work-calendars-body";
-        var read = context.JSInterop.Setup<string?>("localStorage.getItem", key);
-        read.SetResult(null);
-        var write = context.JSInterop.SetupVoid("localStorage.setItem", key, "true");
-        write.SetVoidResult();
-        var account = new PaneAccount("work", "Work mail", "Outlook", "/fake/reconnect/work", "/fake/remove/work",
-            CalendarAccountAccess.Read, AccountsTabTests.Outlook);
+        context.JSInterop.Setup<string?>("localStorage.getItem", "tayos.dashboard.disclosure.account-work-calendars-body").SetResult(null);
 
-        var card = RenderCard(context, account);
+        // Act
+        var card = RenderCard(context, WorkAccount());
+
+        // Assert
         var toggle = card.Find("[data-section=calendars] .account-section__header");
         Assert.Equal("false", toggle.GetAttribute("aria-expanded"));
         Assert.Equal("account-work-calendars-body", toggle.GetAttribute("aria-controls"));
-        await toggle.ClickAsync(new());
+    }
 
+    [Fact]
+    public async Task SectionsExpandAndRememberTheirStatePerAccountAndSection()
+    {
+        // Arrange
+        await using var context = CreateContext();
+        const string key = "tayos.dashboard.disclosure.account-work-calendars-body";
+        context.JSInterop.Setup<string?>("localStorage.getItem", key).SetResult(null);
+        var write = context.JSInterop.SetupVoid("localStorage.setItem", key, "true");
+        write.SetVoidResult();
+        var card = RenderCard(context, WorkAccount());
+
+        // Act
+        await card.Find("[data-section=calendars] .account-section__header").ClickAsync(new());
+
+        // Assert
         Assert.Equal("true", card.Find("[data-section=calendars] .account-section__header").GetAttribute("aria-expanded"));
         Assert.False(card.Find("#account-work-calendars-body").HasAttribute("hidden"));
         Assert.True(card.Find("#account-work-access-body").HasAttribute("hidden"));
         Assert.Single(write.Invocations);
+    }
 
-        read.SetResult("true");
-        var reloaded = RenderCard(context, account);
+    [Fact]
+    public async Task ARememberedOpenSectionOpensWhenTheCardRendersAgain()
+    {
+        // Arrange
+        await using var context = CreateContext();
+        context.JSInterop.Setup<string?>("localStorage.getItem", "tayos.dashboard.disclosure.account-work-calendars-body").SetResult("true");
+
+        // Act
+        var reloaded = RenderCard(context, WorkAccount());
+
+        // Assert
         reloaded.WaitForAssertion(() => Assert.False(reloaded.Find("#account-work-calendars-body").HasAttribute("hidden")));
         Assert.True(reloaded.Find("#account-work-access-body").HasAttribute("hidden"));
     }
@@ -347,12 +409,15 @@ public sealed class AccountsComponentTests
     [Fact]
     public async Task ASavedCollapsedSectionStillOpensWhenItNeedsAttention()
     {
+        // Arrange
         await using var context = CreateContext();
         context.JSInterop.Setup<string?>("localStorage.getItem", _ => true).SetResult("false");
 
+        // Act
         var card = RenderCard(context, new("work", "Work mail", "Outlook", "/fake/reconnect/work", "/fake/remove/work",
             MailAccountAccess.Read, AccountsTabTests.Outlook) { AddAccess = CalendarAccountAccess.Read });
 
+        // Assert
         card.WaitForAssertion(() => Assert.False(card.Find("[data-section=calendars] .account-section__header").HasAttribute("disabled")));
         Assert.False(card.Find("#account-work-access-body").HasAttribute("hidden"));
         Assert.True(card.Find("#account-work-calendars-body").HasAttribute("hidden"));
@@ -362,10 +427,13 @@ public sealed class AccountsComponentTests
     [Fact]
     public async Task PolicyTextIsCollapsedByDefault()
     {
+        // Arrange
         await using var context = CreateContext();
 
+        // Act
         var about = context.Render<AccountsAbout>();
 
+        // Assert
         Assert.False(about.Find("details").HasAttribute("open"));
         Assert.Contains("never sends or permanently deletes", about.Markup);
     }
@@ -373,10 +441,27 @@ public sealed class AccountsComponentTests
     [Fact]
     public async Task OutcomeRendersNothingForAnUnknownCode()
     {
+        // Arrange
         await using var context = CreateContext();
 
-        Assert.Empty(context.Render<AccountsOutcome>(parameters => parameters.Add(o => o.Model, new("unknown"))).Markup.Trim());
-        Assert.Contains("Account connected.", context.Render<AccountsOutcome>(parameters => parameters.Add(o => o.Model, new("connected"))).Find("[role=status]").TextContent);
+        // Act
+        var outcome = context.Render<AccountsOutcome>(parameters => parameters.Add(o => o.Model, new("unknown")));
+
+        // Assert
+        Assert.Empty(outcome.Markup.Trim());
+    }
+
+    [Fact]
+    public async Task OutcomeAnnouncesAKnownCode()
+    {
+        // Arrange
+        await using var context = CreateContext();
+
+        // Act
+        var outcome = context.Render<AccountsOutcome>(parameters => parameters.Add(o => o.Model, new("connected")));
+
+        // Assert
+        Assert.Contains("Account connected.", outcome.Find("[role=status]").TextContent);
     }
 
     [Fact]
@@ -445,6 +530,28 @@ public sealed class AccountsComponentTests
         });
         Assert.Equal(2, card.FindAll("input[name^='credential.']").Count);
     }
+
+    private static IRenderedComponent<AccountAccessChooser> RenderTasksChooser(BunitContext context, bool addingAccount)
+    {
+        var provider = AccountsTabTests.Outlook with
+        {
+            Areas = [.. AccountsTabTests.Outlook.Areas, new(AccountsTabTests.TasksRead, ["Tasks.Read"]),
+                new(AccountsTabTests.TasksWrite, ["Tasks.ReadWrite"])]
+        };
+        return context.Render<AccountAccessChooser>(parameters => parameters
+            .Add(form => form.Provider, provider)
+            .Add(form => form.Action, "/fake/access")
+            .Add(form => form.Initial, MailAccountAccess.Read | TasksAccountAccess.Write)
+            .Add(form => form.AddingAccount, addingAccount));
+    }
+
+    private static IRenderedComponent<AccountCard> RenderRemovableCard(BunitContext context) =>
+        context.Render<AccountCard>(parameters => parameters.Add(c => c.Account,
+            new PaneAccount("work", "Work mail", "Outlook", "/fake/reconnect/work", "/fake/remove/work",
+                CalendarAccountAccess.Read, AccountsTabTests.Outlook)));
+
+    private static PaneAccount WorkAccount() => new("work", "Work mail", "Outlook", "/fake/reconnect/work", "/fake/remove/work",
+        CalendarAccountAccess.Read, AccountsTabTests.Outlook);
 
     private static IRenderedComponent<AccountCard> RenderCard(BunitContext context, PaneAccount account) =>
         context.Render<AccountCard>(parameters => parameters.Add(c => c.Account, account)

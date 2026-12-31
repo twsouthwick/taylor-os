@@ -16,20 +16,23 @@ public sealed class PageBlockCatalogTests
     [Fact]
     public async Task AdaptsPaneControlsOwnerBlocksAndTodayCardsInOrder()
     {
+        // Arrange
         var digest = new PaneTextControl("inbox-digest", PaneRegion.Side, "Digest");
         var later = new FakeTodayCard("card-later", 5, "Later card");
         var sooner = new FakeTodayCard("card-sooner", 1, "Sooner card");
+
+        // Act
         var catalog = new PageBlockCatalog(
             [new FakePane("Mail", digest), new FakePane("Tasks")],
             [new FakeBlock("weather.forecast")],
             [later, sooner],
             NullLogger<PageBlockCatalog>.Instance);
 
+        // Assert
         Assert.Equal(["inbox-digest", "weather.forecast", "card-sooner", "card-later"], catalog.Blocks.Select(block => block.Info.Id));
         var pane = Assert.IsType<PaneControlPageBlock>(catalog.Find("inbox-digest"));
         Assert.Same(digest, pane.Control);
         Assert.Equal("Mail", pane.Info.Title);
-
         var card = Assert.IsType<CardPageBlock>(catalog.Find("card-sooner"));
         Assert.Equal(new PageBlockInfo("card-sooner", "Sooner card"), card.Info);
         Assert.Equal(sooner.FallbackText, card.Block.FallbackText);
@@ -41,12 +44,15 @@ public sealed class PageBlockCatalogTests
     [Fact]
     public void SkipsBlocksWithInvalidOrDuplicateIds()
     {
-        var catalog = new PageBlockCatalog(
-            [new FakePane("Mail", new PaneTextControl("shared", PaneRegion.Side, "First"), new PaneTextControl("not valid", PaneRegion.Side, "x"))],
-            [new FakeBlock("shared"), new FakeBlock("")],
-            [new FakeTodayCard("shared", 0, "Duplicate")],
-            NullLogger<PageBlockCatalog>.Instance);
+        // Arrange
+        var panes = new[] { new FakePane("Mail", new PaneTextControl("shared", PaneRegion.Side, "First"), new PaneTextControl("not valid", PaneRegion.Side, "x")) };
+        IPageBlock[] blocks = [new FakeBlock("shared"), new FakeBlock("")];
+        ITodayCardContributor[] cards = [new FakeTodayCard("shared", 0, "Duplicate")];
 
+        // Act
+        var catalog = new PageBlockCatalog(panes, blocks, cards, NullLogger<PageBlockCatalog>.Instance);
+
+        // Assert
         var only = Assert.Single(catalog.Blocks);
         Assert.IsType<PaneControlPageBlock>(only);
         Assert.Same(only, catalog.Find("shared"));

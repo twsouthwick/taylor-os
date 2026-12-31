@@ -13,19 +13,34 @@ namespace TayOs.Panes.Tests.Accounts;
 public sealed class AccountFoldersTests
 {
     [Fact]
-    public async Task ShowsSavedFoldersAndTheirParentsWithoutLoadingUnrelatedBranches()
+    public async Task TheFoldersSectionStartsCollapsedWithoutLoadingFolders()
     {
+        // Arrange
         var folders = new FakeFolders();
         await using var context = CreateContext(folders);
+
+        // Act
         var tab = AccountsTabTests.Render(context);
 
+        // Assert
         Assert.Single(tab.FindAll("[data-section=folders]"));
         Assert.True(tab.Find("[data-section=folders] .account-section__body").HasAttribute("hidden"));
         Assert.Equal("Inbox + 1 folder", Summary(tab));
         Assert.Empty(folders.ListedParents);
+    }
 
+    [Fact]
+    public async Task ShowsSavedFoldersAndTheirParentsWithoutLoadingUnrelatedBranches()
+    {
+        // Arrange
+        var folders = new FakeFolders();
+        await using var context = CreateContext(folders);
+        var tab = AccountsTabTests.Render(context);
+
+        // Act
         await OpenAsync(tab);
 
+        // Assert
         Assert.Equal([null, "projects"], folders.ListedParents);
         Assert.Equal("mail folders", tab.Find("[role=tree]").GetAttribute("aria-label"));
         Assert.Equal("true", Row(tab, "Projects").GetAttribute("aria-expanded"));
@@ -33,22 +48,294 @@ public sealed class AccountFoldersTests
         Assert.Equal("true", Row(tab, "Builds").GetAttribute("aria-checked"));
         Assert.Equal("2", Row(tab, "Builds").GetAttribute("aria-level"));
         Assert.Equal("7", Row(tab, "Builds").QuerySelector(".pane-tree__count")?.TextContent);
+    }
 
+    [Fact]
+    public async Task CollapsingAParentWithAWatchedFolderSaysItContainsCheckedItems()
+    {
+        // Arrange
+        await using var context = CreateContext(new FakeFolders());
+        var tab = AccountsTabTests.Render(context);
+        await OpenAsync(tab);
+
+        // Act
         await Row(tab, "Projects").QuerySelector(".pane-tree__chevron")!.ClickAsync(new());
+
+        // Assert
         Assert.Empty(tab.FindAll("[aria-label=Builds]"));
         Assert.Contains("Contains checked items.", Row(tab, "Projects").GetAttribute("aria-description"));
+    }
 
+    [Fact]
+    public async Task SearchingShowsMatchingFoldersUnderTheirParents()
+    {
+        // Arrange
+        await using var context = CreateContext(new FakeFolders());
+        var tab = AccountsTabTests.Render(context);
+        await OpenAsync(tab);
+        await Row(tab, "Projects").QuerySelector(".pane-tree__chevron")!.ClickAsync(new());
+
+        // Act
         await tab.Find("input[type=search]").InputAsync("build");
+
+        // Assert
         Assert.Collection(tab.FindAll("[role=treeitem]"),
             row => Assert.Equal("Projects", row.GetAttribute("aria-label")),
             row => Assert.Equal("Builds", row.GetAttribute("aria-label")));
     }
 
     [Fact]
+    public async Task AccountSectionsFormOneOrderedSetThatStartsCollapsed()
+    {
+        // Arrange
+        await using var context = CreateSectionsContext();
+
+        // Act
+        var tab = AccountsTabTests.Render(context);
+
+        // Assert
+        Assert.Equal(["access", "calendars", "folders"], Sections(tab).Select(section => section.GetAttribute("data-section")));
+        Assert.Equal(["Change access", "Calendars", "Folders"],
+            Sections(tab).Select(section => section.QuerySelector(".account-section__title")?.TextContent));
+        Assert.Equal(3, tab.FindAll(".account-card > .account-card__sections > .account-section").Count);
+        Assert.Equal([false, false, false], Expanded(tab));
+    }
+
+    [Fact]
     public async Task AccountSectionsFormOneOrderedSetThatOpensIndependently()
     {
+        // Arrange
+        await using var context = CreateSectionsContext();
+        var tab = AccountsTabTests.Render(context);
+        await tab.Find("[data-section=calendars] .account-section__header").ClickAsync(new());
+        await OpenAsync(tab);
+
+        // Act
+        await tab.Find("[data-section=calendars] .account-section__header").ClickAsync(new());
+
+        // Assert
+        Assert.Equal([false, false, true], Expanded(tab));
+        Assert.Equal(["access", "calendars", "folders"], Sections(tab).Select(section => section.GetAttribute("data-section")));
+        Assert.True(tab.Find("[data-section=calendars] .account-section__body").HasAttribute("hidden"));
+        Assert.False(tab.Find("[data-section=folders] .account-section__body").HasAttribute("hidden"));
+    }
+
+    [Fact]
+    public async Task InboxAndSpamAreShownAsDisabled()
+    {
+        // Arrange
+        await using var context = CreateContext(new FakeFolders());
+        var tab = AccountsTabTests.Render(context);
+
+        // Act
+        await OpenAsync(tab);
+
+        // Assert
+        Assert.Equal("true", Row(tab, "Inbox").GetAttribute("aria-checked"));
+        Assert.Equal("true", Row(tab, "Inbox").GetAttribute("aria-disabled"));
+        Assert.Contains("always watched", Row(tab, "Inbox").GetAttribute("aria-description"));
+        Assert.Equal("true", Row(tab, "Spam").GetAttribute("aria-disabled"));
+        Assert.Contains("Spam isn't synced.", Row(tab, "Spam").GetAttribute("aria-description"));
+    }
+
+    [Theory]
+    [InlineData("Inbox")]
+    [InlineData("Spam")]
+    public async Task TogglingADisabledFolderSavesNothing(string label)
+    {
+        // Arrange
         var folders = new FakeFolders();
-        await using var context = AccountsTabTests.CreateContext(new AccountsTabTests.FakeAccounts([], [
+        await using var context = CreateContext(folders);
+        var tab = AccountsTabTests.Render(context);
+        await OpenAsync(tab);
+
+        // Act
+        await ToggleAsync(tab, label);
+
+        // Assert
+        Assert.Empty(folders.Writes);
+    }
+
+    [Fact]
+    public async Task OnlySavesTheToggledFolderAndKeepsInboxAndSpamDisabled()
+    {
+        // Arrange
+        var folders = new FakeFolders();
+        await using var context = CreateContext(folders);
+        var tab = AccountsTabTests.Render(context);
+        await OpenAsync(tab);
+
+        // Act
+        await ToggleAsync(tab, "Projects");
+
+        // Assert
+        Assert.Equal([("personal", "projects", true)], folders.Writes);
+        Assert.Equal("Inbox + 2 folders", Summary(tab));
+        Assert.Equal("true", Row(tab, "Projects").GetAttribute("aria-checked"));
+        Assert.Equal("false", Row(tab, "Alerts").GetAttribute("aria-checked"));
+        Assert.Equal("true", Row(tab, "Inbox").GetAttribute("aria-disabled"));
+        Assert.Equal("true", Row(tab, "Spam").GetAttribute("aria-disabled"));
+    }
+
+    [Fact]
+    public async Task AFolderThatCanNoLongerBeFoundKeepsItsStateAndSaysSo()
+    {
+        // Arrange
+        var folders = new FakeFolders { SaveResult = MailFolderWatchResult.FolderNotFound };
+        await using var context = CreateContext(folders);
+        var tab = AccountsTabTests.Render(context);
+        await OpenAsync(tab);
+
+        // Act
+        await ToggleAsync(tab, "Builds");
+
+        // Assert
+        Assert.Equal([("personal", "builds", false)], folders.Writes);
+        Assert.Equal("true", Row(tab, "Builds").GetAttribute("aria-checked"));
+        Assert.Contains("This folder is no longer available.", tab.Find("[data-section=folders]").TextContent);
+    }
+
+    [Fact]
+    public async Task TogglingAgainAfterAFailedSaveStopsWatchingTheFolder()
+    {
+        // Arrange
+        var folders = new FakeFolders { SaveResult = MailFolderWatchResult.FolderNotFound };
+        await using var context = CreateContext(folders);
+        var tab = AccountsTabTests.Render(context);
+        await OpenAsync(tab);
+        await ToggleAsync(tab, "Builds");
+        folders.SaveResult = MailFolderWatchResult.Saved;
+
+        // Act
+        await ToggleAsync(tab, "Builds");
+
+        // Assert
+        Assert.Equal("false", Row(tab, "Builds").GetAttribute("aria-checked"));
+        Assert.Equal("Inbox only", Summary(tab));
+    }
+
+    [Fact]
+    public async Task ShowsProgressWhileWaitingForChildren()
+    {
+        // Arrange
+        var folders = new FakeFolders { Archive = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        await using var context = CreateContext(folders);
+        var tab = AccountsTabTests.Render(context);
+        await OpenAsync(tab);
+
+        // Act
+        var expand = Row(tab, "Archive").QuerySelector(".pane-tree__chevron")!.ClickAsync(new());
+
+        // Assert
+        tab.WaitForAssertion(() => Assert.Contains("Loading children", tab.Find(".pane-tree [role=status]").TextContent));
+        folders.Archive.SetResult([]);
+        await expand;
+    }
+
+    [Fact]
+    public async Task LoadsChildrenOnExpand()
+    {
+        // Arrange
+        var folders = new FakeFolders { Archive = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        folders.Archive.SetResult([new(new("receipts", "Receipts", "archive", false), false)]);
+        await using var context = CreateContext(folders);
+        var tab = AccountsTabTests.Render(context);
+        await OpenAsync(tab);
+
+        // Act
+        await Row(tab, "Archive").QuerySelector(".pane-tree__chevron")!.ClickAsync(new());
+
+        // Assert
+        tab.WaitForAssertion(() => Assert.Equal("2", Row(tab, "Receipts").GetAttribute("aria-level")));
+        Assert.Equal([null, "projects", "archive"], folders.ListedParents);
+    }
+
+    [Fact]
+    public async Task AWatchedFolderTheProviderNoLongerListsIsCountedButNotInTheTree()
+    {
+        // Arrange
+        await using var context = CreateContext(new FakeFolders("deleted"));
+        var tab = AccountsTabTests.Render(context);
+
+        // Act
+        await OpenAsync(tab);
+
+        // Assert
+        Assert.Equal("Inbox + 1 folder", Summary(tab));
+        Assert.Empty(tab.FindAll("[role=treeitem][aria-label=deleted]"));
+        Assert.Single(tab.FindAll("[data-section=folders] button"), button => button.TextContent == "Stop watching deleted");
+    }
+
+    [Fact]
+    public async Task CanStopWatchingAFolderThatTheProviderNoLongerLists()
+    {
+        // Arrange
+        var folders = new FakeFolders("deleted");
+        await using var context = CreateContext(folders);
+        var tab = AccountsTabTests.Render(context);
+        await OpenAsync(tab);
+        var remove = tab.FindAll("[data-section=folders] button").Single(button => button.TextContent == "Stop watching deleted");
+
+        // Act
+        await remove.ClickAsync(new());
+
+        // Assert
+        Assert.Equal([("personal", "deleted", false)], folders.Writes);
+        Assert.Equal("Inbox only", Summary(tab));
+        Assert.DoesNotContain("Stop watching deleted", tab.Markup);
+    }
+
+    [Fact]
+    public async Task ColdPickerUsesOneSnapshotToRevealWatches()
+    {
+        // Arrange
+        var folders = SnapshotFolders();
+        await using var context = CreateContext(folders);
+        var tab = AccountsTabTests.Render(context);
+
+        // Act
+        await OpenAsync(tab);
+
+        // Assert
+        Assert.Equal("true", Row(tab, "Builds").GetAttribute("aria-checked"));
+        Assert.Equal("false", Row(tab, "Archive").GetAttribute("aria-expanded"));
+        Assert.Equal(1, folders.SnapshotReads);
+        Assert.Empty(folders.ListedParents);
+    }
+
+    [Fact]
+    public async Task ColdPickerUsesOneSnapshotToRevealWatchesAndFilterUnopenedBranches()
+    {
+        // Arrange
+        var folders = SnapshotFolders();
+        await using var context = CreateContext(folders);
+        var tab = AccountsTabTests.Render(context);
+        await OpenAsync(tab);
+
+        // Act
+        await tab.Find("input[type=search]").InputAsync("receipts");
+
+        // Assert
+        Assert.Equal("2", Row(tab, "Receipts").GetAttribute("aria-level"));
+        Assert.Equal(1, folders.SnapshotReads);
+        Assert.Empty(folders.ListedParents);
+    }
+
+    private static FakeFolders SnapshotFolders() => new()
+    {
+        Snapshot = [
+            new("inbox", "Inbox", null, false, IsInbox: true),
+            new("projects", "Projects", null, true),
+            new("builds", "Builds", "projects", false),
+            new("archive", "Archive", null, true),
+            new("receipts", "Receipts", "archive", false)
+        ]
+    };
+
+    private static BunitContext CreateSectionsContext()
+    {
+        var folders = new FakeFolders();
+        var context = AccountsTabTests.CreateContext(new AccountsTabTests.FakeAccounts([], [
             new("personal", "Personal mail", "Outlook", "/fake/reconnect/personal", "/fake/remove/personal",
                 MailAccountAccess.Read | CalendarAccountAccess.Read, AccountsTabTests.Outlook)
         ]));
@@ -56,122 +343,7 @@ public sealed class AccountFoldersTests
         context.Services.AddSingleton<IAccountFolderTree>(folders);
         context.Services.AddSingleton<ICalendarPaneSource>(new AccountsTabTests.FakeCalendars(
             [new CalendarAccount("personal", "Personal mail", null, [], null)]));
-        var tab = AccountsTabTests.Render(context);
-
-        Assert.Equal(["access", "calendars", "folders"], Sections(tab).Select(section => section.GetAttribute("data-section")));
-        Assert.Equal(["Change access", "Calendars", "Folders"],
-            Sections(tab).Select(section => section.QuerySelector(".account-section__title")?.TextContent));
-        Assert.Equal(3, tab.FindAll(".account-card > .account-card__sections > .account-section").Count);
-        Assert.Equal([false, false, false], Expanded(tab));
-
-        await tab.Find("[data-section=calendars] .account-section__header").ClickAsync(new());
-        Assert.Equal([false, true, false], Expanded(tab));
-        Assert.Equal(["access", "calendars", "folders"], Sections(tab).Select(section => section.GetAttribute("data-section")));
-
-        await OpenAsync(tab);
-        Assert.Equal([false, true, true], Expanded(tab));
-
-        await tab.Find("[data-section=calendars] .account-section__header").ClickAsync(new());
-        Assert.Equal([false, false, true], Expanded(tab));
-        Assert.True(tab.Find("[data-section=calendars] .account-section__body").HasAttribute("hidden"));
-        Assert.False(tab.Find("[data-section=folders] .account-section__body").HasAttribute("hidden"));
-    }
-
-    [Fact]
-    public async Task OnlySavesTheToggledFolderAndKeepsInboxAndSpamDisabled()
-    {
-        var folders = new FakeFolders();
-        await using var context = CreateContext(folders);
-        var tab = AccountsTabTests.Render(context);
-        await OpenAsync(tab);
-
-        Assert.Equal("true", Row(tab, "Inbox").GetAttribute("aria-checked"));
-        Assert.Equal("true", Row(tab, "Inbox").GetAttribute("aria-disabled"));
-        Assert.Contains("always watched", Row(tab, "Inbox").GetAttribute("aria-description"));
-        Assert.Equal("true", Row(tab, "Spam").GetAttribute("aria-disabled"));
-        Assert.Contains("Spam isn't synced.", Row(tab, "Spam").GetAttribute("aria-description"));
-        await ToggleAsync(tab, "Inbox");
-        await ToggleAsync(tab, "Spam");
-        Assert.Empty(folders.Writes);
-
-        await ToggleAsync(tab, "Projects");
-        Assert.Equal([("personal", "projects", true)], folders.Writes);
-        Assert.Equal("Inbox + 2 folders", Summary(tab));
-        Assert.Equal("true", Row(tab, "Projects").GetAttribute("aria-checked"));
-        Assert.Equal("false", Row(tab, "Alerts").GetAttribute("aria-checked"));
-
-        folders.SaveResult = MailFolderWatchResult.FolderNotFound;
-        await ToggleAsync(tab, "Builds");
-        Assert.Equal(("personal", "builds", false), folders.Writes.Last());
-        Assert.Equal("true", Row(tab, "Builds").GetAttribute("aria-checked"));
-        Assert.Contains("This folder is no longer available.", tab.Find("[data-section=folders]").TextContent);
-
-        folders.SaveResult = MailFolderWatchResult.Saved;
-        await ToggleAsync(tab, "Builds");
-        Assert.Equal("false", Row(tab, "Builds").GetAttribute("aria-checked"));
-        Assert.Equal("Inbox + 1 folder", Summary(tab));
-    }
-
-    [Fact]
-    public async Task LoadsChildrenOnExpandAndShowsProgressWhileWaiting()
-    {
-        var folders = new FakeFolders { Archive = new(TaskCreationOptions.RunContinuationsAsynchronously) };
-        await using var context = CreateContext(folders);
-        var tab = AccountsTabTests.Render(context);
-        await OpenAsync(tab);
-
-        Assert.DoesNotContain("archive", folders.ListedParents);
-        var expand = Row(tab, "Archive").QuerySelector(".pane-tree__chevron")!.ClickAsync(new());
-        tab.WaitForAssertion(() => Assert.Contains("Loading children", tab.Find(".pane-tree [role=status]").TextContent));
-        folders.Archive.SetResult([new(new("receipts", "Receipts", "archive", false), false)]);
-        await expand;
-
-        tab.WaitForAssertion(() => Assert.Equal("2", Row(tab, "Receipts").GetAttribute("aria-level")));
-        Assert.Equal([null, "projects", "archive"], folders.ListedParents);
-    }
-
-    [Fact]
-    public async Task CanStopWatchingAFolderThatTheProviderNoLongerLists()
-    {
-        var folders = new FakeFolders("deleted");
-        await using var context = CreateContext(folders);
-        var tab = AccountsTabTests.Render(context);
-        await OpenAsync(tab);
-
-        Assert.Equal("Inbox + 1 folder", Summary(tab));
-        Assert.Empty(tab.FindAll("[role=treeitem][aria-label=deleted]"));
-        var remove = Assert.Single(tab.FindAll("[data-section=folders] button"),
-            button => button.TextContent == "Stop watching deleted");
-        await remove.ClickAsync(new());
-
-        Assert.Equal([("personal", "deleted", false)], folders.Writes);
-        Assert.Equal("Inbox only", Summary(tab));
-        Assert.DoesNotContain("Stop watching deleted", tab.Markup);
-    }
-
-    [Fact]
-    public async Task ColdPickerUsesOneSnapshotToRevealWatchesAndFilterUnopenedBranches()
-    {
-        var folders = new FakeFolders
-        {
-            Snapshot = [
-                new("inbox", "Inbox", null, false, IsInbox: true),
-                new("projects", "Projects", null, true),
-                new("builds", "Builds", "projects", false),
-                new("archive", "Archive", null, true),
-                new("receipts", "Receipts", "archive", false)
-            ]
-        };
-        await using var context = CreateContext(folders);
-        var tab = AccountsTabTests.Render(context);
-        await OpenAsync(tab);
-
-        Assert.Equal("true", Row(tab, "Builds").GetAttribute("aria-checked"));
-        Assert.Equal("false", Row(tab, "Archive").GetAttribute("aria-expanded"));
-        await tab.Find("input[type=search]").InputAsync("receipts");
-        Assert.Equal("2", Row(tab, "Receipts").GetAttribute("aria-level"));
-        Assert.Equal(1, folders.SnapshotReads);
-        Assert.Empty(folders.ListedParents);
+        return context;
     }
 
     private static BunitContext CreateContext(FakeFolders folders)

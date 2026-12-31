@@ -1,37 +1,5 @@
 # Paths relative to tests/ with legacy test methods missing AAA comments.
 # Remove a path once all its tests comply. Do not add new entries.
-TayOs.Panes.Tests/Accounts/AccountConnectionsTests.cs
-TayOs.Panes.Tests/Accounts/AccountFoldersTests.cs
-TayOs.Panes.Tests/Accounts/AccountsComponentTests.cs
-TayOs.Panes.Tests/Accounts/AccountsTabTests.cs
-TayOs.Panes.Tests/AdaptiveCardTests.cs
-TayOs.Panes.Tests/Agents/AgentTreeTests.cs
-TayOs.Panes.Tests/Agents/AgentsTabTests.Editor.cs
-TayOs.Panes.Tests/Agents/AgentsTabTests.cs
-TayOs.Panes.Tests/Agents/Sessions/CopilotSessionsTabTests.cs
-TayOs.Panes.Tests/Calendar/CalendarDrawerRefreshTests.cs
-TayOs.Panes.Tests/Calendar/CalendarTabTests.cs
-TayOs.Panes.Tests/LayoutPrimitiveTests.cs
-TayOs.Panes.Tests/Mail/InboxBriefingStateTests.cs
-TayOs.Panes.Tests/Mail/MailTabTests.cs
-TayOs.Panes.Tests/Messages/MessagesComponentTests.cs
-TayOs.Panes.Tests/Messages/MessagesTabTests.cs
-TayOs.Panes.Tests/News/GroupedNewsDigestStateTests.cs
-TayOs.Panes.Tests/News/NewsComponentTests.cs
-TayOs.Panes.Tests/News/NewsConnectionsTests.cs
-TayOs.Panes.Tests/News/NewsTabTests.cs
-TayOs.Panes.Tests/Onboarding/OnboardingTabTests.cs
-TayOs.Panes.Tests/OwnerIdentityTests.cs
-TayOs.Panes.Tests/PageBlockCatalogTests.cs
-TayOs.Panes.Tests/PaneCardTests.cs
-TayOs.Panes.Tests/PaneCompositionTests.cs
-TayOs.Panes.Tests/PaneNamespaceBoundaryTests.cs
-TayOs.Panes.Tests/PaneTreeTests.cs
-TayOs.Panes.Tests/PaneWatchTests.cs
-TayOs.Panes.Tests/ResponsivePaneTests.cs
-TayOs.Panes.Tests/Settings/ConnectionGroupsTests.cs
-TayOs.Panes.Tests/Settings/ConnectionsTabTests.cs
-TayOs.Panes.Tests/Settings/SettingsTabTests.cs
 TayOs.Panes.Tests/Ski/PassConditionsRegionTests.cs
 TayOs.Panes.Tests/Ski/SkiConnectionsTests.cs
 TayOs.Panes.Tests/Ski/SkiNearbyCamerasTests.cs

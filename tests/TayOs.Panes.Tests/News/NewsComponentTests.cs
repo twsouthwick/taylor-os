@@ -48,45 +48,77 @@ public sealed class NewsComponentTests
     }
 
     [Fact]
-    public async Task StoryRowIsOneSelectableButton()
+    public async Task StoryRowShowsTheSelectedStoryWithItsFeedAndAvailability()
     {
+        // Arrange
         await using var ui = new BunitContext();
-        var selected = 0;
 
-        var row = ui.Render<StoryRow>(parameters => parameters
-            .Add(r => r.Entry, Story).Add(r => r.Selected, true).Add(r => r.OnSelected, () => selected++));
+        // Act
+        var row = RenderStoryRow(ui, () => { });
 
+        // Assert
         Assert.Equal("true", row.Find("button.story-row").GetAttribute("aria-current"));
         Assert.Equal(("Daily feed", "Story"), (row.Find(".story-row__feed").TextContent, row.Find(".story-row__title").TextContent));
         Assert.Contains("status-chip--neutral", row.Find(".status-chip").ClassList);
+    }
+
+    [Fact]
+    public async Task StoryRowIsOneSelectableButton()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
+        var selected = 0;
+        var row = RenderStoryRow(ui, () => selected++);
+
+        // Act
         await row.InvokeAsync(() => row.Find("button").Click());
+
+        // Assert
         Assert.Equal(1, selected);
+    }
+
+    [Fact]
+    public async Task StoryListMarksTheSelectedStory()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
+
+        // Act
+        var list = RenderStoryList(ui, _ => { });
+
+        // Assert
+        Assert.Equal("true", list.Find(".story-row").GetAttribute("aria-current"));
     }
 
     [Fact]
     public async Task StoryListReportsSelection()
     {
+        // Arrange
         await using var ui = new BunitContext();
         NewsDigestEntry? selected = null;
+        var list = RenderStoryList(ui, entry => selected = entry);
 
-        var list = ui.Render<StoryList>(parameters => parameters.Add(l => l.Model,
-            new([Story], (Daily.Id, "a"), Callback<NewsDigestEntry>(entry => selected = entry))));
-        Assert.Equal("true", list.Find(".story-row").GetAttribute("aria-current"));
+        // Act
         await list.InvokeAsync(() => list.Find(".story-row").Click());
+
+        // Assert
         Assert.Same(Story, selected);
     }
 
     [Fact]
     public async Task StoryListSaysExcerptOnlyOncePerSourceInsteadOfOnEveryRow()
     {
+        // Arrange
         await using var ui = new BunitContext();
         var full = new NewsDigestEntry(Other.Id, "c", "Full story", Other.Title, null, "Excerpt", ArticleAvailability.FullArticle, null);
         var partial = full with { Key = "d", Title = "Partial story", ArticleStatus = ArticleAvailability.FeedExcerptOnly };
         NewsDigestEntry[] stories = [Story, Story with { Key = "b", ArticleStatus = null }, full, partial];
 
+        // Act
         var list = ui.Render<StoryList>(parameters => parameters.Add(l => l.Model,
             new StoryListData(stories, null, default) { ExcerptOnlyFeeds = NewsLabels.ExcerptOnlyFeeds(stories) }));
 
+        // Assert
         Assert.Equal("Stories from Daily feed are feed excerpts only. Open a story for details.",
             list.Find("[data-state=news-excerpt-only]").TextContent);
         Assert.Equal(["", "", "Full article", "Feed excerpt only"],
@@ -96,33 +128,60 @@ public sealed class NewsComponentTests
     [Fact]
     public async Task StoryDetailShowsTheFeedExcerptWithoutSignInActions()
     {
+        // Arrange
         await using var ui = new BunitContext();
 
+        // Act
         var detail = ui.Render<StoryDetail>(parameters => parameters.Add(d => d.Model, new(Story, false)));
 
+        // Assert
         Assert.Equal("Story", detail.Find("h3").TextContent);
         Assert.Contains("Feed excerpt only", detail.Markup);
         Assert.Equal(["Open article"], detail.FindAll("[role=toolbar] a, [role=toolbar] button").Select(action => action.TextContent.Trim()));
+    }
 
+    [Fact]
+    public async Task ClearingTheStoryDetailAsksForASelection()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
+        var detail = ui.Render<StoryDetail>(parameters => parameters.Add(d => d.Model, new(Story, false)));
+
+        // Act
         detail.Render(parameters => parameters.Add(d => d.Model, new(null, false)));
+
+        // Assert
         Assert.Contains("Select a story to read it.", detail.Markup);
     }
 
     [Fact]
     public async Task FeedListMarksTheSelectedFeedAndShowsFailures()
     {
+        // Arrange
         await using var ui = new BunitContext();
-        NewsSubscriptionView? selected = null;
 
-        var list = ui.Render<FeedList>(parameters => parameters.Add(l => l.Model,
-            new([Daily, Other with { RefreshError = "HTTP 500" }], Daily.Id, Callback<NewsSubscriptionView>(feed => selected = feed),
-                new("Refresh feeds", default))));
+        // Act
+        var list = RenderFeedList(ui, _ => { });
 
+        // Assert
         var rows = list.FindAll(".feed-row");
         Assert.Equal("true", rows[0].GetAttribute("aria-current"));
         Assert.Equal("Reading", rows[0].QuerySelector(".feed-row__group")!.TextContent);
         Assert.Equal("Last refresh failed", rows[1].QuerySelector(".feed-row__error")!.TextContent);
+    }
+
+    [Fact]
+    public async Task ChoosingAFeedInTheFeedListReportsIt()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
+        NewsSubscriptionView? selected = null;
+        var list = RenderFeedList(ui, feed => selected = feed);
+
+        // Act
         await list.InvokeAsync(() => list.FindAll(".feed-row")[1].Click());
+
+        // Assert
         Assert.Equal(Other.Id, selected!.Id);
     }
 
@@ -175,33 +234,48 @@ public sealed class NewsComponentTests
     [Fact]
     public async Task FeedEditFormSubmitsTheVersionItOpenedWith()
     {
+        // Arrange
         await using var ui = new BunitContext();
         FeedEdit? saved = null;
-
         var form = ui.Render<FeedEditForm>(parameters => parameters.Add(f => f.Feed, Daily).Add(f => f.OnSave, edit => saved = edit));
         form.Render(parameters => parameters.Add(f => f.Feed, Daily with { Version = 9 }));
         await form.InvokeAsync(() => form.Find("input[type=checkbox]").Change(true));
+
+        // Act
         await form.InvokeAsync(() => form.Find("form").Submit());
 
+        // Assert
         Assert.Equal(new FeedEdit(Daily.Version, Daily.Title, Daily.Group, true), saved);
+    }
+
+    [Fact]
+    public async Task CredentialFormShowsALockedTarget()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
+
+        // Act
+        var form = RenderCredentialForm(ui, _ => { });
+
+        // Assert
+        Assert.Equal("Feed credentials", form.Find("h4").TextContent);
+        Assert.True(form.Find("input[type=url]").HasAttribute("readonly"));
     }
 
     [Fact]
     public async Task CredentialFormNeverRendersTheSecretAndSubmitsTheChosenScheme()
     {
+        // Arrange
         await using var ui = new BunitContext();
         CredentialSubmission? saved = null;
-
-        var form = ui.Render<CredentialForm>(parameters => parameters
-            .Add(f => f.Use, NewsCredentialUse.Feed).Add(f => f.Target, Daily.FeedUrl).Add(f => f.TargetLocked, true)
-            .Add(f => f.OnSave, submission => saved = submission));
-
-        Assert.Equal("Feed credentials", form.Find("h4").TextContent);
-        Assert.True(form.Find("input[type=url]").HasAttribute("readonly"));
+        var form = RenderCredentialForm(ui, submission => saved = submission);
         await form.InvokeAsync(() => form.Find("input[autocomplete=off]").Change("alice"));
         await form.InvokeAsync(() => form.Find("input[type=password]").Change("synthetic-secret"));
+
+        // Act
         await form.InvokeAsync(() => form.Find("form").Submit());
 
+        // Assert
         Assert.DoesNotContain("synthetic-secret", form.Markup);
         Assert.Equal(Daily.FeedUrl, saved!.Target);
         Assert.Equal(new NewsCredentialInput(NewsCredentialScheme.Basic, "alice", "synthetic-secret"), saved.Input);
@@ -210,34 +284,90 @@ public sealed class NewsComponentTests
     [Fact]
     public async Task FeedAccessOffersConsentOnlyForConnectedArticleCredentials()
     {
+        // Arrange
         await using var ui = new BunitContext();
-        var article = new NewsCredentialView(Daily.Id, NewsCredentialUse.Article, "https://publisher.example", NewsCredentialStatus.Connected, false);
-        NewsCredentialView? consent = null;
 
-        var access = ui.Render<FeedAccess>(parameters => parameters
-            .Add(a => a.Feed, Daily).Add(a => a.ArticleCredential, article).Add(a => a.OnConsent, value => consent = value));
+        // Act
+        var access = RenderFeedAccess(ui, _ => { });
 
+        // Assert
         Assert.Equal(["Add feed credentials", "Reconnect article access", "Revoke article access", "Allow full article text for AI summaries"],
             access.FindAll("button").Select(button => button.TextContent.Trim()));
+    }
+
+    [Fact]
+    public async Task AllowingFullArticleTextReportsTheArticleCredential()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
+        NewsCredentialView? consent = null;
+        var access = RenderFeedAccess(ui, value => consent = value);
+
+        // Act
         await access.InvokeAsync(() => access.FindAll("button")[3].Click());
-        Assert.Same(article, consent);
+
+        // Assert
+        Assert.Same(ArticleCredential, consent);
     }
 
     [Fact]
     public async Task PublisherCardOffersNoSignIn()
     {
+        // Arrange
         await using var ui = new BunitContext();
-        var removing = 0;
-        var publisher = new NewsPublisherView("p", "Fixture News", "https://publisher.example", null) { IsCustom = true };
 
-        var card = ui.Render<PublisherCard>(parameters => parameters.Add(c => c.Publisher, publisher)
-            .Add(c => c.OnStartRemove, () => removing++));
+        // Act
+        var card = RenderPublisherCard(ui, () => { });
 
+        // Assert
         Assert.Contains("The digest uses feed excerpts for Fixture News articles.", card.Markup);
         Assert.Equal(["Edit Fixture News", "Remove Fixture News"], card.FindAll("button").Select(button => button.TextContent));
+    }
+
+    [Fact]
+    public async Task RemovingAPublisherStartsItsRemoval()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
+        var removing = 0;
+        var card = RenderPublisherCard(ui, () => removing++);
+
+        // Act
         await card.InvokeAsync(() => card.FindAll("button")[1].Click());
+
+        // Assert
         Assert.Equal(1, removing);
     }
+
+    private static readonly NewsCredentialView ArticleCredential =
+        new(Daily.Id, NewsCredentialUse.Article, "https://publisher.example", NewsCredentialStatus.Connected, false);
+
+    private static IRenderedComponent<StoryRow> RenderStoryRow(BunitContext ui, Action selected) =>
+        ui.Render<StoryRow>(parameters => parameters
+            .Add(r => r.Entry, Story).Add(r => r.Selected, true).Add(r => r.OnSelected, selected));
+
+    private static IRenderedComponent<StoryList> RenderStoryList(BunitContext ui, Action<NewsDigestEntry> selected) =>
+        ui.Render<StoryList>(parameters => parameters.Add(l => l.Model,
+            new([Story], (Daily.Id, "a"), Callback(selected))));
+
+    private static IRenderedComponent<FeedList> RenderFeedList(BunitContext ui, Action<NewsSubscriptionView> selected) =>
+        ui.Render<FeedList>(parameters => parameters.Add(l => l.Model,
+            new([Daily, Other with { RefreshError = "HTTP 500" }], Daily.Id, Callback(selected),
+                new("Refresh feeds", default))));
+
+    private static IRenderedComponent<CredentialForm> RenderCredentialForm(BunitContext ui, Action<CredentialSubmission> saved) =>
+        ui.Render<CredentialForm>(parameters => parameters
+            .Add(f => f.Use, NewsCredentialUse.Feed).Add(f => f.Target, Daily.FeedUrl).Add(f => f.TargetLocked, true)
+            .Add(f => f.OnSave, saved));
+
+    private static IRenderedComponent<FeedAccess> RenderFeedAccess(BunitContext ui, Action<NewsCredentialView> consent) =>
+        ui.Render<FeedAccess>(parameters => parameters
+            .Add(a => a.Feed, Daily).Add(a => a.ArticleCredential, ArticleCredential).Add(a => a.OnConsent, consent));
+
+    private static IRenderedComponent<PublisherCard> RenderPublisherCard(BunitContext ui, Action removing) =>
+        ui.Render<PublisherCard>(parameters => parameters
+            .Add(c => c.Publisher, new NewsPublisherView("p", "Fixture News", "https://publisher.example", null) { IsCustom = true })
+            .Add(c => c.OnStartRemove, removing));
 
     private static readonly FeedDetailData FeedDetailModel = new(Daily, false, null, false, false);
 

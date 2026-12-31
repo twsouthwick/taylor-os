@@ -26,18 +26,64 @@ public sealed class NewsTabTests
     private static readonly NewsSubscriptionView Paused = new(Guid.NewGuid(), "https://feeds.example/paused.xml", "Paused feed",
         null, null, true, null, "The feed server returned HTTP 503.", 1);
 
-    [Fact]
-    public async Task ReaderVisibilityAndSettingsConfigurationFollowRefreshedFeedSources()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReaderVisibilityFollowsRefreshedFeedSources(bool hasList)
     {
+        // Arrange
+        var user = FeedSourceUser(hasList);
+        var visibility = Assert.IsType<UserFeatureRequirement>(new NewsPaneView().Visibility.Requirement);
+
+        // Act
+        var visible = await visibility.ReadAsync(user, new FakeFailures(), NullLogger.Instance, default);
+
+        // Assert
+        Assert.Equal(hasList, visible);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SettingsConfigurationFollowsRefreshedFeedSources(bool hasList)
+    {
+        // Arrange
+        var user = FeedSourceUser(hasList);
+        var section = new NewsSourcesSection();
+
+        // Act
+        var configured = await section.ConfiguredWhen.ReadAsync(user, new FakeFailures(), NullLogger.Instance, default);
+
+        // Assert
+        Assert.Equal(hasList, configured);
+    }
+
+    [Fact]
+    public void SettingsSetupFollowsAFeedFromConnections()
+    {
+        // Arrange
         var reader = new NewsPaneView();
         var section = new NewsSourcesSection();
+        var routes = new PaneRoutes([reader, new TayOs.Components.Panes.Settings.ConnectionsPaneView()]);
+
+        // Act
+        var action = section.SetupActions.Single();
+
+        // Assert
+        var setup = Assert.IsType<PaneButtonControl>(action).Button;
+        Assert.Equal(("Follow a feed", routes.Href(ConnectionRoutes.Add("news")), true),
+            (setup.Text, setup.Href, setup.SameTab));
+        Assert.Null(routes.Match("news/setup"));
+    }
+
+    private static ITayOsUser FeedSourceUser(bool hasList)
+    {
         var user = Substitute.For<ITayOsUser>();
         var features = new FeatureCollection();
         user.Features.Returns(features);
         var refresh = Substitute.For<IUserFeedRefresh>();
         var list = Substitute.For<IFeedSource>();
         list.Kind.Returns(FeedSourceKind.Opml);
-        var hasList = false;
         refresh.RefreshAsync(Arg.Any<CancellationToken>()).Returns(_ =>
         {
             if (hasList)
@@ -47,22 +93,7 @@ public sealed class NewsTabTests
             return Task.CompletedTask;
         });
         features.Set(refresh);
-        var failures = new FakeFailures();
-        var visibility = Assert.IsType<UserFeatureRequirement>(reader.Visibility.Requirement);
-
-        Assert.False(await visibility.ReadAsync(user, failures, NullLogger.Instance, default));
-        hasList = true;
-        Assert.True(await visibility.ReadAsync(user, failures, NullLogger.Instance, default));
-        hasList = false;
-        Assert.False(await section.ConfiguredWhen.ReadAsync(user, failures, NullLogger.Instance, default));
-        hasList = true;
-        Assert.True(await section.ConfiguredWhen.ReadAsync(user, failures, NullLogger.Instance, default));
-
-        var routes = new PaneRoutes([reader, new TayOs.Components.Panes.Settings.ConnectionsPaneView()]);
-        var setup = Assert.IsType<PaneButtonControl>(Assert.Single(section.SetupActions)).Button;
-        Assert.Equal(("Follow a feed", routes.Href(ConnectionRoutes.Add("news")), true),
-            (setup.Text, setup.Href, setup.SameTab));
-        Assert.Null(routes.Match("news/setup"));
+        return user;
     }
 
     [Fact]
@@ -373,56 +404,106 @@ public sealed class NewsTabTests
     }
 
     [Fact]
-    public async Task RefreshQueuesAnOwnerScopedJobAndAnActiveJobDisablesIt()
+    public async Task RefreshQueuesAnOwnerScopedJob()
     {
-        var store = new FakeSubscriptions([Daily], []);
+        // Arrange
         var orchestrator = new FakeOrchestrator();
-        await using var context = CreateContext(store, orchestrator);
+        await using var context = CreateContext(new FakeSubscriptions([Daily], []), orchestrator);
         var tab = RenderSettings(context);
-        await tab.InvokeAsync(() => Button(tab, "Refresh feeds").Click());
-        Assert.Equal("refresh", tab.Find("[aria-labelledby=news-subscriptions-title] .pane-card__header button[data-action]").GetAttribute("data-action"));
 
+        // Act
+        await tab.InvokeAsync(() => Button(tab, "Refresh feeds").Click());
+
+        // Assert
+        Assert.Equal("refresh", tab.Find("[aria-labelledby=news-subscriptions-title] .pane-card__header button[data-action]").GetAttribute("data-action"));
         var (owner, request) = Assert.Single(orchestrator.Requests);
         Assert.Equal(OwnerId, owner);
         Assert.Equal((NewsRefreshRequest.Source, NewsRefreshRequest.Title, NewsJobKinds.RefreshNews), (request.Source, request.Title, request.Kind));
         Assert.Contains("Feed refresh requested. See Queue for details.", tab.Find("[role=status]").TextContent);
+    }
 
+    [Fact]
+    public async Task AnActiveRefreshJobDisablesRefresh()
+    {
+        // Arrange
+        await using var context = CreateContext(new FakeSubscriptions([Daily], []));
+        var tab = RenderSettings(context);
+
+        // Act
         tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(
             new WorkItemProgress("refresh", NewsRefreshRequest.Source, NewsRefreshRequest.Title, WorkItemStatus.Running, 50,
                 "Checking 1 feed.", Now, [], [], NewsJobKinds.RefreshNews))));
 
+        // Assert
         Assert.True(Button(tab, "Refresh feeds").HasAttribute("disabled"));
         Assert.Equal("true", Button(tab, "Refresh feeds").GetAttribute("aria-busy"));
         Assert.Contains("Feed refresh running: Checking 1 feed.", tab.Markup);
     }
 
     [Fact]
-    public async Task GroupedDigestShowsRankReasonsCitationsAndReloadsAfterCompletion()
+    public async Task AnEmptyGroupedDigestOffersARefresh()
     {
-        var reader = new FakeGroupedDigest();
-        var digestRuns = new FakeDigestRuns();
-        await using var context = CreateContext(new FakeSubscriptions([Daily], []), digestRuns: digestRuns);
-        context.Services.AddSingleton<INewsGroupedDigestReader>(reader);
+        // Arrange
+        await using var context = CreateDigestContext(new FakeGroupedDigest());
         var tab = Render(context);
+
+        // Act
         await Navigate(tab, "Grouped digest");
+
+        // Assert
         Assert.Contains("Refresh the digest", Text(tab));
         Assert.Equal("Refresh digest: grouped News", Button(tab, "Refresh digest").GetAttribute("aria-label"));
+    }
 
+    [Fact]
+    public async Task RefreshingTheGroupedDigestStartsARun()
+    {
+        // Arrange
+        var digestRuns = new FakeDigestRuns();
+        await using var context = CreateContext(new FakeSubscriptions([Daily], []), digestRuns: digestRuns);
+        var tab = Render(context);
+        await Navigate(tab, "Grouped digest");
+
+        // Act
         await tab.InvokeAsync(() => Button(tab, "Refresh digest").Click());
+
+        // Assert
         Assert.Equal(1, digestRuns.Starts);
         Assert.Contains("See Agents → Activity for details.", Text(tab));
-        var running = new WorkItemProgress("digest", "news", "Refresh News digest", WorkItemStatus.Running, 0,
-            "Generating digest.", Now, [], [], NewsJobKinds.DigestNews);
+    }
+
+    [Fact]
+    public async Task ARunningDigestJobDisablesRefreshAndReportsOnlyItsOwnProgress()
+    {
+        // Arrange
+        var reader = new FakeGroupedDigest();
+        await using var context = CreateDigestContext(reader);
+        var tab = Render(context);
+        await Navigate(tab, "Grouped digest");
         var feedRefresh = new WorkItemProgress("refresh", NewsRefreshRequest.Source, NewsRefreshRequest.Title,
             WorkItemStatus.Running, 50, "Checking 1 feed.", Now, [], [], NewsJobKinds.RefreshNews);
-        tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(running, feedRefresh)));
+
+        // Act
+        tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(RunningDigest, feedRefresh)));
+
+        // Assert
         Assert.True(Button(tab, "Refresh digest").HasAttribute("disabled"));
         // The digest reports its own refresh; feed refresh progress stays with stories and subscriptions.
         Assert.Contains("Digest refresh running: Generating digest.", Text(tab));
         Assert.DoesNotContain("Feed refresh", Text(tab));
         Assert.Contains("Refreshing sends eligible public article text and feed excerpts to hosted GitHub Copilot", Text(tab));
         Assert.Single(reader.Owners);
+    }
 
+    [Fact]
+    public async Task GroupedDigestShowsRankReasonsCitationsAndReloadsAfterCompletion()
+    {
+        // Arrange
+        var reader = new FakeGroupedDigest();
+        await using var context = CreateDigestContext(reader);
+        var tab = Render(context);
+        await Navigate(tab, "Grouped digest");
+        tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(RunningDigest)));
         reader.Digest = new(Now.AddDays(-1), Now, "fixture", "v1",
         [
             new([new("Opens Friday.", ["a1"]), new("Opens Saturday.", ["a2"])],
@@ -430,11 +511,14 @@ public sealed class NewsTabTests
                     new("a2", "https://two.example/b", "two.example", true, "hash", Now.AddHours(-2))],
                 true, 2, Now.AddHours(-1))
         ], false);
-        tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(running with
+
+        // Act
+        tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(RunningDigest with
         {
             Status = WorkItemStatus.Completed, UpdatedAt = Now.AddSeconds(1)
         })));
 
+        // Assert
         Assert.Equal([OwnerId, OwnerId], reader.Owners);
         var development = tab.Find(".developments li");
         Assert.Contains("2 publishers", development.TextContent);
@@ -445,11 +529,101 @@ public sealed class NewsTabTests
             development.QuerySelectorAll("a").Select(link => link.GetAttribute("href")));
     }
 
+    private static readonly WorkItemProgress RunningDigest = new("digest", "news", "Refresh News digest", WorkItemStatus.Running, 0,
+        "Generating digest.", Now, [], [], NewsJobKinds.DigestNews);
+
+    [Fact]
+    public async Task TheGroupedDigestListsDevelopmentsInTheirRankedOrder()
+    {
+        // Arrange
+        await using var context = CreatePreferenceContext(new FakePreferences());
+        var tab = Render(context);
+
+        // Act
+        await Navigate(tab, "Grouped digest");
+
+        // Assert
+        Assert.Equal(["Markets rally.", "Election results are in."], Statements(tab));
+    }
+
+    [Fact]
+    public async Task BoostingATopicReRanksWhatMattersWithAReason()
+    {
+        // Arrange
+        var preferences = new FakePreferences();
+        await using var context = CreatePreferenceContext(preferences);
+        var tab = Render(context);
+        await Navigate(tab, "Grouped digest");
+        tab.Find("#news-preference-value").Change("  Election ");
+
+        // Act
+        await tab.InvokeAsync(() => tab.Find(".news-preferences-form").Submit());
+
+        // Assert
+        Assert.Equal((OwnerId, NewsPreferenceKind.Topic, "election", NewsPreferenceWeight.Boost), Assert.Single(preferences.Changes));
+        Assert.Equal("", tab.Find("#news-preference-value").GetAttribute("value") ?? "");
+        Assert.Equal(["Election results are in.", "Markets rally."], Statements(tab));
+        Assert.StartsWith("Boosted topic “election” · 1 publisher", tab.Find(".developments li .rank-reason").TextContent);
+    }
+
+    [Fact]
+    public async Task MutingASourceLeavesOutItsCoverage()
+    {
+        // Arrange
+        await using var context = CreatePreferenceContext(new FakePreferences());
+        var tab = await RenderBoostedElectionDigestAsync(context);
+
+        // Act
+        await tab.InvokeAsync(() => Button(tab, "Mute two.example").Click());
+
+        // Assert
+        var markets = tab.FindAll(".developments li")[1];
+        Assert.Contains("Muted source two.example: its coverage is left out.", markets.TextContent);
+        Assert.Contains("1 publisher", markets.TextContent);
+        Assert.Equal(["https://one.example/a"], markets.QuerySelectorAll("p > a").Select(link => link.GetAttribute("href")));
+    }
+
+    [Fact]
+    public async Task MutingEverySourceOfADevelopmentHidesIt()
+    {
+        // Arrange
+        await using var context = CreatePreferenceContext(new FakePreferences());
+        var tab = await RenderBoostedElectionDigestAsync(context);
+        await tab.InvokeAsync(() => Button(tab, "Mute two.example").Click());
+
+        // Act
+        await tab.InvokeAsync(() => Button(tab, "Mute one.example").Click());
+
+        // Assert
+        Assert.Equal(["Election results are in."], Statements(tab));
+        Assert.Contains("1 development is hidden by your muted topics or sources.", Text(tab));
+        Assert.Equal(["Boosted topic “election”", "Muted source one.example", "Muted source two.example"],
+            tab.FindAll(".news-preference-list li > span").Select(item => item.TextContent));
+    }
+
     [Fact]
     public async Task PreferencesBoostMuteAndResetReRankWhatMattersWithReasons()
     {
+        // Arrange
         var preferences = new FakePreferences();
-        await using var context = CreateContext(new FakeSubscriptions([Daily], []));
+        await using var context = CreatePreferenceContext(preferences);
+        var tab = await RenderBoostedElectionDigestAsync(context);
+        await tab.InvokeAsync(() => Button(tab, "Mute two.example").Click());
+        await tab.InvokeAsync(() => Button(tab, "Mute one.example").Click());
+        await tab.InvokeAsync(() => Button(tab, "Reset all preferences").Click());
+
+        // Act
+        await tab.InvokeAsync(() => Button(tab, "Confirm reset").Click());
+
+        // Assert
+        Assert.Equal([OwnerId], preferences.Resets);
+        Assert.Equal(["Markets rally.", "Election results are in."], Statements(tab));
+        Assert.Contains("No preferences yet.", Text(tab));
+    }
+
+    private static BunitContext CreatePreferenceContext(FakePreferences preferences)
+    {
+        var context = CreateContext(new FakeSubscriptions([Daily], []));
         context.Services.AddSingleton<INewsGroupedDigestReader>(new FakeGroupedDigest
         {
             Digest = new(Now.AddDays(-1), Now, "fixture", "v1",
@@ -464,83 +638,114 @@ public sealed class NewsTabTests
             ], false)
         });
         context.Services.AddSingleton<INewsPreferenceSettings>(preferences);
+        return context;
+    }
+
+    private static async Task<IRenderedComponent<NewsTab>> RenderBoostedElectionDigestAsync(BunitContext context)
+    {
         var tab = Render(context);
         await Navigate(tab, "Grouped digest");
-        Assert.Equal(["Markets rally.", "Election results are in."], Statements(tab));
-
         tab.Find("#news-preference-value").Change("  Election ");
         await tab.InvokeAsync(() => tab.Find(".news-preferences-form").Submit());
-        Assert.Equal((OwnerId, NewsPreferenceKind.Topic, "election", NewsPreferenceWeight.Boost), Assert.Single(preferences.Changes));
-        Assert.Equal("", tab.Find("#news-preference-value").GetAttribute("value") ?? "");
-        Assert.Equal(["Election results are in.", "Markets rally."], Statements(tab));
-        Assert.StartsWith("Boosted topic “election” · 1 publisher", tab.Find(".developments li .rank-reason").TextContent);
+        return tab;
+    }
 
-        await tab.InvokeAsync(() => Button(tab, "Mute two.example").Click());
-        var markets = tab.FindAll(".developments li")[1];
-        Assert.Contains("Muted source two.example: its coverage is left out.", markets.TextContent);
-        Assert.Contains("1 publisher", markets.TextContent);
-        Assert.Equal(["https://one.example/a"], markets.QuerySelectorAll("p > a").Select(link => link.GetAttribute("href")));
+    [Fact]
+    public async Task TheGroupedDigestShowsThatItIsLoading()
+    {
+        // Arrange
+        await using var context = CreateDigestContext(new FakeGroupedDigest { Gate = new() });
+        var tab = Render(context);
 
-        await tab.InvokeAsync(() => Button(tab, "Mute one.example").Click());
-        Assert.Equal(["Election results are in."], Statements(tab));
-        Assert.Contains("1 development is hidden by your muted topics or sources.", Text(tab));
-        Assert.Equal(["Boosted topic “election”", "Muted source one.example", "Muted source two.example"],
-            tab.FindAll(".news-preference-list li > span").Select(item => item.TextContent));
+        // Act
+        await Navigate(tab, "Grouped digest");
 
-        await tab.InvokeAsync(() => Button(tab, "Reset all preferences").Click());
-        await tab.InvokeAsync(() => Button(tab, "Confirm reset").Click());
-        Assert.Equal([OwnerId], preferences.Resets);
-        Assert.Equal(["Markets rally.", "Election results are in."], Statements(tab));
-        Assert.Contains("No preferences yet.", Text(tab));
+        // Assert
+        Assert.Contains("Loading digest", Text(tab));
+        Assert.DoesNotContain("Refresh the digest", Text(tab));
+    }
+
+    [Fact]
+    public async Task APreferenceSavedDuringADigestReloadShowsImmediately()
+    {
+        // Arrange
+        var preferences = new FakePreferences();
+        await using var context = CreateDigestContext(new FakeGroupedDigest());
+        context.Services.AddSingleton<INewsPreferenceSettings>(preferences);
+        var tab = Render(context);
+        await Navigate(tab, "Grouped digest");
+        preferences.ListGate = new();
+        tab.Render(parameters => parameters.Add(p => p.Context, CompletedDigest()));
+        tab.Find("#news-preference-value").Change("transit");
+
+        // Act
+        await tab.InvokeAsync(() => tab.Find(".news-preferences-form").Submit());
+
+        // Assert
+        Assert.Equal(["Boosted topic “transit”"], tab.FindAll(".news-preference-list li > span").Select(item => item.TextContent));
     }
 
     [Fact]
     public async Task DigestReloadThatReadPreferencesBeforeASaveKeepsTheSavedPreferences()
     {
+        // Arrange
         var preferences = new FakePreferences();
         var reader = new FakeGroupedDigest { Gate = new() };
-        await using var context = CreateContext(new FakeSubscriptions([Daily], []));
-        context.Services.AddSingleton<INewsGroupedDigestReader>(reader);
+        await using var context = CreateDigestContext(reader);
         context.Services.AddSingleton<INewsPreferenceSettings>(preferences);
         var tab = Render(context);
         await Navigate(tab, "Grouped digest");
-        Assert.Contains("Loading digest", Text(tab));
-        Assert.DoesNotContain("Refresh the digest", Text(tab));
         await tab.InvokeAsync(() => reader.Gate.SetResult());
-        tab.WaitForAssertion(() => Assert.Contains("Refresh the digest", Text(tab)));
-
+        tab.WaitForState(() => Text(tab).Contains("Refresh the digest"));
         var staleRead = preferences.ListGate = new();
-        var completed = new WorkItemProgress("digest", "news", "Refresh News digest", WorkItemStatus.Completed, 100,
-            "Done.", Now, [], [], NewsJobKinds.DigestNews);
-        tab.Render(parameters => parameters.Add(p => p.Context, PaneContext(completed)));
+        tab.Render(parameters => parameters.Add(p => p.Context, CompletedDigest()));
         tab.Find("#news-preference-value").Change("transit");
         await tab.InvokeAsync(() => tab.Find(".news-preferences-form").Submit());
-        Assert.Equal(["Boosted topic “transit”"], tab.FindAll(".news-preference-list li > span").Select(item => item.TextContent));
 
+        // Act
         await tab.InvokeAsync(() => staleRead.SetResult());
+
+        // Assert
         tab.WaitForAssertion(() => Assert.DoesNotContain("Loading digest", Text(tab)));
         Assert.Equal(["Boosted topic “transit”"], tab.FindAll(".news-preference-list li > span").Select(item => item.TextContent));
     }
 
     [Fact]
-    public async Task PreferenceValidationAndSaveFailuresShowAlerts()
+    public async Task AnInvalidPublisherHostIsNotSaved()
     {
+        // Arrange
         var preferences = new FakePreferences();
-        await using var context = CreateContext(new FakeSubscriptions([Daily], []));
-        context.Services.AddSingleton<INewsGroupedDigestReader>(new FakeGroupedDigest());
+        await using var context = CreateDigestContext(new FakeGroupedDigest());
         context.Services.AddSingleton<INewsPreferenceSettings>(preferences);
         var tab = Render(context);
         await Navigate(tab, "Grouped digest");
-
         tab.Find("#news-preference-kind").Change(NewsPreferenceKind.Source.ToString());
         tab.Find("#news-preference-value").Change("example.com/path");
+
+        // Act
         await tab.InvokeAsync(() => Button(tab, "Mute").Click());
+
+        // Assert
         Assert.Equal("Enter a publisher host such as example.com.", tab.Find("[role=alert]").TextContent);
         Assert.Empty(preferences.Changes);
+    }
 
-        preferences.SaveError = new UnavailableException();
+    [Fact]
+    public async Task PreferenceValidationAndSaveFailuresShowAlerts()
+    {
+        // Arrange
+        var preferences = new FakePreferences { SaveError = new UnavailableException() };
+        await using var context = CreateDigestContext(new FakeGroupedDigest());
+        context.Services.AddSingleton<INewsPreferenceSettings>(preferences);
+        var tab = Render(context);
+        await Navigate(tab, "Grouped digest");
+        tab.Find("#news-preference-kind").Change(NewsPreferenceKind.Source.ToString());
         tab.Find("#news-preference-value").Change("example.com");
+
+        // Act
         await tab.InvokeAsync(() => Button(tab, "Mute").Click());
+
+        // Assert
         Assert.Equal("Couldn't save your News preferences. Try again.", tab.Find("[role=alert]").TextContent);
         Assert.Equal("example.com", tab.Find("#news-preference-value").GetAttribute("value"));
     }
@@ -548,143 +753,235 @@ public sealed class NewsTabTests
     [Fact]
     public async Task GroupedDigestQueueFailureShowsRetryableError()
     {
+        // Arrange
         var digestRuns = new FakeDigestRuns { QueueError = new UnavailableException() };
         await using var context = CreateContext(new FakeSubscriptions([Daily], []), digestRuns: digestRuns);
         context.Services.AddSingleton<INewsGroupedDigestReader>(new FakeGroupedDigest());
         var tab = Render(context);
         await Navigate(tab, "Grouped digest");
 
+        // Act
         await tab.InvokeAsync(() => Button(tab, "Refresh digest").Click());
 
+        // Assert
         Assert.Equal("Unable to queue the News digest. Try again.", tab.Find("[role=alert]").TextContent);
         Assert.False(Button(tab, "Refresh digest").HasAttribute("disabled"));
     }
 
     [Fact]
-    public async Task FollowingAnOpmlListQueuesARefreshAndListFeedsPointBackToTheList()
+    public async Task FollowingAnOpmlListQueuesARefresh()
     {
+        // Arrange
         var store = new FakeSubscriptions([], []);
         var orchestrator = new FakeOrchestrator();
         await using var context = CreateContext(store, orchestrator);
         var tab = RenderSettings(context);
-        Assert.True(Button(tab, "Refresh feeds").HasAttribute("disabled"));
-
         await tab.InvokeAsync(() => tab.Find("#news-opml-url").Change("https://lists.example/reading.opml"));
+
+        // Act
         await tab.InvokeAsync(() => tab.Find(".news-opml-form").Submit());
 
+        // Assert
         Assert.Equal([(OwnerId, "https://lists.example/reading.opml")], store.Followed);
         Assert.Equal(NewsJobKinds.RefreshNews, Assert.Single(orchestrator.Requests).Request.Kind);
         Assert.Contains("List followed from lists.example/reading.opml", tab.Find("[data-state=news-source-saved]").TextContent);
         Assert.False(Button(tab, "Refresh feeds").HasAttribute("disabled"));
         Assert.Contains("Reading list", tab.Find(".news-opml-list").TextContent);
         Assert.Equal("", tab.Find("#news-opml-url").GetAttribute("value") ?? "");
+        Assert.All(store.Owners, owner => Assert.Equal(OwnerId, owner));
+    }
 
-        var list = Assert.Single(store.Lists);
-        store.Feeds.Add(Daily with { Id = Guid.NewGuid(), Title = "Listed feed", OpmlListId = list.Id });
+    [Fact]
+    public async Task FollowingAnAlreadyFollowedListSaysSo()
+    {
+        // Arrange
+        var store = FollowedListStore();
+        await using var context = CreateContext(store);
+        var tab = RenderSettings(context);
         await tab.InvokeAsync(() => Button(tab, "Unfollow list").Click());
         await tab.InvokeAsync(() => Button(tab, "Cancel unfollow").Click());
         await tab.InvokeAsync(() => tab.Find("#news-opml-url").Change("https://lists.example/reading.opml"));
+
+        // Act
         await tab.InvokeAsync(() => tab.Find(".news-opml-form").Submit());
+
+        // Assert
         Assert.Contains("You already follow this list.", tab.Find("[role=status]").TextContent);
+        Assert.Single(store.Lists);
+    }
+
+    [Fact]
+    public async Task ListFeedsPointBackToTheirList()
+    {
+        // Arrange
+        await using var context = CreateContext(FollowedListStore());
+        var tab = RenderSettings(context);
+
+        // Act
         await SelectFeed(tab, "Listed feed");
+
+        // Assert
         Assert.Contains("From list: Reading list", Text(tab));
         Assert.Contains("remove it from that list or unfollow the list", Text(tab));
         Assert.DoesNotContain(tab.FindAll("button"), button => button.TextContent.Trim() == "Remove feed");
+    }
 
+    [Fact]
+    public async Task UnfollowingAListRemovesItsFeeds()
+    {
+        // Arrange
+        var store = FollowedListStore();
+        await using var context = CreateContext(store);
+        var tab = RenderSettings(context);
         await tab.InvokeAsync(() => Button(tab, "Unfollow list").Click());
+
+        // Act
         await tab.InvokeAsync(() => Button(tab, "Confirm unfollow").Click());
+
+        // Assert
         Assert.Empty(store.Lists);
         Assert.Contains("List unfollowed", tab.Find("[role=status]").TextContent);
         Assert.DoesNotContain("Listed feed", Text(tab));
     }
 
-    [Fact]
-    public async Task RefreshIsDisabledWithoutAnActiveFeed()
+    private static FakeSubscriptions FollowedListStore()
     {
-        await using var context = CreateContext(new FakeSubscriptions([Paused], []));
+        var store = new FakeSubscriptions([], []);
+        var list = new NewsOpmlListView(Guid.NewGuid(), "https://lists.example/reading.opml", "Reading list", null, null);
+        store.Lists.Add(list);
+        store.Feeds.Add(Daily with { Id = Guid.NewGuid(), Title = "Listed feed", OpmlListId = list.Id });
+        return store;
+    }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RefreshIsDisabledWithoutAnActiveFeed(bool hasPausedFeed)
+    {
+        // Arrange
+        await using var context = CreateContext(new FakeSubscriptions(hasPausedFeed ? [Paused] : [], []));
+
+        // Act
         var tab = RenderSettings(context);
+
+        // Assert
         Assert.True(Button(tab, "Refresh feeds").HasAttribute("disabled"));
+    }
+
+    [Fact]
+    public async Task SettingsWithoutFeedsSayNoneAreFollowed()
+    {
+        // Arrange
+        await using var context = CreateContext(new FakeSubscriptions([], []));
+
+        // Act
+        var tab = RenderSettings(context);
+
+        // Assert
+        Assert.Contains("You don't follow any feeds yet.", tab.Markup);
+        Assert.Empty(tab.FindAll(".feed-row, .story-row"));
+        Assert.Empty(tab.FindAll("[data-state=news-source-saved]"));
+    }
+
+    [Fact]
+    public async Task AddingAFeedSavesItAndReloadsTheList()
+    {
+        // Arrange
+        var store = new FakeSubscriptions([], []);
+        await using var context = CreateContext(store);
+        var tab = RenderSettings(context);
+        await tab.InvokeAsync(() => tab.Find(".news-add-form input[type=url]").Change("https://feeds.example/new.xml"));
+
+        // Act
+        await tab.InvokeAsync(() => tab.Find(".news-add-form").Submit());
+
+        // Assert
+        Assert.Equal((OwnerId, "https://feeds.example/new.xml"), Assert.Single(store.Added));
+        Assert.Equal([OwnerId, OwnerId], store.Listed);
+        Assert.Contains("Feed saved from feeds.example/new.xml", tab.Find("[role=status]").TextContent);
+        Assert.Contains("New feed", tab.Markup);
+    }
+
+    [Fact]
+    public async Task AddingAFollowedFeedReportsTheDuplicateWithoutConfirmingIt()
+    {
+        // Arrange
+        await using var context = CreateContext(new FakeSubscriptions([], []));
+        var tab = RenderSettings(context);
+        await AddFeedAsync(tab, "https://feeds.example/new.xml");
+        await tab.InvokeAsync(() => tab.Find(".news-add-form input[type=url]").Change("https://feeds.example/new.xml"));
+
+        // Act
+        await tab.InvokeAsync(() => tab.Find(".news-add-form").Submit());
+
+        // Assert
+        Assert.Equal("You already follow this feed.", tab.Find("[role=status]").TextContent);
+        Assert.Empty(tab.FindAll("[data-state=news-source-saved]"));
     }
 
     [Fact]
     public async Task AddingAFeedReportsDuplicatesAndRejectedInput()
     {
+        // Arrange
         var store = new FakeSubscriptions([], []);
         await using var context = CreateContext(store);
         var tab = RenderSettings(context);
-        Assert.Contains("You don't follow any feeds yet.", tab.Markup);
-
-        await tab.InvokeAsync(() => tab.Find(".news-add-form input[type=url]").Change("https://feeds.example/new.xml"));
-        await tab.InvokeAsync(() => tab.Find(".news-add-form").Submit());
-        Assert.Equal((OwnerId, "https://feeds.example/new.xml"), Assert.Single(store.Added));
-        Assert.Equal([OwnerId, OwnerId], store.Listed);
-        Assert.Contains("Feed saved from feeds.example/new.xml", tab.Find("[role=status]").TextContent);
-        Assert.Contains("New feed", tab.Markup);
-
-        await tab.InvokeAsync(() => tab.Find(".news-add-form input[type=url]").Change("https://feeds.example/new.xml"));
-        await tab.InvokeAsync(() => tab.Find(".news-add-form").Submit());
-        Assert.Equal("You already follow this feed.", tab.Find("[role=status]").TextContent);
-
+        await AddFeedAsync(tab, "https://feeds.example/new.xml");
         store.AddFailure = new FeedInputException("Destination blocked.");
         await tab.InvokeAsync(() => tab.Find(".news-add-form input[type=url]").Change("http://127.0.0.1/feed.xml"));
+
+        // Act
         await tab.InvokeAsync(() => tab.Find(".news-add-form").Submit());
+
+        // Assert
         Assert.Equal("Destination blocked.", tab.Find("[role=alert]").TextContent);
+        Assert.Empty(tab.FindAll("[data-state=news-source-saved]"));
+        Assert.Single(store.Feeds);
+    }
+
+    private static async Task AddFeedAsync(IRenderedComponent<NewsSourcesSettingsTab> tab, string url)
+    {
+        await tab.Find(".news-add-form input[type=url]").ChangeAsync(url);
+        await tab.Find(".news-add-form").SubmitAsync();
     }
 
     [Fact]
     public async Task SettingsOnlyConfirmsNewSubscriptionsAndLinksToTheReader()
     {
-        var store = new FakeSubscriptions([], []);
+        // Arrange
         var orchestrator = new FakeOrchestrator();
-        await using var context = CreateContext(store, orchestrator);
+        await using var context = CreateContext(new FakeSubscriptions([], []), orchestrator);
         var tab = RenderSettings(context);
-        Assert.Empty(tab.FindAll(".feed-row, .story-row"));
-        Assert.Empty(tab.FindAll("[data-state=news-source-saved]"));
+        await tab.Find(".news-add-form input[type=url]").ChangeAsync("https://feeds.example/daily.xml?token=fixture");
 
-        async Task Add(string url)
-        {
-            await tab.Find(".news-add-form input[type=url]").ChangeAsync(url);
-            await tab.Find(".news-add-form").SubmitAsync();
-        }
+        // Act
+        await tab.Find(".news-add-form").SubmitAsync();
 
-        await Add("https://feeds.example/daily.xml?token=fixture");
+        // Assert
         var result = tab.Find("[data-state=news-source-saved]");
         Assert.Contains("feeds.example/daily.xml", result.TextContent);
         Assert.Contains("when feeds refresh", result.TextContent);
         Assert.DoesNotContain("token", result.TextContent);
         Assert.Equal("Read News", result.QuerySelector("a[href='./news']")?.TextContent.Trim());
         Assert.Empty(orchestrator.Requests);
+    }
 
-        await Add("https://feeds.example/additional.xml");
+    [Fact]
+    public async Task AddingAnotherFeedConfirmsItInstead()
+    {
+        // Arrange
+        var store = new FakeSubscriptions([], []);
+        await using var context = CreateContext(store);
+        var tab = RenderSettings(context);
+        await AddFeedAsync(tab, "https://feeds.example/daily.xml");
+        await tab.Find(".news-add-form input[type=url]").ChangeAsync("https://feeds.example/additional.xml");
+
+        // Act
+        await tab.Find(".news-add-form").SubmitAsync();
+
+        // Assert
         Assert.Contains("additional.xml", tab.Find("[data-state=news-source-saved]").TextContent);
         Assert.Equal(2, store.Feeds.Count);
-        await Add("https://feeds.example/additional.xml");
-        Assert.Contains("You already follow this feed.", Text(tab));
-        Assert.Empty(tab.FindAll("[data-state=news-source-saved]"));
-
-        store.AddFailure = new FeedInputException("Enter a publicly available feed URL.");
-        await Add("https://feeds.example/unavailable.xml");
-        Assert.Contains("Enter a publicly available feed URL.", tab.Find("[role=alert]").TextContent);
-        Assert.Empty(tab.FindAll("[data-state=news-source-saved]"));
-        Assert.Equal(2, store.Feeds.Count);
-
-        store.Preview = new NewsImportPreview(OwnerId,
-        [
-            new(1, Daily.FeedUrl, null, ImportDisposition.New, "Ready to import.",
-                new ValidatedFeed(Daily.FeedUrl, new FeedMetadata(Daily.Title, null)))
-        ]);
-        tab.FindComponent<InputFile>().UploadFiles(InputFileContent.CreateFromText("<opml/>", "reading.opml"));
-        tab.WaitForAssertion(() => Assert.Contains("OPML preview", tab.Markup));
-        await Button(tab, "Cancel import").ClickAsync(new());
-        Assert.Empty(store.Confirmed);
-        Assert.Empty(tab.FindAll("[data-state=news-source-saved]"));
-
-        await tab.Find("#news-opml-url").ChangeAsync("https://lists.example/reading.opml");
-        await tab.Find(".news-opml-form").SubmitAsync();
-        Assert.Contains("List followed from lists.example/reading.opml", tab.Find("[data-state=news-source-saved]").TextContent);
-        Assert.Equal(NewsJobKinds.RefreshNews, Assert.Single(orchestrator.Requests).Request.Kind);
-        Assert.All(store.Owners, owner => Assert.Equal(OwnerId, owner));
     }
 
     [Fact]
@@ -705,38 +1002,76 @@ public sealed class NewsTabTests
     }
 
     [Fact]
+    public async Task UploadingAnOpmlFileShowsAPreviewWithoutSaving()
+    {
+        // Arrange
+        var store = OpmlPreviewStore();
+        await using var context = CreateContext(store);
+        var tab = RenderSettings(context);
+
+        // Act
+        tab.FindComponent<InputFile>().UploadFiles(InputFileContent.CreateFromText("<opml/>", "reading.opml"));
+
+        // Assert
+        tab.WaitForAssertion(() => Assert.Contains("OPML preview", tab.Markup));
+        Assert.Contains("1 new, 1 duplicate, 1 rejected. Nothing has been saved.", Text(tab));
+        Assert.Contains("Entry 3: Rejected — Destination blocked.", Text(tab));
+        Assert.Equal([OwnerId], store.Previewed);
+        Assert.Empty(store.Confirmed);
+    }
+
+    [Fact]
+    public async Task CancellingAnOpmlImportSavesNothing()
+    {
+        // Arrange
+        var store = OpmlPreviewStore();
+        await using var context = CreateContext(store);
+        var tab = RenderOpmlPreview(context);
+
+        // Act
+        await tab.InvokeAsync(() => Button(tab, "Cancel import").Click());
+
+        // Assert
+        Assert.DoesNotContain("OPML preview", tab.Markup);
+        Assert.Equal("Import canceled. No feeds were saved.", tab.Find("[role=status]").TextContent);
+        Assert.Empty(store.Confirmed);
+        Assert.Empty(tab.FindAll("[data-state=news-source-saved]"));
+    }
+
+    [Fact]
     public async Task OpmlPreviewSavesNothingUntilConfirmed()
     {
-        var store = new FakeSubscriptions([], []);
-        store.Preview = new NewsImportPreview(OwnerId,
+        // Arrange
+        var store = OpmlPreviewStore();
+        await using var context = CreateContext(store);
+        var tab = RenderOpmlPreview(context);
+
+        // Act
+        await tab.InvokeAsync(() => Button(tab, "Confirm import").Click());
+
+        // Assert
+        Assert.Equal((OwnerId, store.Preview), Assert.Single(store.Confirmed));
+        Assert.Contains("Imported 1 feed.", tab.Find("[role=status]").TextContent);
+        Assert.Contains("Daily feed", tab.Markup);
+    }
+
+    private static FakeSubscriptions OpmlPreviewStore() => new([], [])
+    {
+        Preview = new NewsImportPreview(OwnerId,
         [
             new(1, "https://feeds.example/daily.xml", "Reading", ImportDisposition.New, "Valid feed, ready to import.",
                 new ValidatedFeed("https://feeds.example/daily.xml", new FeedMetadata("Daily feed", null))),
             new(2, "https://feeds.example/daily.xml", "Reading", ImportDisposition.Duplicate, "Already listed in entry 1."),
             new(3, null, null, ImportDisposition.Rejected, "Destination blocked.")
-        ]);
-        await using var context = CreateContext(store);
+        ])
+    };
+
+    private static IRenderedComponent<NewsSourcesSettingsTab> RenderOpmlPreview(BunitContext context)
+    {
         var tab = RenderSettings(context);
-        var file = InputFileContent.CreateFromText("<opml/>", "reading.opml");
-
-        tab.FindComponent<InputFile>().UploadFiles(file);
-        tab.WaitForAssertion(() => Assert.Contains("OPML preview", tab.Markup));
-        Assert.Contains("1 new, 1 duplicate, 1 rejected. Nothing has been saved.", Text(tab));
-        Assert.Contains("Entry 3: Rejected — Destination blocked.", Text(tab));
-        Assert.Equal([OwnerId], store.Previewed);
-
-        await tab.InvokeAsync(() => Button(tab, "Cancel import").Click());
-        Assert.DoesNotContain("OPML preview", tab.Markup);
-        Assert.Equal("Import canceled. No feeds were saved.", tab.Find("[role=status]").TextContent);
-        Assert.Empty(store.Confirmed);
-
-        tab.FindComponent<InputFile>().UploadFiles(file);
-        tab.WaitForAssertion(() => Assert.Contains("OPML preview", tab.Markup));
-        await tab.InvokeAsync(() => Button(tab, "Confirm import").Click());
-
-        Assert.Equal((OwnerId, store.Preview), Assert.Single(store.Confirmed));
-        Assert.Contains("Imported 1 feed.", tab.Find("[role=status]").TextContent);
-        Assert.Contains("Daily feed", tab.Markup);
+        tab.FindComponent<InputFile>().UploadFiles(InputFileContent.CreateFromText("<opml/>", "reading.opml"));
+        tab.WaitForState(() => tab.Markup.Contains("OPML preview"));
+        return tab;
     }
 
     [Theory]
@@ -745,6 +1080,7 @@ public sealed class NewsTabTests
     [InlineData(2)]
     public async Task ChooserImportUsesTheActuallySavedFeedsToChooseItsDestination(int savedCount)
     {
+        // Arrange
         var rows = Enumerable.Range(1, 2).Select(index =>
         {
             var url = $"https://feeds.example/{index}.xml";
@@ -764,9 +1100,12 @@ public sealed class NewsTabTests
                 ConnectionAdded = EventCallback.Factory.Create<ConnectionAddResult>(this, saved => result = saved),
             }));
         tab.FindComponent<InputFile>().UploadFiles(InputFileContent.CreateFromText("<opml/>", "reading.opml"));
-        tab.WaitForAssertion(() => Assert.Contains("OPML preview", tab.Markup));
+        tab.WaitForState(() => tab.Markup.Contains("OPML preview"));
+
+        // Act
         await tab.InvokeAsync(() => Button(tab, "Confirm import").Click());
 
+        // Assert
         if (savedCount == 0)
             Assert.Null(result);
         else if (savedCount == 1)
@@ -799,21 +1138,51 @@ public sealed class NewsTabTests
     }
 
     [Fact]
-    public async Task RemovalNeedsConfirmation()
+    public async Task RemovingAFeedAsksForConfirmation()
     {
+        // Arrange
+        await using var context = CreateContext(new FakeSubscriptions([Daily], []));
+        var tab = RenderSettings(context);
+        await SelectFeed(tab, "Daily feed");
+
+        // Act
+        await tab.InvokeAsync(() => Button(tab, "Remove feed").Click());
+
+        // Assert
+        Assert.Contains("Remove this feed from future digests?", tab.Markup);
+    }
+
+    [Fact]
+    public async Task CancellingRemovalKeepsTheFeed()
+    {
+        // Arrange
         var store = new FakeSubscriptions([Daily], []);
         await using var context = CreateContext(store);
         var tab = RenderSettings(context);
         await SelectFeed(tab, "Daily feed");
-
         await tab.InvokeAsync(() => Button(tab, "Remove feed").Click());
-        Assert.Contains("Remove this feed from future digests?", tab.Markup);
+
+        // Act
         await tab.InvokeAsync(() => Button(tab, "Cancel removal").Click());
-        Assert.Empty(store.Removed);
 
+        // Assert
+        Assert.Empty(store.Removed);
+    }
+
+    [Fact]
+    public async Task RemovalNeedsConfirmation()
+    {
+        // Arrange
+        var store = new FakeSubscriptions([Daily], []);
+        await using var context = CreateContext(store);
+        var tab = RenderSettings(context);
+        await SelectFeed(tab, "Daily feed");
         await tab.InvokeAsync(() => Button(tab, "Remove feed").Click());
+
+        // Act
         await tab.InvokeAsync(() => Button(tab, "Confirm removal").Click());
 
+        // Assert
         Assert.Equal((OwnerId, Daily.Id), Assert.Single(store.Removed));
         Assert.Equal("Feed removed.", tab.Find("[role=status]").TextContent);
         Assert.Contains("You don't follow any feeds yet.", tab.Markup);
@@ -973,42 +1342,126 @@ public sealed class NewsTabTests
         [new(Daily.Id, "a", "Saved story", Daily.Title, null, null, null, null)]) { ListFailure = new UnavailableException() };
 
     [Fact]
+    public async Task StoriesUseFeedExcerptsForAISummariesWithoutOptIn()
+    {
+        // Arrange
+        await using var context = CreateContext(new FakeSubscriptions([Daily], [ProtectedStory]));
+        var tab = Render(context);
+
+        // Act
+        await SelectStory(tab, "Protected story");
+
+        // Assert
+        Assert.Contains("Feed excerpt only for AI summaries.", Text(tab));
+    }
+
+    [Fact]
+    public async Task TypedCredentialSecretsAreNotRendered()
+    {
+        // Arrange
+        await using var context = CreateContext(new FakeSubscriptions([Daily], [ProtectedStory]), credentials: new FakeCredentials());
+        var sources = await OpenArticleCredentialFormAsync(context);
+
+        // Act
+        await sources.InvokeAsync(() => sources.Find(".news-credential-form input[type=password]").Change(ProtectedToken));
+
+        // Assert
+        Assert.DoesNotContain(ProtectedToken, sources.Markup);
+    }
+
+    [Fact]
     public async Task CredentialInputIsNotRenderedAndRemoteArticleTextRequiresOptIn()
     {
-        const string token = "synthetic-fixture-token";
-        var entry = new NewsDigestEntry(Daily.Id, "a", "Protected story", Daily.Title, "https://publisher.example/story",
-            "Public excerpt", ArticleAvailability.FullArticle, "Retrieved.", "https://publisher.example");
+        // Arrange
         var settings = new FakeCredentials();
-        await using var context = CreateContext(new FakeSubscriptions([Daily], [entry]), credentials: settings);
-        var changes = new FakeOwnerChanges(OwnerId);
-        context.Services.AddSingleton<IOwnerChanges>(changes);
-        context.AddCurrentUser();
-        var tab = context.Render<NewsTab>(parameters => parameters.Add(p => p.Title, "News").Add(p => p.Context,
-            new PaneViewContext([], null, default, default, OwnerId: OwnerId)));
-        await SelectStory(tab, "Protected story");
-        Assert.Contains("Feed excerpt only for AI summaries.", Text(tab));
+        await using var context = CreateContext(new FakeSubscriptions([Daily], [ProtectedStory]), credentials: settings);
+        var sources = await OpenArticleCredentialFormAsync(context);
+        await sources.InvokeAsync(() => sources.Find(".news-credential-form input[type=password]").Change(ProtectedToken));
 
+        // Act
+        await sources.InvokeAsync(() => sources.Find(".news-credential-form").Submit());
+
+        // Assert
+        Assert.DoesNotContain(ProtectedToken, sources.Markup);
+        Assert.Contains("GitHub Copilot's remote model", Text(sources));
+        Assert.False(Assert.Single(settings.Access).AllowRemoteArticleText);
+    }
+
+    [Fact]
+    public async Task AllowingFullArticleTextSavesTheOptIn()
+    {
+        // Arrange
+        var settings = ConnectedArticleCredentials(allowRemoteArticleText: false);
+        await using var context = CreateContext(new FakeSubscriptions([Daily], [ProtectedStory]), credentials: settings);
+        var sources = RenderSettings(context);
+        await SelectFeed(sources, "Daily feed");
+
+        // Act
+        await sources.InvokeAsync(() => Button(sources, "Allow full article text for AI summaries").Click());
+
+        // Assert
+        Assert.True(Assert.Single(settings.Access).AllowRemoteArticleText);
+    }
+
+    [Fact]
+    public async Task OptingInStopsStoriesUsingOnlyTheFeedExcerpt()
+    {
+        // Arrange
+        await using var context = CreateContext(new FakeSubscriptions([Daily], [ProtectedStory]),
+            credentials: ConnectedArticleCredentials(allowRemoteArticleText: false));
+        var tab = RenderWatched(context, out var changes);
+        await SelectStory(tab, "Protected story");
+        var sources = RenderSettings(context);
+        await SelectFeed(sources, "Daily feed");
+        await sources.InvokeAsync(() => Button(sources, "Allow full article text for AI summaries").Click());
+
+        // Act
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.FeedSources));
+
+        // Assert
+        Assert.DoesNotContain("Feed excerpt only for AI summaries.", Text(tab));
+    }
+
+    [Fact]
+    public async Task ReturningToExcerptsOnlyShowsTheFeedExcerptAgain()
+    {
+        // Arrange
+        await using var context = CreateContext(new FakeSubscriptions([Daily], [ProtectedStory]),
+            credentials: ConnectedArticleCredentials(allowRemoteArticleText: true));
+        var tab = RenderWatched(context, out var changes);
+        await SelectStory(tab, "Protected story");
+        var sources = RenderSettings(context);
+        await SelectFeed(sources, "Daily feed");
+        await sources.InvokeAsync(() => Button(sources, "Use excerpts only").Click());
+
+        // Act
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.FeedSources));
+
+        // Assert
+        Assert.Contains("Feed excerpt only for AI summaries.", Text(tab));
+    }
+
+    private const string ProtectedToken = "synthetic-fixture-token";
+
+    private static readonly NewsDigestEntry ProtectedStory = new(Daily.Id, "a", "Protected story", Daily.Title,
+        "https://publisher.example/story", "Public excerpt", ArticleAvailability.FullArticle, "Retrieved.", "https://publisher.example");
+
+    private static FakeCredentials ConnectedArticleCredentials(bool allowRemoteArticleText)
+    {
+        var credentials = new FakeCredentials();
+        credentials.Access.Add(new(Daily.Id, NewsCredentialUse.Article, "https://publisher.example", NewsCredentialStatus.Connected,
+            allowRemoteArticleText));
+        return credentials;
+    }
+
+    private static async Task<IRenderedComponent<NewsSourcesSettingsTab>> OpenArticleCredentialFormAsync(BunitContext context)
+    {
         var sources = RenderSettings(context);
         await SelectFeed(sources, "Daily feed");
         await sources.InvokeAsync(() => Button(sources, "Add article credentials").Click());
         await sources.InvokeAsync(() => sources.Find(".news-credential-form input[type=url]").Change("https://publisher.example"));
         await sources.InvokeAsync(() => sources.Find(".news-credential-form select").Change("Bearer"));
-        await sources.InvokeAsync(() => sources.Find(".news-credential-form input[type=password]").Change(token));
-        Assert.DoesNotContain(token, sources.Markup);
-        await sources.InvokeAsync(() => sources.Find(".news-credential-form").Submit());
-
-        Assert.DoesNotContain(token, sources.Markup);
-        Assert.Contains("GitHub Copilot's remote model", Text(sources));
-        Assert.False(Assert.Single(settings.Access).AllowRemoteArticleText);
-        await sources.InvokeAsync(() => Button(sources, "Allow full article text for AI summaries").Click());
-        Assert.True(Assert.Single(settings.Access).AllowRemoteArticleText);
-
-        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.FeedSources));
-        Assert.DoesNotContain("Feed excerpt only for AI summaries.", Text(tab));
-
-        await sources.InvokeAsync(() => Button(sources, "Use excerpts only").Click());
-        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.FeedSources));
-        Assert.Contains("Feed excerpt only for AI summaries.", Text(tab));
+        return sources;
     }
 
     [Fact]
@@ -1089,49 +1542,148 @@ public sealed class NewsTabTests
     }
 
     [Fact]
-    public async Task OwnerCanAddEditAndRemoveTheirOwnPublishersButNotConfiguredOnes()
+    public async Task WithoutPublishersTheSupportedListSaysSo()
     {
+        // Arrange
+        await using var context = CreateContext(new FakeSubscriptions([Daily], []), publishers: new FakePublishers(includeConfigured: false));
+
+        // Act
+        var tab = RenderSettings(context);
+
+        // Assert
+        Assert.Contains("No publishers are on your supported list yet.", Text(tab));
+    }
+
+    [Fact]
+    public async Task APublisherWithAnInvalidOriginIsRejected()
+    {
+        // Arrange
         var publishers = new FakePublishers(includeConfigured: false);
         await using var context = CreateContext(new FakeSubscriptions([Daily], []), publishers: publishers);
         var tab = RenderSettings(context);
-        Assert.Contains("No publishers are on your supported list yet.", Text(tab));
+        FillPublisherForm(tab, "http://custom.example");
 
-        var form = tab.Find("form[aria-label='Add a publisher']");
-        form.QuerySelectorAll("input")[0].Change("Custom News");
-        form.QuerySelectorAll("input")[1].Change("http://custom.example");
-        form.QuerySelectorAll("input")[2].Change("https://custom.example/login");
-        form.QuerySelector("textarea")!.Change("https://id.custom.example\n\n https://sso.custom.example ");
+        // Act
         await tab.InvokeAsync(() => tab.Find("form[aria-label='Add a publisher']").Submit());
+
+        // Assert
         Assert.Contains("This publisher has an invalid origin.", Text(tab));
         Assert.Equal(["https://id.custom.example", "https://sso.custom.example"], publishers.Inputs.Single().NavigationOrigins);
+        Assert.Empty(publishers.Calls);
+    }
 
-        tab.Find("form[aria-label='Add a publisher'] input[type=url]").Change("https://custom.example");
+    [Fact]
+    public async Task OwnerCanAddEditAndRemoveTheirOwnPublishersButNotConfiguredOnes()
+    {
+        // Arrange
+        var publishers = new FakePublishers(includeConfigured: false);
+        await using var context = CreateContext(new FakeSubscriptions([Daily], []), publishers: publishers);
+        var tab = RenderSettings(context);
+        FillPublisherForm(tab, "https://custom.example");
+
+        // Act
         await tab.InvokeAsync(() => tab.Find("form[aria-label='Add a publisher']").Submit());
+
+        // Assert
         Assert.Contains("Added Custom News to your supported publishers.", tab.Find("[role=status]").TextContent);
         Assert.Equal("", tab.Find("form[aria-label='Add a publisher'] input").GetAttribute("value") ?? "");
         Assert.Contains("Added by you", Text(tab));
+        Assert.Equal([(OwnerId, "add", "Custom News")], publishers.Calls);
+    }
 
+    [Fact]
+    public async Task EditingAPublisherStartsFromItsSavedValues()
+    {
+        // Arrange
+        await using var context = CreateContext(new FakeSubscriptions([Daily], []), publishers: CustomPublishers());
+        var tab = RenderSettings(context);
+
+        // Act
         await tab.InvokeAsync(() => Button(tab, "Edit Custom News").Click());
+
+        // Assert
         var edit = tab.Find("form[aria-label='Edit Custom News']");
         Assert.Equal("https://custom.example/login", edit.QuerySelectorAll("input")[2].GetAttribute("value"));
-        edit.QuerySelectorAll("input")[0].Change("Renamed News");
-        await tab.InvokeAsync(() => tab.Find("form[aria-label='Edit Custom News']").Submit());
-        Assert.Contains("Saved Renamed News.", tab.Find("[role=status]").TextContent);
+    }
 
-        await tab.InvokeAsync(() => Button(tab, "Remove Renamed News").Click());
-        Assert.Contains("Remove Renamed News from your supported publishers?", Text(tab));
+    [Fact]
+    public async Task EditingAPublisherSavesIt()
+    {
+        // Arrange
+        var publishers = CustomPublishers();
+        await using var context = CreateContext(new FakeSubscriptions([Daily], []), publishers: publishers);
+        var tab = RenderSettings(context);
+        await tab.InvokeAsync(() => Button(tab, "Edit Custom News").Click());
+        tab.Find("form[aria-label='Edit Custom News']").QuerySelectorAll("input")[0].Change("Renamed News");
+
+        // Act
+        await tab.InvokeAsync(() => tab.Find("form[aria-label='Edit Custom News']").Submit());
+
+        // Assert
+        Assert.Contains("Saved Renamed News.", tab.Find("[role=status]").TextContent);
+        Assert.Equal([(OwnerId, "update", "custom-1")], publishers.Calls);
+    }
+
+    [Fact]
+    public async Task RemovingAPublisherAsksForConfirmation()
+    {
+        // Arrange
+        await using var context = CreateContext(new FakeSubscriptions([Daily], []), publishers: CustomPublishers());
+        var tab = RenderSettings(context);
+
+        // Act
+        await tab.InvokeAsync(() => Button(tab, "Remove Custom News").Click());
+
+        // Assert
+        Assert.Contains("Remove Custom News from your supported publishers?", Text(tab));
+    }
+
+    [Fact]
+    public async Task ConfirmingPublisherRemovalRemovesIt()
+    {
+        // Arrange
+        var publishers = CustomPublishers();
+        await using var context = CreateContext(new FakeSubscriptions([Daily], []), publishers: publishers);
+        var tab = RenderSettings(context);
+        await tab.InvokeAsync(() => Button(tab, "Remove Custom News").Click());
+
+        // Act
         await tab.InvokeAsync(() => Button(tab, "Confirm removal").Click());
-        Assert.Equal(["add", "update", "remove"], publishers.Calls.Select(call => call.Action));
-        Assert.All(publishers.Calls, call => Assert.Equal(OwnerId, call.Owner));
-        Assert.Contains("Removed Renamed News.", tab.Find("[role=status]").TextContent);
+
+        // Assert
+        Assert.Equal([(OwnerId, "remove", "custom-1")], publishers.Calls);
+        Assert.Contains("Removed Custom News.", tab.Find("[role=status]").TextContent);
+    }
+
+    private static void FillPublisherForm(IRenderedComponent<NewsSourcesSettingsTab> tab, string origin)
+    {
+        var form = tab.Find("form[aria-label='Add a publisher']");
+        form.QuerySelectorAll("input")[0].Change("Custom News");
+        form.QuerySelectorAll("input")[1].Change(origin);
+        form.QuerySelectorAll("input")[2].Change("https://custom.example/login");
+        form.QuerySelector("textarea")!.Change("https://id.custom.example\n\n https://sso.custom.example ");
+    }
+
+    private static FakePublishers CustomPublishers()
+    {
+        var publishers = new FakePublishers(includeConfigured: false);
+        publishers.Added.Add(new("custom-1", "Custom News", "https://custom.example", null)
+        {
+            IsCustom = true, SignInUrl = "https://custom.example/login"
+        });
+        return publishers;
     }
 
     [Fact]
     public async Task ConfiguredPublishersOfferNoEditOrRemove()
     {
+        // Arrange
         await using var context = CreateContext(new FakeSubscriptions([Daily], []));
+
+        // Act
         var tab = RenderSettings(context);
 
+        // Assert
         Assert.Contains("Configured", Text(tab));
         Assert.DoesNotContain(tab.FindAll("button"), button => button.TextContent.Trim().StartsWith("Edit ", StringComparison.Ordinal)
             || button.TextContent.Trim().StartsWith("Remove ", StringComparison.Ordinal));
@@ -1160,108 +1712,222 @@ public sealed class NewsTabTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ChangesOtherThanTheOwnersNewsDoNotReload(bool newsForAnotherOwner)
+    {
+        // Arrange
+        var store = new FakeSubscriptions([Daily], []);
+        await using var context = CreateContext(store);
+        var tab = RenderWatched(context, out var changes);
+
+        // Act
+        await tab.InvokeAsync(() => changes.Publish(newsForAnotherOwner ? Guid.NewGuid() : OwnerId,
+            newsForAnotherOwner ? ChangeTopic.News : ChangeTopic.Jobs));
+
+        // Assert
+        Assert.Single(store.Listed);
+    }
+
     [Fact]
     public async Task ReloadsWhenTheOwnersNewsChanges()
     {
+        // Arrange
         var store = new FakeSubscriptions([Daily], []);
-        var changes = new FakeOwnerChanges(OwnerId);
         await using var context = CreateContext(store);
-        context.Services.AddSingleton<IOwnerChanges>(changes);
-        context.AddCurrentUser();
-        var tab = context.Render<NewsTab>(parameters => parameters.Add(p => p.Title, "News").Add(p => p.Context,
-            new PaneViewContext([], null, default, default, OwnerId: OwnerId)));
+        var tab = RenderWatched(context, out var changes);
 
-        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Jobs));
-        await tab.InvokeAsync(() => changes.Publish(Guid.NewGuid(), ChangeTopic.News));
-        Assert.Single(store.Listed);
-
+        // Act
         await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.News));
+
+        // Assert
         Assert.Equal([OwnerId, OwnerId], store.Listed);
     }
 
     [Fact]
     public async Task SourceHelpersAreHiddenWhenNoneAreRegistered()
     {
+        // Arrange
         await using var context = CreateContext(new FakeSubscriptions([Daily], []));
         context.Services.AddSingleton<INewsSourceHelpers>(new FakeSourceHelpers([]));
 
+        // Act
         var tab = RenderSettings(context);
 
+        // Assert
         Assert.Empty(tab.FindAll(".news-helpers"));
         Assert.NotNull(tab.Find(".news-add-form"));
     }
 
     [Fact]
-    public async Task SourceHelperCandidateIsFollowedOnlyAfterItsPreviewIsConfirmed()
+    public async Task SourceHelpersListTheirChoicesWithTheFirstInputLabel()
     {
-        var store = new FakeSubscriptions([], []);
-        var helpers = new FakeSourceHelpers([new("first", "First site", "Name", "e.g. dotnet"),
-            new("second", "Second site", "Address", "https://second.example/")])
-        {
-            Candidates =
-            [
-                new("Releases", "https://second.example/releases.atom"),
-                new("Commits", "https://second.example/commits.atom"),
-                new("Internal", null, "Destination blocked: the address is not public."),
-            ],
-        };
-        await using var context = CreateContext(store);
-        context.Services.AddSingleton<INewsSourceHelpers>(helpers);
+        // Arrange
+        await using var context = CreateHelperContext(new FakeSubscriptions([], []), CandidateHelpers());
+
+        // Act
         var tab = RenderSettings(context);
 
+        // Assert
         Assert.Equal(["First site", "Second site"], tab.FindAll("#news-helper option").Select(option => option.TextContent));
         Assert.Equal("Name", tab.Find("label[for=news-helper-input]").TextContent);
+    }
+
+    [Fact]
+    public async Task ChoosingASourceHelperShowsItsPlaceholder()
+    {
+        // Arrange
+        await using var context = CreateHelperContext(new FakeSubscriptions([], []), CandidateHelpers());
+        var tab = RenderSettings(context);
+
+        // Act
         await tab.InvokeAsync(() => tab.Find("#news-helper").Change("second"));
+
+        // Assert
         Assert.Equal("https://second.example/", tab.Find("#news-helper-input").GetAttribute("placeholder"));
+    }
+
+    [Fact]
+    public async Task ResolvingASourceHelperListsItsCandidates()
+    {
+        // Arrange
+        var helpers = CandidateHelpers();
+        await using var context = CreateHelperContext(new FakeSubscriptions([], []), helpers);
+        var tab = RenderSettings(context);
+        await tab.InvokeAsync(() => tab.Find("#news-helper").Change("second"));
         await tab.InvokeAsync(() => tab.Find("#news-helper-input").Change("second.example"));
+
+        // Act
         await tab.InvokeAsync(() => tab.Find(".news-helpers-form").Submit());
 
+        // Assert
         Assert.Equal(("second", "second.example"), Assert.Single(helpers.Resolved));
         var rows = tab.FindAll(".news-helpers-candidate");
         Assert.Equal(3, rows.Count);
         Assert.Contains("Can't be followed: Destination blocked", rows[2].TextContent);
         Assert.Empty(rows[2].QuerySelectorAll("button"));
+    }
 
+    [Fact]
+    public async Task PreviewingASourceHelperCandidateFollowsNothing()
+    {
+        // Arrange
+        var store = new FakeSubscriptions([], []);
+        var helpers = CandidateHelpers();
+        await using var context = CreateHelperContext(store, helpers);
+        var tab = await RenderResolvedCandidatesAsync(context);
+
+        // Act
         await tab.InvokeAsync(() => Button(tab, "Preview Commits").Click());
+
+        // Assert
         Assert.Equal(["https://second.example/commits.atom"], helpers.Previewed);
         Assert.Contains("Commits feed", tab.Find("[aria-label='Feed preview']").TextContent);
         Assert.Empty(store.Added);
+    }
 
+    [Fact]
+    public async Task CancellingASourceHelperPreviewFollowsNothing()
+    {
+        // Arrange
+        var store = new FakeSubscriptions([], []);
+        await using var context = CreateHelperContext(store, CandidateHelpers());
+        var tab = await RenderResolvedCandidatesAsync(context);
+        await tab.InvokeAsync(() => Button(tab, "Preview Commits").Click());
+
+        // Act
         await tab.InvokeAsync(() => Button(tab, "Cancel preview").Click());
+
+        // Assert
         Assert.Empty(tab.FindAll("[aria-label='Feed preview']"));
         Assert.Contains("No feed was followed.", Text(tab));
         Assert.Empty(store.Added);
+    }
 
+    [Fact]
+    public async Task SourceHelperCandidateIsFollowedOnlyAfterItsPreviewIsConfirmed()
+    {
+        // Arrange
+        var store = new FakeSubscriptions([], []);
+        await using var context = CreateHelperContext(store, CandidateHelpers());
+        var tab = await RenderResolvedCandidatesAsync(context);
         await tab.InvokeAsync(() => Button(tab, "Preview Commits").Click());
+
+        // Act
         await tab.InvokeAsync(() => Button(tab, "Follow feed").Click());
 
+        // Assert
         Assert.Equal((OwnerId, "https://second.example/commits.atom"), Assert.Single(store.Added));
         Assert.Empty(tab.FindAll(".news-helpers-candidate, [aria-label='Feed preview']"));
+    }
+
+    private static FakeSourceHelpers CandidateHelpers() => new([new("first", "First site", "Name", "e.g. dotnet"),
+        new("second", "Second site", "Address", "https://second.example/")])
+    {
+        Candidates =
+        [
+            new("Releases", "https://second.example/releases.atom"),
+            new("Commits", "https://second.example/commits.atom"),
+            new("Internal", null, "Destination blocked: the address is not public."),
+        ],
+    };
+
+    private static BunitContext CreateHelperContext(FakeSubscriptions store, FakeSourceHelpers helpers)
+    {
+        var context = CreateContext(store);
+        context.Services.AddSingleton<INewsSourceHelpers>(helpers);
+        return context;
+    }
+
+    private static async Task<IRenderedComponent<NewsSourcesSettingsTab>> RenderResolvedCandidatesAsync(BunitContext context)
+    {
+        var tab = RenderSettings(context);
+        await tab.InvokeAsync(() => tab.Find("#news-helper").Change("second"));
+        await tab.InvokeAsync(() => tab.Find("#news-helper-input").Change("second.example"));
+        await tab.InvokeAsync(() => tab.Find(".news-helpers-form").Submit());
+        return tab;
     }
 
     [Fact]
     public async Task SourceHelperFailuresAreShownAndAlreadyFollowedPreviewsCantBeFollowed()
     {
-        var store = new FakeSubscriptions([Daily], []);
+        // Arrange
         var helpers = new FakeSourceHelpers([new("site", "Site", "Name", null)])
         {
             Failure = new FeedInputException("No feed was found with Site. Check what you entered, or follow the feed by its URL."),
         };
-        await using var context = CreateContext(store);
-        context.Services.AddSingleton<INewsSourceHelpers>(helpers);
+        await using var context = CreateHelperContext(new FakeSubscriptions([Daily], []), helpers);
         var tab = RenderSettings(context);
-
         await tab.InvokeAsync(() => tab.Find("#news-helper-input").Change("missing"));
+
+        // Act
         await tab.InvokeAsync(() => tab.Find(".news-helpers-form").Submit());
+
+        // Assert
         Assert.Contains("No feed was found with Site.", tab.Find("[role=alert]").TextContent);
         Assert.Empty(tab.FindAll(".news-helpers-candidate"));
+    }
 
-        helpers.Failure = null;
-        helpers.Candidates = [new("Daily", Daily.FeedUrl)];
-        helpers.AlreadyFollowed = true;
+    [Fact]
+    public async Task AnAlreadyFollowedSourceHelperPreviewCantBeFollowed()
+    {
+        // Arrange
+        var store = new FakeSubscriptions([Daily], []);
+        var helpers = new FakeSourceHelpers([new("site", "Site", "Name", null)])
+        {
+            Candidates = [new("Daily", Daily.FeedUrl)],
+            AlreadyFollowed = true,
+        };
+        await using var context = CreateHelperContext(store, helpers);
+        var tab = RenderSettings(context);
+        await tab.InvokeAsync(() => tab.Find("#news-helper-input").Change("daily"));
         await tab.InvokeAsync(() => tab.Find(".news-helpers-form").Submit());
+
+        // Act
         await tab.InvokeAsync(() => Button(tab, "Preview Daily").Click());
 
+        // Assert
         Assert.Contains("You already follow this feed.", tab.Find("[aria-label='Feed preview']").TextContent);
         Assert.True(Button(tab, "Follow feed").HasAttribute("disabled"));
         Assert.Empty(store.Added);

@@ -28,13 +28,16 @@ public sealed class ConnectionsTabTests
     [Fact]
     public async Task ListsNeedsAttentionFirstThenEachGroupInRegistrationOrder()
     {
+        // Arrange
         var accounts = new FakeGroup("accounts", "Accounts", "Connect an account",
             [new("work", "Work mail", "Outlook"), new("home", "Home", "Gmail", Expired)]) { HasSettings = true };
         var places = new FakeGroup("places", "Places", "Save a place", [new("7", "Cabin", "Leavenworth", Unavailable)]);
         await using var ui = CreateContext(accounts, places);
 
+        // Act
         var tab = Render(ui, ConnectionRoutes.List);
 
+        // Assert
         Assert.Equal(["Home", "Cabin"], tab.FindAll(".connections-attention li .connection-row__title").Select(title => title.TextContent));
         Assert.Equal(["./connections/accounts/home", "./connections/places/7"],
             tab.FindAll(".connections-attention a").Select(link => link.GetAttribute("href")));
@@ -53,33 +56,56 @@ public sealed class ConnectionsTabTests
     [Fact]
     public async Task HidesNeedsAttentionWhenNothingNeedsIt()
     {
+        // Arrange
         await using var ui = CreateContext(new FakeGroup("accounts", "Accounts", "Connect an account", [new("work", "Work", "Outlook")]));
 
+        // Act
         var tab = Render(ui, ConnectionRoutes.List);
 
+        // Assert
         Assert.Empty(tab.FindAll(".connections-attention"));
         Assert.Single(tab.FindAll(".connections-group__rows li"));
     }
 
     [Fact]
+    public async Task TheListOffersAddConnectionWithoutAddLinksForGroupsThatCannotAdd()
+    {
+        // Arrange
+        await using var ui = CreateChooserContext();
+
+        // Act
+        var list = Render(ui, ConnectionRoutes.List);
+
+        // Assert
+        Assert.Contains("Add connection", list.Find("a[href='./connections/add']").TextContent);
+        Assert.Empty(list.FindAll("a[href='./connections/services/add']"));
+    }
+
+    [Fact]
     public async Task AddConnectionOffersOwnerChoicesInRegistrationOrder()
     {
-        var accounts = new FakeGroup("accounts", "Accounts", "Connect an account", []) { AddDescription = "Bring in mail." };
-        var places = new FakeGroup("places", "Places", "Save a place", []) { AddDescription = "See local forecasts." };
-        var services = new FakeGroup("services", "Services", null, []) { HasSettings = true };
-        await using var ui = CreateContext(accounts, services, places);
+        // Arrange
+        await using var ui = CreateChooserContext();
         var routes = ui.Services.GetRequiredService<PaneRoutes>();
-        var list = Render(ui, ConnectionRoutes.List);
-        var start = list.Find("a[href='./connections/add']");
-        Assert.Contains("Add connection", start.TextContent);
-        Assert.Empty(list.FindAll("a[href='./connections/services/add']"));
+        var start = Render(ui, ConnectionRoutes.List).Find("a[href='./connections/add']");
+
+        // Act
         var tab = Render(ui, routes.Match(start.GetAttribute("href")![2..])!);
 
+        // Assert
         var chooser = tab.Find("[aria-labelledby=connection-chooser-title]");
         Assert.Equal(["Connect an account", "Save a place"], chooser.QuerySelectorAll("strong").Select(node => node.TextContent));
         Assert.Equal(["Bring in mail.", "See local forecasts."], chooser.QuerySelectorAll("small").Select(node => node.TextContent));
         Assert.Equal(ConnectionRoutes.Add("places"), routes.Match(chooser.QuerySelectorAll("a")[1].GetAttribute("href")![2..]));
         Assert.Contains("fromChooser=true", chooser.QuerySelectorAll("a")[1].GetAttribute("href"));
+    }
+
+    private static BunitContext CreateChooserContext()
+    {
+        var accounts = new FakeGroup("accounts", "Accounts", "Connect an account", []) { AddDescription = "Bring in mail." };
+        var places = new FakeGroup("places", "Places", "Save a place", []) { AddDescription = "See local forecasts." };
+        var services = new FakeGroup("services", "Services", null, []) { HasSettings = true };
+        return CreateContext(accounts, services, places);
     }
 
     [Fact]
@@ -102,11 +128,14 @@ public sealed class ConnectionsTabTests
     [Fact]
     public async Task WithNothingConnectedExplainsEachKindIsOptionalAndOffersEveryAddAction()
     {
+        // Arrange
         await using var ui = CreateContext(new FakeGroup("accounts", "Accounts", "Connect an account", []) { HasSettings = true },
             new FakeGroup("places", "Places", "Save a place", []));
 
+        // Act
         var tab = Render(ui, ConnectionRoutes.List);
 
+        // Assert
         var empty = tab.Find(".connections-empty");
         Assert.Equal("Nothing connected yet", empty.QuerySelector("h3")!.TextContent);
         Assert.Contains("Each kind of connection is optional.", empty.TextContent);
@@ -119,34 +148,54 @@ public sealed class ConnectionsTabTests
     [Fact]
     public async Task AFailedReloadOfAnEmptyGroupStillOffersRetry()
     {
+        // Arrange
         var accounts = new FakeGroup("accounts", "Accounts", "Connect an account", []);
         await using var ui = CreateContext(accounts, new FakeGroup("places", "Places", "Save a place", []));
         var tab = Render(ui, ConnectionRoutes.List);
-        Assert.Single(tab.FindAll(".connections-empty"));
-
+        tab.WaitForElement(".connections-empty");
         accounts.Fail = true;
+
+        // Act
         await tab.InvokeAsync(() => Changes(ui).Publish(OwnerId, FakeGroup.Topic));
 
+        // Assert
         tab.WaitForAssertion(() => Assert.Contains("Accounts are temporarily unavailable.", tab.Find("[data-group=accounts]").TextContent));
         Assert.Empty(tab.FindAll(".connections-empty"));
         Assert.Single(tab.FindAll("[data-group=accounts] button"));
     }
 
     [Fact]
-    public async Task ARefreshThatRemovesTheSelectedRowReturnsToTheList()
+    public async Task ARefreshThatKeepsTheSelectedRowStaysOnIt()
     {
+        // Arrange
         PaneDestination? navigated = null;
         var places = new FakeGroup("places", "Places", "Save a place", [new("7", "Cabin", "Leavenworth"), new("8", "Home", "Seattle")]);
         await using var ui = CreateContext(places);
         var tab = Render(ui, ConnectionRoutes.Item("places", "7"), destination => navigated = destination);
-
         places.Rows = [new("7", "Cabin", "Leavenworth")];
+
+        // Act
         await tab.InvokeAsync(() => Changes(ui).Publish(OwnerId, FakeGroup.Topic));
+
+        // Assert
         tab.WaitForAssertion(() => Assert.Single(tab.FindAll(".connections-group__rows li")));
         Assert.Null(navigated);
+    }
 
+    [Fact]
+    public async Task ARefreshThatRemovesTheSelectedRowReturnsToTheList()
+    {
+        // Arrange
+        PaneDestination? navigated = null;
+        var places = new FakeGroup("places", "Places", "Save a place", [new("7", "Cabin", "Leavenworth"), new("8", "Home", "Seattle")]);
+        await using var ui = CreateContext(places);
+        var tab = Render(ui, ConnectionRoutes.Item("places", "7"), destination => navigated = destination);
         places.Rows = [new("8", "Home", "Seattle")];
+
+        // Act
         await tab.InvokeAsync(() => Changes(ui).Publish(OwnerId, FakeGroup.Topic));
+
+        // Assert
         tab.WaitForAssertion(() => Assert.Equal(ConnectionRoutes.List, navigated));
     }
 
@@ -417,6 +466,7 @@ public sealed class ConnectionsTabTests
     [InlineData(true)]
     public async Task ADisabledRadarServiceNeedsAttentionOnlyWhenACoveredPlaceIsSaved(bool covered)
     {
+        // Arrange
         var choices = Substitute.For<IUserProviders>();
         choices.ListAsync(Arg.Any<CancellationToken>()).Returns([
             new(new("radar", "Fixture radar") { RequiresSetup = true, Capabilities = [typeof(IRadarFeature)] }, false)]);
@@ -438,7 +488,10 @@ public sealed class ConnectionsTabTests
             user.Features.AddKeyed("1", place);
         });
 
+        // Act
         var tab = Render(ui, ConnectionRoutes.List);
+
+        // Assert
         Assert.Contains("Fixture radar", tab.Find("[data-group=weather]").TextContent);
         if (covered)
         {
@@ -480,16 +533,20 @@ public sealed class ConnectionsTabTests
         Assert.Single(tab.FindAll("[role=switch]"));
     }
 
-    [Fact]
-    public async Task WeatherRowsRefreshWhenSampleWeatherIsEnabledOrItsProviderIsDisabled()
+    [Theory]
+    [InlineData(false, true, "2 saved")]
+    [InlineData(true, false, "1 saved")]
+    public async Task WeatherRowsRefreshWhenSampleWeatherIsEnabledOrItsProviderIsDisabled(bool shownBefore, bool featuresChanged,
+        string count)
     {
+        // Arrange
         var cabin = Substitute.For<IWeatherPlace>();
         cabin.Id.Returns(1);
         cabin.Name.Returns("Cabin");
         var sample = Substitute.For<IWeatherPlace>();
         sample.Name.Returns("Sample Weather Place");
         var places = Substitute.For<IUserWeatherPlaces>();
-        var showSample = false;
+        var showSample = shownBefore;
         places.ListAsync(Arg.Any<CancellationToken>()).Returns(_ =>
             Task.FromResult<IReadOnlyList<IWeatherPlace>>(showSample ? [cabin, sample] : [cabin]));
         var saved = Substitute.For<IWeatherPlaces>();
@@ -501,37 +558,49 @@ public sealed class ConnectionsTabTests
         });
         var tab = Render(ui, ConnectionRoutes.List);
         const string weather = "[data-group=weather]";
-        Assert.Equal("1 saved", tab.Find($"{weather} .connections-group__count").TextContent);
+        tab.WaitForElement($"{weather} .connections-group__count");
+        showSample = !shownBefore;
 
-        showSample = true;
-        await tab.InvokeAsync(() => Changes(ui).Publish(OwnerId, IIntegrationProviderFeatures.Changed));
+        // Act
+        await tab.InvokeAsync(() => Changes(ui).Publish(OwnerId,
+            featuresChanged ? IIntegrationProviderFeatures.Changed : IUserProviders.Changed));
+
+        // Assert
         tab.WaitForAssertion(() =>
         {
-            Assert.Contains("Sample Weather Place", tab.Find(weather).TextContent);
-            Assert.Equal("2 saved", tab.Find($"{weather} .connections-group__count").TextContent);
-        });
-
-        showSample = false;
-        await tab.InvokeAsync(() => Changes(ui).Publish(OwnerId, IUserProviders.Changed));
-        tab.WaitForAssertion(() =>
-        {
-            Assert.DoesNotContain("Sample Weather Place", tab.Find(weather).TextContent);
-            Assert.Equal("1 saved", tab.Find($"{weather} .connections-group__count").TextContent);
+            Assert.Equal(showSample, tab.Find(weather).TextContent.Contains("Sample Weather Place"));
+            Assert.Equal(count, tab.Find($"{weather} .connections-group__count").TextContent);
         });
     }
 
     [Fact]
     public async Task AFailedGroupOffersRetryWithoutHidingTheOthers()
     {
-        var failing = new FakeGroup("accounts", "Accounts", "Connect an account", [new("work", "Work", "Outlook")]) { Fail = true };
-        await using var ui = CreateContext(failing, new FakeGroup("places", "Places", "Save a place", [new("7", "Cabin", "Leavenworth")]));
+        // Arrange
+        await using var ui = CreateContext(new FakeGroup("accounts", "Accounts", "Connect an account", [new("work", "Work", "Outlook")]) { Fail = true },
+            new FakeGroup("places", "Places", "Save a place", [new("7", "Cabin", "Leavenworth")]));
 
+        // Act
         var tab = Render(ui, ConnectionRoutes.List);
 
+        // Assert
         Assert.Contains("Accounts are temporarily unavailable.", tab.Find("[data-group=accounts]").TextContent);
         Assert.Single(tab.FindAll("[data-group=places] .connections-group__rows li"));
+    }
+
+    [Fact]
+    public async Task RetryingAFailedGroupShowsItsRows()
+    {
+        // Arrange
+        var failing = new FakeGroup("accounts", "Accounts", "Connect an account", [new("work", "Work", "Outlook")]) { Fail = true };
+        await using var ui = CreateContext(failing, new FakeGroup("places", "Places", "Save a place", [new("7", "Cabin", "Leavenworth")]));
+        var tab = Render(ui, ConnectionRoutes.List);
         failing.Fail = false;
+
+        // Act
         await tab.Find("[data-group=accounts] button").ClickAsync(new());
+
+        // Assert
         tab.WaitForAssertion(() => Assert.Single(tab.FindAll("[data-group=accounts] .connections-group__rows li")));
     }
 
@@ -545,13 +614,18 @@ public sealed class ConnectionsTabTests
     [InlineData("connections/accounts/~QURE", "accounts", "ADD", false)]
     public void ConnectionRoutesRoundTripThroughPaneRoutesAndKeepTheirSettingsPaths(string path, string? group, string? item, bool add)
     {
+        // Arrange
         var routes = new PaneRoutes([new ConnectionsPaneView(), new SettingsPaneView()]);
         var destination = group is null ? add ? ConnectionRoutes.Chooser : ConnectionRoutes.List
             : add ? ConnectionRoutes.Add(group)
             : item is null ? ConnectionRoutes.Group(group)
             : ConnectionRoutes.Item(group, item);
 
-        Assert.Equal("./" + path, routes.Href(destination));
+        // Act
+        var href = routes.Href(destination);
+
+        // Assert
+        Assert.Equal("./" + path, href);
         Assert.Equal(destination, routes.Match(path));
         Assert.Equal("./" + path, ConnectionRoutes.Href(destination));
         Assert.Equal(destination, routes.Match("settings/" + path + "?accounts=connected"));
@@ -560,11 +634,14 @@ public sealed class ConnectionsTabTests
     [Fact]
     public void AnEncodedAccountAliasRoundTripsAndOnlyConnectionsPathsMatch()
     {
+        // Arrange
         var routes = new PaneRoutes([new ConnectionsPaneView(), new SettingsPaneView()]);
         var alias = ConnectionRoutes.Item("accounts", "a b/ü");
 
+        // Act
         var href = routes.Href(alias)!;
 
+        // Assert
         Assert.StartsWith("./connections/accounts/~", href);
         Assert.Equal(alias, routes.Match(href[2..]));
         Assert.Equal(alias, routes.Match("settings/" + href[2..]));

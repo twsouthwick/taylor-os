@@ -199,6 +199,7 @@ public sealed class MessagesTabTests
     [InlineData(MessageConnectionState.Disconnected, "is no longer connected")]
     public async Task ConnectionThatNeedsReconnectingIsCalledOutAndItsSavedThreadsStayListed(MessageConnectionState state, string reason)
     {
+        // Arrange
         await using var context = CreateContext(new FakeSource(new(
             [
                 new("work", "Work mail", new MessageSourceKind("Outlook"), MessageConnectionState.Connected, Now.AddMinutes(-1)),
@@ -206,8 +207,10 @@ public sealed class MessagesTabTests
             ],
             [new("mail.home.a", "home", new MessageSourceKind("Gmail"), "Dinner", 2, 2, Now.AddDays(-4), false)])));
 
+        // Act
         var tab = Render(context);
 
+        // Assert
         var notice = Text(Assert.Single(tab.FindAll("[data-state=reconnect]")));
         Assert.StartsWith($"Personal mail (Gmail) {reason}.", notice);
         Assert.Contains("Reconnect it in Accounts.", notice);
@@ -216,50 +219,93 @@ public sealed class MessagesTabTests
     }
 
     [Fact]
-    public async Task LoadFailureIsDistinctFromNoConversationsAndCanBeRetried()
+    public async Task LoadFailureIsDistinctFromNoConversations()
     {
+        // Arrange
         var source = new FakeSource(PaneMessages.Empty, new TimeoutException());
         await using var context = CreateContext(source);
 
+        // Act
         var tab = Render(context);
 
+        // Assert
         Assert.Equal("Conversations couldn't be loaded. Try again in a moment.", tab.Find("[data-state=load-failed] p").TextContent);
         Assert.Empty(tab.FindAll("[data-state=no-account]"));
         Assert.Empty(tab.FindAll("[data-state=empty]"));
+    }
 
+    [Fact]
+    public async Task LoadFailureCanBeRetried()
+    {
+        // Arrange
+        var source = new FakeSource(PaneMessages.Empty, new TimeoutException());
+        await using var context = CreateContext(source);
+        var tab = Render(context);
         source.Failure = null;
         source.Result = new([new("work", "Work mail", new MessageSourceKind("Outlook"), MessageConnectionState.Connected, Now)], []);
+
+        // Act
         await Button(tab, "Try again").ClickAsync(new());
 
+        // Assert
         Assert.Empty(tab.FindAll("[data-state=load-failed]"));
         Assert.NotNull(tab.Find("[data-state=empty]"));
         Assert.Equal(2, source.RequestedOwners.Count);
     }
 
     [Fact]
-    public async Task ReloadsWhenAnInboxSyncOrClassificationJobChangesState()
+    public async Task AnUnchangedSyncJobOrAnotherModulesJobDoesNotReload()
     {
-        var connection = new PaneMessageConnection("work", "Work mail", new MessageSourceKind("Outlook"), MessageConnectionState.Connected, Now.AddHours(-2));
-        var source = new FakeSource(new([connection], []));
+        // Arrange
+        var source = new FakeSource(new([SyncConnection], []));
         await using var context = CreateContext(source);
         var sync = Job("sync", MailJobKinds.SyncInbox, WorkItemStatus.Running);
         var tab = Render(context, [sync]);
-        Assert.Single(source.RequestedOwners);
 
+        // Act
         tab.Render(parameters => parameters.Add(t => t.Context, new PaneViewContext([sync, Job("news", NewsJobKinds.RefreshNews, WorkItemStatus.Completed)], null, default, default)));
-        Assert.Single(source.RequestedOwners);
 
-        source.Result = new([connection with { LastSyncedAtUtc = Now }],
+        // Assert
+        Assert.Single(source.RequestedOwners);
+    }
+
+    [Fact]
+    public async Task ReloadsWhenAnInboxSyncOrClassificationJobChangesState()
+    {
+        // Arrange
+        var source = new FakeSource(new([SyncConnection], []));
+        await using var context = CreateContext(source);
+        var sync = Job("sync", MailJobKinds.SyncInbox, WorkItemStatus.Running);
+        var tab = Render(context, [sync]);
+        source.Result = new([SyncConnection with { LastSyncedAtUtc = Now }],
             [new("mail.work.new", "work", new MessageSourceKind("Outlook"), "Fresh", 1, 1, Now, false)]);
+
+        // Act
         tab.Render(parameters => parameters.Add(t => t.Context, new PaneViewContext([sync with { Status = WorkItemStatus.Completed }], null, default, default)));
 
+        // Assert
         Assert.Equal(2, source.RequestedOwners.Count);
         Assert.Equal("Fresh", tab.Find(".thread-row__subject").TextContent);
         Assert.Contains("Synced just now", tab.Find(".messages-freshness").TextContent);
-
-        tab.Render(parameters => parameters.Add(t => t.Context, new PaneViewContext([Job("classify", MailJobKinds.ClassifyMessages, WorkItemStatus.Queued)], null, default, default)));
-        Assert.Equal(3, source.RequestedOwners.Count);
     }
+
+    [Fact]
+    public async Task ReloadsWhenAClassificationJobIsQueued()
+    {
+        // Arrange
+        var source = new FakeSource(new([SyncConnection], []));
+        await using var context = CreateContext(source);
+        var tab = Render(context, [Job("sync", MailJobKinds.SyncInbox, WorkItemStatus.Completed)]);
+
+        // Act
+        tab.Render(parameters => parameters.Add(t => t.Context, new PaneViewContext([Job("classify", MailJobKinds.ClassifyMessages, WorkItemStatus.Queued)], null, default, default)));
+
+        // Assert
+        Assert.Equal(2, source.RequestedOwners.Count);
+    }
+
+    private static readonly PaneMessageConnection SyncConnection =
+        new("work", "Work mail", new MessageSourceKind("Outlook"), MessageConnectionState.Connected, Now.AddHours(-2));
 
     private static readonly PaneMessages Three = new(
         [new("work", "Work mail", new MessageSourceKind("Outlook"), MessageConnectionState.Connected, Now.AddHours(-1))],
@@ -411,52 +457,109 @@ public sealed class MessagesTabTests
     }
 
     [Theory]
-    [InlineData(false, "digest-none", "No digest yet.")]
-    [InlineData(true, "digest-empty", "The last digest found no conversations in the last 7 days.")]
-    public async Task DigestAndActionViewsExplainMissingOrEmptyDigests(bool generated, string state, string message)
+    [InlineData("Digest", false, "digest-none", "No digest yet.")]
+    [InlineData("Digest", true, "digest-empty", "The last digest found no conversations in the last 7 days.")]
+    [InlineData("Action items", false, "digest-none", "No digest yet.")]
+    [InlineData("Action items", true, "digest-empty", "The last digest found no conversations in the last 7 days.")]
+    public async Task DigestAndActionViewsExplainMissingOrEmptyDigests(string view, bool generated, string state, string message)
     {
+        // Arrange
         await using var context = CreateContext(new FakeSource(OneThread), new FakeDigest(generated ? new(Now, []) : null));
         var tab = Render(context);
 
-        await Navigate(tab, "Digest");
+        // Act
+        await Navigate(tab, view);
 
+        // Assert
         Assert.Contains(message, tab.Find($"[data-state={state}]").TextContent);
         Assert.Empty(tab.FindAll(".digest-generated"));
-        await Navigate(tab, "Action items");
-        Assert.Contains(message, tab.Find($"[data-state={state}]").TextContent);
     }
 
     [Fact]
-    public async Task RefreshQueuesOneOwnerDigestJobAndFollowsItToCompletion()
+    public async Task RecentConversationsOfferNoDigestRefresh()
     {
-        var digest = new FakeDigest(null);
-        var orchestrator = new FakeOrchestrator();
-        await using var context = CreateContext(new FakeSource(OneThread), digest, orchestrator);
+        // Arrange
+        await using var context = CreateContext(new FakeSource(OneThread), new FakeDigest(null));
+
+        // Act
         var tab = Render(context);
 
+        // Assert
         Assert.Empty(tab.FindAll("button.refresh-digest"));
+    }
+
+    [Fact]
+    public async Task TheDigestViewOffersADigestRefresh()
+    {
+        // Arrange
+        await using var context = CreateContext(new FakeSource(OneThread), new FakeDigest(null));
+        var tab = Render(context);
+
+        // Act
         await Navigate(tab, "Digest");
+
+        // Assert
         Assert.Equal("Refresh digest: conversations",
             tab.Find("[aria-labelledby=messages-digest-title] button.refresh-digest").GetAttribute("aria-label"));
+    }
+
+    [Fact]
+    public async Task RefreshQueuesOneOwnerDigestJob()
+    {
+        // Arrange
+        var orchestrator = new FakeOrchestrator();
+        await using var context = CreateContext(new FakeSource(OneThread), new FakeDigest(null), orchestrator);
+        var tab = Render(context);
+        await Navigate(tab, "Digest");
+
+        // Act
         await tab.Find("button.refresh-digest").ClickAsync(new());
 
+        // Assert
         var (owner, request) = Assert.Single(orchestrator.Requests);
         Assert.Equal(OwnerId, owner);
         Assert.Equal((MailJobKinds.DigestMessages, null, "messages"), (request.Kind, request.ConnectionAlias, request.Source));
         Assert.Equal("Queued for Copilot…", tab.Find("[data-state=digest-queued]").TextContent);
         Assert.True(tab.Find("button.refresh-digest").HasAttribute("disabled"));
+    }
 
-        var queued = orchestrator.Queued!;
+    [Fact]
+    public async Task ARunningRefreshShowsThatTheDigestIsBeingBuilt()
+    {
+        // Arrange
+        var digest = new FakeDigest(null);
+        var orchestrator = new FakeOrchestrator();
+        await using var context = CreateContext(new FakeSource(OneThread), digest, orchestrator);
+        var tab = Render(context);
+        await Navigate(tab, "Digest");
+        await tab.Find("button.refresh-digest").ClickAsync(new());
+
+        // Act
         tab.Render(parameters => parameters.Add(t => t.Context,
-            new PaneViewContext([queued with { Status = WorkItemStatus.Running }], null, default, default)));
+            new PaneViewContext([orchestrator.Queued! with { Status = WorkItemStatus.Running }], null, default, default)));
+
+        // Assert
         Assert.Equal("Building your digest with Copilot…", tab.Find("[data-state=digest-running]").TextContent);
         Assert.Single(digest.RequestedOwners);
+    }
 
-        digest.Result = SavedDigest;
-        tab.Render(parameters => parameters.Add(t => t.Context,
-            new PaneViewContext([queued with { Status = WorkItemStatus.Completed, UpdatedAt = Now.AddSeconds(5) }], null, default, default)));
+    [Fact]
+    public async Task ACompletedRefreshShowsTheNewDigest()
+    {
+        // Arrange
+        var digest = new FakeDigest(null);
+        var orchestrator = new FakeOrchestrator();
+        await using var context = CreateContext(new FakeSource(OneThread), digest, orchestrator);
+        var tab = Render(context);
         await Navigate(tab, "Digest");
+        await tab.Find("button.refresh-digest").ClickAsync(new());
+        digest.Result = SavedDigest;
 
+        // Act
+        tab.Render(parameters => parameters.Add(t => t.Context,
+            new PaneViewContext([orchestrator.Queued! with { Status = WorkItemStatus.Completed, UpdatedAt = Now.AddSeconds(5) }], null, default, default)));
+
+        // Assert
         Assert.Equal(2, digest.RequestedOwners.Count);
         Assert.NotNull(tab.Find(".digest-generated"));
         Assert.False(tab.Find("button.refresh-digest").HasAttribute("disabled"));
@@ -470,12 +573,15 @@ public sealed class MessagesTabTests
     [InlineData(WorkItemStatus.Reconnect, "digest-reconnect", "Copilot returned an invalid result. Reconnect your account in Accounts, then refresh the digest. Your last digest is still shown.")]
     public async Task TheLastDigestStaysVisibleWhileARefreshRunsOrFails(WorkItemStatus status, string state, string text)
     {
+        // Arrange
         await using var context = CreateContext(new FakeSource(OneThread), new FakeDigest(SavedDigest));
         var job = Job("digest", MailJobKinds.DigestMessages, status) with { Message = "Copilot returned an invalid result.", ConnectionAlias = null };
-
         var tab = Render(context, [job]);
+
+        // Act
         await Navigate(tab, "Digest");
 
+        // Assert
         Assert.Equal(text, Text(tab.Find($"[data-state={state}]")));
         Assert.Equal(2, tab.FindAll(".digest-thread").Count);
         Assert.Equal(status is WorkItemStatus.Queued or WorkItemStatus.Running, tab.Find("button.refresh-digest").HasAttribute("disabled"));
@@ -484,6 +590,7 @@ public sealed class MessagesTabTests
     [Fact]
     public async Task TheQueuedRefreshIsForgottenOnceTheJobsListHasSeenIt()
     {
+        // Arrange
         var orchestrator = new FakeOrchestrator();
         await using var context = CreateContext(new FakeSource(OneThread), new FakeDigest(null), orchestrator);
         var tab = Render(context);
@@ -493,57 +600,85 @@ public sealed class MessagesTabTests
         tab.Render(parameters => parameters.Add(t => t.Context,
             new PaneViewContext([queued with { Status = WorkItemStatus.Completed, UpdatedAt = Now.AddSeconds(5) }], null, default, default)));
 
+        // Act
         // The job later falls out of the recent jobs list.
         tab.Render(parameters => parameters.Add(t => t.Context, new PaneViewContext([], null, default, default)));
 
+        // Assert
         Assert.Empty(tab.FindAll("[data-state=digest-queued]"));
         Assert.False(tab.Find("button.refresh-digest").HasAttribute("disabled"));
     }
 
     [Fact]
-    public async Task AFailedDigestReadIsRetriedOnTheNextUpdateAndKeepsTheLastDigest()
+    public async Task AFailedDigestReadKeepsTheLastDigest()
     {
+        // Arrange
         var digest = new FakeDigest(SavedDigest);
         await using var context = CreateContext(new FakeSource(OneThread), digest);
         var tab = Render(context);
         await Navigate(tab, "Digest");
-        var completed = Job("digest", MailJobKinds.DigestMessages, WorkItemStatus.Completed) with { ConnectionAlias = null };
-
         digest.Failure = new TimeoutException();
-        tab.Render(parameters => parameters.Add(t => t.Context, new PaneViewContext([completed], null, default, default)));
+
+        // Act
+        tab.Render(parameters => parameters.Add(t => t.Context, new PaneViewContext([CompletedDigestJob], null, default, default)));
+
+        // Assert
         Assert.Equal(2, digest.RequestedOwners.Count);
         Assert.Equal(2, tab.FindAll(".digest-thread").Count);
         Assert.Empty(tab.FindAll("[data-state=digest-load-failed]"));
+    }
 
+    [Fact]
+    public async Task AFailedDigestReadIsRetriedOnTheNextUpdateAndKeepsTheLastDigest()
+    {
+        // Arrange
+        var digest = new FakeDigest(SavedDigest);
+        await using var context = CreateContext(new FakeSource(OneThread), digest);
+        var tab = Render(context);
+        await Navigate(tab, "Digest");
+        digest.Failure = new TimeoutException();
+        tab.Render(parameters => parameters.Add(t => t.Context, new PaneViewContext([CompletedDigestJob], null, default, default)));
         digest.Failure = null;
         digest.Result = SavedDigest with { Topics = [SavedDigest.Topics[0]] };
-        tab.Render(parameters => parameters.Add(t => t.Context, new PaneViewContext([completed], null, default, default)));
 
+        // Act
+        tab.Render(parameters => parameters.Add(t => t.Context, new PaneViewContext([CompletedDigestJob], null, default, default)));
+
+        // Assert
         Assert.Equal(3, digest.RequestedOwners.Count);
         Assert.Single(tab.FindAll(".digest-thread"));
     }
+
+    private static readonly WorkItemProgress CompletedDigestJob =
+        Job("digest", MailJobKinds.DigestMessages, WorkItemStatus.Completed) with { ConnectionAlias = null };
 
     [Theory]
     [InlineData("Digest")]
     [InlineData("Action items")]
     public async Task AFirstDigestReadFailureIsAnnounced(string view)
     {
+        // Arrange
         await using var context = CreateContext(new FakeSource(OneThread), new FakeDigest(null) { Failure = new TimeoutException() });
         var tab = Render(context);
 
+        // Act
         await Navigate(tab, view);
 
+        // Assert
         Assert.Equal("The saved digest couldn't be loaded. Try again in a moment.", Text(tab.Find("[data-state=digest-load-failed][role=status]")));
     }
 
     [Fact]
     public async Task ConversationsLeftOutOfTheDigestAreCounted()
     {
+        // Arrange
         await using var context = CreateContext(new FakeSource(OneThread), new FakeDigest(SavedDigest with { OmittedThreads = 12 }));
         var tab = Render(context);
 
+        // Act
         await Navigate(tab, "Digest");
 
+        // Assert
         Assert.Equal("12 conversations aren't in this digest. A digest covers your most important and most recent conversations, up to a limit.",
             Text(tab.Find("[data-state=digest-omitted]")));
     }
@@ -637,67 +772,162 @@ public sealed class MessagesTabTests
     }
 
     [Fact]
-    public async Task DigestThreadsBeyondTheRecentListAreListedSoTheyCanBeOpened()
+    public async Task DigestThreadsBeyondTheRecentListAreReadWithoutGrowingTheRecentList()
     {
-        // The recent list shows at most 50 conversations; the digest covers up to 100.
-        var recent = Enumerable.Range(1, 50).Select(i => new PaneMessageThread($"mail.work.r{i}", "work", new MessageSourceKind("Outlook"),
-            $"Recent {i}", 1, 1, Now.AddMinutes(-i), false)).ToArray();
-        var beyond = new PaneMessageThread("mail.work.r51", "work", new MessageSourceKind("Outlook"), "Recent 51", 3, 4, Now.AddHours(-2), false);
-        var source = new FakeSource(new(OneThread.Connections, recent));
-        source.Older.Add(beyond);
-        await using var context = CreateContext(source, new FakeDigest(new(Now, [new("Work", [
-            new(recent[0].Key, "Recent 1", "First.", false, recent[0].LatestActivity),
-            new(beyond.Key, "Recent 51", "Fifty-first.", false, beyond.LatestActivity)])])
-        {
-            ActionItems = [new("a51", beyond.Key, "Recent 51", "Reply to the fifty-first", PaneActionAssignee.Me, null, beyond.LatestActivity)]
-        }));
+        // Arrange
+        var source = CreateBeyondRecentSource();
+        await using var context = CreateContext(source, new FakeDigest(BeyondRecentDigest));
 
+        // Act
         var tab = Render(context);
 
-        Assert.Equal([beyond.Key], Assert.Single(source.ReadKeys));
+        // Assert
+        Assert.Equal([BeyondRecent.Key], Assert.Single(source.ReadKeys));
         Assert.Equal(50, tab.FindAll(".thread-row").Count);
-        await Navigate(tab, "Older in digest");
-        var row = tab.Find(".older-threads .thread-row");
-        Assert.Equal("3 participants · 4 messages · 2 hours ago", Text(row.QuerySelector(".thread-facts")!));
-        await Navigate(tab, "Digest");
-        Assert.Equal(["Recent 1", "Recent 51"], tab.FindAll("button.digest-thread__open").Select(Text));
-        await Navigate(tab, "Action items");
-        Assert.Equal("Recent 51", tab.Find("button.action-thread").TextContent);
     }
 
     [Fact]
-    public async Task DoneAndDismissAreSavedForTheOwnerAndCanBeUndone()
+    public async Task DigestThreadsBeyondTheRecentListAreListedSoTheyCanBeOpened()
     {
+        // Arrange
+        await using var context = CreateContext(CreateBeyondRecentSource(), new FakeDigest(BeyondRecentDigest));
+        var tab = Render(context);
+
+        // Act
+        await Navigate(tab, "Older in digest");
+
+        // Assert
+        var row = tab.Find(".older-threads .thread-row");
+        Assert.Equal("3 participants · 4 messages · 2 hours ago", Text(row.QuerySelector(".thread-facts")!));
+    }
+
+    [Fact]
+    public async Task TheDigestLinksThreadsBeyondTheRecentList()
+    {
+        // Arrange
+        await using var context = CreateContext(CreateBeyondRecentSource(), new FakeDigest(BeyondRecentDigest));
+        var tab = Render(context);
+
+        // Act
+        await Navigate(tab, "Digest");
+
+        // Assert
+        Assert.Equal(["Recent 1", "Recent 51"], tab.FindAll("button.digest-thread__open").Select(Text));
+    }
+
+    [Fact]
+    public async Task ActionItemsLinkThreadsBeyondTheRecentList()
+    {
+        // Arrange
+        await using var context = CreateContext(CreateBeyondRecentSource(), new FakeDigest(BeyondRecentDigest));
+        var tab = Render(context);
+
+        // Act
+        await Navigate(tab, "Action items");
+
+        // Assert
+        Assert.Equal("Recent 51", tab.Find("button.action-thread").TextContent);
+    }
+
+    // The recent list shows at most 50 conversations; the digest covers up to 100.
+    private static readonly PaneMessageThread[] FiftyRecent = [.. Enumerable.Range(1, 50).Select(i => new PaneMessageThread($"mail.work.r{i}", "work",
+        new MessageSourceKind("Outlook"), $"Recent {i}", 1, 1, Now.AddMinutes(-i), false))];
+
+    private static readonly PaneMessageThread BeyondRecent =
+        new("mail.work.r51", "work", new MessageSourceKind("Outlook"), "Recent 51", 3, 4, Now.AddHours(-2), false);
+
+    private static readonly PaneMessageDigest BeyondRecentDigest = new(Now, [new("Work", [
+        new(FiftyRecent[0].Key, "Recent 1", "First.", false, FiftyRecent[0].LatestActivity),
+        new(BeyondRecent.Key, "Recent 51", "Fifty-first.", false, BeyondRecent.LatestActivity)])])
+    {
+        ActionItems = [new("a51", BeyondRecent.Key, "Recent 51", "Reply to the fifty-first", PaneActionAssignee.Me, null, BeyondRecent.LatestActivity)]
+    };
+
+    private static FakeSource CreateBeyondRecentSource()
+    {
+        var source = new FakeSource(new(OneThread.Connections, FiftyRecent));
+        source.Older.Add(BeyondRecent);
+        return source;
+    }
+
+    [Fact]
+    public async Task MarkingAnActionItemDoneSavesItForTheOwnerAndMovesItAfterTheOpenOnes()
+    {
+        // Arrange
         var digest = new FakeDigest(DigestWithActions);
         await using var context = CreateContext(new FakeSource(OneThread), digest);
         var tab = Render(context);
         await Navigate(tab, "Action items");
 
+        // Act
         await tab.Find(".action-item button.action-done").ClickAsync(new());
 
+        // Assert
         Assert.Equal((OwnerId, "a-soon", PaneActionItemState.Done), Assert.Single(digest.Marks));
-        // A done item moves after the open ones and is marked done.
         var done = tab.FindAll(".action-item")[^1];
         Assert.Equal(("done", "Approve the Q3 budget"), (done.GetAttribute("data-state"), done.QuerySelector(".action-text")?.TextContent));
         Assert.Null(done.QuerySelector("button.action-done"));
+        // Marks never queue work.
+        Assert.Single(digest.RequestedOwners);
+    }
 
+    [Fact]
+    public async Task UndoingADoneActionItemReopensIt()
+    {
+        // Arrange
+        var digest = new FakeDigest(DigestWithActions);
+        await using var context = CreateContext(new FakeSource(OneThread), digest);
+        var tab = Render(context);
+        await Navigate(tab, "Action items");
+        await tab.Find(".action-item button.action-done").ClickAsync(new());
+
+        // Act
         await tab.Find(".action-item[data-state=done] button.action-undo").ClickAsync(new());
+
+        // Assert
         Assert.Equal(("a-soon", PaneActionItemState.Open), (digest.Marks[^1].Key, digest.Marks[^1].State));
         Assert.Equal("Approve the Q3 budget", tab.Find(".action-item .action-text").TextContent);
+    }
 
+    [Fact]
+    public async Task DismissingAnActionItemSavesItAndListsItWithTheDismissedItems()
+    {
+        // Arrange
+        var digest = new FakeDigest(DigestWithActions);
+        await using var context = CreateContext(new FakeSource(OneThread), digest);
+        var tab = Render(context);
+        await Navigate(tab, "Action items");
+
+        // Act
         await tab.Find(".action-item button.action-dismiss").ClickAsync(new());
-        Assert.Equal(("a-soon", PaneActionItemState.Dismissed), (digest.Marks[^1].Key, digest.Marks[^1].State));
+
+        // Assert
+        Assert.Equal((OwnerId, "a-soon", PaneActionItemState.Dismissed), Assert.Single(digest.Marks));
         Assert.DoesNotContain("Approve the Q3 budget", tab.FindAll(".action-item-list > .action-item[data-state=open] .action-text").Select(Text));
         var dismissed = tab.Find(".dismissed-actions");
         Assert.Equal("1 dismissed item", dismissed.QuerySelector("summary")?.TextContent);
         Assert.Equal("Approve the Q3 budget", dismissed.QuerySelector(".action-text")?.TextContent);
         // A dismissed item still names its thread.
         Assert.Equal("Budget review", dismissed.QuerySelector(".action-thread")?.TextContent);
+    }
 
+    [Fact]
+    public async Task RestoringADismissedActionItemReopensIt()
+    {
+        // Arrange
+        var digest = new FakeDigest(DigestWithActions);
+        await using var context = CreateContext(new FakeSource(OneThread), digest);
+        var tab = Render(context);
+        await Navigate(tab, "Action items");
+        await tab.Find(".action-item button.action-dismiss").ClickAsync(new());
+
+        // Act
         await tab.Find(".dismissed-actions button.action-restore").ClickAsync(new());
+
+        // Assert
         Assert.Equal(("a-soon", PaneActionItemState.Open), (digest.Marks[^1].Key, digest.Marks[^1].State));
         Assert.Empty(tab.FindAll(".dismissed-actions"));
-        Assert.Equal(4, digest.Marks.Count);
+        Assert.Equal(2, digest.Marks.Count);
         // Marks never queue work.
         Assert.Single(digest.RequestedOwners);
     }
@@ -775,47 +1005,78 @@ public sealed class MessagesTabTests
     }
 
     [Fact]
-    public async Task SavedMarksAreShownAndAFailedOrStaleMarkIsReported()
+    public async Task SavedMarksAreShown()
     {
-        var digest = new FakeDigest(DigestWithActions with
-        {
-            ActionItems = [.. DigestWithActions.ActionItems.Select(item => item.Key switch
-            {
-                "a-soon" => item with { State = PaneActionItemState.Done },
-                "a-older" => item with { State = PaneActionItemState.Dismissed },
-                _ => item
-            })]
-        });
+        // Arrange
+        await using var context = CreateContext(new FakeSource(OneThread), new FakeDigest(DigestWithSavedMarks));
+        var tab = Render(context);
+
+        // Act
+        await Navigate(tab, "Action items");
+
+        // Assert
+        Assert.Equal(["open", "open", "done"], tab.FindAll(".action-item-list > .action-item").Take(3).Select(item => item.GetAttribute("data-state")!));
+        Assert.Equal("1 dismissed item", tab.Find(".dismissed-actions summary").TextContent);
+    }
+
+    [Fact]
+    public async Task AFailedMarkIsReportedAndLeavesTheItemOpen()
+    {
+        // Arrange
+        var digest = new FakeDigest(DigestWithSavedMarks) { MarkFailure = new TimeoutException() };
         await using var context = CreateContext(new FakeSource(OneThread), digest);
         var tab = Render(context);
         await Navigate(tab, "Action items");
 
-        Assert.Equal(["open", "open", "done"], tab.FindAll(".action-item-list > .action-item").Take(3).Select(item => item.GetAttribute("data-state")!));
-        Assert.Equal("1 dismissed item", tab.Find(".dismissed-actions summary").TextContent);
-
-        digest.MarkFailure = new TimeoutException();
+        // Act
         await tab.Find(".action-item button.action-done").ClickAsync(new());
+
+        // Assert
         Assert.Equal("That change couldn't be saved. Try again in a moment.", Text(Assert.Single(tab.FindAll("[data-state=action-notice][role=status]"))));
         Assert.Equal("open", tab.Find(".action-item").GetAttribute("data-state"));
+    }
 
-        digest.MarkFailure = null;
-        digest.MarkResult = false;
+    [Fact]
+    public async Task AStaleMarkIsReportedAndRereadsTheDigest()
+    {
+        // Arrange
+        var digest = new FakeDigest(DigestWithSavedMarks) { MarkResult = false };
+        await using var context = CreateContext(new FakeSource(OneThread), digest);
+        var tab = Render(context);
+        await Navigate(tab, "Action items");
+
+        // Act
         await tab.Find(".action-item button.action-done").ClickAsync(new());
+
+        // Assert
         Assert.Equal("That action item is no longer in your digest.", Text(Assert.Single(tab.FindAll("[data-state=action-notice][role=status]"))));
         Assert.Equal(2, digest.RequestedOwners.Count);
     }
 
+    private static readonly PaneMessageDigest DigestWithSavedMarks = DigestWithActions with
+    {
+        ActionItems = [.. DigestWithActions.ActionItems.Select(item => item.Key switch
+        {
+            "a-soon" => item with { State = PaneActionItemState.Done },
+            "a-older" => item with { State = PaneActionItemState.Dismissed },
+            _ => item
+        })]
+    };
+
     [Fact]
     public async Task ADigestWithOnlyDismissedItemsSaysNoneAreOpen()
     {
+        // Arrange
         await using var context = CreateContext(new FakeSource(OneThread), new FakeDigest(SavedDigest with
         {
             ActionItems = [new("a", "mail.work.budget", "Budget review", "Approve", PaneActionAssignee.Me, null, Now, PaneActionItemState.Dismissed)]
         }));
         var tab = Render(context);
 
+        // Act
         await Navigate(tab, "Action items");
 
+        // Assert
         Assert.Equal("No open action items.", tab.Find("[data-state=action-items-empty]").TextContent);
         Assert.Empty(tab.FindAll(".action-items > .action-item-list"));
     }
@@ -823,11 +1084,14 @@ public sealed class MessagesTabTests
     [Fact]
     public async Task ADigestWithoutActionItemsSaysSo()
     {
+        // Arrange
         await using var context = CreateContext(new FakeSource(OneThread), new FakeDigest(SavedDigest));
         var tab = Render(context);
 
+        // Act
         await Navigate(tab, "Action items");
 
+        // Assert
         Assert.Empty(tab.FindAll(".action-items"));
         Assert.Equal("This digest has no action items.", Text(tab.Find("[data-state=action-items-none]")));
     }
@@ -835,16 +1099,46 @@ public sealed class MessagesTabTests
     [Theory]
     [InlineData("mail.work.budget")]
     [InlineData("mail.Älvsjö mail.x/y+z=")]
-    public void ThreadRoutesCarryAnOpaqueUrlSafeKeyAndRoundTrip(string key)
+    public void ThreadRoutesCarryAnOpaqueUrlSafeKey(string key)
     {
+        // Arrange
         var routes = new PaneRoutes([new MessagesPaneView()]);
 
+        // Act
         var href = routes.Href(MessagesPaneView.Thread(key))!;
 
+        // Assert
         Assert.StartsWith("./messages/threads/", href);
         Assert.DoesNotContain(key, href);
-        Assert.Equal(MessagesPaneView.Thread(key), routes.Match(href[2..]));
-        Assert.Equal("./messages", routes.Href(new PaneDestination(MessagesPaneView.PaneId)));
+    }
+
+    [Theory]
+    [InlineData("mail.work.budget")]
+    [InlineData("mail.Älvsjö mail.x/y+z=")]
+    public void ThreadRoutesCarryAnOpaqueUrlSafeKeyAndRoundTrip(string key)
+    {
+        // Arrange
+        var routes = new PaneRoutes([new MessagesPaneView()]);
+        var href = routes.Href(MessagesPaneView.Thread(key))!;
+
+        // Act
+        var destination = routes.Match(href[2..]);
+
+        // Assert
+        Assert.Equal(MessagesPaneView.Thread(key), destination);
+    }
+
+    [Fact]
+    public void ThePaneRouteHasNoThreadSegment()
+    {
+        // Arrange
+        var routes = new PaneRoutes([new MessagesPaneView()]);
+
+        // Act
+        var href = routes.Href(new PaneDestination(MessagesPaneView.PaneId));
+
+        // Assert
+        Assert.Equal("./messages", href);
     }
 
     [Theory]
@@ -855,8 +1149,17 @@ public sealed class MessagesTabTests
     [InlineData("messages/threads/_w")]
     [InlineData("messages/threads/bWFpbC53b3JrLmJ1ZGdldA/extra")]
     [InlineData("messages/conversations/bWFpbC53b3JrLmJ1ZGdldA")]
-    public void MalformedThreadPathsAreNotRoutes(string path) =>
-        Assert.Null(new PaneRoutes([new MessagesPaneView()]).Match(path));
+    public void MalformedThreadPathsAreNotRoutes(string path)
+    {
+        // Arrange
+        var routes = new PaneRoutes([new MessagesPaneView()]);
+
+        // Act
+        var destination = routes.Match(path);
+
+        // Assert
+        Assert.Null(destination);
+    }
 
     [Fact]
     public async Task ALinkedConversationShowsItIsLoadingUntilItsReadCompletes()
@@ -1179,54 +1482,112 @@ public sealed class MessagesTabTests
         new(id, "Mail", id, status, 0, "", Now, [], [], kind, "work");
 
     [Fact]
-    public async Task InboxChangesReloadConversationsAndJobChangesRetryAFailedDigest()
+    public async Task InboxChangesReloadConversationsButNotTheDigest()
     {
+        // Arrange
         var source = new FakeSource(OneThread);
         var digest = new FakeDigest(null) { Failure = new TimeoutException() };
         var changes = new FakeOwnerChanges(OwnerId);
         await using var context = CreateContext(source, digest);
-        context.Services.AddSingleton<IOwnerChanges>(changes);
-        context.AddCurrentUser();
-        var tab = context.Render<MessagesTab>(parameters => parameters.Add(t => t.Context,
-            new PaneViewContext([], null, default, default, OwnerId: OwnerId)));
+        var tab = RenderWithChanges(context, changes);
         var (lists, digests) = (source.RequestedOwners.Count, digest.RequestedOwners.Count);
 
+        // Act
         await tab.InvokeAsync(() => changes.Publish(OwnerId, MailChangeTopics.Inbox("work")));
-        Assert.Equal((lists + 1, digests), (source.RequestedOwners.Count, digest.RequestedOwners.Count));
 
+        // Assert
+        Assert.Equal((lists + 1, digests), (source.RequestedOwners.Count, digest.RequestedOwners.Count));
+    }
+
+    [Fact]
+    public async Task InboxChangesReloadConversationsAndJobChangesRetryAFailedDigest()
+    {
+        // Arrange
+        var source = new FakeSource(OneThread);
+        var digest = new FakeDigest(null) { Failure = new TimeoutException() };
+        var changes = new FakeOwnerChanges(OwnerId);
+        await using var context = CreateContext(source, digest);
+        var tab = RenderWithChanges(context, changes);
+        var (lists, digests) = (source.RequestedOwners.Count, digest.RequestedOwners.Count);
+        digest.Failure = null;
+
+        // Act
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Jobs));
+
+        // Assert
+        Assert.Equal((lists, digests + 1), (source.RequestedOwners.Count, digest.RequestedOwners.Count));
+    }
+
+    [Fact]
+    public async Task OnceTheDigestLoadedJobChangesAloneDontRereadIt()
+    {
+        // Arrange
+        var source = new FakeSource(OneThread);
+        var digest = new FakeDigest(null) { Failure = new TimeoutException() };
+        var changes = new FakeOwnerChanges(OwnerId);
+        await using var context = CreateContext(source, digest);
+        var tab = RenderWithChanges(context, changes);
         digest.Failure = null;
         await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Jobs));
-        Assert.Equal((lists + 1, digests + 1), (source.RequestedOwners.Count, digest.RequestedOwners.Count));
+        var digests = digest.RequestedOwners.Count;
 
-        // Once the digest loaded, job changes alone don't re-read it.
+        // Act
         await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Jobs));
-        Assert.Equal(digests + 1, digest.RequestedOwners.Count);
+
+        // Assert
+        Assert.Equal(digests, digest.RequestedOwners.Count);
+    }
+
+    [Fact]
+    public async Task AccountChangesDiscardPreviouslyVisibleDigestWhileItReloads()
+    {
+        // Arrange
+        var source = new FakeSource(OneThread);
+        var digest = new FakeDigest(DigestWithActions);
+        var changes = new FakeOwnerChanges(OwnerId);
+        await using var context = CreateContext(source, digest);
+        var tab = RenderWithChanges(context, changes);
+        await Navigate(tab, "Action items");
+        tab.WaitForElement(".action-item");
+        digest.PendingRead = new TaskCompletionSource<PaneMessageDigest?>(TaskCreationOptions.RunContinuationsAsynchronously).Task;
+
+        // Act
+        await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Account("work")));
+
+        // Assert
+        Assert.Empty(tab.FindAll(".action-item"));
+        Assert.Equal(2, source.RequestedOwners.Count);
+        Assert.Equal(2, digest.RequestedOwners.Count);
     }
 
     [Fact]
     public async Task AccountChangesDiscardPreviouslyVisibleDigestEvenIfTheReloadFails()
     {
-        var source = new FakeSource(OneThread);
+        // Arrange
         var digest = new FakeDigest(DigestWithActions);
         var changes = new FakeOwnerChanges(OwnerId);
-        await using var context = CreateContext(source, digest);
-        context.Services.AddSingleton<IOwnerChanges>(changes);
-        context.AddCurrentUser();
-        var tab = context.Render<MessagesTab>(parameters => parameters.Add(t => t.Context,
-            new PaneViewContext([], null, default, default, OwnerId: OwnerId)));
+        await using var context = CreateContext(new FakeSource(OneThread), digest);
+        var tab = RenderWithChanges(context, changes);
         await Navigate(tab, "Action items");
-        Assert.NotEmpty(tab.FindAll(".action-item"));
-
+        tab.WaitForElement(".action-item");
         var pending = new TaskCompletionSource<PaneMessageDigest?>(TaskCreationOptions.RunContinuationsAsynchronously);
         digest.PendingRead = pending.Task;
         await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Account("work")));
 
-        Assert.Empty(tab.FindAll(".action-item"));
-        Assert.Equal(2, source.RequestedOwners.Count);
-        Assert.Equal(2, digest.RequestedOwners.Count);
+        // Act
         pending.SetException(new TimeoutException());
+
+        // Assert
         tab.WaitForAssertion(() => Assert.Single(tab.FindAll("[data-state=digest-load-failed]")));
         Assert.Empty(tab.FindAll(".action-item"));
+    }
+
+    private static IRenderedComponent<MessagesTab> RenderWithChanges(BunitContext context, FakeOwnerChanges changes)
+    {
+        context.Services.AddSingleton<IOwnerChanges>(changes);
+        context.AddCurrentUser();
+        return context.Render<MessagesTab>(parameters => parameters.Add(t => t.Context,
+            new PaneViewContext([], null, default, default, OwnerId: OwnerId)));
     }
 
     private static BunitContext CreateContext(FakeSource source, FakeDigest? digest = null, FakeOrchestrator? orchestrator = null)

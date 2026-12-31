@@ -15,48 +15,60 @@ public sealed class PaneWatchTests
 {
     private static readonly Guid Owner = Guid.NewGuid();
 
-    [Fact]
-    public async Task ReloadsOnlyForTheWatchedTopicsOfTheContextsOwner()
+    // A connection's change also reaches a watch on every connection of that topic, and the pane re-renders.
+    public static TheoryData<bool, ChangeTopic, int> Publications => new()
     {
+        { false, CalendarChangeTopics.Calendar(), 0 },
+        { true, MailChangeTopics.Inbox(), 0 },
+        { true, ChangeTopic.Jobs, 0 },
+        { true, CalendarChangeTopics.Calendar("work"), 1 },
+        { true, ChangeTopic.Account("work"), 1 },
+    };
+
+    [Theory]
+    [MemberData(nameof(Publications))]
+    public async Task ReloadsOnlyForTheWatchedTopicsOfTheContextsOwner(bool sameOwner, ChangeTopic topic, int reloads)
+    {
+        // Arrange
         var changes = new FakeOwnerChanges(Owner);
         await using var context = CreateContext(changes);
         var pane = Render(context, Owner, [CalendarChangeTopics.Calendar(), ChangeTopic.Account()]);
 
-        await Publish(pane, changes, Guid.NewGuid(), CalendarChangeTopics.Calendar());
-        await Publish(pane, changes, Owner, MailChangeTopics.Inbox());
-        await Publish(pane, changes, Owner, ChangeTopic.Jobs);
-        Assert.Equal(0, pane.Instance.Reloads);
+        // Act
+        await Publish(pane, changes, sameOwner ? Owner : Guid.NewGuid(), topic);
 
-        // A connection's change also reaches a watch on every connection of that topic, and the pane re-renders.
-        await Publish(pane, changes, Owner, CalendarChangeTopics.Calendar("work"));
-        Assert.Equal(1, pane.Instance.Reloads);
-        Assert.Equal("1", pane.Find("output").TextContent);
-        await Publish(pane, changes, Owner, ChangeTopic.Account("work"));
-        Assert.Equal(2, pane.Instance.Reloads);
+        // Assert
+        Assert.Equal(reloads, pane.Instance.Reloads);
+        Assert.Equal(reloads.ToString(), pane.Find("output").TextContent);
     }
 
     [Fact]
     public async Task ChangesDuringAReloadRunOneMoreReload()
     {
+        // Arrange
         var changes = new FakeOwnerChanges(Owner);
         await using var context = CreateContext(changes);
         var pane = Render(context, Owner, [ChangeTopic.News]);
         var first = new TaskCompletionSource();
         pane.Instance.Next = first.Task;
-
         await Publish(pane, changes, Owner, ChangeTopic.News);
         pane.Instance.Next = null;
         await Publish(pane, changes, Owner, ChangeTopic.News);
         await Publish(pane, changes, Owner, ChangeTopic.News);
-        Assert.Equal(1, pane.Instance.Reloads);
+        var reloadsWhileBusy = pane.Instance.Reloads;
 
+        // Act
         await pane.InvokeAsync(first.SetResult);
+
+        // Assert
+        Assert.Equal(1, reloadsWhileBusy);
         pane.WaitForAssertion(() => Assert.Equal(2, pane.Instance.Reloads));
     }
 
     [Fact]
     public async Task AReloadFailureReachesTheErrorBoundary()
     {
+        // Arrange
         var changes = new FakeOwnerChanges(Owner);
         await using var context = CreateContext(changes);
         var boundary = context.Render<ErrorBoundary>(parameters => parameters
@@ -76,36 +88,58 @@ public sealed class PaneWatchTests
             })
             .Add(b => b.ErrorContent, error => builder => builder.AddContent(0, $"Failed: {error.Message}")));
 
+        // Act
         await boundary.InvokeAsync(() => changes.Publish(Owner, ChangeTopic.News));
 
+        // Assert
         boundary.WaitForAssertion(() => Assert.Equal("Failed: Unexpected.", boundary.Markup));
     }
 
     [Fact]
     public async Task DisposingThePaneStopsWatching()
     {
+        // Arrange
         var changes = new FakeOwnerChanges(Owner);
         await using var context = CreateContext(changes);
-        var pane = Render(context, Owner, [MailChangeTopics.Inbox(), ChangeTopic.Account()]);
-        var instance = pane.Instance;
-        Assert.Equal(2, changes.ActiveCallbacks);
+        var instance = Render(context, Owner, [MailChangeTopics.Inbox(), ChangeTopic.Account()]).Instance;
+        var watching = changes.ActiveCallbacks;
 
+        // Act
         await context.DisposeComponentsAsync();
 
+        // Assert
+        Assert.Equal(2, watching);
         Assert.True(instance.Disposed);
         Assert.Equal(0, changes.ActiveCallbacks);
+    }
+
+    [Fact]
+    public async Task AChangeAfterDisposalDoesNotReloadThePane()
+    {
+        // Arrange
+        var changes = new FakeOwnerChanges(Owner);
+        await using var context = CreateContext(changes);
+        var instance = Render(context, Owner, [MailChangeTopics.Inbox(), ChangeTopic.Account()]).Instance;
+        await context.DisposeComponentsAsync();
+
+        // Act
         changes.Publish(Owner, MailChangeTopics.Inbox());
+
+        // Assert
         Assert.Equal(0, instance.Reloads);
     }
 
     [Fact]
     public async Task WithoutAnOwnerNothingIsWatched()
     {
+        // Arrange
         var changes = new FakeOwnerChanges(Owner);
         await using var context = CreateContext(changes);
 
+        // Act
         Render(context, null, [ChangeTopic.Jobs]);
 
+        // Assert
         Assert.Empty(changes.Watches);
     }
 

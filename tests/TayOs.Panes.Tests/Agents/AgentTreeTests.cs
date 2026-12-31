@@ -108,6 +108,7 @@ public sealed class AgentTreeTests
     [Fact]
     public async Task AnArchivedPinExplainsItselfBeforeItsSubagentsProblems()
     {
+        // Arrange
         await using var ui = CreateContext(out _);
         var missing = new AgentSubagentState(new("gone", "Gone.", "news.digest", "1") { BuiltInFingerprint = "old" }, null,
             AgentSubagentStatus.NeedsReview, []) { Unavailable = true };
@@ -115,8 +116,11 @@ public sealed class AgentTreeTests
             AgentSubagentStatus.NeedsReview, [missing]) { Unavailable = true };
         var draft = new PrivateAgentDraft(Guid.NewGuid(), 1, "Parent", "Delegate.", []);
         PrivateAgentCard card = new(draft, false, []) { Subagents = [archived] };
+
+        // Act
         var tree = Render(ui, AgentTrees.ForPrivate(card, [card]));
 
+        // Assert
         var reason = Item(tree, "Helper").QuerySelector(":scope > .agent-tree__node .agent-tree__reason")!.TextContent;
         Assert.StartsWith("This agent is archived or its pinned revision is unavailable.", reason, StringComparison.Ordinal);
         Assert.Contains("A subagent needs review.", reason);
@@ -125,94 +129,199 @@ public sealed class AgentTreeTests
     [Fact]
     public async Task ClickingOrActivatingABranchOpensAndClosesIt()
     {
+        // Arrange
         await using var ui = CreateContext(out _);
         var card = Card();
         var tree = Render(ui, AgentTrees.ForPrivate(card, Agents(card)));
 
+        // Act
         await Item(tree, "Level one").ClickAsync(new());
+
+        // Assert
         Assert.Equal("false", Item(tree, "Level one").GetAttribute("aria-expanded"));
         Assert.Equal("true", Item(tree, "Weekly review").GetAttribute("aria-expanded"));
         Assert.Equal("0", Item(tree, "Level one").GetAttribute("tabindex"));
+    }
+
+    [Fact]
+    public async Task ClickingAClosedBranchOpensIt()
+    {
+        // Arrange
+        await using var ui = CreateContext(out _);
+        var card = Card();
+        var tree = Render(ui, AgentTrees.ForPrivate(card, Agents(card)));
         await Item(tree, "Level one").ClickAsync(new());
+
+        // Act
+        await Item(tree, "Level one").ClickAsync(new());
+
+        // Assert
         Assert.Equal("true", Item(tree, "Level one").GetAttribute("aria-expanded"));
     }
 
     [Fact]
     public async Task RestoringASelectionInsideACollapsedBranchShowsAndFocusesIt()
     {
+        // Arrange
         await using var ui = CreateContext(out _);
         var card = Card();
         var data = AgentTrees.ForPrivate(card, Agents(card));
         var tree = Render(ui, data);
         await Item(tree, "Level one").ClickAsync(new());
-        Assert.DoesNotContain(tree.FindAll("[role=treeitem]"), item => Title(item) == "Level two");
 
+        // Act
         tree.Render(parameters => parameters.Add(c => c.Model, data with { Selected = data.Root.Children[0].Children[0].Key }));
 
+        // Assert
         Assert.Equal("true", Item(tree, "Level one").GetAttribute("aria-expanded"));
         Assert.Equal("0", Item(tree, "Level two").GetAttribute("tabindex"));
-        tree.Render(parameters => parameters.Add(c => c.Model, data with { Selected = data.Root.Children[0].Children[0].Key }));
+    }
+
+    [Fact]
+    public async Task RenderingTheSameSelectionAgainKeepsABranchTheUserClosedClosed()
+    {
+        // Arrange
+        await using var ui = CreateContext(out _);
+        var card = Card();
+        var data = AgentTrees.ForPrivate(card, Agents(card));
+        var selected = data with { Selected = data.Root.Children[0].Children[0].Key };
+        var tree = Render(ui, data);
         await Item(tree, "Level one").ClickAsync(new());
-        tree.Render(parameters => parameters.Add(c => c.Model, data with { Selected = data.Root.Children[0].Children[0].Key }));
+        tree.Render(parameters => parameters.Add(c => c.Model, selected));
+        tree.Render(parameters => parameters.Add(c => c.Model, selected));
+        await Item(tree, "Level one").ClickAsync(new());
+
+        // Act
+        tree.Render(parameters => parameters.Add(c => c.Model, selected));
+
+        // Assert
         Assert.Equal("false", Item(tree, "Level one").GetAttribute("aria-expanded"));
     }
 
     [Fact]
-    public async Task ArrowKeysMoveFocusAndExpandOrCollapseNodes()
+    public async Task OnlyTheRootIsATabStopAtFirst()
     {
+        // Arrange
+        await using var ui = CreateContext(out _);
+        var card = Card();
+
+        // Act
+        var tree = Render(ui, AgentTrees.ForPrivate(card, Agents(card)));
+
+        // Assert
+        Assert.Equal("0", Item(tree, "Weekly review").GetAttribute("tabindex"));
+        Assert.Single(tree.FindAll("[role=treeitem][tabindex='0']"));
+    }
+
+    // Each setup step is "Title>Key".
+    [Theory]
+    [InlineData("Level one", "Weekly review", "ArrowDown")]
+    [InlineData("Mail triage", "Level one", "ArrowDown", "Weekly review>ArrowDown", "Level one>ArrowLeft")]
+    [InlineData("Weekly review", "Mail triage", "ArrowLeft", "Weekly review>ArrowDown", "Level one>ArrowLeft", "Level one>ArrowDown")]
+    [InlineData("News digest", "Weekly review", "End")]
+    [InlineData("Weekly review", "News digest", "Home", "Weekly review>End")]
+    [InlineData("Level two", "Level one", "ArrowRight", "Weekly review>ArrowDown")]
+    public async Task ArrowKeysMoveFocusAndExpandOrCollapseNodes(string expected, string node, string key, params string[] setup)
+    {
+        // Arrange
         await using var ui = CreateContext(out var module);
         var card = Card();
         var tree = Render(ui, AgentTrees.ForPrivate(card, Agents(card)));
+        await Keys(tree, setup);
 
-        Assert.Equal("0", Item(tree, "Weekly review").GetAttribute("tabindex"));
+        // Act
+        await Key(tree, node, key);
+
+        // Assert
+        Assert.Equal("0", Item(tree, expected).GetAttribute("tabindex"));
         Assert.Single(tree.FindAll("[role=treeitem][tabindex='0']"));
-
-        await Key(tree, "Weekly review", "ArrowDown");
-        Assert.Equal("0", Item(tree, "Level one").GetAttribute("tabindex"));
-        Assert.Equal("-1", Item(tree, "Weekly review").GetAttribute("tabindex"));
         Assert.Contains(module.Invocations, invocation => invocation.Identifier == "focusActive");
+    }
 
+    [Fact]
+    public async Task ArrowLeftCollapsesAnOpenBranchAndSaysHowManySubagentsAreHidden()
+    {
+        // Arrange
+        await using var ui = CreateContext(out _);
+        var card = Card();
+        var tree = Render(ui, AgentTrees.ForPrivate(card, Agents(card)));
+        await Keys(tree, ["Weekly review>ArrowDown"]);
+
+        // Act
         await Key(tree, "Level one", "ArrowLeft");
+
+        // Assert
         var collapsed = Item(tree, "Level one");
         Assert.Equal("false", collapsed.GetAttribute("aria-expanded"));
         Assert.Contains("Collapsed: 5 subagents hidden.", Details(collapsed));
         Assert.DoesNotContain(tree.FindAll("[role=treeitem]"), item => Title(item) == "Level two");
+    }
 
-        await Key(tree, "Level one", "ArrowDown");
-        Assert.Equal("0", Item(tree, "Mail triage").GetAttribute("tabindex"));
-        await Key(tree, "Mail triage", "ArrowLeft");
-        Assert.Equal("0", Item(tree, "Weekly review").GetAttribute("tabindex"));
+    [Fact]
+    public async Task ArrowRightExpandsACollapsedBranch()
+    {
+        // Arrange
+        await using var ui = CreateContext(out _);
+        var card = Card();
+        var tree = Render(ui, AgentTrees.ForPrivate(card, Agents(card)));
+        await Keys(tree, ["Weekly review>ArrowDown", "Level one>ArrowLeft"]);
 
-        await Key(tree, "Weekly review", "End");
-        Assert.Equal("0", Item(tree, "News digest").GetAttribute("tabindex"));
-        await Key(tree, "News digest", "Home");
-        Assert.Equal("0", Item(tree, "Weekly review").GetAttribute("tabindex"));
-
-        await Key(tree, "Weekly review", "ArrowDown");
+        // Act
         await Key(tree, "Level one", "ArrowRight");
+
+        // Assert
         Assert.Equal("true", Item(tree, "Level one").GetAttribute("aria-expanded"));
-        await Key(tree, "Level one", "ArrowRight");
-        Assert.Equal("0", Item(tree, "Level two").GetAttribute("tabindex"));
+    }
 
+    [Fact]
+    public async Task ClickingTheChevronCollapsesTheBranchAndMovesHiddenFocusToIt()
+    {
+        // Arrange
+        await using var ui = CreateContext(out _);
+        var card = Card();
+        var tree = Render(ui, AgentTrees.ForPrivate(card, Agents(card)));
+        await Keys(tree, ["Weekly review>ArrowDown", "Level one>ArrowRight"]);
+
+        // Act
         await Item(tree, "Weekly review").QuerySelector(".agent-tree__chevron")!.ClickAsync(new());
+
+        // Assert
         Assert.Equal("false", Item(tree, "Weekly review").GetAttribute("aria-expanded"));
         Assert.Single(tree.FindAll("[role=treeitem]"));
         Assert.Equal("0", Item(tree, "Weekly review").GetAttribute("tabindex"));
+    }
+
+    [Fact]
+    public async Task EnterOpensACollapsedBranch()
+    {
+        // Arrange
+        await using var ui = CreateContext(out _);
+        var card = Card();
+        var tree = Render(ui, AgentTrees.ForPrivate(card, Agents(card)));
+        await Item(tree, "Weekly review").QuerySelector(".agent-tree__chevron")!.ClickAsync(new());
+
+        // Act
         await Key(tree, "Weekly review", "Enter");
+
+        // Assert
         Assert.Equal(9, tree.FindAll("[role=treeitem]").Count);
     }
 
     [Fact]
     public async Task ABuiltInAgentIsOneNodeWithItsSelectedSources()
     {
+        // Arrange
         await using var ui = CreateContext(out _);
         var card = new BuiltInAgentCard("plugin.brief", "2", "Brief", "Summarize sources.",
             [
                 new("plugin.feed", "Feed reader", "Read feed.", true, [new("feed-1", "Selected feed")]),
                 new("plugin.mail", "Mail", "Read mail.", false, [new("inbox", "Inbox")]),
             ], 1);
+
+        // Act
         var tree = Render(ui, AgentTrees.ForBuiltIn(card, new Dictionary<string, string> { ["plugin.feed"] = "feed-1" }));
 
+        // Assert
         var node = Assert.Single(tree.FindAll("[role=treeitem]"));
         Assert.Null(node.GetAttribute("aria-expanded"));
         Assert.Equal("Brief", Title(node));
@@ -225,11 +334,15 @@ public sealed class AgentTreeTests
     [Fact]
     public async Task APrivateAgentWithoutSubagentsIsOneCurrentNode()
     {
+        // Arrange
         await using var ui = CreateContext(out _);
         var draft = new PrivateAgentDraft(Guid.NewGuid(), 1, "Solo", "Work alone.", []);
         PrivateAgentCard card = new(draft, false, []);
+
+        // Act
         var tree = Render(ui, AgentTrees.ForPrivate(card, [card]));
 
+        // Assert
         var node = Assert.Single(tree.FindAll("[role=treeitem]"));
         Assert.Equal("Current", Status(node));
         Assert.Contains("No sources", Details(node));
@@ -238,14 +351,18 @@ public sealed class AgentTreeTests
     [Fact]
     public async Task NoEditorButtonWhenTheAgentHoldingThePinIsArchivedOrMissing()
     {
+        // Arrange
         await using var ui = CreateContext(out _);
         var card = Card();
         var levelOne = Agents(card).Single(agent => agent.Draft.Title == "Level one");
+
+        // Act
         var tree = Render(ui, AgentTrees.ForPrivate(card with { Archived = true }, [levelOne with { Archived = true }]) with
         {
             OnEdit = EventCallback.Factory.Create<Guid>(this, _ => { }),
         });
 
+        // Assert
         Assert.Empty(tree.FindAll(".agent-tree__edit"));
     }
 
@@ -320,6 +437,15 @@ public sealed class AgentTreeTests
 
     private static Task Key(IRenderedComponent<AgentTree> tree, string title, string key) =>
         Item(tree, title).KeyDownAsync(new KeyboardEventArgs { Key = key });
+
+    private static async Task Keys(IRenderedComponent<AgentTree> tree, string[] steps)
+    {
+        foreach (var step in steps)
+        {
+            var parts = step.Split('>');
+            await Key(tree, parts[0], parts[1]);
+        }
+    }
 
     private static IElement Item(IRenderedComponent<AgentTree> tree, string title) =>
         tree.FindAll("[role=treeitem]").First(item => Title(item) == title);

@@ -15,18 +15,11 @@ namespace TayOs.Panes.Tests.Accounts;
 public sealed class AccountConnectionsTests
 {
     [Fact]
-    public async Task AnUnreadableAccountCountsAsConfiguredAndAppearsInConnectionsAsNeedingReconnect()
+    public async Task AnUnreadableAccountAppearsInConnectionsAsNeedingReconnect()
     {
         // Arrange
         using var services = new ServiceCollection().BuildServiceProvider();
-        var user = new TestCurrentUser(Guid.NewGuid(), services);
-        var provider = new AccountProviderKind("test", "Test account");
-        var account = Substitute.For<IConnectedAccount>();
-        account.Alias.Returns("saved");
-        account.Provider.Returns(provider);
-        account.DisplayName.Returns("Saved account");
-        account.Features.Returns(new FeatureCollection { [typeof(AccountGrantUnreadable)] = new AccountGrantUnreadable(MailAccountAccess.Read) });
-        user.Features.SetKeyed(account.Alias, account);
+        var user = UserWithUnreadableAccount(services);
         var providers = new AccountPaneProviders(new Dictionary<string, AccountProvider>());
 
         // Act
@@ -36,13 +29,28 @@ public sealed class AccountConnectionsTests
         var row = Assert.Single(rows.Rows);
         Assert.Equal("saved", row.Id);
         Assert.Equal("Needs reconnect", row.Attention?.Label);
-        Assert.True(await new AccountsSection(providers).ConfiguredWhen.ReadAsync(
-            user, Substitute.For<IPaneFailures>(), NullLogger.Instance, default));
+    }
+
+    [Fact]
+    public async Task AnUnreadableAccountCountsAsConfigured()
+    {
+        // Arrange
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var user = UserWithUnreadableAccount(services);
+        var providers = new AccountPaneProviders(new Dictionary<string, AccountProvider>());
+
+        // Act
+        var configured = await new AccountsSection(providers).ConfiguredWhen.ReadAsync(
+            user, Substitute.For<IPaneFailures>(), NullLogger.Instance, default);
+
+        // Assert
+        Assert.True(configured);
     }
 
     [Fact]
     public async Task ReadsKeyedAccountsAndDistinguishesRecoveryReasons()
     {
+        // Arrange
         using var services = new ServiceCollection().BuildServiceProvider();
         var user = new TestCurrentUser(Guid.NewGuid(), services);
         var oauth = new AccountProviderKind("oauth", "OAuth account");
@@ -72,14 +80,28 @@ public sealed class AccountConnectionsTests
         var job = new WorkItemProgress("job", "fixture", "Sync", WorkItemStatus.Reconnect, 0, "",
             DateTimeOffset.UnixEpoch, [], [], ConnectionAlias: "mail");
 
+        // Act
         var rows = (await group.ReadAsync(user, new([job], null, default, default), CancellationToken.None))
             .Rows.ToDictionary(row => row.Id);
 
+        // Assert
         Assert.Equal("mail title", rows["mail"].Title);
         Assert.Equal(oauth.Label, rows["mail"].Subtitle);
         Assert.Equal("Reconnect needed", rows["mail"].Attention?.Label);
         Assert.Equal("Update credentials", rows["server"].Attention?.Label);
         Assert.Equal("Provider unavailable", rows["unavailable"].Attention?.Label);
         Assert.Null(rows["healthy"].Attention);
+    }
+
+    private static TestCurrentUser UserWithUnreadableAccount(IServiceProvider services)
+    {
+        var user = new TestCurrentUser(Guid.NewGuid(), services);
+        var account = Substitute.For<IConnectedAccount>();
+        account.Alias.Returns("saved");
+        account.Provider.Returns(new AccountProviderKind("test", "Test account"));
+        account.DisplayName.Returns("Saved account");
+        account.Features.Returns(new FeatureCollection { [typeof(AccountGrantUnreadable)] = new AccountGrantUnreadable(MailAccountAccess.Read) });
+        user.Features.SetKeyed(account.Alias, account);
+        return user;
     }
 }

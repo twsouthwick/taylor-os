@@ -15,6 +15,7 @@ public sealed class NewsConnectionsTests
     [Fact]
     public async Task MatchesSettingsAttentionToFollowedFeedKeys()
     {
+        // Arrange
         var subscriptions = Substitute.For<INewsSubscriptionStore>();
         var owner = Guid.NewGuid();
         var user = new TestCurrentUser(owner, new FakeOwnerChanges(owner));
@@ -37,9 +38,11 @@ public sealed class NewsConnectionsTests
         var publicFeed = AddFeed("Public feed");
         subscriptions.ListAsync(CancellationToken.None).Returns([privateFeed, publicFeed]);
 
+        // Act
         var rows = (await new NewsConnections().ReadAsync(user, new([], null, default, default), CancellationToken.None))
             .Rows.ToDictionary(row => row.Id);
 
+        // Assert
         Assert.Equal("Private feed", rows[privateFeed.Id.ToString("D")].Title);
         Assert.Equal("feeds.example.org", rows[privateFeed.Id.ToString("D")].Subtitle);
         Assert.Equal("Sign-in required", rows[privateFeed.Id.ToString("D")].Attention?.Label);
