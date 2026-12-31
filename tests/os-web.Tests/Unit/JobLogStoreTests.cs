@@ -31,6 +31,8 @@ public sealed class JobLogStoreTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         await using var attempt = first.GetRequiredService<JobLogStore>().StartAttempt(job, timeout.Token);
         await LogAsync(changes, job, () => attempt.LogInformation("Started."), timeout.Token);
+        // An earlier read must not leave the other replica with a stale copy of the log.
+        await reader.ReadAsync(job.Id.ToString(), default);
         await LogAsync(changes, job, () => attempt.LogWarning(new InvalidOperationException("private diagnostic"), "HTTP {StatusCode}.", 503),
             timeout.Token);
 
@@ -41,6 +43,28 @@ public sealed class JobLogStoreTests
         Assert.Equal(["Started.", "HTTP 503."], lines.Select(line => line.Message));
         Assert.Equal(["Information", "Warning"], lines.Select(line => line.Level));
         Assert.Equal(TimeSpan.FromHours(1), Assert.Single(distributed.Entries).Value.Options.AbsoluteExpirationRelativeToNow);
+    }
+
+    [Fact]
+    public async Task TheOwnersReaderSeesTheFirstEntryBeforeAnotherIsLogged()
+    {
+        // Arrange
+        var distributed = new InMemoryDistributedCache();
+        var job = new JobSnapshot { Id = Guid.NewGuid(), OwnerId = Guid.NewGuid(), Attempts = 1 };
+        await using var first = CreateReplica(distributed);
+        await using var second = CreateReplica(distributed, first.GetRequiredService<IDataProtectionProvider>());
+        var ownersQueue = Substitute.For<IJobQueue>();
+        ownersQueue.GetAsync(job.Id, default).Returns(job);
+        var reader = new JobLogReader(ownersQueue, second.GetRequiredService<JobLogStore>());
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await using var attempt = first.GetRequiredService<JobLogStore>().StartAttempt(job, timeout.Token);
+        await LogAsync(first.GetRequiredService<OwnerChanges>(), job, () => attempt.LogInformation("Started."), timeout.Token);
+
+        // Act
+        var lines = await reader.ReadAsync(job.Id.ToString(), default);
+
+        // Assert
+        Assert.Equal("Started.", Assert.Single(lines).Message);
     }
 
     [Fact]
