@@ -24,9 +24,13 @@ namespace TayOs.Tests;
 [Trait("Category", "Unit")]
 public sealed class ServiceDefaultsTests
 {
-    [Fact]
-    public async Task ReadinessReturnsOnlyAggregateStatusWhileLivenessIgnoresDependencies()
+    [Theory]
+    [InlineData("/alive", HttpStatusCode.OK, "Healthy")]
+    [InlineData("/health", HttpStatusCode.ServiceUnavailable, "Unhealthy")]
+    public async Task ReadinessReturnsOnlyAggregateStatusWhileLivenessIgnoresDependencies(
+        string path, HttpStatusCode expectedStatus, string expectedBody)
     {
+        // Arrange
         var builder = CreateBuilder();
         builder.AddServiceDefaults();
         builder.Services.AddHealthChecks().AddCheck("dependency", () => HealthCheckResult.Unhealthy("synthetic private detail"));
@@ -35,13 +39,13 @@ public sealed class ServiceDefaultsTests
         app.MapDefaultEndpoints();
         await app.StartAsync();
         using var client = app.GetTestClient();
-        using var live = await client.GetAsync("/alive");
-        using var ready = await client.GetAsync("/health");
 
-        Assert.Equal(HttpStatusCode.OK, live.StatusCode);
-        Assert.Equal("Healthy", await live.Content.ReadAsStringAsync());
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, ready.StatusCode);
-        Assert.Equal("Unhealthy", await ready.Content.ReadAsStringAsync());
+        // Act
+        using var response = await client.GetAsync(path);
+
+        // Assert
+        Assert.Equal(expectedStatus, response.StatusCode);
+        Assert.Equal(expectedBody, await response.Content.ReadAsStringAsync());
     }
 
     [Fact]
@@ -76,6 +80,7 @@ public sealed class ServiceDefaultsTests
     [Fact]
     public async Task ServerSpansKeepRouteTemplatesButNotRequestDetails()
     {
+        // Arrange
         var builder = CreateBuilder();
         var trace = ActivityTraceId.CreateRandom();
         var span = new TaskCompletionSource<Activity>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -87,9 +92,12 @@ public sealed class ServiceDefaultsTests
         client.BaseAddress = new Uri("http://private.example.test");
         client.DefaultRequestHeaders.Add("User-Agent", "synthetic-private-agent");
         client.DefaultRequestHeaders.Add("traceparent", $"00-{trace}-{ActivitySpanId.CreateRandom()}-01");
+
+        // Act
         using var response = await client.GetAsync("/sample/synthetic-private-id?code=synthetic-secret");
         var activity = await span.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
+        // Assert
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("GET /sample/{id}", activity.DisplayName);
         Assert.Equal(["http.request.method", "http.response.status_code", "http.route"],

@@ -37,15 +37,19 @@ public sealed class HostRegistrationTests
     [Fact]
     public void RegistrationsAddNothingWhenCalledAgain()
     {
+        // Arrange
         var builder = NewBuilder();
         builder.AddDashboard();
         builder.AddConnectedAccounts();
         builder.TayOs.AddPlatform().AddPostgres().AddNews().AddCalendar().AddWeather().AddTasks().AddToday().AddOpenMeteo().AddNoaa().AddAgents();
         var registered = Describe(builder.Services);
+
+        // Act
         builder.AddDashboard();
         builder.AddConnectedAccounts();
         builder.TayOs.AddAgents().AddNoaa().AddOpenMeteo().AddToday().AddTasks().AddWeather().AddCalendar().AddNews().AddPostgres().AddPlatform();
 
+        // Assert
         Assert.Equal(registered, Describe(builder.Services));
     }
 
@@ -101,12 +105,15 @@ public sealed class HostRegistrationTests
     [InlineData(true)]
     public async Task ConnectedAccountSettingsKeepTheValuesTheSchemesWereRegisteredWith(bool providersFirst)
     {
+        // Arrange
         var builder = Host.CreateEmptyApplicationBuilder(null).UseSettings(new Dictionary<string, string?>
         {
             ["GOOGLE_CLIENT_ID"] = "synthetic.apps.googleusercontent.com",
             ["GOOGLE_CLIENT_SECRET"] = "synthetic-secret",
             ["TAYOS_CONNECTED_ACCOUNTS_ORIGIN"] = "https://accounts.example.test"
         });
+
+        // Act
         if (providersFirst)
             AddBuiltInProviders(builder.TayOs);
         builder.AddConnectedAccounts();
@@ -118,32 +125,42 @@ public sealed class HostRegistrationTests
         builder.Configuration["GRAPH_TENANT_ID"] = "common";
         builder.Configuration["GRAPH_CLIENT_SECRET"] = "synthetic-secret";
         await using var services = builder.Services.BuildServiceProvider();
+        var enabled = services.GetRequiredService<ConnectedAccountSettings>().Enabled;
+        var schemes = await services.GetRequiredService<IAuthenticationSchemeProvider>().GetAllSchemesAsync();
 
-        Assert.Equal(ConnectedAccountProviders.Google, Assert.Single(services.GetRequiredService<ConnectedAccountSettings>().Enabled).ProviderId);
-        Assert.Equal(["ConnectedAccount-google"],
-            (await services.GetRequiredService<IAuthenticationSchemeProvider>().GetAllSchemesAsync()).Select(s => s.Name));
+        // Assert
+        Assert.Equal(ConnectedAccountProviders.Google, Assert.Single(enabled).ProviderId);
+        Assert.Equal(["ConnectedAccount-google"], schemes.Select(s => s.Name));
     }
 
     [Fact]
     public void NewsResolvesItsJobsWithoutTheDashboard()
     {
+        // Arrange
         var builder = NewBuilder();
         builder.TayOs.AddPostgres().AddNews().AddPlatform();
         using var services = builder.Services.BuildServiceProvider();
         using var scope = services.CreateScope();
 
-        Assert.NotNull(scope.ServiceProvider.GetRequiredService<IJobHandler<NewsRefreshPayload>>());
+        // Act
+        var handler = scope.ServiceProvider.GetRequiredService<IJobHandler<NewsRefreshPayload>>();
+
+        // Assert
+        Assert.NotNull(handler);
     }
 
     [Fact]
     public void JobsKeepASuppliedSignalsInstance()
     {
+        // Arrange
         var builder = NewBuilder();
         var signals = new JobSignals();
         builder.Services.AddSingleton(signals);
 
+        // Act
         builder.TayOs.AddJobs();
 
+        // Assert
         Assert.Same(signals, Assert.Single(builder.Services, d => d.ServiceType == typeof(JobSignals)).ImplementationInstance);
         Assert.Contains(builder.Services, d => d.ServiceType == typeof(IHostedService) && d.ImplementationType == typeof(JobWorker));
     }
@@ -153,6 +170,7 @@ public sealed class HostRegistrationTests
     [InlineData(true)]
     public async Task JobsRequireAnExplicitUserOpener(bool registered)
     {
+        // Arrange
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
         builder.TayOs.AddJobs();
         builder.Services.AddTaylorOsExecutionScopes();
@@ -163,8 +181,10 @@ public sealed class HostRegistrationTests
         }
         using var host = builder.Build();
 
+        // Act
         var failure = await Record.ExceptionAsync(() => host.StartAsync());
 
+        // Assert
         Assert.Equal(registered, failure is null);
         if (!registered)
         {
@@ -179,11 +199,16 @@ public sealed class HostRegistrationTests
     [Fact]
     public void PaneFailuresRecognizeUnwrappedDatabaseErrors()
     {
+        // Arrange
         using var services = new ServiceCollection().AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>()
             .AddSharedPaneInputs().BuildServiceProvider();
         var failures = services.GetRequiredService<IPaneFailures>();
 
-        Assert.True(failures.IsSavedDataUnavailable(new DbUpdateException("Synthetic database write failure.")));
+        // Act
+        var unavailable = failures.IsSavedDataUnavailable(new DbUpdateException("Synthetic database write failure."));
+
+        // Assert
+        Assert.True(unavailable);
     }
 
     [Fact]
@@ -242,11 +267,14 @@ public sealed class HostRegistrationTests
     [Fact]
     public void CopilotRegistersItsFactoryAlongsideOtherOptionsValidators()
     {
+        // Arrange
         var services = new ServiceCollection();
         services.AddOptions<CopilotOptions>().Validate(_ => true);
 
+        // Act
         services.AddTayOsCopilot();
 
+        // Assert
         Assert.Contains(services, d => d.ServiceType == typeof(IAgentFactory) && d.ImplementationType == typeof(CopilotAgentFactory));
     }
 

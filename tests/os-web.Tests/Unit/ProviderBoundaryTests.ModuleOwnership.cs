@@ -62,11 +62,14 @@ public sealed partial class ProviderBoundaryTests
     [Fact]
     public void OwnershipViolationsReportSourceMemberAndTarget()
     {
-        var fixture = typeof(ModuleOwnershipFixture).Assembly.GetTypes()
-            .Where(type => Outermost(type) == typeof(ModuleOwnershipFixture)).ToArray();
-        var violations = FindOwnershipViolations([new(null, fixture)]);
+        // Arrange
+        var fixture = OwnershipFixtureTypes();
         var source = typeof(ModuleOwnershipFixture).FullName;
 
+        // Act
+        var violations = FindOwnershipViolations([new(null, fixture)]);
+
+        // Assert
         Assert.Equal(
             [
                 $"{source} -> \"google\" (via {source}.Vendor)",
@@ -76,30 +79,68 @@ public sealed partial class ProviderBoundaryTests
                 $"{source} -> News: {typeof(TayOs.Models.NewsJobKinds).FullName} (via {source}.Kind body)",
             ],
             violations.Select(violation => violation.ToString()));
+    }
+
+    [Fact]
+    public void OwnershipViolationsIgnoreTargetsInTheScannedArea()
+    {
+        // Arrange
+        var fixture = OwnershipFixtureTypes();
+
+        // Act
+        var violations = FindOwnershipViolations([new("Mail", fixture)]);
+
+        // Assert
         Assert.Equal(["\"google\"", "\"graph\""],
-            FindOwnershipViolations([new("Mail", fixture)])
-                .Where(violation => !violation.Detail.StartsWith("News:", StringComparison.Ordinal)).Select(violation => violation.Target));
+            violations.Where(violation => !violation.Detail.StartsWith("News:", StringComparison.Ordinal)).Select(violation => violation.Target));
     }
 
     [Fact]
     public void AllowlistedTargetsDoNotAdmitNewTargetsInTheSameModule()
     {
-        var fixture = typeof(ModuleOwnershipFixture).Assembly.GetTypes()
-            .Where(type => Outermost(type) == typeof(ModuleOwnershipFixture)).ToArray();
-        var violations = FindOwnershipViolations([new(null, fixture)]);
+        // Arrange
+        var violations = FindOwnershipViolations([new(null, OwnershipFixtureTypes())]);
         var source = typeof(ModuleOwnershipFixture).FullName;
-        string[] allowlist =
+        string[] allowlist = FixtureAllowlist();
+
+        // Act
+        var report = CompareWithAllowlist(violations, allowlist);
+
+        // Assert
+        // CleanupPlanStatus is another Mail target from a source that already has an allowlisted Mail target.
+        var added = Assert.Single(report.Skip(1));
+        Assert.StartsWith($"{source} -> Mail: {typeof(CleanupPlanStatus).FullName} (via ", added, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AllowlistingTheNewTargetClearsTheReport()
+    {
+        // Arrange
+        var violations = FindOwnershipViolations([new(null, OwnershipFixtureTypes())]);
+        var source = typeof(ModuleOwnershipFixture).FullName;
+        string[] allowlist = [.. FixtureAllowlist(), $"#509 {source} -> {typeof(CleanupPlanStatus).FullName}"];
+
+        // Act
+        var report = CompareWithAllowlist(violations, allowlist);
+
+        // Assert
+        Assert.Empty(report);
+    }
+
+    private static Type[] OwnershipFixtureTypes() =>
+        typeof(ModuleOwnershipFixture).Assembly.GetTypes()
+            .Where(type => Outermost(type) == typeof(ModuleOwnershipFixture)).ToArray();
+
+    private static string[] FixtureAllowlist()
+    {
+        var source = typeof(ModuleOwnershipFixture).FullName;
+        return
         [
             $"#509 {source} -> \"google\"",
             $"#509 {source} -> \"graph\"",
             $"#509 {source} -> {typeof(OutlookCleanupDestination).FullName}.DeletedItems",
             $"#508 {source} -> {typeof(TayOs.Models.NewsJobKinds).FullName}",
         ];
-
-        // CleanupPlanStatus is another Mail target from a source that already has an allowlisted Mail target.
-        var added = Assert.Single(CompareWithAllowlist(violations, allowlist).Skip(1));
-        Assert.StartsWith($"{source} -> Mail: {typeof(CleanupPlanStatus).FullName} (via ", added, StringComparison.Ordinal);
-        Assert.Empty(CompareWithAllowlist(violations, [.. allowlist, $"#509 {source} -> {typeof(CleanupPlanStatus).FullName}"]));
     }
 
     private sealed record OwnershipScan(string? Area, Type[] Types);

@@ -106,18 +106,24 @@ public sealed partial class ProviderBoundaryTests
     [Fact]
     public void ProvidersExposeOnlyTheirBuilderEntryPointsAndReferenceNoOtherProvider()
     {
+        // Arrange
+        var providers = ProviderEntryPoints.Select(type => type.Assembly.GetName().Name).ToHashSet();
+
+        // Act
+        var surfaces = ProviderEntryPoints.ToDictionary(entryPoint => entryPoint, entryPoint => ExportedTypes(entryPoint.Assembly).ToArray());
+
+        // Assert
         foreach (var entryPoint in ProviderEntryPoints)
         {
             var provider = entryPoint.Assembly;
             Assert.Empty(provider.GetCustomAttributes<InternalsVisibleToAttribute>());
-            Assert.Equal([entryPoint.FullName!], ExportedTypes(provider));
+            Assert.Equal([entryPoint.FullName!], surfaces[entryPoint]);
             Assert.All(TaylorOsReferences(provider), reference => Assert.Contains(reference, new[] { "TayOs.Core", "TayOs.Plugins" }));
             Assert.DoesNotContain(provider.GetReferencedAssemblies(),
                 reference => reference.Name!.StartsWith("Microsoft.AspNetCore.", StringComparison.Ordinal));
         }
 
         Assert.Empty(typeof(ITayOsBuilder).Assembly.GetCustomAttributes<InternalsVisibleToAttribute>());
-        var providers = ProviderEntryPoints.Select(type => type.Assembly.GetName().Name).ToHashSet();
         foreach (var assembly in Platform)
         {
             Assert.DoesNotContain(assembly.GetReferencedAssemblies(), reference => providers.Contains(reference.Name));
@@ -127,13 +133,20 @@ public sealed partial class ProviderBoundaryTests
     [Fact]
     public void ModulesExposeOnlyTheirBuilderEntryPointsAndDependOnlyOnPlatformPrimitives()
     {
+        // Arrange
+        var weatherSurface = new[] { typeof(WeatherModule).FullName!, typeof(WeatherOptions).FullName! };
+
+        // Act
+        var surfaces = ModuleEntryPoints.ToDictionary(entryPoint => entryPoint, entryPoint => ExportedTypes(entryPoint.Assembly).ToArray());
+
+        // Assert
         foreach (var entryPoint in ModuleEntryPoints)
         {
             var module = entryPoint.Assembly;
             Assert.Empty(module.GetCustomAttributes<InternalsVisibleToAttribute>());
             Assert.Equal(entryPoint == typeof(WeatherModule)
-                ? new[] { typeof(WeatherModule).FullName!, typeof(WeatherOptions).FullName! }
-                : [entryPoint.FullName!], ExportedTypes(module));
+                ? weatherSurface
+                : [entryPoint.FullName!], surfaces[entryPoint]);
             Assert.All(TaylorOsReferences(module), reference => Assert.Contains(reference, new[] { "TayOs.Core", "TayOs.Plugins" }));
         }
     }
@@ -141,10 +154,17 @@ public sealed partial class ProviderBoundaryTests
     [Fact]
     public void PlatformServicesExposeOnlyTheirReviewedSurfaceAndReferenceOnlyAllowedProjects()
     {
+        // Arrange
+        var postgres = typeof(PostgresPersistence).Assembly;
+
+        // Act
+        var exported = PlatformSurfaces.Keys.ToDictionary(assembly => assembly, assembly => ExportedTypes(assembly).ToArray());
+
+        // Assert
         foreach (var (assembly, surface) in PlatformSurfaces)
         {
-            Assert.Equal(surface.Select(type => type.FullName!).Order(StringComparer.Ordinal), ExportedTypes(assembly));
-            string[] allowed = assembly == typeof(PostgresPersistence).Assembly
+            Assert.Equal(surface.Select(type => type.FullName!).Order(StringComparer.Ordinal), exported[assembly]);
+            string[] allowed = assembly == postgres
                 ? ["TayOs.Core", "TayOs.Plugins", "TayOs.Data"]
                 : ["TayOs.Core", "TayOs.Plugins"];
             Assert.All(TaylorOsReferences(assembly), reference => Assert.Contains(reference, allowed));
@@ -154,18 +174,25 @@ public sealed partial class ProviderBoundaryTests
     [Fact]
     public void OnlyTheHostReferencesPlatformServicesModulesAndProviders()
     {
+        // Arrange
         var implementations = PlatformSurfaces.Keys.Concat(ProviderEntryPoints.Concat(ModuleEntryPoints).Select(type => type.Assembly))
             .Select(assembly => assembly.GetName().Name!).ToHashSet(StringComparer.Ordinal);
         var shared = new[] { typeof(TayOsUser).Assembly, typeof(ITayOsBuilder).Assembly, typeof(PaneComponent).Assembly,
             typeof(ServiceDefaultsExtensions).Assembly };
-        foreach (var assembly in shared.Concat(PlatformSurfaces.Keys).Concat(ProviderEntryPoints.Concat(ModuleEntryPoints).Select(type => type.Assembly)))
+
+        // Act
+        var scanned = shared.Concat(PlatformSurfaces.Keys).Concat(ProviderEntryPoints.Concat(ModuleEntryPoints).Select(type => type.Assembly))
+            .Select(assembly => (Assembly: assembly, References: assembly.GetReferencedAssemblies())).ToArray();
+
+        // Assert
+        foreach (var (assembly, references) in scanned)
         {
-            Assert.DoesNotContain(assembly.GetReferencedAssemblies(), reference =>
+            Assert.DoesNotContain(references, reference =>
                 implementations.Contains(reference.Name!) &&
                 !(assembly == typeof(PostgresPersistence).Assembly && reference.Name == "TayOs.Data"));
             if (assembly != typeof(PostgresPersistence).Assembly)
             {
-                Assert.DoesNotContain(assembly.GetReferencedAssemblies(), reference =>
+                Assert.DoesNotContain(references, reference =>
                     reference.Name!.StartsWith("Npgsql", StringComparison.Ordinal) ||
                     reference.Name!.StartsWith("Pgvector", StringComparison.Ordinal));
             }
@@ -175,6 +202,7 @@ public sealed partial class ProviderBoundaryTests
     [Fact]
     public void HostDeclaresNoFeatureCode()
     {
+        // Arrange
         Type[] featureContracts =
         [
             typeof(IJobHandler<>), typeof(IDbModelBuilderPlugin), typeof(IDatabaseMigration), typeof(IAccountProvider),
@@ -184,28 +212,39 @@ public sealed partial class ProviderBoundaryTests
             typeof(ICardActionHandlerResolver),
         ];
         var host = typeof(DashboardHost).Assembly;
+
+        // Act
         var violations = host.GetTypes().Where(type => !type.Name.StartsWith('<'))
             .Where(type => type.Name.EndsWith("Store", StringComparison.Ordinal) || type.Name.EndsWith("Scheduler", StringComparison.Ordinal)
                 || featureContracts.Any(contract => Implements(type, contract)))
             .Select(type => type.FullName).ToArray();
+
+        // Assert
         Assert.Empty(violations);
     }
 
     [Fact]
     public void HostPaneFeatureFoldersHoldOnlyPaneInputAdapters()
     {
+        // Arrange
         const string root = "TayOs.Components.Panes.";
         var panes = Path.Combine(SourceRoot().FullName, "src", "os-web", "Components", "Panes");
-        var folders = Directory.EnumerateDirectories(panes).Select(folder => Path.GetFileName(folder)!).ToArray();
-        foreach (var pane in folders)
-        {
-            Assert.Equal([$"{pane}PaneInputs.cs"], Directory.EnumerateFileSystemEntries(Path.Combine(panes, pane)).Select(Path.GetFileName));
-        }
 
+        // Act
+        var folders = Directory.EnumerateDirectories(panes).Select(folder => Path.GetFileName(folder)!).ToArray();
+        var entries = folders.ToDictionary(pane => pane,
+            pane => Directory.EnumerateFileSystemEntries(Path.Combine(panes, pane)).Select(entry => Path.GetFileName(entry)).ToArray());
         // Each feature namespace holds its Add<Pane>PaneInputs() registration class and sealed adapters that implement
         // only the pane's input contracts from TayOs.Panes. Nested types are part of the type that declares them.
         var types = typeof(DashboardHost).Assembly.GetTypes()
             .Where(type => !type.IsNested && type.Namespace?.StartsWith(root, StringComparison.Ordinal) == true).ToArray();
+
+        // Assert
+        foreach (var pane in folders)
+        {
+            Assert.Equal([$"{pane}PaneInputs.cs"], entries[pane]);
+        }
+
         Assert.Equal(folders.Order(StringComparer.Ordinal),
             types.Select(type => type.Namespace![root.Length..]).Distinct().Order(StringComparer.Ordinal));
         foreach (var type in types)
@@ -238,6 +277,7 @@ public sealed partial class ProviderBoundaryTests
     [Fact]
     public void HostServicesHoldOnlyHostConcerns()
     {
+        // Arrange
         string[] hostConcerns =
         [
             // Sign-in, owner sessions and the current user.
@@ -251,13 +291,18 @@ public sealed partial class ProviderBoundaryTests
             "AccountImageHandles.cs", "AccountImages.cs", "ImageMetadata.cs",
         ];
         var services = Path.Combine(SourceRoot().FullName, "src", "os-web", "Services");
-        Assert.Equal(hostConcerns.Order(StringComparer.Ordinal),
-            Directory.EnumerateFileSystemEntries(services).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+
+        // Act
+        var entries = Directory.EnumerateFileSystemEntries(services).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray();
+
+        // Assert
+        Assert.Equal(hostConcerns.Order(StringComparer.Ordinal), entries);
     }
 
     [Fact]
     public void OnlyProvidersAndTheHostImageEndpointOpenAccountImages()
     {
+        // Arrange
         // Image bytes go only from a provider's binding to the owner's browser through the host endpoint. Modules, agents,
         // AI tools, jobs and panes hold references, never the feature that opens the bytes.
         var root = SourceRoot().FullName;
@@ -269,13 +314,15 @@ public sealed partial class ProviderBoundaryTests
         ];
         var providers = Path.Combine("src", "Providers") + Path.DirectorySeparatorChar;
 
+        // Act
         var openers = Directory.EnumerateFiles(src, "*.*", SearchOption.AllDirectories)
             .Where(path => path.EndsWith(".cs", StringComparison.Ordinal) || path.EndsWith(".razor", StringComparison.Ordinal))
             .Where(path => !path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
             .Where(path => File.ReadAllText(path).Contains(nameof(IAccountImageFeature), StringComparison.Ordinal))
             .Select(path => Path.GetRelativePath(root, path))
-            .Where(path => !allowed.Contains(path) && !path.StartsWith(providers, StringComparison.Ordinal));
+            .Where(path => !allowed.Contains(path) && !path.StartsWith(providers, StringComparison.Ordinal)).ToArray();
 
+        // Assert
         Assert.Empty(openers);
     }
 
@@ -294,11 +341,17 @@ public sealed partial class ProviderBoundaryTests
     [Fact]
     public void HostComposesProvidersOnlyThroughTheirTaylorOsBuilderExtensions()
     {
+        // Arrange
         using var file = File.OpenRead(typeof(DashboardHost).Assembly.Location);
         using var pe = new PEReader(file);
-        var metadata = pe.GetMetadataReader();
         var providerAssemblies = ProviderEntryPoints.ToDictionary(type => type.Assembly.GetName().Name!, StringComparer.Ordinal);
         var builderCalls = new HashSet<string>(StringComparer.Ordinal);
+
+        // Act
+        var metadata = pe.GetMetadataReader();
+        var hostReferences = typeof(DashboardHost).Assembly.GetReferencedAssemblies();
+
+        // Assert
         foreach (var handle in metadata.TypeReferences)
         {
             var type = metadata.GetTypeReference(handle);
@@ -321,7 +374,7 @@ public sealed partial class ProviderBoundaryTests
         }
 
         Assert.Equal(providerAssemblies.Keys.Order(StringComparer.Ordinal), builderCalls.Order(StringComparer.Ordinal));
-        Assert.DoesNotContain(typeof(DashboardHost).Assembly.GetReferencedAssemblies(), reference => reference.Name is { } name
+        Assert.DoesNotContain(hostReferences, reference => reference.Name is { } name
             && (name.StartsWith("Microsoft.Graph", StringComparison.Ordinal)
                 || name.StartsWith("Microsoft.Kiota", StringComparison.Ordinal)
                 || name.StartsWith("Google.Apis", StringComparison.Ordinal)));
@@ -438,12 +491,18 @@ public sealed partial class ProviderBoundaryTests
     [Fact]
     public void AllProductionMigrationsAndSnapshotsLiveInPostgres()
     {
+        // Arrange
         var postgres = typeof(PostgresPersistence).Assembly;
         var assemblies = Platform.Concat(PlatformSurfaces.Keys).Distinct()
             .Concat(ProviderEntryPoints.Concat(ModuleEntryPoints).Select(type => type.Assembly))
             .Append(typeof(DashboardHost).Assembly).Append(typeof(ServiceDefaultsExtensions).Assembly);
-        foreach (var type in assemblies.SelectMany(assembly => assembly.GetTypes())
-            .Where(type => !type.IsAbstract && (type.IsSubclassOf(typeof(Migration)) || type.IsSubclassOf(typeof(ModelSnapshot)))))
+
+        // Act
+        var migrationTypes = assemblies.SelectMany(assembly => assembly.GetTypes())
+            .Where(type => !type.IsAbstract && (type.IsSubclassOf(typeof(Migration)) || type.IsSubclassOf(typeof(ModelSnapshot)))).ToArray();
+
+        // Assert
+        foreach (var type in migrationTypes)
         {
             var context = Assert.IsType<DbContextAttribute>(type.GetCustomAttribute<DbContextAttribute>()).ContextType;
             Assert.Equal(postgres, type.Assembly);
@@ -454,23 +513,32 @@ public sealed partial class ProviderBoundaryTests
     [Fact]
     public async Task PlatformDoesNotRegisterOrDeclareMailOrCalendarJobsAndTopics()
     {
+        // Arrange
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = Environments.Development });
         builder.Configuration["ConnectionStrings:taylordb"] = "Host=127.0.0.1;Database=unused";
+        const BindingFlags declaredStatic = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly;
+        var moduleKindValues = new[] { typeof(MailJobKinds), typeof(CalendarJobKinds) }
+            .SelectMany(catalog => catalog.GetProperties(declaredStatic))
+            .Select(property => property.GetValue(null)).ToArray();
+        string[] moduleTopics = [MailChangeTopics.Inbox().Name, CalendarChangeTopics.Calendar().Name];
+
+        // Act
         builder.TayOs.AddPlatform();
         await using var services = builder.Services.BuildServiceProvider();
+        var registrations = services.GetServices<JobRegistration>().ToArray();
+        var schedules = services.GetServices<AccountSyncSchedule>().ToArray();
+        var platformKinds = typeof(JobKind).GetProperties(declaredStatic).Where(property => property.PropertyType == typeof(JobKind)).ToArray();
+        var platformTopicFactories = typeof(ChangeTopic).GetMethods(declaredStatic)
+            .Where(method => method.ReturnType == typeof(ChangeTopic) && method.GetParameters().All(parameter => parameter.IsOptional)).ToArray();
 
-        const BindingFlags declaredStatic = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly;
-        var moduleKinds = new[] { typeof(MailJobKinds), typeof(CalendarJobKinds) }
-            .SelectMany(catalog => catalog.GetProperties(declaredStatic))
-            .Select(property => Assert.IsType<JobKind>(property.GetValue(null))).ToHashSet();
-        Assert.DoesNotContain(services.GetServices<JobRegistration>(), registration => moduleKinds.Contains(registration.Kind));
-        Assert.DoesNotContain(services.GetServices<AccountSyncSchedule>(), schedule => moduleKinds.Contains(schedule.Kind));
-        Assert.DoesNotContain(typeof(JobKind).GetProperties(declaredStatic).Where(property => property.PropertyType == typeof(JobKind)),
+        // Assert
+        var moduleKinds = moduleKindValues.Select(value => Assert.IsType<JobKind>(value)).ToHashSet();
+        Assert.DoesNotContain(registrations, registration => moduleKinds.Contains(registration.Kind));
+        Assert.DoesNotContain(schedules, schedule => moduleKinds.Contains(schedule.Kind));
+        Assert.DoesNotContain(platformKinds,
             property => moduleKinds.Contains(Assert.IsType<JobKind>(property.GetValue(null))));
 
-        string[] moduleTopics = [MailChangeTopics.Inbox().Name, CalendarChangeTopics.Calendar().Name];
-        var platformTopics = typeof(ChangeTopic).GetMethods(declaredStatic)
-            .Where(method => method.ReturnType == typeof(ChangeTopic) && method.GetParameters().All(parameter => parameter.IsOptional))
+        var platformTopics = platformTopicFactories
             .Select(method => Assert.IsType<ChangeTopic>(method.Invoke(null,
                 method.GetParameters().Select(_ => Type.Missing).ToArray())).Name);
         Assert.DoesNotContain(platformTopics, moduleTopics.Contains);
@@ -479,17 +547,28 @@ public sealed partial class ProviderBoundaryTests
     [Fact]
     public void TheRetiredApplicationProjectDoesNotExist()
     {
+        // Arrange
         var source = Path.Combine(SourceRoot().FullName, "src");
-        Assert.False(Directory.Exists(Path.Combine(source, "TayOs.Application")));
-        Assert.Empty(Directory.EnumerateFiles(source, "TayOs.Application.csproj", SearchOption.AllDirectories));
+
+        // Act
+        var folderExists = Directory.Exists(Path.Combine(source, "TayOs.Application"));
+        var projects = Directory.EnumerateFiles(source, "TayOs.Application.csproj", SearchOption.AllDirectories).ToArray();
+
+        // Assert
+        Assert.False(folderExists);
+        Assert.Empty(projects);
     }
 
     [Fact]
     public void OnlyTheHostUsesAspNetOAuthAndOnlyTheStartupMigratorAppliesMigrations()
     {
+        // Arrange
         var root = SourceRoot();
         const string migratorPath = "src/TayOs.Data/Persistence/DatabaseMigrator.cs";
         var violations = new List<string>();
+        var migratorCalls = new List<MatchCollection>();
+
+        // Act
         foreach (var directory in new[] { "src", "tests" })
         {
             foreach (var file in Directory.EnumerateFiles(Path.Combine(root.FullName, directory), "*.cs", SearchOption.AllDirectories))
@@ -506,7 +585,7 @@ public sealed partial class ProviderBoundaryTests
                 var migrationCalls = Regex.Matches(text, @"\.\s*(Migrate(?:Async)?|EnsureCreated(?:Async)?)\s*\(");
                 if (path == migratorPath)
                 {
-                    Assert.Equal("MigrateAsync", Assert.Single(migrationCalls).Groups[1].Value);
+                    migratorCalls.Add(migrationCalls);
                 }
                 else if (migrationCalls.Count != 0)
                 {
@@ -514,6 +593,9 @@ public sealed partial class ProviderBoundaryTests
                 }
             }
         }
+
+        // Assert
+        Assert.All(migratorCalls, calls => Assert.Equal("MigrateAsync", Assert.Single(calls).Groups[1].Value));
         Assert.Empty(violations);
     }
 

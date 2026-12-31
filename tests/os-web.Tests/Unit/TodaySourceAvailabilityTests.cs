@@ -32,6 +32,7 @@ public sealed class TodaySourceAvailabilityTests
     [InlineData("ski", true)]
     public async Task RegisteredModulesDecideWhichSourcesMakeTodayAndNewspaperAvailable(string kind, bool expected)
     {
+        // Arrange
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
         builder.TayOs.AddMail().AddCalendar().AddTasks().AddNews().AddWeather().AddMountains();
         builder.Services.AddPaneView<TodayPaneView>().AddPaneView<NewspaperPaneView>();
@@ -76,7 +77,11 @@ public sealed class TodaySourceAvailabilityTests
         }
 
         var views = scope.ServiceProvider.GetRequiredService<PaneViewManager>();
+
+        // Act
         var visibility = await views.ReadVisibilityAsync(user, Substitute.For<IPaneFailures>(), NullLogger.Instance, null, default);
+
+        // Assert
         Assert.Equal(expected, visibility.DefaultPaneConfirmed);
         Assert.Equal(expected, !visibility.HiddenPanes.Contains(TodayPaneView.PaneId));
         Assert.Equal(expected && kind != "ski", !visibility.HiddenPanes.Contains(NewspaperPaneView.PaneId));

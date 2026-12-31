@@ -21,13 +21,17 @@ public sealed class CopilotSessionsPaneSourceTests
     [Fact]
     public async Task LinkBindsOnePaneSourcePerOpenedUser()
     {
+        // Arrange
         using var services = new ServiceCollection().BuildServiceProvider();
         var link = new AgentsPaneInputs.Link();
         var alice = User(Substitute.For<ICopilotSessionReader>(), Substitute.For<IAgentOrchestratorService>());
         var bob = TestUsers.Features(Guid.NewGuid());
-        await link.BindAsync(alice, services);
         await link.BindAsync(bob, services);
 
+        // Act
+        await link.BindAsync(alice, services);
+
+        // Assert
         Assert.IsType<CopilotSessionsPaneSource>(alice.Features.Get<ICopilotSessionsPaneSource>());
         Assert.Null(bob.Features.Get<ICopilotSessionsPaneSource>());
     }
@@ -35,11 +39,14 @@ public sealed class CopilotSessionsPaneSourceTests
     [Fact]
     public void SerializedToolDataIsRedactedAfterDecodingWithoutChangingTheSavedPayload()
     {
+        // Arrange
         const string stored = """[{"\u0063redential":"hidden","nested":{"label":"visible","body":"\u0070assword: hidden"}}]""";
         var payload = new JsonObject { ["result"] = stored };
 
+        // Act
         var projected = CopilotSessionsPaneSource.Entry(new(1, CopilotSessionEventType.ToolResult, Now, payload));
 
+        // Assert
         var row = JsonElement.Parse(projected.Text!)[0];
         Assert.Equal("[REDACTED]", row.GetProperty("credential").GetString());
         Assert.Equal("visible", row.GetProperty("nested").GetProperty("label").GetString());
@@ -50,18 +57,24 @@ public sealed class CopilotSessionsPaneSourceTests
     [Fact]
     public async Task AnotherOwnersSessionIsNotFoundAndItsEventsAreNotRead()
     {
+        // Arrange
         // The store is scoped to the signed-in user, so another owner's session is never found.
         var store = Substitute.For<ICopilotSessionStore>();
         var sessionId = Guid.NewGuid();
         var source = new CopilotSessionsPaneSource(User(store, Substitute.For<IAgentOrchestratorService>()));
 
-        Assert.Null(await source.ReadAsync(sessionId, 0, 10, CancellationToken.None));
+        // Act
+        var page = await source.ReadAsync(sessionId, 0, 10, CancellationToken.None);
+
+        // Assert
+        Assert.Null(page);
         await store.DidNotReceiveWithAnyArgs().ReadEventsAsync(default, default, default, default);
     }
 
     [Fact]
     public async Task ReadsAPageOfEventsAsTextWithTheLinkedJob()
     {
+        // Arrange
         var store = Substitute.For<ICopilotSessionStore>();
         var jobs = Substitute.For<IAgentOrchestratorService>();
         var sessionId = Guid.NewGuid();
@@ -79,8 +92,10 @@ public sealed class CopilotSessionsPaneSourceTests
             new WorkItemProgress(jobId.ToString(), "mail", "Summarize Inbox", WorkItemStatus.Running, 0, "", Now, [], [], MailJobKinds.SummarizeMessages));
         var source = new CopilotSessionsPaneSource(User(store, jobs));
 
+        // Act
         var page = await source.ReadAsync(sessionId, 4, 3, CancellationToken.None);
 
+        // Assert
         Assert.NotNull(page);
         Assert.True(page.HasMore);
         Assert.Equal(("Summarize Inbox", MailJobKinds.SummarizeMessages, CopilotSessionState.Running),
@@ -92,13 +107,25 @@ public sealed class CopilotSessionsPaneSourceTests
                 new CopilotSessionEntry(7, CopilotSessionEntryKind.ToolFailed, Now, "search", "timeout"),
             ],
             page.Entries);
-        Assert.False(CopilotSessionsPaneSource.Entry(
-            new CopilotSessionEventView(8, CopilotSessionEventType.AssistantMessage, Now, null)).Readable);
+    }
+
+    [Fact]
+    public void AnAssistantMessageWithoutAPayloadIsNotReadable()
+    {
+        // Arrange
+        var message = new CopilotSessionEventView(8, CopilotSessionEventType.AssistantMessage, Now, null);
+
+        // Act
+        var entry = CopilotSessionsPaneSource.Entry(message);
+
+        // Assert
+        Assert.False(entry.Readable);
     }
 
     [Fact]
     public async Task ListResolvesJobsOutsideTheRecentJobList()
     {
+        // Arrange
         var store = Substitute.For<ICopilotSessionStore>();
         var jobs = Substitute.For<IAgentOrchestratorService>();
         var recent = Guid.NewGuid();
@@ -109,8 +136,10 @@ public sealed class CopilotSessionsPaneSourceTests
         jobs.GetByIdAsync(older.ToString(), Arg.Any<CancellationToken>()).Returns(Job(older, "Older"));
         var source = new CopilotSessionsPaneSource(User(store, jobs));
 
+        // Act
         var sessions = await source.ListAsync(CancellationToken.None);
 
+        // Assert
         Assert.Equal([("Recent", CopilotSessionState.Completed), ("Older", CopilotSessionState.Cancelled)],
             sessions.Select(s => (s.JobTitle, s.Status)));
         await jobs.DidNotReceive().GetByIdAsync(recent.ToString(), Arg.Any<CancellationToken>());

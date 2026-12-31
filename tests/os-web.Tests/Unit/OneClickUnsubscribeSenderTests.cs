@@ -20,16 +20,13 @@ public sealed class OneClickUnsubscribeSenderTests
     [InlineData(HttpStatusCode.ServiceUnavailable, CleanupUnsubscribeOutcome.Attempting)]
     public async Task SendsExactlyOneCredentialFreeFormPostWithoutReadingTheResponse(HttpStatusCode status, CleanupUnsubscribeOutcome outcome)
     {
-        var calls = 0;
+        // Arrange
+        var requests = new List<(HttpMethod Method, string Uri, int Headers, string? ContentType, string? Body)>();
         var sender = Sender(async (request, ct) =>
         {
-            calls++;
-            Assert.Equal(HttpMethod.Post, request.Method);
-            Assert.Equal(Url, request.RequestUri!.AbsoluteUri);
-            Assert.Empty(request.Headers);
-            var form = Assert.IsAssignableFrom<HttpContent>(request.Content);
-            Assert.Equal("application/x-www-form-urlencoded", form.Headers.ContentType?.ToString());
-            Assert.Equal("List-Unsubscribe=One-Click", await form.ReadAsStringAsync(ct));
+            requests.Add((request.Method, request.RequestUri!.AbsoluteUri, request.Headers.Count(),
+                request.Content?.Headers.ContentType?.ToString(),
+                request.Content is null ? null : await request.Content.ReadAsStringAsync(ct)));
             return new HttpResponseMessage(status)
             {
                 Headers = { Location = new Uri("https://elsewhere.example.test/") },
@@ -37,8 +34,18 @@ public sealed class OneClickUnsubscribeSenderTests
             };
         });
 
-        Assert.Equal(outcome, await sender.SendAsync(new Uri(Url), default));
-        Assert.Equal(1, calls);
+        // Act
+        var result = await sender.SendAsync(new Uri(Url), default);
+
+        // Assert
+        Assert.Equal(outcome, result);
+        var request = Assert.Single(requests);
+        Assert.Equal(HttpMethod.Post, request.Method);
+        Assert.Equal(Url, request.Uri);
+        Assert.Equal(0, request.Headers);
+        Assert.NotNull(request.Body);
+        Assert.Equal("application/x-www-form-urlencoded", request.ContentType);
+        Assert.Equal("List-Unsubscribe=One-Click", request.Body);
     }
 
     [Theory]
@@ -47,6 +54,7 @@ public sealed class OneClickUnsubscribeSenderTests
     [InlineData("https://127.0.0.1/u")]
     public async Task NonPublicOrNonDefaultHttpsEndpointsAreBlockedWithoutARequest(string endpoint)
     {
+        // Arrange
         var calls = 0;
         var sender = Sender((_, _) =>
         {
@@ -54,53 +62,89 @@ public sealed class OneClickUnsubscribeSenderTests
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent));
         });
 
-        Assert.Equal(CleanupUnsubscribeOutcome.Blocked, await sender.SendAsync(new Uri(endpoint), default));
+        // Act
+        var result = await sender.SendAsync(new Uri(endpoint), default);
+
+        // Assert
+        Assert.Equal(CleanupUnsubscribeOutcome.Blocked, result);
         Assert.Equal(0, calls);
     }
 
-    [Fact]
-    public async Task ABlockedConnectionIsReportedAndATransportFailureIsUnknown()
+    [Theory]
+    [InlineData("blocked", CleanupUnsubscribeOutcome.Blocked)]
+    [InlineData("reset", CleanupUnsubscribeOutcome.Attempting)]
+    [InlineData("timeout", CleanupUnsubscribeOutcome.Attempting)]
+    public async Task ABlockedConnectionIsReportedAndATransportFailureIsUnknown(string kind, CleanupUnsubscribeOutcome outcome)
     {
+        // Arrange
         var calls = 0;
-        Exception failure = new HttpRequestException("Synthetic rejection", new DestinationBlockedException("Not public"));
+        Exception failure = kind switch
+        {
+            "blocked" => new HttpRequestException("Synthetic rejection", new DestinationBlockedException("Not public")),
+            "reset" => new HttpRequestException("Synthetic reset"),
+            _ => new TaskCanceledException("Synthetic timeout"),
+        };
         var sender = Sender((_, _) =>
         {
             calls++;
             throw failure;
         });
 
-        Assert.Equal(CleanupUnsubscribeOutcome.Blocked, await sender.SendAsync(new Uri(Url), default));
-        failure = new HttpRequestException("Synthetic reset");
-        Assert.Equal(CleanupUnsubscribeOutcome.Attempting, await sender.SendAsync(new Uri(Url), default));
-        failure = new TaskCanceledException("Synthetic timeout");
-        Assert.Equal(CleanupUnsubscribeOutcome.Attempting, await sender.SendAsync(new Uri(Url), default));
-        Assert.Equal(3, calls);
+        // Act
+        var result = await sender.SendAsync(new Uri(Url), default);
 
+        // Assert
+        Assert.Equal(outcome, result);
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public async Task ACallerCancellationIsRethrown()
+    {
+        // Arrange
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
-        failure = new OperationCanceledException(cancelled.Token);
+        var sender = Sender((_, _) => throw new OperationCanceledException(cancelled.Token));
+
+        // Act & Assert
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => sender.SendAsync(new Uri(Url), cancelled.Token));
     }
 
     [Fact]
     public void TheClientDialsThroughThePublicDestinationPolicyWithoutRedirectsCookiesOrProxy()
     {
-        var services = Services(null);
+        // Arrange
+        using var services = Services(null);
         var options = services.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<HttpClientFactoryOptions>>()
             .Get(IOneClickUnsubscribeSender.HttpClientName);
         var builder = new TestHandlerBuilder(services);
+
+        // Act
         foreach (var action in options.HttpMessageHandlerBuilderActions)
         {
             action(builder);
         }
 
+        // Assert
         var handler = Assert.IsType<SocketsHttpHandler>(builder.PrimaryHandler);
         Assert.False(handler.AllowAutoRedirect);
         Assert.False(handler.UseCookies);
         Assert.False(handler.UseProxy);
         Assert.Null(handler.ActivityHeadersPropagator);
         Assert.NotNull(handler.ConnectCallback);
-        using var client = services.GetRequiredService<IHttpClientFactory>().CreateClient(IOneClickUnsubscribeSender.HttpClientName);
+    }
+
+    [Fact]
+    public void TheClientTimesOutAfterTenSeconds()
+    {
+        // Arrange
+        using var services = Services(null);
+        var factory = services.GetRequiredService<IHttpClientFactory>();
+
+        // Act
+        using var client = factory.CreateClient(IOneClickUnsubscribeSender.HttpClientName);
+
+        // Assert
         Assert.Equal(TimeSpan.FromSeconds(10), client.Timeout);
     }
 

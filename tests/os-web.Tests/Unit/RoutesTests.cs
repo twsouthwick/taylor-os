@@ -18,27 +18,33 @@ public sealed class RoutesTests
     [InlineData(null, "sign-in")]
     public async Task SignedOutVisitorIsRedirectedToSignIn(string? authority, string destination)
     {
+        // Arrange
         await using var ui = CreateContext();
         ui.AddAuthorization();
         ui.Services.AddSingleton(new OidcSignIn(authority, authority, "test-client", "synthetic"));
         var navigation = ui.Services.GetRequiredService<NavigationManager>();
 
+        // Act
         var routes = ui.Render<Routes>();
 
+        // Assert
         routes.WaitForAssertion(() => Assert.Equal(new Uri(new Uri(navigation.BaseUri), destination).AbsoluteUri, navigation.Uri));
     }
 
     [Fact]
     public async Task SignedOutDeepLinkIsCarriedToSignIn()
     {
+        // Arrange
         await using var ui = CreateContext();
         ui.AddAuthorization();
         ui.Services.AddSingleton(new OidcSignIn("https://login.example.test", "https://login.example.test", "test-client", "synthetic"));
         var navigation = ui.Services.GetRequiredService<NavigationManager>();
         navigation.NavigateTo("queue/jobs/7f3c?view=detail");
 
+        // Act
         var routes = ui.Render<Routes>();
 
+        // Assert
         routes.WaitForAssertion(() => Assert.Equal(
             new Uri(new Uri(navigation.BaseUri), "auth/sign-in?ReturnUrl=%2Fqueue%2Fjobs%2F7f3c%3Fview%3Ddetail").AbsoluteUri,
             navigation.Uri));
@@ -47,12 +53,15 @@ public sealed class RoutesTests
     [Fact]
     public async Task SignedInVisitorWithoutAccessIsNotRedirected()
     {
+        // Arrange
         await using var ui = CreateContext();
         ui.AddAuthorization().SetAuthorized("visitor", AuthorizationState.Unauthorized);
         var navigation = ui.Services.GetRequiredService<NavigationManager>();
 
+        // Act
         var routes = ui.Render<Routes>();
 
+        // Assert
         Assert.Equal("Access denied", routes.Find("h1").TextContent);
         Assert.Equal(navigation.BaseUri, navigation.Uri);
     }

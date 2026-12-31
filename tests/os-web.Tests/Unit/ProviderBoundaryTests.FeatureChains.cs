@@ -13,6 +13,7 @@ public sealed partial class ProviderBoundaryTests
     [Fact]
     public void RetiredFeatureBindingApisDoNotReturn()
     {
+        // Arrange
         var retired = new HashSet<string>(StringComparer.Ordinal)
         {
             "BindFeatures", "AccountBinding", "FeedBinding", "IAccountFeaturePolicy",
@@ -21,18 +22,30 @@ public sealed partial class ProviderBoundaryTests
         };
         const BindingFlags declared = BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.NonPublic
             | BindingFlags.Instance | BindingFlags.Static;
+
+        // Act
         var violations = ProductionAssemblies().SelectMany(assembly => assembly.GetTypes()).SelectMany(type =>
             type.GetMembers(declared).Prepend(type)
                 .Where(member => retired.Contains(UnqualifiedMemberName(member.Name)))
-                .Select(member => $"{type.Assembly.GetName().Name}: {type.FullName} ({member.Name})"));
+                .Select(member => $"{type.Assembly.GetName().Name}: {type.FullName} ({member.Name})")).ToArray();
+
+        // Assert
         Assert.Empty(violations);
     }
 
     [Theory]
     [InlineData("IUserAccounts`1", "IUserAccounts")]
     [InlineData("TayOs.Services.IProvider`1.BindFeatures", "BindFeatures")]
-    public void RetiredBindingNamesIgnoreQualificationAndGenericArity(string metadataName, string expected) =>
-        Assert.Equal(expected, UnqualifiedMemberName(metadataName));
+    public void RetiredBindingNamesIgnoreQualificationAndGenericArity(string metadataName, string expected)
+    {
+        // Arrange
+
+        // Act
+        var name = UnqualifiedMemberName(metadataName);
+
+        // Assert
+        Assert.Equal(expected, name);
+    }
 
     private static string UnqualifiedMemberName(string name)
     {
@@ -44,21 +57,31 @@ public sealed partial class ProviderBoundaryTests
     [Fact]
     public void ReadOnlyFeatureCollectionsAreReservedForProviderMetadata()
     {
+        // Arrange
         // Metadata describes saved data without OAuth. It is not a feature host.
-        var violations = ProductionAssemblies().SelectMany(assembly => assembly.GetTypes())
-            .Where(type => Outermost(type) != typeof(AccountProviderMetadata) && type != typeof(ReadOnlyFeatureCollection))
+        var types = ProductionAssemblies().SelectMany(assembly => assembly.GetTypes())
+            .Where(type => Outermost(type) != typeof(AccountProviderMetadata) && type != typeof(ReadOnlyFeatureCollection)).ToArray();
+
+        // Act
+        var violations = types
             .SelectMany(PaneNamespaceBoundary.DependenciesOf)
             .Where(dependency => dependency.Target == typeof(ReadOnlyFeatureCollection))
-            .Select(dependency => dependency.Via).Distinct();
+            .Select(dependency => dependency.Via).Distinct().ToArray();
+
+        // Assert
         Assert.Empty(violations);
     }
 
     [Fact]
     public void SharedChainCodeCannotDispatchOnOwnedIds()
     {
+        // Arrange
         var fixture = typeof(SharedChainFixture);
+
+        // Act
         var violations = FindOwnershipViolations([new(null, [fixture])]);
 
+        // Assert
         Assert.Equal(["\"IForecastFeature\"", "\"graph\"", "\"weather\""],
             violations.Select(violation => violation.Target).Order(StringComparer.Ordinal));
     }
