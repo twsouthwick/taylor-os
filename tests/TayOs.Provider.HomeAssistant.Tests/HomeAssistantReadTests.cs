@@ -21,12 +21,8 @@ public sealed class HomeAssistantReadTests
     private const string ProviderId = "homeassistant";
     private const string Server = "https://assistant.example.test/house/";
     private const int MaxCalendars = 50;
-    private const int MaxLists = 50;
-    private const int MaxItems = 2_000;
+    private const int MaxEvents = 5_000;
     private const int MaxResponseBytes = 4 * 1024 * 1024;
-    private const string GetItems = "/house/api/services/todo/get_items?return_response";
-    private const string States = "/house/api/states";
-    private const string OneList = """[{"entity_id":"todo.a","state":"0","attributes":{}}]""";
     private static readonly DateTimeOffset From = new(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
     private static readonly DateTimeOffset Until = new(2027, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
@@ -73,171 +69,47 @@ public sealed class HomeAssistantReadTests
                 Assert.Equal(new DateOnly(2026, 12, 25), allDay.AllDayStart);
                 Assert.Equal(new DateOnly(2026, 12, 26), allDay.AllDayEnd);
             });
-        Assert.Contains(fake.Requests, request => request.Path ==
-            "/house/api/calendars/calendar.family?start=2026-12-01T00%3A00%3A00%2B00%3A00&end=2027-01-01T00%3A00%3A00%2B00%3A00");
+        Assert.Contains(fake.Requests, request => request.Path == Events("calendar.family"));
         Assert.DoesNotContain(fake.Requests, request => request.Path.Contains("sensor", StringComparison.Ordinal));
     }
 
     [Fact]
-    public async Task ATaskReadAsksForTheToDoListsInTheStatesAndDiscardsEveryOtherState()
-    {
-        // Arrange
-        await using var host = CreateHost();
-        var fake = new FakeServer(Config("todo"))
-        {
-            [GetItems] = """
-                {"changed_states":[],"service_response":{
-                  "todo.shopping":{"items":[
-                    {"summary":"Milk","uid":"a1","status":"needs_action","due":"2026-12-04"},
-                    {"summary":"Pick up parcel","uid":"a2","status":"completed","due":"2026-12-05T17:00:00+00:00","description":"Line one\nLine two\u0000"},
-                    {"uid":"a3","status":"needs_action"}]},
-                  "light.kitchen":{"items":[{"summary":"Not a task","uid":"x"}]}}}
-                """,
-            [States] = """
-                [{"entity_id":"light.kitchen","state":"on","attributes":{"friendly_name":"Kitchen light"}},
-                 {"entity_id":"todo.shopping","state":"2","attributes":{"icon":"mdi:cart","friendly_name":"Shopping list"}},
-                 {"entity_id":"person.alex","state":"home","attributes":{"friendly_name":"Alex"}}]
-                """
-        };
-        var account = await BindAsync(host, fake, TasksAccountAccess.Read);
-        var reader = account.Features.Get<ITaskReadFeature>()!;
-        var list = Assert.Single(await reader.ListListsAsync(default));
-
-        // Act
-        var items = await reader.ListTasksAsync(list.Key, default);
-
-        // Assert
-        Assert.Equal("Shopping list", list.Name);
-        Assert.Equal(account.Alias, list.Key.AccountAlias);
-        Assert.Collection(items,
-            milk =>
-            {
-                Assert.Equal(new TaskDraft("Milk", null, new TaskDue(new DateDue(new DateOnly(2026, 12, 4)))), milk.Fields);
-                Assert.False(milk.IsCompleted);
-            },
-            parcel =>
-            {
-                Assert.Equal(new TaskDraft("Pick up parcel", "Line one\nLine two",
-                    new TaskDue(new TimedDue(new DateTimeOffset(2026, 12, 5, 17, 0, 0, TimeSpan.Zero)))), parcel.Fields);
-                Assert.True(parcel.IsCompleted);
-            },
-            untitled => Assert.Equal("Untitled task", untitled.Fields.Title));
-        Assert.Equal(3, items.Select(item => item.Key.TaskId).Distinct().Count());
-        var call = Assert.Single(fake.Requests, request => request.Method == HttpMethod.Post);
-        Assert.Equal(GetItems, call.Path);
-        Assert.Equal("""{"entity_id":["todo.shopping"]}""", call.Body);
-        Assert.Equal(["/house/api/config", States, GetItems], fake.Requests.Select(request => request.Path));
-    }
-
-    [Theory]
-    [InlineData(CalendarAccountAccess.ReadId)]
-    [InlineData(TasksAccountAccess.ReadId)]
-    public async Task AServerWithoutTheIntegrationShowsNoneFoundAfterOnlyReadingItsConfiguration(string area)
+    public async Task AServerWithoutTheCalendarIntegrationShowsNoneFoundAfterOnlyReadingItsConfiguration()
     {
         // Arrange
         await using var host = CreateHost();
         var fake = new FakeServer(Config("api", "frontend"));
-        var account = await BindAsync(host, fake, new(area));
+        var reader = (await BindAsync(host, fake, CalendarAccountAccess.Read)).Features.Get<ICalendarReadFeature>()!;
 
         // Act
-        var count = area == CalendarAccountAccess.ReadId
-            ? (await account.Features.Get<ICalendarReadFeature>()!.ReadCalendarsAsync(From, Until, default)).Length
-            : (await account.Features.Get<ITaskReadFeature>()!.ListListsAsync(default)).Count;
+        var calendars = await reader.ReadCalendarsAsync(From, Until, default);
 
         // Assert
-        Assert.Equal(0, count);
+        Assert.Empty(calendars);
         Assert.Equal(["/house/api/config"], fake.Requests.Select(request => request.Path));
     }
 
-    [Theory]
-    [InlineData(CalendarAccountAccess.ReadId)]
-    [InlineData(TasksAccountAccess.ReadId)]
-    public async Task AServerWithNoCalendarsOrToDoEntitiesShowsNoneFound(string area)
-    {
-        // Arrange
-        await using var host = CreateHost();
-        var fake = new FakeServer(Config("calendar", "todo"))
-        {
-            ["/house/api/calendars"] = "[]",
-            [States] = """[{"entity_id":"light.kitchen","state":"on","attributes":{"friendly_name":"Kitchen light"}}]"""
-        };
-        var account = await BindAsync(host, fake, new(area));
-
-        // Act
-        var count = area == CalendarAccountAccess.ReadId
-            ? (await account.Features.Get<ICalendarReadFeature>()!.ReadCalendarsAsync(From, Until, default)).Length
-            : (await account.Features.Get<ITaskReadFeature>()!.ListListsAsync(default)).Count;
-
-        // Assert
-        Assert.Equal(0, count);
-        Assert.DoesNotContain(fake.Requests, request => request.Method == HttpMethod.Post);
-    }
-
-    [Theory]
-    [InlineData("unavailable")]
-    [InlineData("unknown")]
-    public async Task AnOfflineToDoListFailsTheReadAsTransientWithoutAskingForItems(string state)
-    {
-        // Arrange
-        await using var host = CreateHost();
-        var fake = new FakeServer(Config("todo"))
-        {
-            [States] = """[{"entity_id":"todo.a","state":"1","attributes":{}},{"entity_id":"todo.b","state":"STATE","attributes":{}}]"""
-                .Replace("STATE", state, StringComparison.Ordinal)
-        };
-        var reader = (await BindAsync(host, fake, TasksAccountAccess.Read)).Features.Get<ITaskReadFeature>()!;
-
-        // Act
-        var ex = await Assert.ThrowsAsync<AccountProviderException>(() => reader.ListListsAsync(default));
-
-        // Assert
-        Assert.Equal(AccountProviderFailure.Transient, ex.Failure);
-        Assert.DoesNotContain(fake.Requests, request => request.Method == HttpMethod.Post);
-    }
-
     [Fact]
-    public async Task AToDoListMissingFromTheServiceResponseFailsTheRead()
+    public async Task AServerWithNoCalendarsShowsNoneFound()
     {
         // Arrange
         await using var host = CreateHost();
-        var fake = new FakeServer(Config("todo"))
-        {
-            [States] = """[{"entity_id":"todo.a","state":"1","attributes":{}},{"entity_id":"todo.b","state":"0","attributes":{}}]""",
-            [GetItems] = """{"service_response":{"todo.a":{"items":[]}}}"""
-        };
-        var reader = (await BindAsync(host, fake, TasksAccountAccess.Read)).Features.Get<ITaskReadFeature>()!;
+        var fake = new FakeServer(Config("calendar")) { ["/house/api/calendars"] = "[]" };
+        var reader = (await BindAsync(host, fake, CalendarAccountAccess.Read)).Features.Get<ICalendarReadFeature>()!;
 
         // Act
-        var ex = await Assert.ThrowsAsync<AccountProviderException>(() => reader.ListListsAsync(default));
+        var calendars = await reader.ReadCalendarsAsync(From, Until, default);
 
         // Assert
-        Assert.Equal(AccountProviderFailure.Incomplete, ex.Failure);
-        Assert.Equal("""{"entity_id":["todo.a","todo.b"]}""", Assert.Single(fake.Requests, request => request.Method == HttpMethod.Post).Body);
-    }
-
-    [Fact]
-    public async Task MoreToDoListsThanTheLimitFailTheReadWithoutAskingForItems()
-    {
-        // Arrange
-        await using var host = CreateHost();
-        var states = Enumerable.Range(0, MaxLists + 1).Select(index => $"{{\"entity_id\":\"todo.l{index}\",\"state\":\"0\"}}");
-        var fake = new FakeServer(Config("todo")) { [States] = $"[{string.Join(',', states)}]" };
-        var reader = (await BindAsync(host, fake, TasksAccountAccess.Read)).Features.Get<ITaskReadFeature>()!;
-
-        // Act
-        var ex = await Assert.ThrowsAsync<AccountProviderException>(() => reader.ListListsAsync(default));
-
-        // Assert
-        Assert.Equal(AccountProviderFailure.Incomplete, ex.Failure);
-        Assert.DoesNotContain(fake.Requests, request => request.Method == HttpMethod.Post);
+        Assert.Empty(calendars);
     }
 
     [Theory]
-    [InlineData(new[] { HomeAccountAccess.ReadId }, false, false)]
-    [InlineData(new[] { CalendarAccountAccess.ReadId }, true, false)]
-    [InlineData(new[] { TasksAccountAccess.ReadId }, false, true)]
-    [InlineData(new[] { CalendarAccountAccess.ReadId, TasksAccountAccess.ReadId, HomeAccountAccess.ReadId }, true, true)]
-    public async Task OnlyTheGrantedReadersAreBoundAndNoWritesAreOffered(string[] areas, bool calendars, bool tasks)
+    [InlineData(new[] { HomeAccountAccess.ReadId }, false)]
+    [InlineData(new[] { CalendarAccountAccess.ReadId }, true)]
+    [InlineData(new[] { TasksAccountAccess.ReadId }, false)]
+    [InlineData(new[] { CalendarAccountAccess.ReadId, TasksAccountAccess.ReadId, HomeAccountAccess.ReadId }, true)]
+    public async Task OnlyAGrantedCalendarReaderIsBoundAndNoWritesAreOffered(string[] areas, bool calendars)
     {
         // Arrange
         await using var host = CreateHost();
@@ -248,7 +120,7 @@ public sealed class HomeAssistantReadTests
 
         // Assert
         Assert.Equal(calendars, account.Features.Get<ICalendarReadFeature>() is not null);
-        Assert.Equal(tasks, account.Features.Get<ITaskReadFeature>() is not null);
+        Assert.Null(account.Features.Get<ITaskReadFeature>());
         Assert.Null(account.Features.Get<ICalendarWriteFeature>());
         Assert.Null(account.Features.Get<ITaskWriteFeature>());
         Assert.DoesNotContain(host.Services.GetRequiredService<IOptions<ConnectedAccountScopeOptions>>().Value.Requests,
@@ -264,11 +136,16 @@ public sealed class HomeAssistantReadTests
     {
         // Arrange
         await using var host = CreateHost();
-        var fake = new FakeServer(Config("todo")) { [States] = OneList, Status = { [GetItems] = status } };
-        var reader = (await BindAsync(host, fake, TasksAccountAccess.Read)).Features.Get<ITaskReadFeature>()!;
+        var fake = new FakeServer(Config("calendar"))
+        {
+            ["/house/api/calendars"] = """[{"entity_id":"calendar.a","name":"A"},{"entity_id":"calendar.b","name":"B"}]""",
+            ["/house/api/calendars/calendar.a"] = "[]",
+            Status = { [Events("calendar.b")] = status }
+        };
+        var reader = (await BindAsync(host, fake, CalendarAccountAccess.Read)).Features.Get<ICalendarReadFeature>()!;
 
         // Act
-        var ex = await Assert.ThrowsAsync<AccountProviderException>(() => reader.ListListsAsync(default));
+        var ex = await Assert.ThrowsAsync<AccountProviderException>(() => reader.ReadCalendarsAsync(From, Until, default));
 
         // Assert
         Assert.Equal(failure, ex.Failure);
@@ -290,31 +167,36 @@ public sealed class HomeAssistantReadTests
     }
 
     [Theory]
-    [MemberData(nameof(UnreadableTaskResponses))]
-    public async Task AnUnreadableOrOversizedToDoResponseFailsWithoutLeakingIt(string body)
+    [MemberData(nameof(UnreadableEventResponses))]
+    public async Task AnUnreadableOrOversizedEventResponseFailsWithoutLeakingIt(string body)
     {
         // Arrange
         await using var host = CreateHost();
-        var fake = new FakeServer(Config("todo")) { [States] = OneList, [GetItems] = body };
-        var reader = (await BindAsync(host, fake, TasksAccountAccess.Read)).Features.Get<ITaskReadFeature>()!;
+        var fake = new FakeServer(Config("calendar"))
+        {
+            ["/house/api/calendars"] = """[{"entity_id":"calendar.a","name":"A"}]""",
+            ["/house/api/calendars/calendar.a"] = body
+        };
+        var reader = (await BindAsync(host, fake, CalendarAccountAccess.Read)).Features.Get<ICalendarReadFeature>()!;
 
         // Act
-        var ex = await Assert.ThrowsAsync<AccountProviderException>(() => reader.ListListsAsync(default));
+        var ex = await Assert.ThrowsAsync<AccountProviderException>(() => reader.ReadCalendarsAsync(From, Until, default));
 
         // Assert
         Assert.Equal(AccountProviderFailure.Incomplete, ex.Failure);
         Assert.DoesNotContain("secret", ex.Message, StringComparison.Ordinal);
     }
 
-    public static TheoryData<string> UnreadableTaskResponses() => new()
+    public static TheoryData<string> UnreadableEventResponses() => new()
     {
-        """{"service_response":{"todo.a":{"items":[{"summary":"secret","due":"tomorrow"}]}}}""",
-        """{"service_response":{"todo.a":{"items":[{"summary":"secret","due":"2026-12-05T17:00:00"}]}}}""",
-        """{"service_response":{"todo.a":"secret"}}""",
-        "secret{",
-        Lists(MaxLists, extra: "\"light.kitchen\":{\"items\":[]}"),
-        Items(MaxItems + 1),
-        "{\"service_response\":{\"todo.a\":{\"items\":[{\"summary\":\"secret\",\"description\":\"" + new string('x', MaxResponseBytes) + "\"}]}}}"
+        """[{"summary":"secret","start":{"dateTime":"tomorrow"},"end":{"dateTime":"2026-12-03T10:30:00Z"}}]""",
+        """[{"summary":"secret","start":{"dateTime":"2026-12-03T09:30:00"},"end":{"dateTime":"2026-12-03T10:30:00"}}]""",
+        """[{"summary":"secret","start":{"date":"2026-12-25"},"end":{"dateTime":"2026-12-26T00:00:00Z"}}]""",
+        """[{"summary":"secret","start":{"dateTime":"2026-12-03T11:00:00Z"},"end":{"dateTime":"2026-12-03T10:00:00Z"}}]""",
+        """["secret"]""",
+        "secret[",
+        Events(MaxEvents + 1),
+        "[{\"summary\":\"" + new string('x', MaxResponseBytes) + "\",\"start\":{\"date\":\"2026-12-25\"},\"end\":{\"date\":\"2026-12-26\"}}]"
     };
 
     [Fact]
@@ -335,14 +217,12 @@ public sealed class HomeAssistantReadTests
         Assert.DoesNotContain(fake.Requests, request => request.Path.StartsWith("/house/api/calendars/", StringComparison.Ordinal));
     }
 
-    private static string Lists(int count, string extra) =>
-        "{\"service_response\":{" + string.Join(',', Enumerable.Range(0, count).Select(index => $"\"todo.l{index}\":{{\"items\":[]}}"))
-        + "," + extra + "}}";
+    private static string Events(string entity) =>
+        $"/house/api/calendars/{entity}?start=2026-12-01T00%3A00%3A00%2B00%3A00&end=2027-01-01T00%3A00%3A00%2B00%3A00";
 
-    private static string Items(int count) =>
-        "{\"service_response\":{\"todo.a\":{\"items\":["
-        + string.Join(',', Enumerable.Range(0, count).Select(index => $"{{\"summary\":\"Item {index}\",\"uid\":\"u{index}\"}}"))
-        + "]}}}";
+    private static string Events(int count) =>
+        "[" + string.Join(',', Enumerable.Range(0, count).Select(index =>
+            $"{{\"summary\":\"E{index}\",\"uid\":\"u{index}\",\"start\":{{\"date\":\"2026-12-25\"}},\"end\":{{\"date\":\"2026-12-26\"}}}}")) + "]";
 
     private static string Config(params string[] components) =>
         JsonSerializer.Serialize(new { version = "2026.12.0", components });

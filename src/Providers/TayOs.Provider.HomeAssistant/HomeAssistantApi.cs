@@ -38,21 +38,6 @@ internal static partial class HomeAssistantApi
 
     internal static async Task<JsonDocument> SendJsonAsync(HttpClient client, HttpRequestMessage request, CancellationToken ct)
     {
-        var body = await SendAsync(client, request, ct);
-        try
-        {
-            return JsonDocument.Parse(body, new JsonDocumentOptions { MaxDepth = 32 });
-        }
-        catch (JsonException)
-        {
-            // Parser messages can quote the response; keep them out of the exception.
-            throw Incomplete();
-        }
-    }
-
-    /// <summary>Sends one request and returns its body, bounded to <see cref="MaxResponseBytes"/>.</summary>
-    internal static async Task<byte[]> SendAsync(HttpClient client, HttpRequestMessage request, CancellationToken ct)
-    {
         using (request)
         {
             try
@@ -68,7 +53,16 @@ internal static partial class HomeAssistantApi
                     throw Incomplete();
 
                 await using var stream = await response.Content.ReadAsStreamAsync(ct);
-                return await ReadBoundedAsync(stream, ct);
+                var body = await ReadBoundedAsync(stream, ct);
+                try
+                {
+                    return JsonDocument.Parse(body, new JsonDocumentOptions { MaxDepth = 32 });
+                }
+                catch (JsonException)
+                {
+                    // Parser messages can quote the response; keep them out of the exception.
+                    throw Incomplete();
+                }
             }
             catch (Exception ex) when (ex is HttpRequestException or IOException
                 || ex is OperationCanceledException && !ct.IsCancellationRequested)
