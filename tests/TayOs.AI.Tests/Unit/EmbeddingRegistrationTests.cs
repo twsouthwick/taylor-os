@@ -29,10 +29,13 @@ public sealed class EmbeddingRegistrationTests
     [InlineData("EMBEDDINGS_SIMILARITY_THRESHOLD", "NaN", "greater than 0 and at most 1")]
     public void InvalidSettingsDisableEmbeddingsWithADiagnosticThatOmitsTheKey(string name, string value, string reason)
     {
+        // Arrange
         var services = new ServiceCollection();
 
+        // Act
         var diagnostic = services.AddTayOsEmbeddings(Configuration((name, value)));
 
+        // Assert
         Assert.Contains(reason, diagnostic);
         Assert.DoesNotContain(Key, diagnostic);
         Assert.Equal(typeof(IHostedService), Assert.Single(services).ServiceType);
@@ -41,10 +44,13 @@ public sealed class EmbeddingRegistrationTests
     [Fact]
     public void OverlongModelNamesAreRejected()
     {
+        // Arrange
         var services = new ServiceCollection();
 
+        // Act
         var diagnostic = services.AddTayOsEmbeddings(Configuration(("EMBEDDINGS_MODEL", new string('m', 257))));
 
+        // Assert
         Assert.Contains("EMBEDDINGS_MODEL exceeds 256 characters", diagnostic);
         Assert.Equal(typeof(IHostedService), Assert.Single(services).ServiceType);
     }
@@ -52,9 +58,14 @@ public sealed class EmbeddingRegistrationTests
     [Fact]
     public void LoopbackHttpIsAllowedAndDimensionsAreOptional()
     {
+        // Arrange
         var services = new ServiceCollection();
 
-        Assert.Null(services.AddTayOsEmbeddings(Configuration(("EMBEDDINGS_ENDPOINT", "http://127.0.0.1:5005/v1/embeddings"))));
+        // Act
+        var diagnostic = services.AddTayOsEmbeddings(Configuration(("EMBEDDINGS_ENDPOINT", "http://127.0.0.1:5005/v1/embeddings")));
+
+        // Assert
+        Assert.Null(diagnostic);
         using var provider = services.BuildServiceProvider();
 
         Assert.Equal(new EmbeddingSettings("http://127.0.0.1:5005/v1/embeddings", "synthetic", Key, null),
@@ -65,27 +76,36 @@ public sealed class EmbeddingRegistrationTests
         Assert.Equal(("synthetic", null), (metadata?.DefaultModelId, metadata?.DefaultModelDimensions));
     }
 
-    [Fact]
-    public void TheCleanupSimilarityThresholdIsConfigurable()
+    [Theory]
+    [InlineData(null, EmbeddingSettings.DefaultSimilarityThreshold)]
+    [InlineData("0.9", 0.9)]
+    public void TheCleanupSimilarityThresholdIsConfigurable(string? threshold, double expected)
     {
+        // Arrange
         var services = new ServiceCollection();
+        var configuration = threshold is null ? Configuration() : Configuration(("EMBEDDINGS_SIMILARITY_THRESHOLD", threshold));
 
-        Assert.Null(services.AddTayOsEmbeddings(Configuration(("EMBEDDINGS_SIMILARITY_THRESHOLD", "0.9"))));
+        // Act
+        var diagnostic = services.AddTayOsEmbeddings(configuration);
+
+        // Assert
+        Assert.Null(diagnostic);
         using var provider = services.BuildServiceProvider();
-
-        Assert.Equal(0.9, provider.GetRequiredService<EmbeddingSettings>().SimilarityThreshold);
-        Assert.Equal(EmbeddingSettings.DefaultSimilarityThreshold,
-            new EmbeddingSettings("https://embeddings.example.test", "synthetic", Key, null).SimilarityThreshold);
+        Assert.Equal(expected, provider.GetRequiredService<EmbeddingSettings>().SimilarityThreshold);
     }
 
     [Fact]
     public void TheEndpointClientNeverFollowsRedirectsAndBoundsResponses()
     {
+        // Arrange
         var services = new ServiceCollection();
-        Assert.Null(services.AddTayOsEmbeddings(Configuration()));
+        services.AddTayOsEmbeddings(Configuration());
         using var provider = services.BuildServiceProvider();
 
+        // Act
         var client = provider.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(EndpointEmbeddingGenerator));
+
+        // Assert
         var handler = provider.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler(nameof(EndpointEmbeddingGenerator));
 
         Assert.Equal(TimeSpan.FromSeconds(30), client.Timeout);
@@ -96,13 +116,17 @@ public sealed class EmbeddingRegistrationTests
     [Fact]
     public void AnEarlierRegisteredGeneratorTakesPrecedence()
     {
+        // Arrange
         var fake = new DeterministicEmbeddingGenerator();
         var services = new ServiceCollection()
             .AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(fake);
 
-        Assert.Null(services.AddTayOsEmbeddings(Configuration()));
-        using var provider = services.BuildServiceProvider();
+        // Act
+        var diagnostic = services.AddTayOsEmbeddings(Configuration());
 
+        // Assert
+        Assert.Null(diagnostic);
+        using var provider = services.BuildServiceProvider();
         Assert.Same(fake, provider.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>());
     }
 

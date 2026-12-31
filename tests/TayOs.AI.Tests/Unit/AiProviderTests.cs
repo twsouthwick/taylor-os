@@ -14,99 +14,168 @@ public sealed class AiProviderTests
 {
     private static readonly AgentRequest Request = new("classifier", "Classify synthetic mail.");
 
-    [Fact]
-    public void EmbeddingConfigurationIsOptInAndDiagnosesMissingFieldsWithoutSecrets()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void EmbeddingConfigurationIsOptInAndDiagnosesMissingFieldsWithoutSecrets(bool partial)
     {
-        var empty = new ConfigurationBuilder().AddInMemoryCollection().Build();
-        var partial = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        // Arrange
+        var values = partial ? new Dictionary<string, string?>
         {
             ["EMBEDDINGS_ENDPOINT"] = "https://example.test/embeddings",
             ["EMBEDDINGS_KEY"] = "private-test-value"
-        }).Build();
-        var complete = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        } : [];
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+
+        // Act
+        var (services, diagnostic) = BuildValidatedServices(configuration);
+        using var provider = services;
+
+        // Assert
+        if (partial)
+        {
+            Assert.Contains("EMBEDDINGS_MODEL", diagnostic);
+            Assert.DoesNotContain("private-test-value", diagnostic);
+        }
+        else
+        {
+            Assert.Null(diagnostic);
+        }
+        Assert.Null(provider.GetService<IEmbeddingGenerator<string, Embedding<float>>>());
+    }
+
+    [Fact]
+    public void CompleteEmbeddingConfigurationRegistersAGenerator()
+    {
+        // Arrange
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["EMBEDDINGS_ENDPOINT"] = "https://example.test/embeddings",
             ["EMBEDDINGS_KEY"] = "private-test-value",
             ["EMBEDDINGS_MODEL"] = "synthetic",
             ["EMBEDDINGS_DIMENSIONS"] = "8"
         }).Build();
-        var (off, offDiagnostic) = BuildValidatedServices(empty);
-        using (off)
-        {
-            Assert.Null(offDiagnostic);
-            AssertEmbeddingsDisabled(off);
-        }
+        // Act
+        var (services, diagnostic) = BuildValidatedServices(configuration);
+        using var provider = services;
 
-        var (disabled, diagnostic) = BuildValidatedServices(partial);
-        using (disabled)
-        {
-            Assert.Contains("EMBEDDINGS_MODEL", diagnostic);
-            Assert.DoesNotContain("private-test-value", diagnostic);
-            AssertEmbeddingsDisabled(disabled);
-        }
-
-        var (enabled, enabledDiagnostic) = BuildValidatedServices(complete);
-        using var configured = enabled;
-        Assert.Null(enabledDiagnostic);
-        Assert.NotNull(configured.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>());
-
-        static (ServiceProvider Provider, string? Diagnostic) BuildValidatedServices(IConfiguration configuration)
-        {
-            var services = new ServiceCollection();
-            var diagnostic = services.AddTayOsEmbeddings(configuration);
-            return (services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true }), diagnostic);
-        }
-
-        static void AssertEmbeddingsDisabled(ServiceProvider provider)
-        {
-            Assert.Null(provider.GetService<IEmbeddingGenerator<string, Embedding<float>>>());
-        }
+        // Assert
+        Assert.Null(diagnostic);
+        Assert.NotNull(provider.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>());
     }
 
     [Fact]
     public async Task DefaultsFailClosedWithoutAProvider()
     {
+        // Arrange
         using var services = new ServiceCollection().AddTayOsAiProviders().BuildServiceProvider();
+        var factory = services.GetRequiredService<IAgentFactory>();
 
-        await Assert.ThrowsAsync<AiProviderNotConfiguredException>(async () =>
-            await services.GetRequiredService<IAgentFactory>().CreateAsync(Guid.NewGuid(), Request, default));
+        // Act
+        var failure = await Record.ExceptionAsync(() => factory.CreateAsync(Guid.NewGuid(), Request, default).AsTask());
+
+        // Assert
+        Assert.IsType<AiProviderNotConfiguredException>(failure);
         Assert.Null(services.GetService<IEmbeddingGenerator<string, Embedding<float>>>());
     }
 
     [Fact]
-    public async Task RegisteredFakesReplaceTheDefaults()
+    public async Task ARegisteredAgentFactoryReplacesTheDefault()
     {
-        var agent = new FakeAIAgent("{\"category\":\"newsletter\"}", new TimeoutException("synthetic outage"));
+        // Arrange
+        var agent = new FakeAIAgent("{\"category\":\"newsletter\"}");
         var agents = new FakeAgentFactory(agent);
         using var services = new ServiceCollection()
             .AddSingleton<IAgentFactory>(agents)
-            .AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(new DeterministicEmbeddingGenerator())
             .AddTayOsAiProviders()
             .BuildServiceProvider();
         var owner = Guid.NewGuid();
 
+        // Act
         var created = await services.GetRequiredService<IAgentFactory>().CreateAsync(owner, Request, default);
-        Assert.Equal("{\"category\":\"newsletter\"}", (await created.RunAsync("Synthetic subject")).Text);
-        await Assert.ThrowsAsync<TimeoutException>(() => created.RunAsync("Second synthetic subject"));
-        Assert.Equal((owner, Request), Assert.Single(agents.Requests));
-        Assert.Equal("Synthetic subject", Assert.Single(agent.Runs[0]).Text);
 
+        // Assert
+        Assert.Same(agent, created);
+        Assert.Equal((owner, Request), Assert.Single(agents.Requests));
+    }
+
+    [Fact]
+    public void ARegisteredEmbeddingGeneratorReplacesTheDefault()
+    {
+        // Arrange
+        var fake = new DeterministicEmbeddingGenerator();
+        using var services = new ServiceCollection()
+            .AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(fake)
+            .AddTayOsAiProviders()
+            .BuildServiceProvider();
+
+        // Act
         var generator = services.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>();
-        var first = await generator.GenerateAsync(["alpha", "beta"]);
-        var again = await new DeterministicEmbeddingGenerator().GenerateAsync(["alpha"]);
-        Assert.Equal(first[0].Vector.ToArray(), again[0].Vector.ToArray());
-        Assert.NotEqual(first[0].Vector.ToArray(), first[1].Vector.ToArray());
+
+        // Assert
+        Assert.Same(fake, generator);
+    }
+
+    [Fact]
+    public async Task AFakeAgentReturnsTheFirstScriptedReplyAndRecordsThePrompt()
+    {
+        // Arrange
+        var agent = new FakeAIAgent("{\"category\":\"newsletter\"}", new TimeoutException("synthetic outage"));
+
+        // Act
+        var reply = await agent.RunAsync("Synthetic subject");
+
+        // Assert
+        Assert.Equal("{\"category\":\"newsletter\"}", reply.Text);
+        Assert.Equal("Synthetic subject", Assert.Single(Assert.Single(agent.Runs)).Text);
+    }
+
+    [Fact]
+    public async Task ASecondFakeAgentRunCanFailAsScripted()
+    {
+        // Arrange
+        var agent = new FakeAIAgent("{\"category\":\"newsletter\"}", new TimeoutException("synthetic outage"));
+        await agent.RunAsync("Synthetic subject");
+
+        // Act & Assert
+        await Assert.ThrowsAsync<TimeoutException>(() => agent.RunAsync("Second synthetic subject"));
+    }
+
+    [Fact]
+    public async Task FakeEmbeddingsAreStableForTheSameInputAndDifferForOtherInputs()
+    {
+        // Arrange
+        var generator = new DeterministicEmbeddingGenerator();
+        var reference = await new DeterministicEmbeddingGenerator().GenerateAsync(["alpha"]);
+
+        // Act
+        var vectors = await generator.GenerateAsync(["alpha", "beta"]);
+
+        // Assert
+        Assert.Equal(reference[0].Vector.ToArray(), vectors[0].Vector.ToArray());
+        Assert.NotEqual(vectors[0].Vector.ToArray(), vectors[1].Vector.ToArray());
     }
 
     [Fact]
     public async Task FakeAgentHonorsCancellationBeforeConsumingItsScript()
     {
+        // Arrange
         var agent = new FakeAIAgent("unused");
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            agent.RunAsync("Synthetic subject", cancellationToken: cancelled.Token));
+        // Act
+        var failure = await Record.ExceptionAsync(() => agent.RunAsync("Synthetic subject", cancellationToken: cancelled.Token));
+
+        // Assert
+        Assert.IsAssignableFrom<OperationCanceledException>(failure);
         Assert.Equal("unused", (await agent.RunAsync("Synthetic subject")).Text);
+    }
+
+    private static (ServiceProvider Provider, string? Diagnostic) BuildValidatedServices(IConfiguration configuration)
+    {
+        var services = new ServiceCollection();
+        var diagnostic = services.AddTayOsEmbeddings(configuration);
+        return (services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true }), diagnostic);
     }
 }

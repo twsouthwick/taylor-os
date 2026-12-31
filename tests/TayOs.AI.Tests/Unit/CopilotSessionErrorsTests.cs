@@ -21,24 +21,35 @@ public sealed class CopilotSessionErrorsTests
     [InlineData("server", 500, CopilotFailure.Unavailable)]
     public void ObservedSessionErrorsDecideTheFailure(string errorType, int? statusCode, object expected)
     {
+        // Arrange
         var errors = new CopilotSessionErrors();
         errors.Observe(Error(errorType, statusCode));
         var cause = new InvalidOperationException("Synthetic SDK failure.");
 
-        var translated = Assert.IsType<CopilotServiceException>(errors.Translate(cause));
+        // Act
+        var translated = errors.Translate(cause);
 
-        Assert.Equal((CopilotFailure)expected, translated.Failure);
-        Assert.Same(cause, translated.InnerException);
+        // Assert
+        var failure = Assert.IsType<CopilotServiceException>(translated);
+        Assert.Equal((CopilotFailure)expected, failure.Failure);
+        Assert.Same(cause, failure.InnerException);
     }
 
-    [Fact]
-    public void WithoutASessionErrorOnlyATimeoutIsDistinguished()
+    [Theory]
+    [InlineData(true, CopilotFailure.Timeout)]
+    [InlineData(false, CopilotFailure.Unavailable)]
+    public void WithoutASessionErrorOnlyATimeoutIsDistinguished(bool timeout, object expected)
     {
+        // Arrange
         var errors = new CopilotSessionErrors();
         errors.Observe(new SessionEvent());
+        Exception cause = timeout ? new TimeoutException() : new InvalidOperationException();
 
-        Assert.Equal(CopilotFailure.Timeout, Failure(errors, new TimeoutException()));
-        Assert.Equal(CopilotFailure.Unavailable, Failure(errors, new InvalidOperationException()));
+        // Act
+        var translated = errors.Translate(cause);
+
+        // Assert
+        Assert.Equal((CopilotFailure)expected, Assert.IsType<CopilotServiceException>(translated).Failure);
     }
 
     [Theory]
@@ -47,34 +58,45 @@ public sealed class CopilotSessionErrorsTests
     [InlineData("Request session.create failed with message: connection reset", CopilotFailure.Unavailable)]
     public void ARuntimeTokenRejectionIsAnEntitlementFailure(string message, object expected)
     {
+        // Arrange
         var errors = new CopilotSessionErrors();
+        var cause = new RemoteRpcException(message, -32603, null, null!);
 
-        Assert.Equal((CopilotFailure)expected, Failure(errors, new RemoteRpcException(message, -32603, null, null!)));
+        // Act
+        var translated = errors.Translate(cause);
+
+        // Assert
+        Assert.Equal((CopilotFailure)expected, Assert.IsType<CopilotServiceException>(translated).Failure);
     }
 
     [Fact]
     public void TheLatestSessionErrorWinsOverTheExceptionType()
     {
+        // Arrange
         var errors = new CopilotSessionErrors();
         errors.Observe(Error("quota", null));
         errors.Observe(Error("policy", null));
 
-        Assert.Equal(CopilotFailure.Blocked, Failure(errors, new TimeoutException()));
+        // Act
+        var translated = errors.Translate(new TimeoutException());
+
+        // Assert
+        Assert.Equal(CopilotFailure.Blocked, Assert.IsType<CopilotServiceException>(translated).Failure);
     }
 
     [Fact]
     public void ToolAttemptsAreRecorded()
     {
+        // Arrange
         var errors = new CopilotSessionErrors();
         Assert.False(errors.ToolAttempted);
 
+        // Act
         errors.RecordToolAttempt();
 
+        // Assert
         Assert.True(errors.ToolAttempted);
     }
-
-    private static CopilotFailure Failure(CopilotSessionErrors errors, Exception exception) =>
-        Assert.IsType<CopilotServiceException>(errors.Translate(exception)).Failure;
 
     internal static SessionErrorEvent Error(string errorType, int? statusCode) => new()
     {
