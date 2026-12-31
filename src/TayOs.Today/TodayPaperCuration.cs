@@ -93,10 +93,11 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, IEn
             var story = candidate.Story;
             if (pick.FullText)
             {
-                // The enriched copy keeps the source's data-use markers, whatever the contributor returns.
-                story = await owner.EnrichAsync(context.User, story, ct) with
+                // The enriched copy keeps the source account, and enrichment can only add sensitivity.
+                var enriched = await owner.EnrichAsync(context.User, story, ct);
+                story = enriched with
                 {
-                    Sensitive = story.Sensitive,
+                    Sensitive = story.Sensitive || enriched.Sensitive,
                     SourceAccount = story.SourceAccount
                 };
                 nominated++;
@@ -120,7 +121,11 @@ internal sealed class TodayPaperCurationJobHandler(ITodayPaperSource source, IEn
             Content = section.Content with { Items = selected[section.Descriptor.Id] },
         }).ToArray();
         var snapshot = new TodayPaperSnapshot(edition.PreparedAt, edition.Zone.Id, edition.ZoneNotice, sections, lead,
-            new(clock.GetUtcNow(), selection.Standfirst, selection.Layout), edition.Masthead);
+            new(clock.GetUtcNow(), selection.Standfirst, selection.Layout)
+            {
+                // The model saw every candidate, so its standfirst expires with the first of their sources.
+                ExpiresAt = candidates.Values.Select(candidate => dataUse.Saved(candidate.Value.Story, edition.PreparedAt).ExpiresAt).Min()
+            }, edition.Masthead);
         context.Log.LogInformation("Curated {Selected} of {Candidates} saved stories with {FullText} full-text stories.",
             selection.Stories.Count, candidates.Count, nominated);
         return Save(dataUse.Seal(snapshot), $"Curated {selection.Stories.Count} of {candidates.Count} saved stories.");

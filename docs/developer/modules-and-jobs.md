@@ -327,7 +327,9 @@ An account whose provider declares nothing is `AccountDataUse.Unrestricted`.
 - Today Paper contributors set `SourceAccount` on a `PaperStory` read from a connected account, and `Sensitive` on a
   story that must never reach the model. Curation sends only stories whose account allows automatic use. The saved
   edition drops sensitive stories, `Never` stories and stories whose account no longer resolves, and stamps
-  `ExpiresAt` from the account's maximum cache age. Readers of the saved edition hide expired stories.
+  `ExpiresAt` from the account's maximum cache age. Enrichment can mark a story sensitive but can't clear the mark. The
+  curation expires with the earliest-expiring story Copilot saw. Readers of the saved edition hide expired stories and
+  show an expired curation's edition as uncurated.
 
 ### Image results
 

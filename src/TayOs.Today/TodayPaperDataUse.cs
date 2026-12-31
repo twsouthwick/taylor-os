@@ -59,7 +59,10 @@ internal sealed class TodayPaperDataUse
 
 internal static class TodayPaperExpiry
 {
-    /// <summary>The edition without saved stories past their expiry. An expired lead leaves the edition without one.</summary>
+    /// <summary>
+    /// The edition without saved stories past their expiry. An expired lead leaves the edition without one, and an expired
+    /// curation leaves it uncurated.
+    /// </summary>
     internal static TodayPaperEdition WithoutExpired(this TodayPaperEdition edition, DateTimeOffset now)
     {
         static bool Current(PaperStory story, DateTimeOffset now) => story.ExpiresAt is not { } expires || expires > now;
@@ -70,7 +73,8 @@ internal static class TodayPaperExpiry
         return edition with
         {
             Sections = sections,
-            Lead = edition.Lead is { } lead && Current(lead, now) ? lead : null
+            Lead = edition.Lead is { } lead && Current(lead, now) ? lead : null,
+            Curation = edition.Curation is { ExpiresAt: { } curationExpires } && curationExpires <= now ? null : edition.Curation
         };
     }
 }

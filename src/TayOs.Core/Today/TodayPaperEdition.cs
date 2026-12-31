@@ -44,7 +44,12 @@ public enum PaperLayout { FrontPage, DeskEdition }
 /// What Copilot chose for a curated edition. The stories themselves stay the saved, attributed sources; only the order,
 /// lead, layout and this standfirst come from the model.
 /// </summary>
-public sealed record PaperCuration(DateTimeOffset CuratedAt, string Standfirst, PaperLayout Layout);
+public sealed record PaperCuration(DateTimeOffset CuratedAt, string Standfirst, PaperLayout Layout)
+{
+    /// <summary>When the curation expires with the earliest-expiring source Copilot saw; the edition then reads as uncurated.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? ExpiresAt { get; init; }
+}
 
 public enum PaperFullTextState { Loaded, Unavailable }
 
