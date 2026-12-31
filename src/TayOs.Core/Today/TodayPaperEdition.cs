@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using TayOs.Images;
 using TayOs.Services;
 
 namespace TayOs.Today;
@@ -75,7 +76,15 @@ public sealed record PaperAppointment(PaperCalendarSource Source, CalendarEvent 
 [JsonDerivedType(typeof(PaperArticle), "article")]
 public abstract record PaperStory;
 
-public sealed record PaperArticle(string Title, string Text, string? Url = null) : PaperStory;
+public sealed record PaperArticle(string Title, string Text, string? Url = null) : PaperStory
+{
+    /// <summary>
+    /// One of the owner's account images, saved as its reference. The edition never holds image bytes or a resolved URL,
+    /// and curation can't set it.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AccountImageReference? Image { get; init; }
+}
 
 public sealed record PaperCorrespondenceFacts(string MailboxAlias, string MailboxName, string MessageId, int ContentVersion,
     string Sender, string Subject, DateTimeOffset ReceivedAt, string? WebLink);

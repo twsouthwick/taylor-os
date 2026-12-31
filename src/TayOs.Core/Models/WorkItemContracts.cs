@@ -115,8 +115,17 @@ public record RecommendationItem(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? CardJson { get; init; }
 
+    /// <summary>The account images <see cref="CardJson"/>'s slots show. Only <see cref="WithCard"/> sets them.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [JsonInclude]
+    public CardImages? CardImages { get; private init; }
+
     /// <summary>A copy of this recommendation that shows <paramref name="card"/>, built with <see cref="Card.Create"/>.</summary>
-    public RecommendationItem WithCard(Card card) => this with { CardJson = CardWriter.Write(card) };
+    public RecommendationItem WithCard(Card card)
+    {
+        var saved = CardWriter.Save(card);
+        return this with { CardJson = saved.Json, CardImages = saved.Images };
+    }
 }
 
 public sealed record TabWorkRequest(
@@ -163,6 +172,9 @@ public sealed record WorkItemProgress(
 {
     /// <summary>The job result's optional Adaptive Card JSON, shown in place of <see cref="Summaries"/> when it passes validation.</summary>
     public string? ResultCardJson { get; init; }
+
+    /// <summary>The account images <see cref="ResultCardJson"/>'s slots show, bound to that exact JSON.</summary>
+    public CardImages? ResultCardImages { get; init; }
 
     public DateTimeOffset? CalendarPreviewExpires { get; init; }
     public Guid? ConfirmedCalendarPreviewId { get; init; }

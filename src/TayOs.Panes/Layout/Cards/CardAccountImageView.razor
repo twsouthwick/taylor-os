@@ -1,0 +1,9 @@
+@using TayOs.Components.Panes.Layout
+
+<div class="card-account-image card-account-image--@Image.Size.ToString().ToLowerInvariant()">
+    <AccountImageView Source="Image.Source" AltText="@Image.AltText" />
+</div>
+
+@code {
+    [Parameter, EditorRequired] public AccountImage Image { get; set; } = default!;
+}

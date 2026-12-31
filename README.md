@@ -93,7 +93,11 @@ the token. In Taylor OS, go to **Connections → Connect an account → Home Ass
 server's base URL and the token, and select the read access you want to grant. Nothing is selected
 for you. Each household member connects separately. With calendar read access, the Home Assistant
 calendars you choose in Accounts appear in Calendar and Today as a read-only source. A server without
-calendars shows none found. Reading to-do lists is not available yet.
+calendars shows none found. With task read access, its to-do lists appear in Tasks and Today as a
+read-only source; complete or edit items in Home Assistant. Taylor OS finds to-do lists in Home
+Assistant's entity registry, so YAML to-do lists without a `unique_id` don't appear. While any to-do
+list is offline, or the registry lists one that no longer exists, Tasks keeps the last refreshed lists;
+remove or disable to-do entities that no longer exist in Home Assistant.
 
 With **Read home status** granted, open **Home devices** to search your server by name or entity ID
 and choose up to 50 devices per account. Search results aren't saved. People, device trackers,

@@ -29,7 +29,7 @@ keep PostgreSQL tests for translation, transactions, and constraints.
 `ProviderAccountTestHost` uses the registered provider's store to save a grant
 with its own row type in owner-bound EF InMemory data. Use `BindCredentialAsync`
 to exercise the account feature chain with the saved access and a scripted HTTP
-client, and pass `sockets:` to stand in for the host's credential socket connector; no
+client, and pass `socket:` to stand in for the host's credential socket connector; no
 production database or credentials are needed. `SaveGrantAsync` saves a
 delegated grant with synthetic tokens, and `DelegatedRow` returns the provider's own row
 from such a grant for helpers, such as the Google and Microsoft fixtures, that build their

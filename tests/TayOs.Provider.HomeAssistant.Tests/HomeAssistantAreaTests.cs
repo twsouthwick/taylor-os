@@ -185,7 +185,7 @@ public sealed class HomeAssistantAreaTests
         var credential = new ServerAccountCredential(new Uri(Server + "/"), "Bearer synthetic-token");
         var client = new HttpClient(new NoHttp()) { BaseAddress = credential.Address };
         return host.BindCredentialAsync("homeassistant", new("instance", "Home Assistant"), credential, client,
-            HomeAccountAccess.Read, sockets: sockets);
+            HomeAccountAccess.Read, socket: sockets);
     }
 
     private sealed class NoHttp : HttpMessageHandler

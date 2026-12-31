@@ -2,6 +2,7 @@ using System.Text.Json;
 using TayOs.Cards;
 using TayOs.Models;
 using TayOs.Services;
+using TayOs.Images;
 using Xunit;
 
 namespace TayOs.Data.Tests;
@@ -77,5 +78,26 @@ public sealed class JobResultContractTests
         Assert.Equal(result.Recommendations, loaded.Recommendations);
         Assert.Null(loaded.Sections);
         Assert.IsType<CardParseResult.Success>(CardParser.Parse(loaded.Recommendations[0].CardJson!));
+    }
+
+    [Fact]
+    public void AccountImagesRoundTripWithTheCardTheyWereSavedFor()
+    {
+        // Arrange
+        var photo = new AccountImageReference("photos", new ImageRef("asset-1", ImageVariant.Preview, "AAEC"), "A beach");
+        var card = Card.Create().AccountImage(photo).Build();
+        var result = new JobResult([], [new RecommendationItem("r1", "Look", "A memory").WithCard(card)], 1, 0).WithCard(card);
+        var saved = JsonSerializer.Serialize(result);
+
+        // Act
+        var loaded = JsonSerializer.Deserialize<JobResult>(saved)!;
+
+        // Assert
+        Assert.DoesNotContain("photos", loaded.CardJson);
+        var parsed = Assert.IsType<CardParseResult.Success>(CardParser.Parse(loaded.CardJson!, loaded.CardImages)).Card;
+        Assert.Equal(photo, Assert.IsType<AccountImage>(Assert.Single(parsed.Body)).Source);
+        var recommendation = Assert.Single(loaded.Recommendations);
+        var recommended = Assert.IsType<CardParseResult.Success>(CardParser.Parse(recommendation.CardJson!, recommendation.CardImages)).Card;
+        Assert.Equal(photo, Assert.IsType<AccountImage>(Assert.Single(recommended.Body)).Source);
     }
 }

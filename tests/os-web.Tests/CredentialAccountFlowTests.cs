@@ -1004,6 +1004,8 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         public Task LockOwnerAsync(TayOsDbContext db, CancellationToken ct) => Task.CompletedTask;
         public bool IsUniqueViolation(DbUpdateException exception, string constraintName) => false;
         public int StoreDataProtectionKey(TayOsDbContext db, string friendlyName, string xml) => throw new NotSupportedException();
+        public Task<int> StoreImageHandleKeyAsync(TayOsDbContext db, ImageHandleKeyRecord key, CancellationToken ct) =>
+            throw new NotSupportedException();
     }
 
     private sealed class CredentialRow : CredentialAccountRow;
