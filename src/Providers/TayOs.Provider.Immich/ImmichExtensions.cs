@@ -20,7 +20,8 @@ public static class ImmichExtensions
             return tayOs.AddDbModelPlugin<ImmichAccountModel>()
                 .AddCredentialAccountProvider<ImmichAccountProvider, ImmichAccountRow>(kind, ImmichAccountProvider.Fields,
                     description: "Connect an Immich server with a read-only API key.", capabilities: [])
-                .AddCredentialAccountAccess(kind.Id, PhotosAccountAccess.ReadId, typeof(IPhotosReadFeature), typeof(IAccountImageFeature))
+                .AddCredentialAccountAccess(kind.Id, PhotosAccountAccess.ReadId, typeof(IPhotosReadFeature),
+                    typeof(IPhotoMemoriesFeature), typeof(IAccountImageFeature))
                 .AddFeatureProvider<IAccountFeatureContext, ImmichAccountFeatures>();
         }
     }

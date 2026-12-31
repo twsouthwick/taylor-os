@@ -82,6 +82,9 @@ public sealed record Image(Uri Url, string AltText, ImageSize Size = ImageSize.A
 public sealed record AccountImage(AccountImageReference? Source, string AltText, ImageSize Size = ImageSize.Auto) : CardElement
 {
     internal int Slot { get; init; } = -1;
+
+    /// <summary>An optional https link that selecting the image opens, as Adaptive Cards' <c>selectAction</c>.</summary>
+    public OpenUrlAction? SelectAction { get; init; }
 }
 
 /// <summary>

@@ -170,6 +170,11 @@ public static class CardWriter
                     writer.WriteString("altText", accountImage.AltText);
                     if (accountImage.Size != ImageSize.Auto)
                         writer.WriteString("size", accountImage.Size.ToString().ToLowerInvariant());
+                    if (accountImage.SelectAction is { } select)
+                    {
+                        writer.WritePropertyName("selectAction");
+                        WriteAction(writer, select);
+                    }
                     images.Add(source);
                     break;
                 default:
@@ -190,36 +195,39 @@ public static class CardWriter
     {
         writer.WriteStartArray("actions");
         foreach (var action in actions)
-        {
-            writer.WriteStartObject();
-            switch (action)
-            {
-                case OpenUrlAction open:
-                    writer.WriteString("type", "Action.OpenUrl");
-                    writer.WriteString("title", open.Title);
-                    writer.WriteString("url", open.Url.OriginalString);
-                    break;
-                case SubmitAction submit:
-                    writer.WriteString("type", "Action.Execute");
-                    writer.WriteString("title", submit.Title);
-                    writer.WriteString("verb", submit.Verb);
-                    if (submit.Data.Count > 0)
-                    {
-                        writer.WriteStartObject("data");
-                        foreach (var (key, value) in submit.Data.OrderBy(entry => entry.Key, StringComparer.Ordinal))
-                            writer.WriteString(key, value);
-                        writer.WriteEndObject();
-                    }
-                    break;
-                default:
-                    throw new ArgumentException($"The card action {action.GetType().Name} can't be saved.", nameof(actions));
-            }
-            if (action.Style != CardActionStyle.Default)
-                writer.WriteString("style", action.Style.ToString().ToLowerInvariant());
-            if (!action.Enabled)
-                writer.WriteBoolean("isEnabled", false);
-            writer.WriteEndObject();
-        }
+            WriteAction(writer, action);
         writer.WriteEndArray();
+    }
+
+    private static void WriteAction(Utf8JsonWriter writer, CardAction action)
+    {
+        writer.WriteStartObject();
+        switch (action)
+        {
+            case OpenUrlAction open:
+                writer.WriteString("type", "Action.OpenUrl");
+                writer.WriteString("title", open.Title);
+                writer.WriteString("url", open.Url.OriginalString);
+                break;
+            case SubmitAction submit:
+                writer.WriteString("type", "Action.Execute");
+                writer.WriteString("title", submit.Title);
+                writer.WriteString("verb", submit.Verb);
+                if (submit.Data.Count > 0)
+                {
+                    writer.WriteStartObject("data");
+                    foreach (var (key, value) in submit.Data.OrderBy(entry => entry.Key, StringComparer.Ordinal))
+                        writer.WriteString(key, value);
+                    writer.WriteEndObject();
+                }
+                break;
+            default:
+                throw new ArgumentException($"The card action {action.GetType().Name} can't be saved.", nameof(action));
+        }
+        if (action.Style != CardActionStyle.Default)
+            writer.WriteString("style", action.Style.ToString().ToLowerInvariant());
+        if (!action.Enabled)
+            writer.WriteBoolean("isEnabled", false);
+        writer.WriteEndObject();
     }
 }

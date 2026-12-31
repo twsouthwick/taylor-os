@@ -111,15 +111,18 @@ public sealed class CardBuilder
 
     /// <summary>
     /// Adds one of the owner's account images. Save the card with <see cref="CardWriter.Save"/> to keep the reference; the
-    /// card's JSON holds only a slot and the reference's alt text.
+    /// card's JSON holds only a slot, the reference's alt text and <paramref name="selectAction"/>, an optional https link
+    /// that selecting the image opens.
     /// </summary>
-    public CardBuilder AccountImage(AccountImageReference source, ImageSize size = ImageSize.Auto)
+    public CardBuilder AccountImage(AccountImageReference source, ImageSize size = ImageSize.Auto, OpenUrlAction? selectAction = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         if (!Enum.IsDefined(size))
             throw new ArgumentOutOfRangeException(nameof(size));
+        if (selectAction is not null)
+            CardActionRules.Validate(selectAction);
 
-        _body.Add(new AccountImage(source, ValidateText(source.AltText), size));
+        _body.Add(new AccountImage(source, ValidateText(source.AltText), size) { SelectAction = selectAction });
         return this;
     }
 
@@ -166,6 +169,9 @@ public sealed class CardBuilder
                     break;
                 case RichTextBlock text:
                     Count(ref count, text.Inlines.Length);
+                    break;
+                case AccountImage { SelectAction: not null }:
+                    Count(ref count, 1);
                     break;
             }
         }
