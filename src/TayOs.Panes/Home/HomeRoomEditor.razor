@@ -1,0 +1,14 @@
+@inherits PaneControlComponent<HomeRoomControl>
+
+<PaneCard Title="@($"Room for {Model.EntityName}")" HeadingId="home-room-title">
+    <form class="home-form" @onsubmit="() => Model.Save.InvokeAsync()" @onsubmit:preventDefault>
+        <label for="home-room">Room</label>
+        <div class="home-form__row">
+            <input id="home-room" value="@Model.Room" @oninput="e => Model.RoomChanged.InvokeAsync(e.Value?.ToString() ?? string.Empty)"
+                   maxlength="@HomeLimits.MaxRoomLength" placeholder="@HomeLimits.OtherRoom" autocomplete="off" disabled="@Model.Busy" />
+            <button type="submit" class="button-primary" disabled="@Model.Busy">Save room</button>
+            <button type="button" class="button-secondary" disabled="@Model.Busy" @onclick="() => Model.Cancel.InvokeAsync()">Cancel</button>
+        </div>
+        <small>Leave it empty to show the device under @HomeLimits.OtherRoom.</small>
+    </form>
+</PaneCard>

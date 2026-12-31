@@ -93,7 +93,18 @@ the token. In Taylor OS, go to **Connections → Connect an account → Home Ass
 server's base URL and the token, and select the read access you want to grant. Nothing is selected
 for you. Each household member connects separately. With calendar read access, the Home Assistant
 calendars you choose in Accounts appear in Calendar and Today as a read-only source. A server without
-calendars shows none found. Reading to-do lists and home status is not available yet.
+calendars shows none found. Reading to-do lists is not available yet.
+
+With **Read home status** granted, open **Home devices** to search your server by name or entity ID
+and choose up to 50 devices per account. Search results aren't saved. People, device trackers,
+zones, presence and occupancy sensors, and cameras ask for a second confirmation: Home shows a
+person or presence sensor only as Home, Away or Unavailable, and a camera only as its state, never
+an image. Give each device a room to group it in **Home**; devices without one appear under
+**Other**. Home refreshes your chosen devices every five minutes, or when you select **Refresh**,
+and keeps only each device's latest reading. It shows readings older than 15 minutes as stale, keeps
+the last readings when the server can't be reached, and asks you to update the token if Home
+Assistant rejects it. Home only reads: it can't control devices, and your devices' states aren't
+sent to agents, Today or the model.
 
 Use public HTTPS, or an operator-allowed LAN address (for example `http://homeassistant.local:8123`)
 with [private credential accounts](deploy/OPERATIONS.md#private-credential-accounts) enabled. Review
