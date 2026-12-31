@@ -49,6 +49,9 @@ public sealed class AccountImageEndpointTests
         Assert.DoesNotContain("GPS", Encoding.Latin1.GetString(await response.Content.ReadAsByteArrayAsync()));
         Assert.True(response.Headers.CacheControl?.Private);
         Assert.Equal(TimeSpan.FromDays(1), response.Headers.CacheControl?.MaxAge);
+        Assert.False(response.Headers.CacheControl?.Public);
+        Assert.Null(response.Headers.CacheControl?.SharedMaxAge);
+        Assert.Empty(response.Headers.CacheControl!.Extensions);
         Assert.Equal("nosniff", Assert.Single(response.Headers.GetValues("X-Content-Type-Options")));
         Assert.Equal("default-src 'none'; sandbox", Assert.Single(response.Headers.GetValues("Content-Security-Policy")));
         Assert.Equal("same-origin", Assert.Single(response.Headers.GetValues("Cross-Origin-Resource-Policy")));
