@@ -5,11 +5,14 @@ namespace TayOs.Jobs;
 
 /// <summary>The worker's attempt of one claimed job, fenced by its lease in PostgreSQL.</summary>
 internal sealed class WorkerJobContext(JobSnapshot job, ITayOsUser user, JobConnection connection, IJobLeaseStore leases,
-    ILogger? log = null)
+    ILogger? log = null, AccountSyncStore? sync = null)
     : JobContext(new JobInfo(job.Id, job.ExecutionId, job.Kind, job.Attempts, job.ConnectionAlias,
         new JobLease(job.OwnerId, job.Id, job.LeaseToken)), user, connection, job.Checkpoint, job.Progress, log)
 {
     public override JobResult? PartialResult { get; } = job.Result is null ? null : leases.ReadResult(job);
+
+    public override Task<IAccountSyncRun> OpenAccountSyncAsync(Guid grantRevision, CancellationToken ct) =>
+        sync is null ? base.OpenAccountSyncAsync(grantRevision, ct) : sync.OpenAsync(User, Job, grantRevision, Log, ct);
 
     protected override Task<bool> SaveCheckpointAsync(int checkpoint, int progress, string message, JobResult partialResult,
         CancellationToken cancellationToken) =>

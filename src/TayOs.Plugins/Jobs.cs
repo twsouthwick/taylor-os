@@ -206,6 +206,13 @@ public abstract class JobContext
     /// <summary>The job's connection, or null for kinds registered with <see cref="JobConnection.None"/>.</summary>
     public JobConnectionAccount? Connection { get; }
 
+    /// <summary>
+    /// Opens sync state for a job registered with <c>AddAccountSync</c>, using the revision of the grant bound for the
+    /// provider call. Read the cursor before polling and save its replacement only after applying the returned data.
+    /// </summary>
+    public virtual Task<IAccountSyncRun> OpenAccountSyncAsync(Guid grantRevision, CancellationToken ct) =>
+        throw new InvalidOperationException("This job does not support account sync state.");
+
     /// <summary>The last saved checkpoint. A retried attempt resumes after it.</summary>
     public int Checkpoint { get; private set; }
     public int Progress { get; private set; }
