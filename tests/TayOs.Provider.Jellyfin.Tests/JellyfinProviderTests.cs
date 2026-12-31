@@ -5,6 +5,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Accounts;
+using TayOs.Images;
 using TayOs.Media;
 using TayOs.Services;
 using TayOs.Testing.Fakes;
@@ -21,6 +22,10 @@ public sealed class JellyfinProviderTests
     private const string Token = "synthetic-token";
     private const string ServerId = "481bad4b1636438788693b538dd4fb10";
     private const string UserId = "b33f1674-ac25-4637-8785-ef072672d412";
+    private const string Episode = "7e0d1c3a-6a59-4d0c-9a3f-2f2f8a1b9c01";
+    private const string Series = "0f4b6e0e-1d2c-4b8a-9a77-5c1f3d2e4b02";
+    private const string Movie = "c3a5e7f1-2b4d-4f6a-8c0e-1a3b5c7d9e03";
+    private const string Library = "9d8c7b6a-5f4e-4d3c-2b1a-0f9e8d7c6b04";
 
     [Fact]
     public async Task ExchangesThePasswordForAnAuthorizationTokenWithoutSavingSignInFields()
@@ -166,6 +171,128 @@ public sealed class JellyfinProviderTests
 
         // Assert
         Assert.Equal(AccountProviderFailure.ReconnectRequired, failure.Failure);
+    }
+
+    [Fact]
+    public async Task ContinueWatchingMapsProgressPostersAndAnOpenLinkOnTheOwnersServer()
+    {
+        // Arrange
+        await using var host = CreateHost();
+        var requests = new List<string>();
+        using var client = Client(SavedToken(), (request, _) =>
+        {
+            requests.Add(request.RequestUri!.PathAndQuery);
+            return Task.FromResult(Json(new
+            {
+                Items = new object[]
+                {
+                    new
+                    {
+                        Id = Episode, ServerId, Name = "Pilot", Type = "Episode", SeriesName = "Synthetic Show", SeriesId = Series,
+                        SeriesPrimaryImageTag = "tag", ParentIndexNumber = 1, IndexNumber = 2, UserData = new { PlayedPercentage = 42.5 }
+                    },
+                    new { Id = Movie, ServerId, Name = "Synthetic Movie", Type = "Movie", ProductionYear = 2024,
+                        ImageTags = new Dictionary<string, string> { ["Primary"] = "tag" } },
+                    new { Id = "not-a-guid", ServerId, Name = "Broken", Type = "Movie" }
+                }
+            }));
+        });
+        var reader = (await BindAsync(host, client)).Features.GetRequiredFeature<IMediaLibraryReader>();
+
+        // Act
+        var items = await reader.ReadContinueWatchingAsync(12, default);
+
+        // Assert
+        Assert.Equal([$"/jellyfin/UserItems/Resume?userId={Guid.Parse(UserId):N}&Limit=12&MediaTypes=Video&EnableUserData=true&EnableImageTypes=Primary&ImageTypeLimit=1"],
+            requests);
+        Assert.Collection(items,
+            episode =>
+            {
+                Assert.Equal((Guid.Parse(Episode).ToString("N"), "Pilot", MediaItemKind.Episode), (episode.Id, episode.Title, episode.Kind));
+                Assert.Equal("Synthetic Show · S1 · E2", episode.Subtitle);
+                Assert.Equal(0.425, episode.Progress);
+                Assert.Equal(Guid.Parse(Series).ToString("N"), episode.Poster?.Key);
+                Assert.Equal($"{Server}/web/#/details?id={Guid.Parse(Episode):N}&serverId={ServerId}", episode.OpenUrl.AbsoluteUri);
+            },
+            movie =>
+            {
+                Assert.Equal(("2024", null), (movie.Subtitle, movie.Progress));
+                Assert.Equal(Guid.Parse(Movie).ToString("N"), movie.Poster?.Key);
+            });
+    }
+
+    [Fact]
+    public async Task RecentlyAddedListsOnlyVideoLibrariesAndAnEmptyLibraryHasNoTitles()
+    {
+        // Arrange
+        await using var host = CreateHost();
+        var requests = new List<string>();
+        using var client = Client(SavedToken(), (request, _) =>
+        {
+            requests.Add(request.RequestUri!.PathAndQuery);
+            return Task.FromResult(request.RequestUri.AbsolutePath.EndsWith("/UserViews", StringComparison.Ordinal)
+                ? Json(new
+                {
+                    Items = new object[]
+                    {
+                        new { Id = Library, Name = "Movies", CollectionType = "movies" },
+                        new { Id = Series, Name = "Music", CollectionType = "music" }
+                    }
+                })
+                : Json(Array.Empty<object>()));
+        });
+        var reader = (await BindAsync(host, client)).Features.GetRequiredFeature<IMediaLibraryReader>();
+
+        // Act
+        var libraries = await reader.ReadLibrariesAsync(default);
+        var recent = await reader.ReadRecentlyAddedAsync(libraries.Single().Id, 12, default);
+
+        // Assert
+        Assert.Equal(new MediaLibrary(Guid.Parse(Library).ToString("N"), "Movies"), Assert.Single(libraries));
+        Assert.Empty(recent);
+        Assert.Equal($"/jellyfin/Items/Latest?userId={Guid.Parse(UserId):N}&ParentId={Guid.Parse(Library):N}&Limit=12&GroupItems=true&EnableUserData=true&EnableImageTypes=Primary&ImageTypeLimit=1",
+            requests[1]);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, AccountProviderFailure.ReconnectRequired)]
+    [InlineData(HttpStatusCode.BadGateway, AccountProviderFailure.Transient)]
+    public async Task AnUnavailableServerOrRejectedTokenIsATypedFailure(HttpStatusCode status, AccountProviderFailure expected)
+    {
+        // Arrange
+        await using var host = CreateHost();
+        using var client = Client(SavedToken(), (_, _) => Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(Token) }));
+        var reader = (await BindAsync(host, client)).Features.GetRequiredFeature<IMediaLibraryReader>();
+
+        // Act
+        var failure = await Assert.ThrowsAsync<AccountProviderException>(() => reader.ReadContinueWatchingAsync(12, default));
+
+        // Assert
+        Assert.Equal(expected, failure.Failure);
+        Assert.DoesNotContain(Token, failure.Message);
+    }
+
+    [Fact]
+    public async Task PostersAreReadAsServerSizedPrimaryImagesAndOnlyForGuidKeys()
+    {
+        // Arrange
+        await using var host = CreateHost();
+        var requests = new List<string>();
+        using var client = Client(SavedToken(), (request, _) =>
+        {
+            requests.Add(request.RequestUri!.PathAndQuery);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([1, 2, 3]) });
+        });
+        var images = (await BindAsync(host, client)).Features.GetRequiredFeature<IAccountImageFeature>();
+
+        // Act
+        await using var poster = await images.OpenAsync(new(Guid.Parse(Movie).ToString("N")), default);
+        var rejected = await images.OpenAsync(new("..%2FSystem%2FInfo"), default);
+
+        // Assert
+        Assert.NotNull(poster);
+        Assert.Null(rejected);
+        Assert.Equal([$"/jellyfin/Items/{Guid.Parse(Movie):N}/Images/Primary?fillHeight=300&quality=90"], requests);
     }
 
     private static ProviderAccountTestHost CreateHost() => new(builder => builder.AddJellyfin());

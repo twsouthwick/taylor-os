@@ -134,6 +134,12 @@ token, not the password. Jellyfin tokens are unscoped, so a non-administrator ac
 connecting an administrator requires a separate confirmation. Use **Check connection** to verify
 the saved token and **Update credentials** to sign in again if it was rejected.
 
+With Jellyfin connected, the **Media** pane shows what you're part-way through and the titles
+recently added to each video library, and a Today card shows a few continue-watching titles with
+their progress. Select a title to open it in Jellyfin. Taylor OS reads these lists when you open
+the pane or select **Refresh**, and doesn't save them, play anything or proxy video. Taylor OS
+uses the Jellyfin 10.9 or later API.
+
 Taylor OS starts with **Sage** (warm white and soft green). Use the theme picker in Settings to
 choose **System** (follows your device), **Paper** (light blue and white), **Midnight** (dark navy), or
 **Violet** (warm cream and taupe with dusty mauve accents).
