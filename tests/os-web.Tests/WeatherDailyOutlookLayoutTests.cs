@@ -4,6 +4,7 @@ using Microsoft.Playwright;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Weather;
 using TayOs.Models;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 using WeatherCondition = TayOs.Weather.WeatherCondition;
 
@@ -16,7 +17,7 @@ namespace TayOs.Tests;
 /// </summary>
 [Trait("Category", "Integration")]
 [Trait("Browser", "Chromium")]
-public sealed class WeatherDailyOutlookLayoutTests : IAsyncLifetime
+public sealed class WeatherDailyOutlookLayoutTests(ChromiumFixture chromium) : IClassFixture<ChromiumFixture>
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 22, 16, 0, 0, TimeSpan.Zero);
     private static readonly TimeZoneInfo Pacific = TimeZoneInfo.FindSystemTimeZoneById("America/Los_Angeles");
@@ -39,24 +40,6 @@ public sealed class WeatherDailyOutlookLayoutTests : IAsyncLifetime
         ("uniform", Week.Select(day => day with { High = 10, Low = 10 }).ToArray(), TemperatureUnit.Celsius),
     ];
 
-    private IPlaywright? _playwright;
-    private IBrowser? _browser;
-
-    public async Task InitializeAsync()
-    {
-        if (BrowserTheoryAttribute.Executable is not { } executable)
-            return;
-        _playwright = await Playwright.CreateAsync();
-        _browser = await _playwright.Chromium.LaunchAsync(new() { ExecutablePath = executable, Headless = true });
-    }
-
-    public async Task DisposeAsync()
-    {
-        if (_browser is not null)
-            await _browser.DisposeAsync();
-        _playwright?.Dispose();
-    }
-
     [BrowserTheory]
     [InlineData(375)]
     [InlineData(768)]
@@ -64,13 +47,17 @@ public sealed class WeatherDailyOutlookLayoutTests : IAsyncLifetime
     [InlineData(1920)]
     public async Task EveryDayStaysInsideItsCardWithoutSidewaysScrolling(int width)
     {
+        // Arrange
         var html = await RenderAsync();
-        var page = await _browser!.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 1000 } });
+        await using var context = await chromium.NewContextAsync(new() { ViewportSize = new() { Width = width, Height = 1000 } });
+        var page = await context.NewPageAsync();
         await page.RouteAsync("https://weather.test/**", route => PaneLayoutPage.Serve(route, html));
         await page.GotoAsync("https://weather.test/");
 
+        // Act
         var layout = (await page.EvaluateAsync<JsonElement>(Measure)).Deserialize<Layout>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
 
+        // Assert
         Assert.True(layout.PageWidth <= width, $"The page is {layout.PageWidth} px wide at {width} px.");
         Assert.Equal(Cases.Select(c => c.Case), layout.Cards.Select(card => card.Case));
         foreach (var card in layout.Cards)

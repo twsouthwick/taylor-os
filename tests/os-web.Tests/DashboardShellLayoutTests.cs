@@ -13,7 +13,7 @@ namespace TayOs.Tests;
 
 [Trait("Category", "Integration")]
 [Trait("Browser", "Chromium")]
-public sealed class DashboardShellLayoutTests
+public sealed class DashboardShellLayoutTests(ChromiumFixture chromium) : IClassFixture<ChromiumFixture>
 {
     [BrowserTheory]
     [InlineData("material", 320)]
@@ -22,31 +22,44 @@ public sealed class DashboardShellLayoutTests
     [InlineData("fluent", 1280)]
     [InlineData("cupertino", 320)]
     [InlineData("cupertino", 1280)]
-    public async Task SignedOutLayoutDoesNotExposeTheRevisionAndCanScrollLongContent(string design, int width)
+    public async Task SignedOutLayoutDoesNotExposeTheRevision(string design, int width)
     {
-        await using var ui = new BunitContext();
-        ui.AddDashboardShell(narrow: width < 1280);
-        ui.Services.AddPaneViews();
-        ui.AddAuthorization();
-        var layout = ui.Render<MainLayout>(parameters => parameters.Add(component => component.Body,
-            builder => builder.AddMarkupContent(0, "<main><h1>Sign in</h1></main>")));
-        using var playwright = await Playwright.CreateAsync();
-        await using var browser = await playwright.Chromium.LaunchAsync(
-            new() { ExecutablePath = BrowserTheoryAttribute.Executable, Headless = true });
-        var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 780 } });
-        var html = PaneLayoutPage.Html(layout.Markup, includeHostStyles: true, design: design);
-        await page.RouteAsync("https://shell.test/**", route => PaneLayoutPage.Serve(route, html));
+        // Arrange
+        await using var context = await NewPageAsync(await RenderSignedOutAsync(width < 1280, design), width, 780);
+        var page = context.Pages.Single();
+
+        // Act
         await page.GotoAsync("https://shell.test/");
 
+        // Assert
         await Assertions.Expect(page.GetByRole(AriaRole.Contentinfo)).ToHaveCountAsync(0);
         await Assertions.Expect(page.GetByText("Git revision:", new() { Exact = false })).ToHaveCountAsync(0);
         await Assertions.Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Sign in" })).ToBeVisibleAsync();
         Assert.Equal(width, await page.EvaluateAsync<int>("document.documentElement.scrollWidth"));
+    }
 
+    [BrowserTheory]
+    [InlineData("material", 320)]
+    [InlineData("material", 1280)]
+    [InlineData("fluent", 320)]
+    [InlineData("fluent", 1280)]
+    [InlineData("cupertino", 320)]
+    [InlineData("cupertino", 1280)]
+    public async Task SignedOutLayoutCanScrollLongContent(string design, int width)
+    {
+        // Arrange
+        await using var context = await NewPageAsync(await RenderSignedOutAsync(width < 1280, design), width, 780);
+        var page = context.Pages.Single();
+        await page.GotoAsync("https://shell.test/");
         var main = page.GetByRole(AriaRole.Main);
         await main.EvaluateAsync("main => { main.style.minHeight = '150vh'; }");
-        Assert.True(await main.EvaluateAsync<double>("element => element.getBoundingClientRect().bottom") > 780);
+        var bottomBeforeScrolling = await main.EvaluateAsync<double>("element => element.getBoundingClientRect().bottom");
+
+        // Act
         await page.EvaluateAsync("window.scrollTo(0, document.documentElement.scrollHeight)");
+
+        // Assert
+        Assert.True(bottomBeforeScrolling > 780);
         Assert.InRange(await main.EvaluateAsync<double>("element => element.getBoundingClientRect().bottom"), 1, 780);
     }
 
@@ -58,48 +71,97 @@ public sealed class DashboardShellLayoutTests
     [InlineData("fluent", 1280, 900)]
     [InlineData("cupertino", 360, 780)]
     [InlineData("cupertino", 1280, 900)]
-    public async Task DashboardChromeFitsTheViewportAndIndicatesKeyboardFocus(string design, int width, int height)
+    public async Task NotificationsSitAtTheViewportBottomJustBelowTheShell(string design, int width, int height)
     {
-        using var playwright = await Playwright.CreateAsync();
-        await using var browser = await playwright.Chromium.LaunchAsync(
-            new() { ExecutablePath = BrowserTheoryAttribute.Executable, Headless = true });
-        var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = height } });
-        var narrow = width < 1280;
-        var html = await RenderAsync(narrow, design);
-        await page.RouteAsync("https://shell.test/**", route => PaneLayoutPage.Serve(route, html));
+        // Arrange
+        await using var context = await NewPageAsync(await RenderAsync(width < 1280, design), width, height);
+        var page = context.Pages.Single();
+
+        // Act
         await page.GotoAsync("https://shell.test/");
 
-        var heading = page.GetByRole(AriaRole.Heading, new() { Level = 1, Name = "Dashboard: Today" });
-        var content = (await page.Locator("main h2").BoundingBoxAsync())!;
-        var bar = page.Locator(".pane-sidebar");
-        var sidebar = (await bar.BoundingBoxAsync())!;
-        var shell = page.Locator(".app-shell");
+        // Assert
         await Assertions.Expect(page.GetByRole(AriaRole.Contentinfo)).ToHaveCountAsync(0);
         var toasts = page.GetByRole(AriaRole.List, new() { Name = "Notifications" });
         await AssertAtViewportBottomAsync(toasts, height);
         var toastBox = (await toasts.BoundingBoxAsync())!;
-        var shellBox = (await shell.BoundingBoxAsync())!;
+        var shellBox = (await page.Locator(".app-shell").BoundingBoxAsync())!;
         Assert.InRange(toastBox.Y - (shellBox.Y + shellBox.Height), 0, 1);
-        await toasts.EvaluateAsync("toasts => toasts.remove()");
-        await AssertAtViewportBottomAsync(shell, height);
-        Assert.Equal(width, await page.EvaluateAsync<int>("document.documentElement.scrollWidth"));
+    }
 
-        Assert.True(await shell.EvaluateAsync<double>("shell => { shell.scrollTop = 300; return shell.scrollTop; }") > 0);
+    [BrowserTheory]
+    [InlineData("material", 360, 780)]
+    [InlineData("fluent", 390, 844)]
+    [InlineData("material", 1280, 900)]
+    [InlineData("fluent", 360, 780)]
+    [InlineData("fluent", 1280, 900)]
+    [InlineData("cupertino", 360, 780)]
+    [InlineData("cupertino", 1280, 900)]
+    public async Task TheShellFillsTheViewportAndKeepsTheSidebarStickyWhileItScrolls(string design, int width, int height)
+    {
+        // Arrange
+        await using var context = await NewPageAsync(await RenderAsync(width < 1280, design), width, height);
+        var page = context.Pages.Single();
+        await page.GotoAsync("https://shell.test/");
+        await page.GetByRole(AriaRole.List, new() { Name = "Notifications" }).EvaluateAsync("toasts => toasts.remove()");
+        var shell = page.Locator(".app-shell");
+        var bar = page.Locator(".pane-sidebar");
+
+        // Act
+        var restingBox = (await shell.BoundingBoxAsync())!;
+        var scrollTop = await shell.EvaluateAsync<double>("shell => { shell.scrollTop = 300; return shell.scrollTop; }");
+
+        // Assert
+        Assert.InRange(restingBox.Y + restingBox.Height, height - 1, height + 1);
+        Assert.Equal(width, await page.EvaluateAsync<int>("document.documentElement.scrollWidth"));
+        Assert.True(scrollTop > 0);
         await AssertAtViewportBottomAsync(shell, height);
         await Assertions.Expect(bar).ToHaveCSSAsync("position", "sticky");
-        var stickyTop = narrow ? 0 : 16;
+        var stickyTop = width < 1280 ? 0 : 16;
         Assert.InRange((await bar.BoundingBoxAsync())!.Y, stickyTop, stickyTop + 1);
-        await shell.EvaluateAsync("shell => { shell.scrollTop = 0; }");
+    }
 
-        if (!narrow)
-        {
-            Assert.True((await heading.BoundingBoxAsync())!.Height > 1);
-            Assert.True(sidebar.X + sidebar.Width < content.X);
-            await Assertions.Expect(page.Locator(".dashboard-header a")).ToBeVisibleAsync();
-            await Assertions.Expect(page.Locator(".picker-status")).ToBeHiddenAsync();
-            return;
-        }
+    [BrowserTheory]
+    [InlineData("material", 1280, 900)]
+    [InlineData("fluent", 1280, 900)]
+    [InlineData("cupertino", 1280, 900)]
+    public async Task WideChromeShowsTheHeaderBesideTheSidebar(string design, int width, int height)
+    {
+        // Arrange
+        await using var context = await NewPageAsync(await RenderAsync(narrow: false, design), width, height);
+        var page = context.Pages.Single();
 
+        // Act
+        await page.GotoAsync("https://shell.test/");
+
+        // Assert
+        var heading = page.GetByRole(AriaRole.Heading, new() { Level = 1, Name = "Dashboard: Today" });
+        var content = (await page.Locator("main h2").BoundingBoxAsync())!;
+        var sidebar = (await page.Locator(".pane-sidebar").BoundingBoxAsync())!;
+        Assert.True((await heading.BoundingBoxAsync())!.Height > 1);
+        Assert.True(sidebar.X + sidebar.Width < content.X);
+        await Assertions.Expect(page.Locator(".dashboard-header a")).ToBeVisibleAsync();
+        await Assertions.Expect(page.Locator(".picker-status")).ToBeHiddenAsync();
+    }
+
+    [BrowserTheory]
+    [InlineData("material", 360, 780)]
+    [InlineData("fluent", 390, 844)]
+    [InlineData("fluent", 360, 780)]
+    [InlineData("cupertino", 360, 780)]
+    public async Task NarrowChromeCollapsesTheHeaderIntoAPaneChip(string design, int width, int height)
+    {
+        // Arrange
+        await using var context = await NewPageAsync(await RenderAsync(narrow: true, design), width, height);
+        var page = context.Pages.Single();
+
+        // Act
+        await page.GotoAsync("https://shell.test/");
+
+        // Assert
+        var content = (await page.Locator("main h2").BoundingBoxAsync())!;
+        var bar = page.Locator(".pane-sidebar");
+        var sidebar = (await bar.BoundingBoxAsync())!;
         Assert.InRange(content.Y - (sidebar.Y + sidebar.Height), 0, 24);
         await Assertions.Expect(page.Locator(".dashboard-header")).ToHaveCSSAsync("clip-path", "inset(50%)");
         var chip = page.GetByRole(AriaRole.Button, new() { Name = "Today Switch pane" });
@@ -111,24 +173,62 @@ public sealed class DashboardShellLayoutTests
         await Assertions.Expect(page.GetByRole(AriaRole.Link, new() { Name = "Queue: 1 running / 0 queued" }))
             .ToHaveAttributeAsync("href", "./queue");
         await Assertions.Expect(page.Locator(".dashboard-header a")).ToBeHiddenAsync();
-
-        var picker = page.Locator(".pane-picker");
-        await picker.Locator("button").ClickAsync();
-        await heading.FocusAsync();
-        await Assertions.Expect(heading).ToBeFocusedAsync();
-        await Assertions.Expect(picker).ToHaveCSSAsync("outline-style", "none");
-        await page.Keyboard.PressAsync("Tab");
-        await heading.FocusAsync();
-        await Assertions.Expect(picker).ToHaveCSSAsync("outline-style", "solid");
-
         await Assertions.Expect(bar).ToHaveCSSAsync("background-color",
             await page.Locator("body").EvaluateAsync<string>("body => getComputedStyle(body).backgroundColor"));
+    }
+
+    [BrowserTheory]
+    [InlineData("material", 360, 780, "pointer", "none")]
+    [InlineData("fluent", 390, 844, "pointer", "none")]
+    [InlineData("fluent", 360, 780, "pointer", "none")]
+    [InlineData("cupertino", 360, 780, "pointer", "none")]
+    [InlineData("material", 360, 780, "keyboard", "solid")]
+    [InlineData("fluent", 390, 844, "keyboard", "solid")]
+    [InlineData("fluent", 360, 780, "keyboard", "solid")]
+    [InlineData("cupertino", 360, 780, "keyboard", "solid")]
+    public async Task TheNarrowPanePickerShowsAFocusRingOnlyAfterKeyboardUse(string design, int width, int height, string input, string outline)
+    {
+        // Arrange
+        await using var context = await NewPageAsync(await RenderAsync(narrow: true, design), width, height);
+        var page = context.Pages.Single();
+        await page.GotoAsync("https://shell.test/");
+        var heading = page.GetByRole(AriaRole.Heading, new() { Level = 1, Name = "Dashboard: Today" });
+        var picker = page.Locator(".pane-picker");
+        await picker.Locator("button").ClickAsync();
+
+        // Act
+        if (input == "keyboard")
+            await page.Keyboard.PressAsync("Tab");
+        await heading.FocusAsync();
+
+        // Assert
+        await Assertions.Expect(heading).ToBeFocusedAsync();
+        await Assertions.Expect(picker).ToHaveCSSAsync("outline-style", outline);
     }
 
     private static async Task AssertAtViewportBottomAsync(ILocator element, int height)
     {
         var box = (await element.BoundingBoxAsync())!;
         Assert.InRange(box.Y + box.Height, height - 1, height + 1);
+    }
+
+    private async Task<IBrowserContext> NewPageAsync(string html, int width, int height)
+    {
+        var context = await chromium.NewContextAsync(new() { ViewportSize = new() { Width = width, Height = height } });
+        var page = await context.NewPageAsync();
+        await page.RouteAsync("https://shell.test/**", route => PaneLayoutPage.Serve(route, html));
+        return context;
+    }
+
+    private static async Task<string> RenderSignedOutAsync(bool narrow, string design)
+    {
+        await using var ui = new BunitContext();
+        ui.AddDashboardShell(narrow: narrow);
+        ui.Services.AddPaneViews();
+        ui.AddAuthorization();
+        var layout = ui.Render<MainLayout>(parameters => parameters.Add(component => component.Body,
+            builder => builder.AddMarkupContent(0, "<main><h1>Sign in</h1></main>")));
+        return PaneLayoutPage.Html(layout.Markup, includeHostStyles: true, design: design);
     }
 
     private static async Task<string> RenderAsync(bool narrow, string design)

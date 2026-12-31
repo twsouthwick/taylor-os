@@ -3,6 +3,7 @@ using Microsoft.Playwright;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Traffic;
 using TayOs.Traffic;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 using static Microsoft.Playwright.Assertions;
 
@@ -10,7 +11,7 @@ namespace TayOs.Tests;
 
 [Trait("Category", "Integration")]
 [Trait("Browser", "Chromium")]
-public sealed class TrafficCameraBrowseLayoutTests
+public sealed class TrafficCameraBrowseLayoutTests(ChromiumFixture chromium) : IClassFixture<ChromiumFixture>
 {
     [BrowserTheory]
     [InlineData(390, "material")]
@@ -21,6 +22,7 @@ public sealed class TrafficCameraBrowseLayoutTests
     [InlineData(1280, "cupertino")]
     public async Task CameraCaptionAndCreditsStayReadableWhenTheSnapshotIsUnavailable(int width, string design)
     {
+        // Arrange
         await using var ui = new BunitContext();
         var camera = new TrafficCameraSnapshot(1, "Summit East", TrafficSnapshot.Unavailable with
         {
@@ -38,12 +40,14 @@ public sealed class TrafficCameraBrowseLayoutTests
             .Add(component => component.Model, new TrafficSnapshotControl(camera, DateTimeOffset.UnixEpoch)));
         var html = PaneLayoutPage.Html($"""<main style="padding: 0 30px">{card.Markup}</main>""", design: design);
 
-        using var playwright = await Playwright.CreateAsync();
-        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
-        var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 850 } });
+        await using var context = await chromium.NewContextAsync(new() { ViewportSize = new() { Width = width, Height = 850 } });
+        var page = await context.NewPageAsync();
         await page.RouteAsync("https://traffic.test/**", route => PaneLayoutPage.Serve(route, html));
+
+        // Act
         await page.GotoAsync("https://traffic.test/");
 
+        // Assert
         await Expect(page.GetByText("Snapshot unavailable")).ToBeVisibleAsync();
         await Expect(page.GetByText("Looking east <toward the summit>")).ToBeVisibleAsync();
         await Expect(page.GetByText("Image by <fixture partner>")).ToBeVisibleAsync();
@@ -62,6 +66,7 @@ public sealed class TrafficCameraBrowseLayoutTests
     [InlineData(1280, "cupertino")]
     public async Task BrowseControlsAndCameraActionsFitWithoutHorizontalScrolling(int width, string design)
     {
+        // Arrange
         await using var ui = new BunitContext();
         ui.JSInterop.Mode = JSRuntimeMode.Loose;
         var group = new TrafficCameraGroup("idaho-511:i-84", "I-84 · Idaho 511", 2);
@@ -76,12 +81,14 @@ public sealed class TrafficCameraBrowseLayoutTests
                     { Disabled = camera.CameraId == "2" }) { SourceName = _ => "Idaho 511" }));
         var html = PaneLayoutPage.Html($"""<main style="padding: 0 30px">{picker.Markup}{list.Markup}</main>""", design: design);
 
-        using var playwright = await Playwright.CreateAsync();
-        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
-        var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 850 } });
+        await using var context = await chromium.NewContextAsync(new() { ViewportSize = new() { Width = width, Height = 850 } });
+        var page = await context.NewPageAsync();
         await page.RouteAsync("https://traffic.test/**", route => PaneLayoutPage.Serve(route, html));
+
+        // Act
         await page.GotoAsync("https://traffic.test/");
 
+        // Assert
         await Expect(page.GetByRole(AriaRole.Button, new() { Name = "Browse by route" })).ToBeVisibleAsync();
         await Expect(page.GetByRole(AriaRole.Combobox, new() { Name = "Camera group" })).ToBeVisibleAsync();
         await Expect(page.GetByRole(AriaRole.Option, new() { Name = "I-84 · UDOT Traffic" })).ToBeAttachedAsync();

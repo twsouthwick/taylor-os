@@ -8,6 +8,7 @@ using NSubstitute;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Ski;
 using TayOs.Mountains;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 using static Microsoft.Playwright.Assertions;
 
@@ -15,7 +16,7 @@ namespace TayOs.Tests;
 
 [Trait("Category", "Integration")]
 [Trait("Browser", "Chromium")]
-public sealed class SkiSnowForecastLayoutTests
+public sealed class SkiSnowForecastLayoutTests(ChromiumFixture chromium) : IClassFixture<ChromiumFixture>
 {
     [BrowserTheory]
     [InlineData("material", 375)]
@@ -26,6 +27,7 @@ public sealed class SkiSnowForecastLayoutTests
     [InlineData("cupertino", 1280)]
     public async Task TheSnowForecastFitsItsResortCard(string design, int width)
     {
+        // Arrange
         await using var ui = new BunitContext();
         ui.Services.AddLogging().AddSingleton(TimeProvider.System).AddSingleton(Substitute.For<IPaneFailures>());
         var resort = new FixtureResort();
@@ -35,15 +37,14 @@ public sealed class SkiSnowForecastLayoutTests
             .Add(p => p.Model, new SkiResortCardControl(resort, SkiElevationUnit.Feet,
                 [new SkiResortCardRegion<ISnowForecastFeature, SnowForecastRegion>("snow-forecast")])));
         var html = PaneLayoutPage.Html($"""<main style="padding: 0 30px">{card.Markup}</main>""", design: design);
-        using var playwright = await Playwright.CreateAsync();
-        await using var browser = await playwright.Chromium.LaunchAsync(new()
-        {
-            ExecutablePath = BrowserTheoryAttribute.Executable, Headless = true,
-        });
-        var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 800 } });
+        await using var context = await chromium.NewContextAsync(new() { ViewportSize = new() { Width = width, Height = 800 } });
+        var page = await context.NewPageAsync();
         await page.RouteAsync("https://ski.test/**", route => PaneLayoutPage.Serve(route, html));
+
+        // Act
         await page.GotoAsync("https://ski.test/");
 
+        // Assert
         await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Forecast snowfall" })).ToBeVisibleAsync();
         await Expect(page.Locator(".snow-days dd")).ToHaveCountAsync(5);
         await Expect(page.Locator(".snow-days dd").Nth(2)).ToHaveTextAsync("Unavailable");

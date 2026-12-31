@@ -20,7 +20,7 @@ namespace TayOs.Tests;
 
 [Trait("Category", "Integration")]
 [Trait("Browser", "Chromium")]
-public sealed class SkiPassConditionsLayoutTests
+public sealed class SkiPassConditionsLayoutTests(ChromiumFixture chromium) : IClassFixture<ChromiumFixture>
 {
     [BrowserTheory]
     [InlineData("material", 375)]
@@ -61,12 +61,8 @@ public sealed class SkiPassConditionsLayoutTests
             .Add(x => x.Context, new PaneViewContext([], null, default, default, OwnerId: owner))
             .Add(x => x.Controls, ((IPaneView)pane).TodayControls.Append(new PaneTextControl("agenda", PaneRegion.Main, "Today's agenda")).ToArray()));
         var html = PaneLayoutPage.Html($"""<main style="padding: 0 30px">{shell.Markup}</main>""", design: design);
-        using var playwright = await Playwright.CreateAsync();
-        await using var browser = await playwright.Chromium.LaunchAsync(new()
-        {
-            ExecutablePath = BrowserTheoryAttribute.Executable, Headless = true,
-        });
-        var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 800 } });
+        await using var context = await chromium.NewContextAsync(new() { ViewportSize = new() { Width = width, Height = 800 } });
+        var page = await context.NewPageAsync();
         await page.RouteAsync("https://ski.test/**", route => PaneLayoutPage.Serve(route, html));
 
         // Act
@@ -97,6 +93,7 @@ public sealed class SkiPassConditionsLayoutTests
     [InlineData("cupertino", 1280)]
     public async Task DirectionWarningsAndAgencyLinksFitTheirResortCard(string design, int width)
     {
+        // Arrange
         await using var ui = new BunitContext();
         ui.Services.AddLogging().AddSingleton(TimeProvider.System).AddSingleton(Substitute.For<IPaneFailures>())
             .AddSingleton(new PaneRoutes([new TayOs.Components.Panes.Settings.ConnectionsPaneView()]));
@@ -113,15 +110,14 @@ public sealed class SkiPassConditionsLayoutTests
             .Add(x => x.Model, new SkiResortCardControl(resort, SkiElevationUnit.Feet,
                 [new SkiResortCardRegion<IPassConditionsFeature, PassConditionsRegion>("pass-conditions")])));
         var html = PaneLayoutPage.Html($"""<main style="padding: 0 30px">{card.Markup}</main>""", design: design);
-        using var playwright = await Playwright.CreateAsync();
-        await using var browser = await playwright.Chromium.LaunchAsync(new()
-        {
-            ExecutablePath = BrowserTheoryAttribute.Executable, Headless = true,
-        });
-        var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 800 } });
+        await using var context = await chromium.NewContextAsync(new() { ViewportSize = new() { Width = width, Height = 800 } });
+        var page = await context.NewPageAsync();
         await page.RouteAsync("https://ski.test/**", route => PaneLayoutPage.Serve(route, html));
+
+        // Act
         await page.GotoAsync("https://ski.test/");
 
+        // Assert
         await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Mountain pass conditions" })).ToBeVisibleAsync();
         await Expect(page.GetByRole(AriaRole.Link, new() { Name = "First Pass" })).ToBeVisibleAsync();
         await Expect(page.Locator(".pass-list > li")).ToHaveCountAsync(3);

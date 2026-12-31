@@ -1,19 +1,7 @@
 # Paths relative to tests/ with legacy test methods missing AAA comments.
 # Remove a path once all its tests comply. Do not add new entries.
-os-web.Tests/AccountSetupBrowserTests.cs
 os-web.Tests/AutheliaDevelopmentTests.cs
 os-web.Tests/AutheliaSignInTests.cs
-os-web.Tests/DashboardShellLayoutTests.cs
 os-web.Tests/DesignStyleBrowserTests.cs
-os-web.Tests/PaneDetailSheetBrowserTests.cs
-os-web.Tests/SkiPassConditionsLayoutTests.cs
-os-web.Tests/SkiSnowForecastLayoutTests.cs
 os-web.Tests/TodayPaperPrintTests.cs
 os-web.Tests/TodaySetupBrowserTests.cs
-os-web.Tests/TrafficCameraBrowseLayoutTests.cs
-os-web.Tests/TrafficCameraMapLayoutTests.cs
-os-web.Tests/WeatherConditionsLayoutTests.cs
-os-web.Tests/WeatherDailyOutlookLayoutTests.cs
-os-web.Tests/WeatherHourlyGraphLayoutTests.cs
-os-web.Tests/WeatherOverviewLayoutTests.cs
-os-web.Tests/WeatherTodayCardLayoutTests.cs

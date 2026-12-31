@@ -4,6 +4,7 @@ using Microsoft.Playwright;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Traffic;
 using TayOs.Components.Panes.Weather;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 using static Microsoft.Playwright.Assertions;
 
@@ -11,7 +12,7 @@ namespace TayOs.Tests;
 
 [Trait("Category", "Integration")]
 [Trait("Browser", "Chromium")]
-public sealed class TrafficCameraMapLayoutTests
+public sealed class TrafficCameraMapLayoutTests(ChromiumFixture chromium) : IClassFixture<ChromiumFixture>
 {
     [BrowserTheory]
     [InlineData(375, "material")]
@@ -22,6 +23,7 @@ public sealed class TrafficCameraMapLayoutTests
     [InlineData(1280, "cupertino")]
     public async Task TrafficAndWeatherMapControlsStayVisibleAndSeparate(int width, string design)
     {
+        // Arrange
         await using var ui = new BunitContext();
         ui.JSInterop.Mode = JSRuntimeMode.Loose;
         var context = new PaneViewContext([], null, default, default);
@@ -45,12 +47,14 @@ public sealed class TrafficCameraMapLayoutTests
                  new(new(3, "Oslo", null, null, 59.91, 10.75), "Away", "Away (Oslo)", "3 °C", false, null)], default)));
         var html = PaneLayoutPage.Html($"""<main style="padding: 0 30px">{traffic.Markup}{weather.Markup}</main>""", design: design);
 
-        using var playwright = await Playwright.CreateAsync();
-        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
-        var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 850 } });
+        await using var browserContext = await chromium.NewContextAsync(new() { ViewportSize = new() { Width = width, Height = 850 } });
+        var page = await browserContext.NewPageAsync();
         await page.RouteAsync("https://maps.test/**", route => PaneLayoutPage.Serve(route, html));
+
+        // Act
         await page.GotoAsync("https://maps.test/");
 
+        // Assert
         await Expect(page.GetByRole(AriaRole.Button, new() { Name = "Back to map pins" })).ToBeVisibleAsync();
         await Expect(page.GetByRole(AriaRole.Button, new() { Name = "2 cameras near Ramp overhead, view cameras, 1 saved" })).ToBeVisibleAsync();
         await Expect(page.GetByRole(AriaRole.Button, new() { Name = "Add Ramp other direction" })).ToBeEnabledAsync();

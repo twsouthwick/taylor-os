@@ -5,6 +5,7 @@ using Microsoft.Playwright;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Weather;
 using TayOs.Models;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -15,7 +16,7 @@ namespace TayOs.Tests;
 /// </summary>
 [Trait("Category", "Integration")]
 [Trait("Browser", "Chromium")]
-public sealed class WeatherOverviewLayoutTests : IAsyncLifetime
+public sealed class WeatherOverviewLayoutTests(ChromiumFixture chromium) : IClassFixture<ChromiumFixture>
 {
     private static readonly (long Id, string City, string? Region, string Country, double Latitude, double Longitude, string Label,
         string Temperature, AlertSeverity? Alert)[] Places =
@@ -29,24 +30,6 @@ public sealed class WeatherOverviewLayoutTests : IAsyncLifetime
         (7, "Singapore", null, "Singapore", 1.35, 103.82, "Equator", "30 °C", null),
     ];
 
-    private IPlaywright? _playwright;
-    private IBrowser? _browser;
-
-    public async Task InitializeAsync()
-    {
-        if (BrowserTheoryAttribute.Executable is not { } executable)
-            return;
-        _playwright = await Playwright.CreateAsync();
-        _browser = await _playwright.Chromium.LaunchAsync(new() { ExecutablePath = executable, Headless = true });
-    }
-
-    public async Task DisposeAsync()
-    {
-        if (_browser is not null)
-            await _browser.DisposeAsync();
-        _playwright?.Dispose();
-    }
-
     [BrowserTheory]
     [InlineData(375)]
     [InlineData(768)]
@@ -54,16 +37,20 @@ public sealed class WeatherOverviewLayoutTests : IAsyncLifetime
     [InlineData(1920)]
     public async Task NearbyPlacesShareAnExpandableClusterAndNoPinsOrLabelsOverlap(int width)
     {
+        // Arrange
         var html = await RenderAsync();
-        var page = await _browser!.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 1000 } });
+        await using var context = await chromium.NewContextAsync(new() { ViewportSize = new() { Width = width, Height = 1000 } });
+        var page = await context.NewPageAsync();
         await page.RouteAsync("https://weather.test/**", route => PaneLayoutPage.Serve(route, html));
         await page.GotoAsync("https://weather.test/");
         await page.WaitForFunctionAsync("""
             () => [...document.querySelectorAll('.weather-overview__outline')].every(img => img.complete && img.naturalWidth > 0)
             """);
 
+        // Act
         var layout = (await page.EvaluateAsync<JsonElement>(Measure)).Deserialize<Layout>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
 
+        // Assert
         Assert.True(layout.PageWidth <= width, $"The page is {layout.PageWidth} px wide at {width} px.");
         Assert.Equal(5, layout.Pins.Length);
         var cluster = Assert.Single(layout.Pins, pin => pin.Name.StartsWith("3 places nearby", StringComparison.Ordinal));
