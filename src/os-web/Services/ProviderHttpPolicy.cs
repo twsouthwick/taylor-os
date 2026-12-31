@@ -615,6 +615,8 @@ internal sealed class CredentialSocketConnector(ServerAccountCredential credenti
                 await RejectAsync(ct);
                 throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
             }
+            if (status == HttpStatusCode.TooManyRequests && !ct.IsCancellationRequested)
+                throw new AccountProviderException(AccountProviderFailure.Throttled);
             if (status is > 0 and < HttpStatusCode.InternalServerError and not HttpStatusCode.SwitchingProtocols
                 && !ct.IsCancellationRequested)
                 throw new AccountProviderException(AccountProviderFailure.Incomplete);
@@ -643,12 +645,14 @@ internal sealed class CredentialSocketConnector(ServerAccountCredential credenti
     }
 
     /// <summary>The bare secret: the Authorization parameter without its scheme, or a custom header's value.</summary>
-    internal string ReadSecret()
+    internal string ReadSecret() => TryReadSecret() ?? throw new AccountProviderException(AccountProviderFailure.Incomplete);
+
+    internal string? TryReadSecret()
     {
         if (credential.Authorization is not { } value || !CredentialAccountHttp.ValidAuthorization(value, header))
-            throw new AccountProviderException(AccountProviderFailure.Incomplete);
+            return null;
         var secret = header is null ? AuthenticationHeaderValue.Parse(value).Parameter : value;
-        return string.IsNullOrEmpty(secret) ? throw new AccountProviderException(AccountProviderFailure.Incomplete) : secret;
+        return string.IsNullOrEmpty(secret) ? null : secret;
     }
 
     internal static bool IsCredentialProperty(string? name) =>
@@ -700,7 +704,8 @@ internal sealed class CredentialSocket(CredentialSocketConnector owner, ClientWe
     private const int ReceiveChunk = 16 * 1024;
     private readonly SemaphoreSlim _send = new(1, 1);
     private readonly SemaphoreSlim _receive = new(1, 1);
-    private string? _secret;
+    // Every received message is checked for the stored secret, including any the server sends before authentication.
+    private readonly string? _secret = owner.TryReadSecret();
     private int _disposed;
 
     public Task SendJsonAsync(JsonElement message, CancellationToken ct) => SendAsync(message, null, ct);
@@ -724,13 +729,9 @@ internal sealed class CredentialSocket(CredentialSocketConnector owner, ClientWe
         try
         {
             using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
-            string? secret = null;
-            if (credentialProperty is not null)
-            {
-                // The grant can change or be rejected while the socket is open.
-                await owner.CheckAsync(cancellation.Token);
-                secret = owner.ReadSecret();
-            }
+            // The grant can change, be rejected or expire while the socket is open.
+            await owner.CheckAsync(cancellation.Token);
+            var secret = credentialProperty is null ? null : owner.ReadSecret();
 
             using (var writer = new Utf8JsonWriter(buffer))
             {
@@ -750,8 +751,6 @@ internal sealed class CredentialSocket(CredentialSocketConnector owner, ClientWe
             if (buffer.WrittenCount > CredentialSocketConnector.MaxMessageBytes)
                 throw new AccountProviderException(AccountProviderFailure.Incomplete);
 
-            if (secret is not null)
-                Volatile.Write(ref _secret, secret);
             using (SuppressInstrumentationScope.Begin())
                 await socket.SendAsync(buffer.WrittenMemory, WebSocketMessageType.Text, endOfMessage: true, cancellation.Token);
         }
@@ -807,7 +806,7 @@ internal sealed class CredentialSocket(CredentialSocketConnector owner, ClientWe
             }
             using (document)
             {
-                if (Volatile.Read(ref _secret) is { } secret && Echoes(buffer.WrittenSpan, document.RootElement, secret))
+                if (_secret is { } secret && Echoes(buffer.WrittenSpan, document.RootElement, secret))
                     throw Refuse();
                 return document.RootElement.Clone();
             }

@@ -88,6 +88,40 @@ public sealed class CredentialSocketConnectorTests
         Assert.Equal(AccountProviderFailure.Incomplete, error.Failure);
     }
 
+    [Fact]
+    public async Task AGreetingThatCarriesTheCredentialBeforeAuthenticationIsRefused()
+    {
+        // Arrange
+        await using var server = new SocketServer(socket => socket.SendTextAsync($$"""{"type":"auth_required","echo":"{{Token}}"}"""));
+        var connector = server.Connector(new FakeTimeProvider());
+        await using var socket = await connector.OpenAsync("api/websocket", default);
+
+        // Act
+        var error = await Assert.ThrowsAsync<AccountProviderException>(() => socket.ReceiveJsonAsync(default));
+
+        // Assert
+        Assert.Equal(AccountProviderFailure.Incomplete, error.Failure);
+    }
+
+    [Fact]
+    public async Task EverySendRechecksTheConnection()
+    {
+        // Arrange
+        var changed = false;
+        await using var server = new SocketServer(socket => socket.ReceiveTextAsync());
+        var connector = server.Connector(new FakeTimeProvider(),
+            _ => changed ? throw new AccountProviderException(AccountProviderFailure.ConnectionChanged) : Task.CompletedTask);
+        await using var socket = await connector.OpenAsync("api/websocket", default);
+        using var request = JsonDocument.Parse("""{"type":"get_states"}""");
+        changed = true;
+
+        // Act
+        var error = await Assert.ThrowsAsync<AccountProviderException>(() => socket.SendJsonAsync(request.RootElement, default));
+
+        // Assert
+        Assert.Equal(AccountProviderFailure.ConnectionChanged, error.Failure);
+    }
+
     [Theory]
     [InlineData("""{"type":"auth","access_token":"mine"}""", "access_token")]
     [InlineData("""["not","an","object"]""", "access_token")]
@@ -226,6 +260,28 @@ public sealed class CredentialSocketConnectorTests
         Assert.Equal(("server.example.test", "/api/websocket"), (upgrade.Host, upgrade.AbsolutePath));
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.TooManyRequests, AccountProviderFailure.Throttled)]
+    [InlineData(HttpStatusCode.NotFound, AccountProviderFailure.Incomplete)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, AccountProviderFailure.Transient)]
+    public async Task OtherUpgradeRefusalsKeepTheirProviderFailure(HttpStatusCode status, AccountProviderFailure expected)
+    {
+        // Arrange
+        var rejected = 0;
+        var transport = new ResponseTransport(_ => new HttpResponseMessage(status));
+        var http = new CredentialAccountHttp(new PublicTransport(transport), new FakeTimeProvider(), new CredentialPrivateNetwork());
+        var credential = new ServerAccountCredential(new Uri("https://server.example.test/"), $"Bearer {Token}");
+        var connector = http.CreateSocketConnector(credential, _ => { rejected++; return Task.CompletedTask; }, false,
+            _ => Task.CompletedTask, null);
+
+        // Act
+        var error = await Assert.ThrowsAsync<AccountProviderException>(() => connector.OpenAsync("api/websocket", default));
+
+        // Assert
+        Assert.Equal(expected, error.Failure);
+        Assert.Equal(0, rejected);
+    }
+
     [Fact]
     public async Task ProviderLinksSeeTheConnectorOnlyWhileTheyRun()
     {
@@ -286,7 +342,7 @@ public sealed class CredentialSocketConnectorTests
             _serving = ServeAsync(script);
         }
 
-        public CredentialSocketConnector Connector(TimeProvider clock)
+        public CredentialSocketConnector Connector(TimeProvider clock, Func<CancellationToken, Task>? check = null)
         {
             var network = new CredentialPrivateNetwork(new() { Enabled = true }, (_, _) =>
             {
@@ -300,7 +356,7 @@ public sealed class CredentialSocketConnectorTests
                 return client.GetStream();
             });
             return new CredentialAccountHttp(new NoPublicTransport(), clock, network)
-                .CreateSocketConnector(Credential(), _ => Task.CompletedTask, false, _ => Task.CompletedTask, null);
+                .CreateSocketConnector(Credential(), _ => Task.CompletedTask, false, check ?? (_ => Task.CompletedTask), null);
         }
 
         private async Task ServeAsync(Func<WebSocket, Task> script)

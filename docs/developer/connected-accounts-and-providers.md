@@ -65,9 +65,10 @@ only to credential accounts during binding, not to token-source providers. `Open
 relative to the account's address and uses the same transport, pin and origin checks, with `ws` or
 `wss` derived from the address. The upgrade carries no credential. `SendCredentialJsonAsync` has the
 host add the stored secret (the Authorization parameter without its scheme, or the custom header's
-value) as a named property of a JSON object, so the provider never sees it; a received message that
-repeats the secret is refused. Each socket has one 20-second total deadline and a 1 MiB cap on each
-message. A 401 on the upgrade marks the revision for a credential update, as for HTTP.
+value) as a named property of a JSON object, so the provider never sees it; any received message that
+repeats the secret is refused, and every send rechecks the connection. Each socket has one 20-second
+total deadline and a 1 MiB cap on each message. A 401 on the upgrade marks the revision for a
+credential update, as for HTTP, and a 429 raises `Throttled`.
 
 Implement `ICredentialAccountExchange` when the submitted password must be exchanged at setup.
 Return only the credential issued by the server, never the password. Use
