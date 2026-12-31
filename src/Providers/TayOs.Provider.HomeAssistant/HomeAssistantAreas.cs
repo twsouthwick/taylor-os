@@ -34,8 +34,9 @@ internal sealed class HomeAssistantAreas(ICredentialSocketConnector connector) :
 
         var devices = entities.Values.Where(entity => entity.Area is null).Select(entity => entity.Device).OfType<string>()
             .ToHashSet(StringComparer.Ordinal);
-        // A child device without its own area inherits its parent's. Parents can come later in the list, so each device's
-        // area and parent are held only until the list is read.
+        // A child device ("parent_device_id") without its own area inherits its parent's, one level only: a parent is a
+        // regular device. A hub link ("via_device_id") is never followed, matching Home Assistant. Parents can come later in
+        // the list, so each device's area and parent are held only until the list is read.
         var registry = new Dictionary<string, (string? Area, string? Parent)>(StringComparer.Ordinal);
         foreach (var row in Rows(await socket.CommandAsync("config/device_registry/list", ct), MaxDevices))
             if (Text(row, "id") is { } id)

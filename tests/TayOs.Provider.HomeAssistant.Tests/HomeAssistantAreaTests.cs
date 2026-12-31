@@ -56,31 +56,32 @@ public sealed class HomeAssistantAreaTests
         }, areas);
     }
 
-    [Fact]
-    public async Task AChildDeviceWithoutItsOwnAreaUsesItsParentsArea()
+    [Theory]
+    [InlineData("child-left", "Kitchen")]
+    [InlineData("child-right", "Porch")]
+    [InlineData("sensor-zigbee", null)]
+    public async Task OnlyAChildDeviceWithoutItsOwnAreaUsesItsParentsAreaAndAHubIsNeverFollowed(string device, string? expected)
     {
         // Arrange
-        var entities = """
-            {"entities":[{"ei":"media_player.left","di":"child-left"},{"ei":"media_player.right","di":"child-right"}]}
+        var entities = $$"""
+            {"entities":[{"ei":"sensor.entity","di":"{{device}}"}]}
             """;
         var devices = """
             [{"id":"child-left","parent_device_id":"speaker","area_id":null},
              {"id":"child-right","parent_device_id":"speaker","area_id":"porch"},
-             {"id":"speaker","via_device_id":null,"area_id":"kitchen"}]
+             {"id":"sensor-zigbee","via_device_id":"coordinator","area_id":null},
+             {"id":"speaker","via_device_id":null,"area_id":"kitchen"},
+             {"id":"coordinator","via_device_id":null,"area_id":"bedroom"}]
             """;
         var server = new FakeHomeSocket(entities, devices, Areas);
         await using var host = CreateHost();
         var reader = await AreaReaderAsync(host, server);
 
         // Act
-        var areas = await reader.ReadAreasAsync(["media_player.left", "media_player.right"], default);
+        var areas = await reader.ReadAreasAsync(["sensor.entity"], default);
 
         // Assert
-        Assert.Equal(new Dictionary<string, string>
-        {
-            ["media_player.left"] = "Kitchen",
-            ["media_player.right"] = "Porch"
-        }, areas);
+        Assert.Equal(expected, areas.GetValueOrDefault("sensor.entity"));
     }
 
     [Fact]
