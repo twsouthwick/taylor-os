@@ -421,6 +421,27 @@ public sealed class TayOsUserFeaturesTests
             await user.BindAccountAsync(grant.ConnectionId, Guid.NewGuid(), default));
     }
 
+    [Fact]
+    public async Task AnUnreadableGrantKeepsItsProvidersMaximumCacheAgeForRetention()
+    {
+        // Arrange
+        var builder = NewAccountBuilder();
+        var grant = AccountGrant.Unreadable("saved", "home", Guid.NewGuid(), MailAccountAccess.Read, "Saved account");
+        AddAccountStore(builder, "home", grant);
+        builder.Services.AddSingleton(Substitute.For<IAccountBindingClients>());
+        builder.Services.AddSingleton<ConnectedAccountScopes>();
+        builder.TayOs.AddAccountDataUse("home", new(ModelUse.Never, TimeSpan.FromHours(1)));
+        using var host = builder.Build();
+        await using var user = await host.Services.OpenUserAsync(Guid.NewGuid());
+        var now = DateTimeOffset.UnixEpoch.AddDays(1);
+
+        // Act
+        var cutoff = await user.ReadCacheCutoffAsync(grant.ConnectionId, now, default);
+
+        // Assert
+        Assert.Equal(now.AddHours(-1), cutoff);
+    }
+
     private sealed class StoreReader : IFeatureProvider<IUserFeatureContext>
     {
         public sealed record Seen(IProviderAccountStore Store);
