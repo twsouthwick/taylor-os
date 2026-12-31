@@ -4,6 +4,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
+using NSubstitute;
+using TayOs.Testing.Fakes;
 using TayOs.Tests.Infrastructure;
 using Xunit;
 using static TayOs.Tests.Infrastructure.TodayTestServices;
@@ -59,6 +61,32 @@ public sealed class TodayPaperDailyScheduleTests
     }
 }
 
+[Trait("Category", "Unit")]
+public sealed class TodayPaperDailyAdmissionTests
+{
+    [Fact]
+    public async Task ManualCurationIsAdmittedWithoutReadingASchedule()
+    {
+        // Arrange
+        await using var host = new TayOsTestHost()
+            .With(Substitute.For<IJobStateStore>())
+            .Configure(tayOs => tayOs.AddToday());
+        using var scope = host.Services.CreateScope();
+        var admission = scope.ServiceProvider.GetServices<IJobAdmissionPolicy>()
+            .Single(policy => policy.Kind == TodayPaperJobKinds.CurateTodayPaper);
+        await using var db = new TayOsDbContext(new DbContextOptionsBuilder<TayOsDbContext>().Options);
+        var user = Substitute.For<ITayOsUser>();
+        var request = new TabWorkRequest("manual", "today", "Curate", Detail: "America/Los_Angeles",
+            Kind: TodayPaperJobKinds.CurateTodayPaper);
+
+        // Act
+        var decision = await admission.AdmitAsync(user, request, db, default);
+
+        // Assert
+        Assert.Equal(new JobAdmissionDecision(null), decision);
+    }
+}
+
 [Collection(AppHostCollection.Name)]
 public sealed class TodayPaperSchedulerTests(PostgresFixture postgres)
 {
@@ -109,31 +137,6 @@ public sealed class TodayPaperSchedulerTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
-    public async Task ANewSchedulerDoesNotQueueAnEditionAlreadyRecordedThatDay()
-    {
-        // Arrange
-        await using var database = await postgres.CreateEmptyAsync();
-        var clock = new FakeTimeProvider(BeforeDue);
-        await using var services = await CreateServicesAsync(database, clock);
-        var factory = services.GetRequiredService<IDbContextFactory<TayOsDbContext>>();
-        var owner = await CreateOwnerAsync(factory, "reader");
-        await using var user = await services.GetRequiredService<IOwnerScopeFactory>().OpenUserAsync(owner);
-        var schedule = services.GetRequiredService<ITodayPaperSchedule>();
-        await schedule.SaveAsync(user, true, Six, Pacific.Id, default);
-        clock.Advance(TimeSpan.FromMinutes(90));
-        await Scheduler(services).RunOnceAsync(default);
-        await using var restarted = await CreateServicesAsync(database, clock, migrate: false);
-
-        // Act
-        await Scheduler(restarted).RunOnceAsync(default);
-
-        // Assert
-        await using var db = new OwnerContexts(factory).CreateDbContext(owner);
-        Assert.Equal("request:today-paper-daily:2026-03-07", (await db.Jobs.SingleAsync()).IdempotencyKey);
-        Assert.Equal(EditionDate, (await schedule.ReadAsync(user, default))?.LastEditionDate);
-    }
-
-    [PostgresFact]
     public async Task ARunningManualCurationSatisfiesTheDueSchedule()
     {
         // Arrange
@@ -156,6 +159,8 @@ public sealed class TodayPaperSchedulerTests(PostgresFixture postgres)
 
         // Assert
         Assert.Equal(manual, (await db.Jobs.SingleAsync()).Id);
+        var alias = await db.JobRequestAliases.SingleAsync(entry => entry.IdempotencyKey == "request:today-paper-daily:2026-03-07");
+        Assert.Equal(manual, alias.JobId);
         Assert.Equal(EditionDate, (await schedule.ReadAsync(user, default))?.LastEditionDate);
     }
 
@@ -224,30 +229,7 @@ public sealed class TodayPaperSchedulerTests(PostgresFixture postgres)
         Assert.Empty(await db.Jobs.ToListAsync());
     }
 
-    [PostgresFact]
-    public async Task AnOwnerCanQueueManualCurationWhileTheScheduleIsPaused()
-    {
-        // Arrange
-        await using var database = await postgres.CreateEmptyAsync();
-        var clock = new FakeTimeProvider(BeforeDue);
-        await using var services = await CreateServicesAsync(database, clock);
-        var factory = services.GetRequiredService<IDbContextFactory<TayOsDbContext>>();
-        var owner = await CreateOwnerAsync(factory, "reader");
-        await using var user = await services.GetRequiredService<IOwnerScopeFactory>().OpenUserAsync(owner);
-        var schedule = services.GetRequiredService<ITodayPaperSchedule>();
-        await schedule.SaveAsync(user, true, Six, Pacific.Id, default);
-        await schedule.SaveAsync(user, false, Six, Pacific.Id, default);
-        var curations = services.GetRequiredService<ITodayPaperCurations>();
-
-        // Act
-        await curations.QueueAsync(user, Pacific, default);
-
-        // Assert
-        await using var db = new OwnerContexts(factory).CreateDbContext(owner);
-        Assert.Equal(TodayPaperJobKinds.CurateTodayPaper, (await db.Jobs.SingleAsync()).Kind);
-    }
-
-    private static async Task<ServiceProvider> CreateServicesAsync(PostgresTestDatabase database, FakeTimeProvider clock, bool migrate = true)
+    private static async Task<ServiceProvider> CreateServicesAsync(PostgresTestDatabase database, FakeTimeProvider clock)
     {
         var registrations = new ServiceCollection();
         AddQueueServices(registrations, database.CreateContextFactory());
@@ -257,8 +239,7 @@ public sealed class TodayPaperSchedulerTests(PostgresFixture postgres)
         var factory = database.CreateContextFactory(model.GetServices<IDbModelBuilderPlugin>());
         registrations.RemoveAll<IDbContextFactory<TayOsDbContext>>();
         registrations.AddSingleton(factory);
-        if (migrate)
-            await PostgresTestDatabase.ApplyMigrationsAsync(factory, registrations);
+        await PostgresTestDatabase.ApplyMigrationsAsync(factory, registrations);
         return registrations.BuildServiceProvider();
     }
 

@@ -60,7 +60,7 @@ New to the repository? Start with the [developer quick start](../../DEVELOPER.md
 
 `TestConventionTests` requires the section comments outside the checked-in
 [`TestStructureAllowlist.txt`](../TestStructureAllowlist.txt) and caps PostgreSQL test methods
-at 206 (a theory counts once). Don't add allowlist entries or raise the ceiling; remove legacy
+at 204 (a theory counts once). Don't add allowlist entries or raise the ceiling; remove legacy
 paths as they become compliant and lower the ceiling as PostgreSQL coverage moves to unit tests.
 
 ## Categories and filters

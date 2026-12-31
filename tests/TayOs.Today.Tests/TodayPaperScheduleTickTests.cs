@@ -43,20 +43,20 @@ public sealed class TodayPaperScheduleTickTests
     }
 
     [Fact]
-    public async Task ASecondTickOnTheSameDayDoesNotQueueTheEditionAgain()
+    public async Task ASecondTickFromANewSchedulerDoesNotQueueTheEditionAgain()
     {
         // Arrange
         var test = new Harness(Saturday);
         var owner = Guid.NewGuid();
         test.Schedules.Set(owner, new(true, Six, Pacific.Id, SaturdayAtSix, null));
         var queue = test.Scopes.Add(owner);
-        await using var host = test.CreateHost();
-        var schedule = host.Services.GetRequiredService<IScheduledWork>();
-        await schedule.RunOnceAsync(default);
+        await using (var first = test.CreateHost())
+            await first.Services.GetRequiredService<IScheduledWork>().RunOnceAsync(default);
         test.Time.Advance(TimeSpan.FromHours(1));
+        await using var restarted = test.CreateHost();
 
         // Act
-        await schedule.RunOnceAsync(default);
+        await restarted.Services.GetRequiredService<IScheduledWork>().RunOnceAsync(default);
 
         // Assert
         Assert.Single(queue.Jobs);
