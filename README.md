@@ -102,6 +102,18 @@ one in Home Assistant, select **Update credentials** in Taylor OS, and revoke th
 Assistant. In Accounts, select **Check connection** to verify a saved token without changing it.
 If Home Assistant rejects it, Taylor OS marks the connection for a credential update.
 
+To connect Immich, sign in to Immich and open **Account Settings → API Keys**. Create a key with only
+these permissions: `user.read`, `memory.read`, `album.read`, `asset.read` and `asset.view`. Taylor OS
+refuses keys with any other permission, including `all`, admin, write, share and download permissions.
+In Taylor OS, go to **Connections → Connect an account → Immich**, enter the server's base URL and
+the key, and select **Read photos**. Taylor OS supports Immich 4.x. Each household member connects
+separately. This setup verifies and saves the connection; showing photos isn't available yet.
+
+Use public HTTPS, or an operator-allowed LAN address (for example `http://immich.local:2283`) with
+[private credential accounts](deploy/OPERATIONS.md#private-credential-accounts) enabled. Review and
+confirm the LAN address when asked; prefer HTTPS so the key isn't sent in clear text. If Immich
+rejects the key, create a new one with the same permissions and select **Update credentials**.
+
 Taylor OS starts with **Sage** (warm white and soft green). Use the theme picker in Settings to
 choose **System** (follows your device), **Paper** (light blue and white), **Midnight** (dark navy), or
 **Violet** (warm cream and taupe with dusty mauve accents).
