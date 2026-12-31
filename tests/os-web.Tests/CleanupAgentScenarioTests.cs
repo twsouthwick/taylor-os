@@ -22,8 +22,10 @@ public sealed class CleanupAgentScenarioTests(PostgresFixture postgres)
     [PostgresFact]
     public async Task AProposalNamesOnlyListedMessagesKeepsOnlyEligibleMailAndAppliesThroughTheConfirmedFlow()
     {
+        // Arrange
         string? listed = null;
         string? rejected = null;
+        var handledWhileWorking = false;
         var searches = new List<string>();
         var embeddings = new KeywordEmbeddings(("digest 12", Axis(0)), ("review this", [0.99f, 0.1f]), ("digest 13", [0.9f, 0.4f]),
             ("Sale", Axis(1)));
@@ -37,7 +39,7 @@ public sealed class CleanupAgentScenarioTests(PostgresFixture postgres)
             rejected = await host.InvokeAsync("propose_plan",
                 new { groups = new[] { new { action = "archive", reason = "x", ids = new[] { "n1" } } } }, ct);
             // The owner handles n2 while Copilot works, so it must not be part of the preview.
-            Assert.True(await host.Test.Inbox.SetHandledAsync(host.Alias, "n2", true, ct));
+            handledWhileWorking = await host.Test.Inbox.SetHandledAsync(host.Alias, "n2", true, ct);
             await host.InvokeAsync("propose_plan", new
             {
                 groups = new[]
@@ -51,8 +53,18 @@ public sealed class CleanupAgentScenarioTests(PostgresFixture postgres)
         var (alias, _) = await turn.ConnectAsync();
         await EmbedAsync(turn.Test, turn.Test.OwnerId);
 
+        // Act
         var (outcome, jobId) = await turn.RunAsync(alias, new CleanupChatTurn("Delete newsletters, archive promotions."));
+        var plan = Assert.IsType<CleanupPlanView>(await Plans(turn.Test).GetAsync(jobId, default));
+        var writesBeforeConfirm = turn.Test.Provider.AttemptedWrites.Count;
+        // The proposal moves mail only after the owner confirms its exact digest, and each item is checked again.
+        var wrongDigest = await Record.ExceptionAsync(() => turn.Test.Orchestrator.QueueAsync(Apply(alias, plan, "not-the-digest")));
+        var apply = await turn.Test.Orchestrator.QueueAsync(Apply(alias, plan, plan.Digest));
+        await turn.Test.ClassifyAsync(turn.Test.OwnerId, alias, ("p1", MailCategory.Reply, MailSuggestion.Delete));
+        await turn.Test.RunAsync(Guid.Parse(apply.Id));
 
+        // Assert
+        Assert.True(handledWhileWorking);
         // Only eligible mail is listed (never r1, h1 or k1), by per-turn id and parsed sender address.
         Assert.Equal(3, JsonDocument.Parse(listed!).RootElement.GetProperty("total").GetInt32());
         Assert.Equal(["Re: Weekly digest 12", "Sale ends today", "Weekly digest 13"], Refs(listed!).Keys.Order());
@@ -64,8 +76,6 @@ public sealed class CleanupAgentScenarioTests(PostgresFixture postgres)
         var similar = Assert.Single(JsonDocument.Parse(searches[1]).RootElement.GetProperty("messages").EnumerateArray());
         Assert.Equal("Weekly digest 13", similar.GetProperty("subject").GetString());
         Assert.InRange(similar.GetProperty("similarity").GetDouble(), 0.85, 1);
-
-        var plan = Assert.IsType<CleanupPlanView>(await Plans(turn.Test).GetAsync(jobId, default));
         Assert.Equal((CleanupPlanSource.Agent, CleanupPlanStatus.Prepared, 2), (plan.Source, plan.Status, plan.Included));
         Assert.Collection(plan.Groups.OrderBy(g => g.Subject),
             news =>
@@ -87,14 +97,8 @@ public sealed class CleanupAgentScenarioTests(PostgresFixture postgres)
             facts => Assert.Equal(
                 [new("Proposed", "2 messages in 2 groups, ready for you to review"), new TayOs.Cards.Fact("Lookups", "5 read-only tool calls")],
                 Assert.IsType<TayOs.Cards.FactSet>(facts).Facts.ToArray()));
-        Assert.Empty(turn.Test.Provider.AttemptedWrites);
-
-        // The proposal moves mail only after the owner confirms its exact digest, and each item is checked again.
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            turn.Test.Orchestrator.QueueAsync(Apply(alias, plan, "not-the-digest")));
-        var apply = await turn.Test.Orchestrator.QueueAsync(Apply(alias, plan, plan.Digest));
-        await turn.Test.ClassifyAsync(turn.Test.OwnerId, alias, ("p1", MailCategory.Reply, MailSuggestion.Delete));
-        await turn.Test.RunAsync(Guid.Parse(apply.Id));
+        Assert.Equal(0, writesBeforeConfirm);
+        Assert.IsType<InvalidOperationException>(wrongDigest);
         var write = Assert.Single(turn.Test.Provider.AttemptedWrites);
         Assert.Equal(("n1", GmailCleanupDestination.Trash), (write.MessageId, write.Destination));
     }
@@ -102,6 +106,7 @@ public sealed class CleanupAgentScenarioTests(PostgresFixture postgres)
     [PostgresFact]
     public async Task ToolsReadOnlyTheOwnersMailAndTheQueueChecksTheChatBeforeCopilotRuns()
     {
+        // Arrange
         string? listed = null;
         await using var turn = await TurnHost.CreateAsync(postgres, async (host, ct) =>
         {
@@ -113,25 +118,31 @@ public sealed class CleanupAgentScenarioTests(PostgresFixture postgres)
         var (bobs, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountProviders.Google, "bob", cleanup: true);
         await test.SeedAsync(test.OtherOwnerId, bobs, InboxDatabaseTest.Message("b1", "Bob's own newsletter"));
         await test.ClassifyAsync(test.OtherOwnerId, bobs, ("b1", MailCategory.None, MailSuggestion.Archive));
+        TabWorkRequest[] invalid =
+        [
+            new(Guid.NewGuid().ToString("N"), "mail", "Ask Copilot", Kind: MailJobKinds.AgenticCleanupTurn, ConnectionAlias: alias),
+            Turn(alias, new CleanupChatTurn(new string('a', CleanupChatTurn.MaxMessageLength + 1))),
+            Turn(alias, new CleanupChatTurn("List.")) with { MessageId = "n1", Thread = true },
+            new(Guid.NewGuid().ToString("N"), "mail", "Preview", Kind: MailJobKinds.BuildCleanupPreview, ConnectionAlias: alias)
+            {
+                Input = new CleanupChatTurn("Archive.")
+            }
+        ];
 
+        // Act
         await turn.RunAsync(alias, new CleanupChatTurn("List."));
+        // Bob can't ask for a turn on Alice's mailbox.
+        var bobTurn = await Record.ExceptionAsync(() => test.Bob.Jobs.QueueAsync(Turn(alias, new CleanupChatTurn("List."))));
+        var rejected = new List<Exception?>();
+        foreach (var request in invalid)
+            rejected.Add(await Record.ExceptionAsync(() => test.Orchestrator.QueueAsync(request)));
+
+        // Assert
         Assert.DoesNotContain("Bob's own newsletter", listed, StringComparison.Ordinal);
         Assert.DoesNotContain("Bob", turn.Prompt(), StringComparison.Ordinal);
         Assert.Equal(3, JsonDocument.Parse(listed!).RootElement.GetProperty("total").GetInt32());
-
-        // Bob can't ask for a turn on Alice's mailbox.
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            test.Bob.Jobs.QueueAsync(Turn(alias, new CleanupChatTurn("List."))));
-
-        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Orchestrator.QueueAsync(new TabWorkRequest(
-            Guid.NewGuid().ToString("N"), "mail", "Ask Copilot", Kind: MailJobKinds.AgenticCleanupTurn, ConnectionAlias: alias)));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Orchestrator.QueueAsync(
-            Turn(alias, new CleanupChatTurn(new string('a', CleanupChatTurn.MaxMessageLength + 1)))));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Orchestrator.QueueAsync(
-            Turn(alias, new CleanupChatTurn("List.")) with { MessageId = "n1", Thread = true }));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Orchestrator.QueueAsync(new TabWorkRequest(
-            Guid.NewGuid().ToString("N"), "mail", "Preview", Kind: MailJobKinds.BuildCleanupPreview, ConnectionAlias: alias)
-        { Input = new CleanupChatTurn("Archive.") }));
+        Assert.IsType<InvalidOperationException>(bobTurn);
+        Assert.All(rejected, error => Assert.IsType<InvalidOperationException>(error));
         Assert.Single(turn.Factory.Requests);
     }
 

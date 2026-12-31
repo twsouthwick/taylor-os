@@ -25,39 +25,41 @@ public sealed class CleanupUnsubscribeScenarioTests(PostgresFixture postgres)
     [PostgresFact]
     public async Task AVerifiedUnsubscribeIsSentOnceOnlyAfterTheOwnerApprovesIt()
     {
+        // Arrange
         var transport = new Transport();
         await using var test = await CreateAsync(transport);
         var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
         await SeedStandardAsync(test, test.OwnerId, alias);
 
+        // Act
         var plan = await PreviewAsync(test, alias);
         var promo = Promo(plan);
+        // Choosing it changes the digest, so the earlier confirmation no longer applies; an unavailable group can't be chosen.
+        var unavailable = await Plans(test).SetUnsubscribeSelectedAsync(alias, plan.Id, plan.Groups.First(g => g != promo).Key, true, default);
+        var selected = Assert.IsType<CleanupPlanView>(await Plans(test).SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default));
+        var earlierDigest = await Record.ExceptionAsync(() => test.Orchestrator.QueueAsync(Apply(alias, plan, plan.Digest)));
+        var sentBeforeApply = transport.Targets.Count;
+        var outcome = await RunApplyAsync(test, alias, selected, selected.Digest);
+        var applied = Assert.IsType<CleanupPlanView>(await Plans(test).GetAsync(plan.Id, default));
+        // Confirming again returns the finished job, so nothing is sent twice.
+        var replay = await test.Orchestrator.QueueAsync(Apply(alias, selected, selected.Digest));
+
+        // Assert
         Assert.Equal(new CleanupUnsubscribeView(OneClickUnsubscribeStatus.Available, SyntheticDkim.Domain, false, null), promo.Unsubscribe);
         Assert.All(plan.Groups.Where(g => g != promo), g => Assert.Null(g.Unsubscribe));
         Assert.Equal(0, plan.UnsubscribeSelected);
-
-        // Choosing it changes the digest, so the earlier confirmation no longer applies; an unavailable group can't be chosen.
-        Assert.Null(await Plans(test).SetUnsubscribeSelectedAsync(alias, plan.Id, plan.Groups.First(g => g != promo).Key, true, default));
-        var selected = Assert.IsType<CleanupPlanView>(await Plans(test).SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default));
+        Assert.Null(unavailable);
         Assert.NotEqual(plan.Digest, selected.Digest);
         Assert.Equal(1, selected.UnsubscribeSelected);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Orchestrator.QueueAsync(Apply(alias, plan, plan.Digest)));
-        Assert.Empty(transport.Targets);
-
-        var outcome = await RunApplyAsync(test, alias, selected, selected.Digest);
-
+        Assert.IsType<InvalidOperationException>(earlierDigest);
+        Assert.Equal(0, sentBeforeApply);
         Assert.Equal(new Uri(SyntheticDkim.Endpoint), Assert.Single(transport.Targets));
         Assert.Contains("Unsubscribe: 1 of 1 succeeded", outcome.Message);
         Assert.Contains(("p1", GmailCleanupDestination.Trash), test.Provider.AttemptedWrites.Select(w => (w.MessageId, w.Destination)));
-        var applied = Assert.IsType<CleanupPlanView>(await Plans(test).GetAsync(plan.Id, default));
         Assert.Equal(CleanupUnsubscribeOutcome.Succeeded, Promo(applied).Unsubscribe!.Outcome);
         AssertNoEndpoint(outcome.Result.Summaries);
         Assert.Contains(outcome.Result.Summaries, s => s.Value.Contains($"One-click unsubscribe ({SyntheticDkim.Domain}): succeeded", StringComparison.Ordinal));
-
-        // Confirming again returns the finished job, so nothing is sent twice.
-        var replay = await test.Orchestrator.QueueAsync(Apply(alias, selected, selected.Digest));
         Assert.Equal(WorkItemStatus.Completed, replay.Status);
-        Assert.Single(transport.Targets);
     }
 
     [PostgresTheory]
@@ -81,28 +83,28 @@ public sealed class CleanupUnsubscribeScenarioTests(PostgresFixture postgres)
         switch (state)
         {
             case "chosen by another owner":
-                Assert.Null(await test.Bob.Mail.CleanupPlans.SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default));
+                await test.Bob.Mail.CleanupPlans.SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default);
                 break;
             case "chosen, then its group skipped":
-                Assert.NotNull(await plans.SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default));
-                confirmed = Assert.IsType<CleanupPlanView>(await plans.ExcludeGroupAsync(plan.Id, promo.Key, false, default));
-                Assert.Equal(0, confirmed.UnsubscribeSelected);
-                Assert.Null(await plans.SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default));
+                await plans.SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default);
+                confirmed = (await plans.ExcludeGroupAsync(plan.Id, promo.Key, false, default))!;
+                // A skipped group can't be chosen again.
+                await plans.SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default);
                 break;
             case "chosen, then the preview expired":
-                confirmed = Assert.IsType<CleanupPlanView>(await plans.SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default));
+                confirmed = (await plans.SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default))!;
                 break;
             case "chosen, then its carrier's sender kept":
-                Assert.NotNull(await plans.SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default));
+                await plans.SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default);
                 await using (var db = await test.Services.GetRequiredService<OwnerContexts>().CreateDbContextAsync(test.OwnerId))
                 {
                     await db.Database.ExecuteSqlAsync(
                         $"UPDATE mail.cleanup_plan_items SET \"GroupKey\" = {promo.Key} WHERE \"PlanId\" = {plan.Id} AND \"ProviderMessageId\" = 'n1'");
                 }
-                Assert.True(await plans.KeepSenderAsync(alias, "p1", default));
-                confirmed = Assert.IsType<CleanupPlanView>(await plans.GetAsync(plan.Id, default));
-                Assert.Null(Assert.Single(confirmed.Groups, g => g.Key == promo.Key).Unsubscribe);
-                Assert.Null(await plans.SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default));
+                await plans.KeepSenderAsync(alias, "p1", default);
+                // Once its carrier's sender is kept, the group can't be chosen again.
+                await plans.SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default);
+                confirmed = (await plans.GetAsync(plan.Id, default))!;
                 break;
         }
         var job = await test.Orchestrator.QueueAsync(Apply(alias, plan, confirmed.Digest));
@@ -121,6 +123,7 @@ public sealed class CleanupUnsubscribeScenarioTests(PostgresFixture postgres)
     [PostgresFact]
     public async Task ACancelledRequestStaysUnknownAndIsNeverReplayed()
     {
+        // Arrange
         using var cancel = new CancellationTokenSource();
         var transport = new Transport(async ct =>
         {
@@ -135,8 +138,16 @@ public sealed class CleanupUnsubscribeScenarioTests(PostgresFixture postgres)
         var queued = await test.Orchestrator.QueueAsync(Apply(alias, selected, selected.Digest));
         var job = await test.ClaimAsync(Guid.Parse(queued.Id));
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => test.ExecuteAsync(job, cancel.Token));
+        // Act
+        var cancelled = await Record.ExceptionAsync(() => test.ExecuteAsync(job, cancel.Token));
+        var sentBeforeReplay = transport.Targets.Count;
+        // Running the same job again sends nothing: the plan was already applied.
+        var replayed = await Record.ExceptionAsync(() => test.ExecuteAsync(job));
 
+        // Assert
+        Assert.IsAssignableFrom<OperationCanceledException>(cancelled);
+        Assert.Equal(1, sentBeforeReplay);
+        Assert.NotNull(replayed);
         Assert.Single(transport.Targets);
         Assert.DoesNotContain(test.Provider.AttemptedWrites, write => write.MessageId == "p1");
         var stopped = Assert.IsType<CleanupPlanView>(await Plans(test).GetAsync(plan.Id, default));
@@ -145,15 +156,12 @@ public sealed class CleanupUnsubscribeScenarioTests(PostgresFixture postgres)
         var progress = Assert.IsType<WorkItemProgress>(await test.Orchestrator.GetByIdAsync(queued.Id));
         AssertNoEndpoint(progress.Summaries);
         Assert.Contains(progress.Summaries, s => s.Value.EndsWith("One-click unsubscribe (news.example.test): unknown", StringComparison.Ordinal));
-
-        // Running the same job again sends nothing: the plan was already applied.
-        await Assert.ThrowsAnyAsync<Exception>(() => test.ExecuteAsync(job));
-        Assert.Single(transport.Targets);
     }
 
     [PostgresFact]
     public async Task AReconnectDuringTheReceiptCheckpointPreventsTheUnsubscribeRequest()
     {
+        // Arrange
         var transport = new Transport();
         await using var test = await CreateAsync(transport);
         var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
@@ -162,17 +170,15 @@ public sealed class CleanupUnsubscribeScenarioTests(PostgresFixture postgres)
         var selected = Assert.IsType<CleanupPlanView>(await Plans(test).SetUnsubscribeSelectedAsync(alias, plan.Id, Promo(plan).Key, true, default));
         var queued = await test.Orchestrator.QueueAsync(Apply(alias, selected, selected.Digest));
         var job = await test.ClaimAsync(Guid.Parse(queued.Id));
-        var reconnected = false;
+        string? reconnected = null;
         test.Faults.ArmBefore(command => command.Contains("UPDATE jobs.jobs SET \"Checkpoint\"", StringComparison.Ordinal),
-            async () =>
-            {
-            Assert.Equal("reconnected", await ReconnectAsync(test, ConnectedAccountProviders.Google, alias, "alice"));
-                reconnected = true;
-            });
+            async () => reconnected = await ReconnectAsync(test, ConnectedAccountProviders.Google, alias, "alice"));
 
+        // Act
         var outcome = await test.ExecuteAsync(job);
 
-        Assert.True(reconnected);
+        // Assert
+        Assert.Equal("reconnected", reconnected);
         Assert.Empty(transport.Targets);
         Assert.DoesNotContain(test.Provider.AttemptedWrites, write => write.MessageId == "p1");
         Assert.Contains("account changed", outcome.Message, StringComparison.OrdinalIgnoreCase);

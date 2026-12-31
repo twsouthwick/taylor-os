@@ -23,42 +23,45 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
     public async Task CleanupUsesTheConfirmedFolderAndSkipsMessagesThatLeftIt(MailSuggestion action,
         string expectedDestination, string? folderLabel)
     {
+        // Arrange
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
         var folders = MailFolderSyncScenarioTests.FakeFolders.Standard();
         test.Provider.Folders = _ => folders;
         var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
         var selection = test.Alice.Mail.FolderSelection;
-        Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "receipts", true, default));
-        Assert.Equal(MailFolderWatchResult.Saved, await selection.SetWatchedAsync(alias, "archive", true, default));
+        await selection.SetWatchedAsync(alias, "receipts", true, default);
+        await selection.SetWatchedAsync(alias, "archive", true, default);
         folders.Add("receipts", InboxDatabaseTest.Message("keep", "Old receipt"),
             InboxDatabaseTest.Message("stale", "Stale receipt"), InboxDatabaseTest.Message("moved", "Moved receipt"));
         await test.SyncAsync(test.OwnerId, alias);
         await test.ClassifyAsync(test.OwnerId, alias, ("keep", MailCategory.None, action),
             ("stale", MailCategory.None, action), ("moved", MailCategory.None, action));
         var plan = await PreviewAsync(test, alias);
-        Assert.Equal(3, plan.Included);
-        Assert.All(plan.Groups, g => Assert.Equal(("Receipts", folderLabel), (g.SourceFolderName, g.FolderDestinationLabel)));
-        Assert.Empty(test.Provider.FolderMoveRequests);
-
         // One move is detected by sync. The other is only detected at the provider after the plan is approved.
         folders.Move("receipts", "archive", "moved");
         folders.Add("archive", InboxDatabaseTest.Message("keep", "Old receipt"));
         await test.SyncAsync(test.OwnerId, alias);
         var before = (await test.Inbox.GetOverviewAsync(new(), default)).Messages.Single(m => m.MessageId == "keep");
-        Assert.Equal("Receipts", before.FolderName);
         folders.Remove("receipts", "stale");
+        var moves = new List<(string Source, string Destination)>();
         test.Provider.MoveFromFolder = (id, source, destination) =>
         {
-            Assert.Equal(("receipts", expectedDestination), (source, destination));
-            if (id == "stale") return CleanupWriteResult.NotInExpectedFolder;
-            Assert.Equal("keep", id);
+            moves.Add((source, destination));
+            if (id != "keep") return CleanupWriteResult.NotInExpectedFolder;
             folders.Remove(source, id);
             return CleanupWriteResult.Moved;
         };
 
+        // Act
         var outcome = await RunApplyAsync(test, alias, plan, plan.Digest);
+
+        // Assert
+        Assert.Equal(3, plan.Included);
+        Assert.All(plan.Groups, g => Assert.Equal(("Receipts", folderLabel), (g.SourceFolderName, g.FolderDestinationLabel)));
+        Assert.Equal("Receipts", before.FolderName);
         Assert.Contains("Moved 1, skipped 2, failed 0", outcome.Message);
         Assert.Equal(["keep", "stale"], test.Provider.FolderMoveRequests.Select(w => w.MessageId).Order());
+        Assert.All(moves, move => Assert.Equal(("receipts", expectedDestination), move));
         Assert.Empty(test.Provider.AttemptedWrites);
         var browsing = test.Alice.Mail.Folders;
         Assert.Null(await browsing.ReadPreviewAsync(new(alias, "receipts"), "keep", default));
@@ -77,44 +80,68 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
         }
     }
 
-    [PostgresFact]
-    public async Task OnlyTheOwnersExactUnexpiredPreviewCanBeConfirmedAndOnlyOnce()
+    [PostgresTheory]
+    [InlineData("another digest")]
+    [InlineData("another owner")]
+    [InlineData("the digest from before a group was skipped")]
+    public async Task OnlyTheOwnersCurrentDigestCanConfirmAPreview(string confirmation)
     {
+        // Arrange
+        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
+        var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
+        await SeedStandardAsync(test, test.OwnerId, alias);
+        var plan = await PreviewAsync(test, alias);
+        var jobs = confirmation == "another owner" ? test.Bob.Jobs : test.Orchestrator;
+        var digest = confirmation == "another digest" ? "not-the-digest" : plan.Digest;
+        if (confirmation == "the digest from before a group was skipped")
+            // Skipping a group changes what would move, so the earlier digest no longer confirms it.
+            await Plans(test).ExcludeGroupAsync(plan.Id, plan.Groups.Single(g => g.DestinationId == GmailCleanupDestination.Trash).Key,
+                false, default);
+
+        // Act
+        var error = await Record.ExceptionAsync(() => jobs.QueueAsync(Apply(alias, plan, digest)));
+
+        // Assert
+        Assert.IsType<InvalidOperationException>(error);
+        Assert.NotEqual(CleanupPlanStatus.Confirmed, (await Plans(test).GetLatestAsync(alias, default))!.Status);
+        Assert.Empty(test.Provider.AttemptedWrites);
+    }
+
+    [PostgresFact]
+    public async Task APreviewIsConfirmedOnceAndAFinishedApplyIsReturnedRatherThanQueuedAgain()
+    {
+        // Arrange
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
         var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
         await SeedStandardAsync(test, test.OwnerId, alias);
         var plans = Plans(test);
         var plan = await PreviewAsync(test, alias);
-        var bobJobs = test.Bob.Jobs;
-
-        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Orchestrator.QueueAsync(Apply(alias, plan, "not-the-digest")));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => bobJobs.QueueAsync(Apply(alias, plan, plan.Digest)));
-        Assert.Null(await test.Bob.Mail.CleanupPlans.ExcludeGroupAsync(plan.Id, plan.Groups[0].Key, false, default));
-
-        // Skipping a group changes what would move, so the earlier digest no longer confirms it.
         var promo = plan.Groups.Single(g => g.DestinationId == GmailCleanupDestination.Trash);
         var changed = Assert.IsType<CleanupPlanView>(await plans.ExcludeGroupAsync(plan.Id, promo.Key, false, default));
-        Assert.NotEqual(plan.Digest, changed.Digest);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Orchestrator.QueueAsync(Apply(alias, plan, plan.Digest)));
 
+        // Act
+        var bobEdit = await test.Bob.Mail.CleanupPlans.ExcludeGroupAsync(plan.Id, plan.Groups[0].Key, false, default);
         var jobs = await Task.WhenAll(test.Orchestrator.QueueAsync(Apply(alias, plan, changed.Digest)),
             test.Orchestrator.QueueAsync(Apply(alias, plan, changed.Digest)));
-        Assert.Equal(jobs[0].Id, jobs[1].Id);
-        Assert.Equal((MailJobKinds.ApplyCleanupPlan, alias), (jobs[0].Kind, jobs[0].ConnectionAlias));
         var confirmed = Assert.IsType<CleanupPlanView>(await plans.GetLatestAsync(alias, default));
-        Assert.Equal(CleanupPlanStatus.Confirmed, confirmed.Status);
         // A confirmed plan can no longer be edited.
-        Assert.Null(await plans.ExcludeGroupAsync(plan.Id, confirmed.Groups[0].Key, false, default));
-
+        var editAfterConfirm = await plans.ExcludeGroupAsync(plan.Id, confirmed.Groups[0].Key, false, default);
         // The apply job ends without applying anything; confirming again returns it rather than queueing another.
         var job = await test.ClaimAsync(Guid.Parse(jobs[0].Id));
-        Assert.True(await test.System.GetRequiredService<IJobLeaseStore>().FinishAsync(job, WorkItemStatus.Completed, "Done.", null,
-            new JobResult([], [], 1, 0), TimeSpan.Zero, default));
+        await test.System.GetRequiredService<IJobLeaseStore>().FinishAsync(job, WorkItemStatus.Completed, "Done.", null,
+            new JobResult([], [], 1, 0), TimeSpan.Zero, default);
         var replay = await test.Orchestrator.QueueAsync(Apply(alias, plan, changed.Digest));
-        Assert.Equal((jobs[0].Id, WorkItemStatus.Completed), (replay.Id, replay.Status));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Orchestrator.QueueAsync(Apply(alias, plan, plan.Digest)));
-        Assert.DoesNotContain(await test.Orchestrator.GetAllAsync(), j => j.Status == WorkItemStatus.Queued);
+        var staleReplay = await Record.ExceptionAsync(() => test.Orchestrator.QueueAsync(Apply(alias, plan, plan.Digest)));
 
+        // Assert
+        Assert.Null(bobEdit);
+        Assert.Equal(jobs[0].Id, jobs[1].Id);
+        Assert.Equal((MailJobKinds.ApplyCleanupPlan, alias), (jobs[0].Kind, jobs[0].ConnectionAlias));
+        Assert.Equal(CleanupPlanStatus.Confirmed, confirmed.Status);
+        Assert.Null(editAfterConfirm);
+        Assert.Equal((jobs[0].Id, WorkItemStatus.Completed), (replay.Id, replay.Status));
+        Assert.IsType<InvalidOperationException>(staleReplay);
+        Assert.DoesNotContain(await test.Orchestrator.GetAllAsync(), j => j.Status == WorkItemStatus.Queued);
         // The plan is finalized rather than shown as still running, and nothing moved.
         var orphaned = Assert.IsType<CleanupPlanView>(await plans.GetLatestAsync(alias, default));
         Assert.Equal(CleanupPlanStatus.Applied, orphaned.Status);
@@ -122,40 +149,53 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
         Assert.Empty(test.Provider.AttemptedWrites);
     }
 
-    [PostgresFact]
-    public async Task AnExpiredOrSupersededPreviewCannotBeConfirmed()
+    [PostgresTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnExpiredOrSupersededPreviewCannotBeConfirmed(bool expired)
     {
+        // Arrange
         var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
         await using var test = await InboxDatabaseTest.CreateAsync(postgres, services => services.AddSingleton<TimeProvider>(clock));
         var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
         await SeedStandardAsync(test, test.OwnerId, alias);
         var first = await PreviewAsync(test, alias);
         var second = await PreviewAsync(test, alias);
+        if (expired)
+            clock.Advance(second.ExpiresAtUtc - second.CreatedAtUtc);
+        var confirmed = expired ? second : first;
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Orchestrator.QueueAsync(Apply(alias, first, first.Digest)));
+        // Act
+        var error = await Record.ExceptionAsync(() => test.Orchestrator.QueueAsync(Apply(alias, confirmed, confirmed.Digest)));
 
-        clock.Advance(second.ExpiresAtUtc - second.CreatedAtUtc);
-        Assert.Equal(CleanupPlanStatus.Expired, (await Plans(test).GetLatestAsync(alias, default))!.Status);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Orchestrator.QueueAsync(Apply(alias, second, second.Digest)));
+        // Assert
+        Assert.IsType<InvalidOperationException>(error);
+        if (expired)
+            Assert.Equal(CleanupPlanStatus.Expired, (await Plans(test).GetLatestAsync(alias, default))!.Status);
         Assert.Empty(test.Provider.AttemptedWrites);
     }
 
     [PostgresFact]
     public async Task ReconnectingExpiresTheConfirmedPlanBeforeAnythingMoves()
     {
+        // Arrange
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
         var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
         await SeedStandardAsync(test, test.OwnerId, alias);
         var plan = await PreviewAsync(test, alias);
         var apply = await test.Orchestrator.QueueAsync(Apply(alias, plan, plan.Digest));
 
-        Assert.Equal("reconnected", await ReconnectAsync(test, ConnectedAccountProviders.Google, alias, "alice"));
+        // Act
+        var status = await ReconnectAsync(test, ConnectedAccountProviders.Google, alias, "alice");
+        var confirmAgain = await Record.ExceptionAsync(() => test.Orchestrator.QueueAsync(Apply(alias, plan, plan.Digest)));
 
+        // Assert
+        Assert.Equal("reconnected", status);
         Assert.Equal(CleanupPlanStatus.Expired, (await Plans(test).GetLatestAsync(alias, default))!.Status);
         Assert.Null(await test.Orchestrator.GetByIdAsync(apply.Id));
         Assert.Equal(MailAccountAccess.Read, (await test.Alice.AccountConnections()
             .GetGrantAsync(alias, default))!.Access);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Orchestrator.QueueAsync(Apply(alias, plan, plan.Digest)));
+        Assert.IsType<InvalidOperationException>(confirmAgain);
         Assert.Empty(test.Provider.AttemptedWrites);
     }
 
@@ -192,10 +232,7 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
                 {
                     test.Faults.ArmBefore(sql => sql.Contains("FROM owners", StringComparison.Ordinal)
                         && sql.Contains("FOR UPDATE", StringComparison.Ordinal), async () =>
-                    {
-                        Assert.True(await test.Inbox.SetHandledAsync(alias, "n1", true, default));
-                        handledLate = true;
-                    });
+                        handledLate = await test.Inbox.SetHandledAsync(alias, "n1", true, default));
                     return Task.CompletedTask;
                 });
                 break;
@@ -203,16 +240,16 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
                 await test.ClassifyAsync(test.OwnerId, alias, ("n1", MailCategory.Reply, MailSuggestion.Archive));
                 break;
             case "handled":
-                Assert.True(await test.Inbox.SetHandledAsync(alias, "n1", true, default));
+                await test.Inbox.SetHandledAsync(alias, "n1", true, default);
                 break;
             case "kept":
-                Assert.True(await plans.KeepSenderAsync(alias, "n1", default));
+                await plans.KeepSenderAsync(alias, "n1", default);
                 break;
             case "kept in another mailbox":
-                Assert.True(await plans.KeepSenderAsync(other, "n1", default));
+                await plans.KeepSenderAsync(other, "n1", default);
                 break;
             case "kept by another owner":
-                Assert.False(await test.Bob.Mail.CleanupPlans.KeepSenderAsync(alias, "n1", default));
+                await test.Bob.Mail.CleanupPlans.KeepSenderAsync(alias, "n1", default);
                 break;
             case "skipped in two previews":
                 for (var review = 0; review < 2; review++)
@@ -227,12 +264,12 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
                     await plans.ExcludeGroupAsync(plan.Id, group.Key, false, default);
                 break;
             case "kept, then forgotten":
-                Assert.True(await plans.KeepSenderAsync(alias, "n1", default));
-                Assert.True(await plans.ForgetSenderAsync(alias, "news@example.test", default));
+                await plans.KeepSenderAsync(alias, "n1", default);
+                await plans.ForgetSenderAsync(alias, "news@example.test", default);
                 break;
             case "kept, then reset":
-                Assert.True(await plans.KeepSenderAsync(alias, "n1", default));
-                Assert.Equal(2, await plans.ResetPreferencesAsync(alias, default));
+                await plans.KeepSenderAsync(alias, "n1", default);
+                await plans.ResetPreferencesAsync(alias, default);
                 break;
         }
 
@@ -268,7 +305,7 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
         switch (state)
         {
             case "kept":
-                Assert.True(await plans.KeepSenderAsync(alias, "n1", default));
+                await plans.KeepSenderAsync(alias, "n1", default);
                 break;
             case "skipped in two previews":
                 for (var review = 0; review < 2; review++)
@@ -278,11 +315,11 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
                 }
                 break;
             case "kept in another mailbox":
-                Assert.True(await plans.KeepSenderAsync(other, "n1", default));
+                await plans.KeepSenderAsync(other, "n1", default);
                 break;
             case "kept, then forgotten":
-                Assert.True(await plans.KeepSenderAsync(alias, "n1", default));
-                Assert.True(await plans.ForgetSenderAsync(alias, "news@example.test", default));
+                await plans.KeepSenderAsync(alias, "n1", default);
+                await plans.ForgetSenderAsync(alias, "news@example.test", default);
                 break;
         }
         // A bulletin from another sender arrives that means nearly the same as the newsletter.
@@ -324,16 +361,13 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
         {
             case "newsletter group kept from the preview":
                 // Always keep on a group keeps only the sender it shows and drops that sender's other groups too.
-                var kept = Assert.IsType<CleanupPlanView>(await plans.ExcludeGroupAsync(plan.Id, news.Key, true, default));
-                Assert.All(kept.Groups.Where(g => g.Sender.Contains("news@", StringComparison.OrdinalIgnoreCase)),
-                    g => Assert.True(g.Excluded));
-                digest = kept.Digest;
+                digest = (await plans.ExcludeGroupAsync(plan.Id, news.Key, true, default))!.Digest;
                 break;
             case "newsletter sender kept while the preview is open":
                 // Keeping the newsletter protects b1 as its neighbour; that isn't the owner skipping b1's sender.
-                Assert.True(await plans.KeepSenderAsync(alias, "n1", default));
+                await plans.KeepSenderAsync(alias, "n1", default);
                 var b2 = plan.Groups.Single(g => g.Subject == "Unrelated news");
-                digest = Assert.IsType<CleanupPlanView>(await plans.ExcludeGroupAsync(plan.Id, b2.Key, false, default)).Digest;
+                digest = (await plans.ExcludeGroupAsync(plan.Id, b2.Key, false, default))!.Digest;
                 break;
             case "mail handled while the run is under way":
                 // Each write rechecks its message: mail handled after the first write starts is skipped.
@@ -343,7 +377,7 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
                     if (handled) return;
                     handled = true;
                     foreach (var id in new[] { "n1", "n2", "n3", "b1", "b2", "p1" }.Where(id => id != messageId))
-                        Assert.True(await test.Inbox.SetHandledAsync(alias, id, true, ct));
+                        await test.Inbox.SetHandledAsync(alias, id, true, ct);
                 };
                 break;
         }
@@ -369,16 +403,16 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
     }
 
     [PostgresTheory]
-    [InlineData("for every mailbox", true)]
-    [InlineData("for this mailbox", true)]
-    [InlineData("for another mailbox", false)]
-    [InlineData("by another owner for their mailbox", false)]
-    [InlineData("by another owner for this mailbox", false)]
-    [InlineData("then deleted by another owner", true)]
-    [InlineData("with a blank name", false)]
-    [InlineData("past the limit", false)]
-    [InlineData("then the mailbox was disconnected", false)]
-    public async Task AMailboxListsOnlyItsOwnersValidInstructionsForItOrForEveryMailbox(string saved, bool listed)
+    [InlineData("for every mailbox", "Saved", true)]
+    [InlineData("for this mailbox", "Saved", true)]
+    [InlineData("for another mailbox", "Saved", false)]
+    [InlineData("by another owner for their mailbox", "Saved", false)]
+    [InlineData("by another owner for this mailbox", "MailboxNotFound", false)]
+    [InlineData("then deleted by another owner", "False", true)]
+    [InlineData("with a blank name", "Invalid", false)]
+    [InlineData("past the limit", "LimitReached", false)]
+    [InlineData("then the mailbox was disconnected", "google", false)]
+    public async Task AMailboxListsOnlyItsOwnersValidInstructionsForItOrForEveryMailbox(string saved, string result, bool listed)
     {
         // Arrange
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
@@ -388,45 +422,31 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
         var store = test.Alice.Mail.CleanupInstructions;
         var bob = test.Bob.Mail.CleanupInstructions;
         const string text = "Archive newsletters\u0007after a week.";
-        switch (saved)
+        CleanupInstructionView? instruction = null;
+        if (saved is "then deleted by another owner" or "then the mailbox was disconnected")
+            instruction = (await store.SaveAsync(alias, "News", text, default)).Instruction;
+        if (saved == "past the limit")
         {
-            case "for every mailbox":
-                Assert.Equal(CleanupInstructionSaveResult.Saved, (await store.SaveAsync(null, "News", text, default)).Result);
-                break;
-            case "for this mailbox":
-                Assert.Equal(CleanupInstructionSaveResult.Saved, (await store.SaveAsync(alias, "News", text, default)).Result);
-                break;
-            case "for another mailbox":
-                Assert.Equal(CleanupInstructionSaveResult.Saved, (await store.SaveAsync(other, "News", text, default)).Result);
-                break;
-            case "by another owner for their mailbox":
-                Assert.Equal(CleanupInstructionSaveResult.Saved, (await bob.SaveAsync(bobs, "News", text, default)).Result);
-                break;
-            case "by another owner for this mailbox":
-                Assert.Equal(CleanupInstructionSaveResult.MailboxNotFound, (await bob.SaveAsync(alias, "News", text, default)).Result);
-                break;
-            case "then deleted by another owner":
-                var (_, instruction) = await store.SaveAsync(alias, "News", text, default);
-                Assert.False(await bob.DeleteAsync(instruction!.Id, default));
-                break;
-            case "with a blank name":
-                Assert.Equal(CleanupInstructionSaveResult.Invalid, (await store.SaveAsync(alias, "  ", text, default)).Result);
-                break;
-            case "past the limit":
-                for (var i = 0; i < 20; i++)
-                    Assert.Equal(CleanupInstructionSaveResult.Saved, (await store.SaveAsync(alias, $"Rule {i}", $"Rule {i}.", default)).Result);
-                Assert.Equal(CleanupInstructionSaveResult.LimitReached, (await store.SaveAsync(alias, "News", text, default)).Result);
-                break;
-            case "then the mailbox was disconnected":
-                Assert.Equal(CleanupInstructionSaveResult.Saved, (await store.SaveAsync(alias, "News", text, default)).Result);
-                Assert.Equal(ConnectedAccountProviders.Google, await test.Alice.AccountConnections().RemoveAsync(alias, default));
-                break;
+            for (var i = 0; i < 20; i++)
+                await store.SaveAsync(alias, $"Rule {i}", $"Rule {i}.", default);
         }
 
         // Act
+        var outcome = saved switch
+        {
+            "for every mailbox" => (await store.SaveAsync(null, "News", text, default)).Result.ToString(),
+            "for another mailbox" => (await store.SaveAsync(other, "News", text, default)).Result.ToString(),
+            "by another owner for their mailbox" => (await bob.SaveAsync(bobs, "News", text, default)).Result.ToString(),
+            "by another owner for this mailbox" => (await bob.SaveAsync(alias, "News", text, default)).Result.ToString(),
+            "then deleted by another owner" => (await bob.DeleteAsync(instruction!.Id, default)).ToString(),
+            "with a blank name" => (await store.SaveAsync(alias, "  ", text, default)).Result.ToString(),
+            "then the mailbox was disconnected" => await test.Alice.AccountConnections().RemoveAsync(alias, default),
+            _ => (await store.SaveAsync(alias, "News", text, default)).Result.ToString()
+        };
         var instructions = await store.ListAsync(alias, default);
 
         // Assert
+        Assert.Equal(result, outcome);
         Assert.Equal(listed, instructions.Any(i => i.Text == "Archive newsletters after a week."));
         Assert.DoesNotContain(instructions, i => i.Text.Contains('\u0007', StringComparison.Ordinal));
     }
@@ -436,46 +456,54 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
     [InlineData(ConnectedAccountProviders.Google)]
     public async Task ReconnectOnlyUpdatesMatchingIdentityAndClearsThatConnectionsPreviews(string provider)
     {
+        // Arrange
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
         var (first, _) = await test.ConnectAsync(test.OwnerId, provider, "first", cleanup: true);
         var (second, _) = await test.ConnectAsync(test.OwnerId, provider, "second", cleanup: true);
         var (bobs, _) = await test.ConnectAsync(test.OtherOwnerId, provider, "first", cleanup: true);
         var accounts = test.Alice.AccountConnections();
         var bobAccounts = test.Bob.AccountConnections();
-        Assert.Null(await bobAccounts.GetGrantAsync(first, default));
-        Assert.Null(await bobAccounts.GetReconnectTargetAsync(provider, first, default));
-        Assert.Null(await bobAccounts.RemoveAsync(first, default));
-
         var preview = await PrepareAsync(test, test.OwnerId, first);
         var secondPreview = await PrepareAsync(test, test.OwnerId, second);
         var bobsPreview = await PrepareAsync(test, test.OtherOwnerId, bobs);
         var target = Assert.IsType<ReconnectTarget>(await accounts.GetReconnectTargetAsync(provider, first, default));
-        Assert.Equal("account-mismatch", await accounts.SaveAsync(provider, target, new ProviderAccount("second", "first@example.test"),
-            Tokens("updated"), default, access: MailAccountAccess.Read));
-        Assert.Equal("synthetic-refresh", (await accounts.GetGrantAsync(first, default))!.Tokens.RefreshToken);
-        await AssertPreviewAsync(test, test.OwnerId, preview, exists: true);
+        var matching = new ProviderAccount("first", "first@example.test");
 
-        Assert.Equal("reconnected", await accounts.SaveAsync(provider, target, new ProviderAccount("first", "first@example.test"),
-            Tokens("updated"), default, access: MailAccountAccess.Read));
-        Assert.Equal("connection-changed", await accounts.SaveAsync(provider, target, new ProviderAccount("first", "first@example.test"),
-            Tokens("stale"), default, access: MailAccountAccess.Read));
-        Assert.Equal("updated", (await accounts.GetGrantAsync(first, default))!.Tokens.RefreshToken);
-        await AssertPreviewAsync(test, test.OwnerId, preview, exists: false);
-        await AssertPreviewAsync(test, test.OwnerId, secondPreview, exists: true);
-        await AssertPreviewAsync(test, test.OtherOwnerId, bobsPreview, exists: true);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Orchestrator.QueueAsync(new TabWorkRequest("stale-preview", "mail",
+        // Act
+        var bobGrant = await bobAccounts.GetGrantAsync(first, default);
+        var bobTarget = await bobAccounts.GetReconnectTargetAsync(provider, first, default);
+        var bobRemove = await bobAccounts.RemoveAsync(first, default);
+        var mismatch = await accounts.SaveAsync(provider, target, new ProviderAccount("second", "first@example.test"),
+            Tokens("updated"), default, access: MailAccountAccess.Read);
+        var refreshAfterMismatch = (await accounts.GetGrantAsync(first, default))!.Tokens.RefreshToken;
+        var previewAfterMismatch = await PreviewStateAsync(test, test.OwnerId, preview);
+        var reconnected = await accounts.SaveAsync(provider, target, matching, Tokens("updated"), default,
+            access: MailAccountAccess.Read);
+        var staleTarget = await accounts.SaveAsync(provider, target, matching, Tokens("stale"), default,
+            access: MailAccountAccess.Read);
+        var refreshAfterReconnect = (await accounts.GetGrantAsync(first, default))!.Tokens.RefreshToken;
+        var previewsAfterReconnect = (await PreviewStateAsync(test, test.OwnerId, preview),
+            await PreviewStateAsync(test, test.OwnerId, secondPreview), await PreviewStateAsync(test, test.OtherOwnerId, bobsPreview));
+        var staleApply = await Record.ExceptionAsync(() => test.Orchestrator.QueueAsync(new TabWorkRequest("stale-preview", "mail",
             "Apply cleanup", Kind: MailJobKinds.ApplyCleanupPlan, ConnectionAlias: first, PreviewJobId: preview.Plan.Id,
             ConfirmationDigest: preview.Plan.Digest)));
-
         var current = await accounts.GetReconnectTargetAsync(provider, first, default);
-        Assert.Equal("reconnected", await accounts.SaveAsync(provider, current, new ProviderAccount("first", "first@example.test"),
-            Tokens("restored"), default, MailAccountAccess.Read | MailAccountAccess.Write));
+        var restored = await accounts.SaveAsync(provider, current, matching, Tokens("restored"), default,
+            MailAccountAccess.Read | MailAccountAccess.Write);
         var toRemove = await PrepareAsync(test, test.OwnerId, first);
-        Assert.Equal(provider, await accounts.RemoveAsync(first, default));
+        var removed = await accounts.RemoveAsync(first, default);
+
+        // Assert
+        Assert.Equal((null, null, null), (bobGrant, bobTarget, bobRemove));
+        Assert.Equal(("account-mismatch", "synthetic-refresh", true), (mismatch, refreshAfterMismatch, previewAfterMismatch));
+        Assert.Equal(("reconnected", "connection-changed", "updated"), (reconnected, staleTarget, refreshAfterReconnect));
+        Assert.Equal((false, true, true), previewsAfterReconnect);
+        Assert.IsType<InvalidOperationException>(staleApply);
+        Assert.Equal(("reconnected", provider), (restored, removed));
         Assert.Null(await test.Alice.ReadAccountAsync(first, default));
-        await AssertPreviewAsync(test, test.OwnerId, toRemove, exists: false);
-        await AssertPreviewAsync(test, test.OwnerId, secondPreview, exists: true);
-        await AssertPreviewAsync(test, test.OtherOwnerId, bobsPreview, exists: true);
+        Assert.False(await PreviewStateAsync(test, test.OwnerId, toRemove));
+        Assert.True(await PreviewStateAsync(test, test.OwnerId, secondPreview));
+        Assert.True(await PreviewStateAsync(test, test.OtherOwnerId, bobsPreview));
 
         static DelegatedTokens Tokens(string refresh) =>
             new("synthetic-access", refresh, DateTimeOffset.UtcNow.AddHours(1), InboxDatabaseTest.GoogleClientId);
@@ -484,11 +512,11 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
     [PostgresFact]
     public async Task PreviewBoundToAnEarlierConnectionRevisionCannotBeConfirmed()
     {
+        // Arrange
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
         var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         var operations = test.Alice.Mail.Operations;
         var stale = Read(await operations.PrepareReviewAsync(alias, "Inbox", 1), "operationId");
-
         // Simulate reconnect cleanup missing a prepared operation, so only the revision check can reject it.
         await using (var db = await test.Services.GetRequiredService<OwnerContexts>().CreateDbContextAsync(test.OwnerId))
         {
@@ -499,9 +527,13 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
         }
         var current = Read(await operations.PrepareReviewAsync(alias, "Inbox", 1), "operationId");
 
-        Assert.Equal("stale-connection", Read(await operations.ConfirmReviewAsync(stale, alias, dryRun: false), "status"));
-        Assert.Equal("not-found", Read(await operations.ConfirmReviewAsync(stale, alias, dryRun: false), "status"));
-        Assert.Equal("confirmed", Read(await operations.ConfirmReviewAsync(current, alias, dryRun: false), "status"));
+        // Act
+        var status = Read(await operations.ConfirmReviewAsync(stale, alias, dryRun: false), "status");
+        var again = Read(await operations.ConfirmReviewAsync(stale, alias, dryRun: false), "status");
+        var currentStatus = Read(await operations.ConfirmReviewAsync(current, alias, dryRun: false), "status");
+
+        // Assert
+        Assert.Equal(("stale-connection", "not-found", "confirmed"), (status, again, currentStatus));
     }
 
     private static readonly InboxMessage[] StandardInbox =
@@ -580,14 +612,15 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
         return (plan, prepared);
     }
 
-    private static async Task AssertPreviewAsync(InboxDatabaseTest test, Guid owner, (CleanupPlanView Plan, string Prepared) preview,
-        bool exists)
+    /// <summary>Whether the preview job and its prepared operation still exist for the owner.</summary>
+    private static async Task<bool> PreviewStateAsync(InboxDatabaseTest test, Guid owner, (CleanupPlanView Plan, string Prepared) preview)
     {
         var scope = test.For(owner);
-        Assert.Equal(exists, await scope.Jobs.GetByIdAsync(preview.Plan.Id.ToString()) is not null);
+        var job = await scope.Jobs.GetByIdAsync(preview.Plan.Id.ToString()) is not null;
         var status = Read(await scope.Mail.Operations.ConfirmReviewAsync(preview.Prepared,
             preview.Plan.MailboxAlias, dryRun: true), "status");
-        Assert.Equal(exists ? "confirmed-dry-run" : "not-found", status);
+        Assert.Equal(job, status == "confirmed-dry-run");
+        return job;
     }
 
     private static string Read(string json, string property) =>

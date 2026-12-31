@@ -26,10 +26,6 @@ public sealed class MailModuleTests(PostgresFixture postgres)
         var aliceOps = test.Alice.Mail.Operations;
         var bobOps = test.Bob.Mail.Operations;
         var prepared = Read(await aliceOps.PrepareReviewAsync(aliceMail, "Inbox", 2), "operationId");
-        Assert.Equal("mailbox-not-found", Read(await bobOps.PrepareReviewAsync(aliceMail, "Inbox", 2), "status"));
-        Assert.Equal("not-found", Read(await bobOps.ConfirmReviewAsync(prepared, aliceMail, dryRun: true), "status"));
-        Assert.Equal("not-found", Read(await bobOps.CancelOperationAsync(prepared), "status"));
-        Assert.Equal("confirmed-dry-run", Read(await aliceOps.ConfirmReviewAsync(prepared, aliceMail, dryRun: true), "status"));
         var bobApproval = Read(await bobOps.PrepareReviewAsync(bobMail, "Inbox", 1), "operationId");
         var accounts = test.Alice.AccountConnections();
         var target = await accounts.GetReconnectTargetAsync(ConnectedAccountProviders.Google, aliceMail, default);
@@ -43,15 +39,22 @@ public sealed class MailModuleTests(PostgresFixture postgres)
             { SelectedAlias = bobMail, Provider = ConnectedAccountProviders.Google, UpdatedAtUtc = clock.GetUtcNow() }, default);
 
         // Act
+        var bobPrepare = Read(await bobOps.PrepareReviewAsync(aliceMail, "Inbox", 2), "status");
+        var bobConfirm = Read(await bobOps.ConfirmReviewAsync(prepared, aliceMail, dryRun: true), "status");
+        var bobCancel = Read(await bobOps.CancelOperationAsync(prepared), "status");
+        var dryRun = Read(await aliceOps.ConfirmReviewAsync(prepared, aliceMail, dryRun: true), "status");
         var status = reconnect
             ? await accounts.SaveAsync(ConnectedAccountProviders.Google, target, profile, tokens, default, MailAccountAccess.Read)
             : Read(await aliceOps.CancelOperationAsync(prepared), "status");
+        var confirmAfter = Read(await aliceOps.ConfirmReviewAsync(prepared, aliceMail, dryRun: false), "status");
 
         // Assert
+        Assert.Equal(("mailbox-not-found", "not-found", "not-found"), (bobPrepare, bobConfirm, bobCancel));
+        Assert.Equal("confirmed-dry-run", dryRun);
         Assert.Equal(reconnect ? "reconnected" : "canceled", status);
         if (reconnect)
             Assert.Equal(MailAccountAccess.Read, (await accounts.GetGrantAsync(aliceMail, default))!.Access);
-        Assert.Equal("not-found", Read(await aliceOps.ConfirmReviewAsync(prepared, aliceMail, dryRun: false), "status"));
+        Assert.Equal("not-found", confirmAfter);
         Assert.Equal("confirmed-dry-run", Read(await bobOps.ConfirmReviewAsync(bobApproval, bobMail, dryRun: true), "status"));
         Assert.Empty(test.Provider.AttemptedWrites);
         Assert.Equal(aliceMail, (await test.Alice.Mail.Selection.LoadAsync(default)).SelectedAlias);
@@ -61,35 +64,46 @@ public sealed class MailModuleTests(PostgresFixture postgres)
     [PostgresFact]
     public async Task VectorsFollowContentAndStayWithTheirOwnerAndMailbox()
     {
+        // Arrange
         await using var test = await InboxDatabaseTest.CreateAsync(postgres, services =>
             services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(new SubjectEmbeddings()));
         var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         var (otherAlias, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountProviders.Google, "bob");
         await test.SeedAsync(test.OwnerId, alias, InboxDatabaseTest.Message("a", "Invoice"), InboxDatabaseTest.Message("b", "Invoice copy"));
-        Assert.Equal("2 messages indexed", await EmbedAsync(test, test.OwnerId));
+        var aliceIndexed = await EmbedAsync(test, test.OwnerId);
         await test.SeedAsync(test.OtherOwnerId, otherAlias, InboxDatabaseTest.Message("a", "Invoice"));
-        Assert.Equal("1 messages indexed", await EmbedAsync(test, test.OtherOwnerId));
+        var bobIndexed = await EmbedAsync(test, test.OtherOwnerId);
         var similarity = test.Alice.Mail.Similarity;
 
-        Assert.True(similarity.Enabled);
-        var similar = Assert.Single(await similarity.FindSimilarMessagesAsync(alias, "a", 10, default));
-        Assert.Equal(("b", "Invoice copy"), (similar.MessageId, similar.Subject));
-        Assert.InRange(similar.Similarity, 0, 1);
-        Assert.Empty(await similarity.FindSimilarMessagesAsync(otherAlias, "a", 10, default));
-        Assert.Empty(await test.Bob.Mail.Similarity.FindSimilarMessagesAsync(alias, "a", 10, default));
-
+        // Act
+        var similar = await similarity.FindSimilarMessagesAsync(alias, "a", 10, default);
+        var otherMailbox = await similarity.FindSimilarMessagesAsync(otherAlias, "a", 10, default);
+        var otherOwner = await test.Bob.Mail.Similarity.FindSimilarMessagesAsync(alias, "a", 10, default);
         // Until changed content is embedded again, its old vector neither searches nor matches.
         test.Provider.Deliver(mailbox, InboxDatabaseTest.Message("a", "Revised invoice"));
         await test.SyncAsync(test.OwnerId, alias);
-        Assert.Empty(await similarity.FindSimilarMessagesAsync(alias, "b", 10, default));
-        Assert.Equal("1 messages indexed", await EmbedAsync(test, test.OwnerId));
-        Assert.Equal("a", Assert.Single(await similarity.FindSimilarMessagesAsync(alias, "b", 10, default)).MessageId);
-
+        var beforeReindex = await similarity.FindSimilarMessagesAsync(alias, "b", 10, default);
+        var reindexed = await EmbedAsync(test, test.OwnerId);
+        var afterReindex = await similarity.FindSimilarMessagesAsync(alias, "b", 10, default);
         // A message that leaves the Inbox takes its vector with it.
         test.Provider.RemoveFromInbox(mailbox, "b");
         await test.SyncAsync(test.OwnerId, alias);
-        Assert.Equal("0 messages indexed", await EmbedAsync(test, test.OwnerId));
-        Assert.Empty(await similarity.FindSimilarMessagesAsync(alias, "a", 10, default));
+        var afterRemoval = await EmbedAsync(test, test.OwnerId);
+        var removed = await similarity.FindSimilarMessagesAsync(alias, "a", 10, default);
+
+        // Assert
+        Assert.True(similarity.Enabled);
+        Assert.Equal(("2 messages indexed", "1 messages indexed"), (aliceIndexed, bobIndexed));
+        var match = Assert.Single(similar);
+        Assert.Equal(("b", "Invoice copy"), (match.MessageId, match.Subject));
+        Assert.InRange(match.Similarity, 0, 1);
+        Assert.Empty(otherMailbox);
+        Assert.Empty(otherOwner);
+        Assert.Empty(beforeReindex);
+        Assert.Equal("1 messages indexed", reindexed);
+        Assert.Equal("a", Assert.Single(afterReindex).MessageId);
+        Assert.Equal("0 messages indexed", afterRemoval);
+        Assert.Empty(removed);
     }
 
     /// <summary>Runs the semantic index job that the owner's last sync queued, and returns its summary.</summary>
