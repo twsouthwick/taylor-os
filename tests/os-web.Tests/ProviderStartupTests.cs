@@ -98,12 +98,10 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         Assert.True(provider.RequireExplicitAccessSelection);
         Assert.Equal([CalendarAccountAccess.ReadId, HomeAccountAccess.ReadId, TasksAccountAccess.ReadId],
             provider.Areas.Select(area => area.Id).Order(StringComparer.Ordinal));
-        Assert.All(provider.Areas, area =>
-        {
-            Assert.False(area.IncludesWriteAccess);
-            Assert.Equal(area.Id != HomeAccountAccess.ReadId, area.GrantOnly);
-        });
-        Assert.False(provider.SupportsSetup(CalendarAccountAccess.Read));
+        Assert.All(provider.Areas, area => Assert.False(area.IncludesWriteAccess));
+        Assert.Equal([TasksAccountAccess.ReadId], provider.Areas.Where(area => area.GrantOnly).Select(area => area.Id).Order(StringComparer.Ordinal));
+        Assert.True(provider.SupportsSetup(CalendarAccountAccess.Read));
+        Assert.False(provider.SupportsSetup(TasksAccountAccess.Read));
         Assert.True(provider.SupportsSetup(HomeAccountAccess.Read));
         Assert.Collection(provider.CredentialFields!,
             address => Assert.Equal(AccountCredentialFieldKind.Address, address.Kind),
@@ -146,7 +144,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
 
         // Assert
         Assert.Equal([
-            "agents", "ai", "caldav", "calendar", "google", "home", "homeassistant", "ics", "immich", "jobs", "mail", "microsoft",
+            "agents", "ai", "caldav", "calendar", "github", "google", "home", "homeassistant", "ics", "immich", "jellyfin", "jobs", "mail", "microsoft",
             "mountains", "news", "rss", "tasks", "test_provider", "today", "traffic", "weather"
         ], contributions.Select(migration => migration.Name).Order(StringComparer.Ordinal));
         await using var platformContext = await platform.CreateDbContextAsync();
