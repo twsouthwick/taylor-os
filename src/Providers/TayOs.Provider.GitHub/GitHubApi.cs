@@ -20,7 +20,11 @@ internal sealed class GitHubApi(IAccountFeatureContext context, HttpClient clien
     private const long MaxErrorBytes = 64 * 1024;
 
     /// <summary>GETs <paramref name="path"/>, relative to the API root, and returns its JSON body.</summary>
-    public Task<JsonDocument> GetAsync(string path, CancellationToken ct)
+    public async Task<JsonDocument> GetAsync(string path, CancellationToken ct) =>
+        await GetWithinLimitAsync(path, ct) ?? throw new AccountProviderException(AccountProviderFailure.Transient);
+
+    /// <summary>Returns null only when the successful response exceeds the byte limit.</summary>
+    internal Task<JsonDocument?> GetWithinLimitAsync(string path, CancellationToken ct)
     {
         if (!Uri.TryCreate(path, UriKind.Relative, out var relative) || path.StartsWith('/') || path.StartsWith('\\'))
         {
@@ -39,7 +43,7 @@ internal sealed class GitHubApi(IAccountFeatureContext context, HttpClient clien
         return context.Tokens.ReadWithRetryAsync(token => SendAsync(uri, token, ct), ct);
     }
 
-    private async Task<JsonDocument> SendAsync(Uri uri, string accessToken, CancellationToken ct)
+    private async Task<JsonDocument?> SendAsync(Uri uri, string accessToken, CancellationToken ct)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, uri);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
@@ -49,8 +53,9 @@ internal sealed class GitHubApi(IAccountFeatureContext context, HttpClient clien
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         await ThrowIfFailedAsync(response, ct);
 
-        var body = await BoundedContent.ReadAsync(response.Content, MaxResponseBytes, ct)
-            ?? throw new AccountProviderException(AccountProviderFailure.Transient);
+        var body = await BoundedContent.ReadAsync(response.Content, MaxResponseBytes, ct);
+        if (body is null)
+            return null;
         try
         {
             return JsonDocument.Parse(body);

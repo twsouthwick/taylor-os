@@ -145,7 +145,42 @@ public sealed class GitHubTaskReaderTests
     }
 
     [Fact]
-    public async Task BothListsShareTheBudgetForVisibilityChecks()
+    public async Task AnOversizedSecondPageRestartsTheListWithSmallerPages()
+    {
+        // Arrange
+        var oversized = Json("");
+        oversized.Content.Headers.ContentLength = 4 * 1024 * 1024 + 1;
+        using var api = new ScriptedHttpHandler(User(), Search(52, Hits(1, 50)), oversized,
+            Search(52, Hits(1, 25)), Search(52, Hits(26, 25)), Search(52, Hits(51, 2)));
+        using var host = GitHubTestServices.CreateBuilder(api: api).Build();
+        var reader = Reader(host.Services, TasksAccountAccess.Read | new ConnectedAccountAccess(PrivateRepositories));
+
+        // Act
+        var items = await reader.ListTasksAsync(Assigned, default);
+
+        // Assert
+        Assert.Equal(Enumerable.Range(1, 52).Select(id => $"Task {id}"), items.Select(item => item.Fields.Title));
+        Assert.Equal(["50&page=1", "50&page=2", "25&page=1", "25&page=2", "25&page=3"],
+            api.Requests.Skip(1).Select(request => request.RequestUri!.Query.Split("&per_page=")[1]));
+    }
+
+    [Fact]
+    public async Task DuplicateHitsAcrossPagesFailRatherThanSavingAPartialList()
+    {
+        // Arrange
+        using var api = new ScriptedHttpHandler(User(), Search(51, Hits(1, 50)), Search(51, Hits(50, 1)));
+        using var host = GitHubTestServices.CreateBuilder(api: api).Build();
+        var reader = Reader(host.Services, TasksAccountAccess.Read | new ConnectedAccountAccess(PrivateRepositories));
+
+        // Act
+        var error = await Assert.ThrowsAsync<AccountProviderException>(() => reader.ListTasksAsync(Assigned, default));
+
+        // Assert
+        Assert.Equal(AccountProviderFailure.Transient, error.Failure);
+    }
+
+    [Fact]
+    public async Task BothFullListsCanCheckDistinctPublicRepositoriesWithoutExhaustingTheBudget()
     {
         // Arrange
         using var api = new ScriptedHttpHandler(request =>
@@ -155,20 +190,22 @@ public sealed class GitHubTaskReaderTests
                 return User();
             if (uri.AbsolutePath.StartsWith("/repos/", StringComparison.Ordinal))
                 return Json("""{"visibility":"public"}""");
-            if (Uri.UnescapeDataString(uri.Query).Contains("review-requested:", StringComparison.Ordinal))
-                return Search(Hit(101, "repo-101", pull: true));
-            var first = uri.Query.EndsWith("&page=1", StringComparison.Ordinal) ? 1 : 51;
-            return Search(100, Enumerable.Range(first, 50).Select(id => Hit(id, $"repo-{id}")));
+            var pull = Uri.UnescapeDataString(uri.Query).Contains("review-requested:", StringComparison.Ordinal);
+            var offset = uri.Query.EndsWith("&page=1", StringComparison.Ordinal) ? 0 : 50;
+            var first = (pull ? 101 : 1) + offset;
+            return Search(100, Enumerable.Range(first, 50).Select(id => Hit(id, $"repo-{id}", pull)));
         });
         using var host = GitHubTestServices.CreateBuilder(api: api).Build();
         var reader = Reader(host.Services, TasksAccountAccess.Read);
 
         // Act
-        var error = await Assert.ThrowsAsync<AccountProviderException>(() => ReadSnapshotAsync(reader));
+        var lists = await ReadSnapshotAsync(reader);
 
         // Assert
-        Assert.Equal(AccountProviderFailure.Throttled, error.Failure);
-        Assert.Equal(100, api.Requests.Count(request => request.RequestUri!.AbsolutePath.StartsWith("/repos/", StringComparison.Ordinal)));
+        Assert.Equal([100, 100], lists.Select(list => list.Items.Count));
+        var lookups = api.Requests.Select(request => request.RequestUri!.AbsolutePath)
+            .Where(path => path.StartsWith("/repos/", StringComparison.Ordinal));
+        Assert.Equal(200, lookups.Distinct(StringComparer.Ordinal).Count());
     }
 
     private static ITaskReadFeature Reader(IServiceProvider services, ConnectedAccountAccess access) =>
@@ -188,6 +225,8 @@ public sealed class GitHubTaskReaderTests
 
     private static HttpResponseMessage Search(int count, IEnumerable<object> hits) =>
         Json(JsonSerializer.Serialize(new { total_count = count, incomplete_results = false, items = hits }));
+
+    private static IEnumerable<object> Hits(int first, int count) => Enumerable.Range(first, count).Select(id => Hit(id));
 
     private static HttpResponseMessage Json(string body) => new(HttpStatusCode.OK) { Content = new StringContent(body) };
 

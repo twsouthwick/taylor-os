@@ -8,9 +8,9 @@ internal sealed class GitHubTaskReader(GitHubApi api, string alias, bool include
 {
     private const string AssignedIssues = "assigned-issues";
     private const string ReviewRequests = "review-requests";
-    private const int PageSize = 50;
-    private const int MaxPages = 2;
-    private const int VisibilityBudget = 100;
+    private const int ListLimit = 100;
+    private const int VisibilityBudget = 2 * ListLimit;
+    private static readonly int[] SearchPageSizes = [50, 25, 10];
     private readonly Dictionary<string, bool> _publicRepositories = new(StringComparer.OrdinalIgnoreCase);
     private string? _login;
 
@@ -37,28 +37,51 @@ internal sealed class GitHubTaskReader(GitHubApi api, string alias, bool include
         if (!includePrivate)
             query += " is:public";
         var encoded = Uri.EscapeDataString(query);
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        List<TaskItem> items = [];
-        for (var page = 1; page <= MaxPages; page++)
+        foreach (var pageSize in SearchPageSizes)
         {
-            using var response = await api.GetAsync(
-                $"search/issues?q={encoded}&sort=updated&order=desc&per_page={PageSize}&page={page}", ct);
+            // Restart at page one when shrinking pages so no ranges are skipped or reread.
+            if (await SearchAsync(list, pull, encoded, pageSize, ct) is not { } hits)
+                continue;
+
+            List<TaskItem> visible = [];
+            foreach (var (item, repository) in hits)
+            {
+                if (includePrivate || await IsPublicAsync(repository, ct))
+                    visible.Add(item);
+            }
+            return visible;
+        }
+        throw new AccountProviderException(AccountProviderFailure.Transient);
+    }
+
+    private async Task<List<(TaskItem Item, string Repository)>?> SearchAsync(
+        TaskListKey list, bool pull, string encoded, int pageSize, CancellationToken ct)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        List<(TaskItem, string)> items = [];
+        for (var page = 1; page <= ListLimit / pageSize; page++)
+        {
+            using var response = await api.GetWithinLimitAsync(
+                $"search/issues?q={encoded}&sort=updated&order=desc&per_page={pageSize}&page={page}", ct);
+            if (response is null)
+                return null;
             var root = response.RootElement;
             if (root.ValueKind != JsonValueKind.Object
                 || !root.TryGetProperty("incomplete_results", out var incomplete) || incomplete.ValueKind != JsonValueKind.False
                 || !root.TryGetProperty("total_count", out var total) || total.ValueKind != JsonValueKind.Number
                 || !total.TryGetInt32(out var count) || count < 0
                 || !root.TryGetProperty("items", out var hits) || hits.ValueKind != JsonValueKind.Array
-                || hits.GetArrayLength() > PageSize)
+                || hits.GetArrayLength() != Math.Clamp(count - items.Count, 0, pageSize))
                 throw new AccountProviderException(AccountProviderFailure.Transient);
 
             foreach (var hit in hits.EnumerateArray())
             {
                 var (item, repository) = ReadItem(list, hit, pull);
-                if (seen.Add(item.Key.TaskId) && (includePrivate || await IsPublicAsync(repository, ct)))
-                    items.Add(item);
+                if (!seen.Add(item.Key.TaskId))
+                    throw new AccountProviderException(AccountProviderFailure.Transient);
+                items.Add((item, repository));
             }
-            if (count <= page * PageSize || hits.GetArrayLength() < PageSize)
+            if (count <= items.Count)
                 break;
         }
         return items;
