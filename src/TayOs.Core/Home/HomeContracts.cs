@@ -36,6 +36,9 @@ public enum HomeReadingKind { Value, Home, Away, Unavailable }
 public sealed record HomeEntityReading(HomeReadingKind Kind, string? Value = null, string? Unit = null,
     DateTimeOffset? LastChanged = null)
 {
+    /// <summary>The provider's current classification, including when a sensitive entity's state is unavailable.</summary>
+    public HomeEntitySensitivity Sensitivity { get; init; }
+
     public static HomeEntityReading Unavailable { get; } = new(HomeReadingKind.Unavailable);
 }
 

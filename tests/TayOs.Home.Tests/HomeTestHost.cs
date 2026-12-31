@@ -64,6 +64,7 @@ internal sealed class HomeTestHost : IAsyncDisposable
     internal sealed class Owner(TayOsTestHost.OpenedUser user, InMemoryAccountGrants grants, InMemoryHomeEntityStore store, HomeTestHost host)
     {
         public ITayOsUser User => user;
+        public IServiceProvider Services => user.Services;
         public IUserHome Home => user.Home;
         public InMemoryHomeEntityStore Store => store;
 
@@ -86,6 +87,8 @@ internal sealed class HomeTestHost : IAsyncDisposable
                 OwnerId = user.Id, Alias = alias, DisplayName = alias, Revision = revision, AccessIds = [HomeAccountAccess.ReadId],
             });
         }
+
+        public void Revoke(string alias) => grants.Remove(alias);
 
         /// <summary>Keeps the grant but leaves its provider unregistered, as removing it from configuration does.</summary>
         public void RemoveProvider(string alias) =>
@@ -158,6 +161,7 @@ internal sealed class FakeHomeServer : IHomeEntityCatalog, IHomeStateReader, IHo
     public Dictionary<string, HomeEntityReading> Readings { get; } = new(StringComparer.Ordinal);
     public Exception? Failure { get; set; }
     public List<string> Reads { get; } = [];
+    public Func<string, CancellationToken, Task>? BeforeReadAsync { get; set; }
 
     public Task<IReadOnlyList<HomeEntityInfo>> SearchAsync(string query, int limit, CancellationToken ct) => Failure is { } failure
         ? Task.FromException<IReadOnlyList<HomeEntityInfo>>(failure)
@@ -178,11 +182,13 @@ internal sealed class FakeHomeServer : IHomeEntityCatalog, IHomeStateReader, IHo
                 .ToDictionary(id => id, id => Areas[id], StringComparer.Ordinal));
     }
 
-    public Task<HomeEntityReading> ReadAsync(string entityId, CancellationToken ct)
+    public async Task<HomeEntityReading> ReadAsync(string entityId, CancellationToken ct)
     {
         Reads.Add(entityId);
+        if (BeforeReadAsync is { } beforeRead)
+            await beforeRead(entityId, ct);
         if (Failure is { } failure)
-            return Task.FromException<HomeEntityReading>(failure);
-        return Task.FromResult(Readings.GetValueOrDefault(entityId, HomeEntityReading.Unavailable));
+            throw failure;
+        return Readings.GetValueOrDefault(entityId, HomeEntityReading.Unavailable);
     }
 }
