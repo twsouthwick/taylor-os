@@ -23,7 +23,7 @@ namespace TayOs.Tests;
 public sealed class TodayInboxTests(PostgresFixture postgres)
 {
     [PostgresFact]
-    public async Task TodayShowsOwnedNeedsYouAndJobsAndHandlesMailLocally()
+    public async Task TodayShowsOnlyTheOwnersSavedNeedsYouAndSourceStatus()
     {
         // Arrange
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
@@ -37,39 +37,6 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         await test.ClassifyAsync(test.OwnerId, gmail, ("shared", MailCategory.Reply, MailSuggestion.Keep));
         await test.ClassifyAsync(test.OwnerId, outlook, ("shared", MailCategory.TakeAction, MailSuggestion.Keep));
         await test.ClassifyAsync(test.OtherOwnerId, other, ("shared", MailCategory.Reply, MailSuggestion.Keep));
-        await using var ui = new BunitContext();
-        ui.AddDashboardShell();
-        ui.Services.AddSingleton(test.Inbox);
-        ui.Services.AddSingleton(test.Alice.Mail.Content);
-        ui.Services.AddSingleton(TestAccountProviders.Settings());
-        var opened = test.Alice;
-        var user = ui.CascadeUser(test.OwnerId, opened.Changes);
-        user.Features.Set(opened.Mail);
-        user.Features.Set(test.Orchestrator);
-        var agenda = Substitute.For<ICalendarAgenda>();
-        agenda.ReadAsync(Arg.Any<CancellationToken>()).Returns(new[] { new CalendarAccount(outlook, "alice-outlook", null, [], null) });
-        user.Features.Set(agenda);
-        ui.Services.AddSingleton(agenda);
-        ui.Services.AddHybridCache();
-        ui.Services.AddLogging();
-        ui.Services.AddSingleton<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(
-            new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider());
-        ui.Services.AddSingleton<ISharedCache, SharedCache>();
-        ui.Services.AddSingleton(test.Orchestrator);
-        ui.Services.AddSingleton(TimeProvider.System);
-        ui.Services.AddSingleton<ILogger<TodayTab>>(NullLogger<TodayTab>.Instance);
-        ui.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
-        // The registered modules' jobs enable their panes, as AddMail() and AddCalendar() do.
-        ui.Services.AddJob<DashboardJobPayload, IJobHandler<DashboardJobPayload>>(MailJobKinds.SyncInbox);
-        ui.Services.AddJob<DashboardJobPayload, IJobHandler<DashboardJobPayload>>(CalendarJobKinds.SyncCalendar);
-        ui.Services.AddPaneViews();
-        ui.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, test.OwnerId.ToString()));
-        ui.JSInterop.SetupModule("./_content/TayOs.Panes/today.js").Setup<string>("getTimeZone").SetResult("UTC");
-        var refreshCount = 0;
-        var paneContext = new PaneViewContext([], null, default, default,
-            EventCallback.Factory.Create(ui, () => { refreshCount++; }), OwnerId: test.OwnerId);
-
-        // Act
         var savedToday = await test.Inbox.GetTodayAsync(default);
         var outlookMessages = savedToday.NeedsYou.Messages.Where(message => message.MailboxAlias == outlook).ToArray();
         var outlookMessage = outlookMessages.First();
@@ -91,43 +58,23 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         await test.Bob.Jobs.QueueAsync(new TabWorkRequest("bob-refresh", "mail", "Private job",
             Kind: MailJobKinds.SyncInbox, ConnectionAlias: other));
 
-        await new CalendarPaneInputs.Link().BindAsync(user, ui.Services);
-        await new MailPaneInputs.Link().BindAsync(user, ui.Services);
-        await new TodayPaneInputs.Link().BindAsync(user, ui.Services);
-        var paneViews = ui.Services.GetRequiredService<PaneViewManager>();
-        var tab = ui.Render<DashboardShell>(parameters => parameters
-            .Add(component => component.Tabs, paneViews.Compose(paneContext))
-            .Add(component => component.WorkItems, paneContext.WorkItems));
+        await using var ui = new BunitContext();
+        var paneViews = await ConfigureTodayAsync(ui, test, outlook);
+        var paneContext = new PaneViewContext([], null, default, default, default, OwnerId: test.OwnerId);
+
+        // Act
+        var tab = RenderToday(ui, paneViews, paneContext);
         tab.WaitForState(() => tab.Markup.Contains("Inbox digest", StringComparison.Ordinal)
             && tab.Markup.Contains("Gmail needs a reply", StringComparison.Ordinal)
             && tab.Markup.Contains("Outlook needs action", StringComparison.Ordinal)
             && tab.Markup.Contains("An Inbox couldn't be refreshed. See Sources for details.", StringComparison.Ordinal));
         var initialMarkup = tab.Markup;
-        var outlookRows = MessageRows("Outlook needs action").Select(row => row.TextContent).ToArray();
-        var gmailRows = MessageRows("Gmail needs a reply").Select(row => row.TextContent).ToArray();
-        await tab.Find(".today-sources-toggle").ClickAsync(new MouseEventArgs());
+        var outlookRows = MessageRows(tab, "Outlook needs action").Select(row => row.TextContent).ToArray();
+        var gmailRows = MessageRows(tab, "Gmail needs a reply").Select(row => row.TextContent).ToArray();
+        await tab.InvokeAsync(() => tab.Find(".today-sources-toggle").ClickAsync(new MouseEventArgs()));
         var sourcesMarkup = tab.Markup;
         var calendarRefreshButtons = tab.FindAll("button").Where(button =>
             button.GetAttribute("aria-label")?.StartsWith("Refresh calendars for ", StringComparison.Ordinal) == true).ToArray();
-        var gmailRefreshButtons = tab.FindAll("#today-sources .pane-refresh").Where(button =>
-            button.GetAttribute("aria-label") is { } label && label.StartsWith("Refresh Inbox for ", StringComparison.Ordinal)
-            && label.Contains("alice-gmail", StringComparison.Ordinal)).ToArray();
-        await gmailRefreshButtons.First().ClickAsync(new MouseEventArgs());
-        var refreshesAfterClick = refreshCount;
-        var jobs = await test.Orchestrator.GetAllAsync();
-        paneContext = paneContext with { WorkItems = jobs };
-        tab.Render(parameters => parameters
-            .Add(component => component.Tabs, paneViews.Compose(paneContext))
-            .Add(component => component.WorkItems, paneContext.WorkItems));
-        await tab.Find(".today-sources-toggle").ClickAsync(new MouseEventArgs());
-        tab.WaitForState(() => tab.FindAll(".today-jobs-pill").FirstOrDefault()?.TextContent.Trim() == "Running · 1");
-        var jobsLabel = tab.Find(".today-jobs-pill").TextContent.Trim();
-
-        var gmailMessages = MessageRows("Gmail needs a reply").ToArray();
-        await gmailMessages.First().QuerySelector(".today-row-actions button")!.ClickAsync(new MouseEventArgs());
-        var handledMarkup = tab.Markup;
-        var inbox = await test.Inbox.GetOverviewAsync(new InboxQuery(Mailbox: gmail), default);
-        var bobsToday = await test.Bob.Mail.Inbox.GetTodayAsync(default);
 
         // Assert
         Assert.All(savedToday.NeedsYou.Messages, message => Assert.Equal("Reason.", message.Rationale));
@@ -153,22 +100,129 @@ public sealed class TodayInboxTests(PostgresFixture postgres)
         Assert.Contains("Showing the last successful sync.", sourcesMarkup);
         Assert.DoesNotContain("bob-gmail", sourcesMarkup);
         Assert.Single(calendarRefreshButtons);
-        Assert.Single(gmailRefreshButtons);
-        Assert.Equal(1, refreshesAfterClick);
-        var refresh = Assert.Single(jobs, job => job.Kind == MailJobKinds.SyncInbox && job.Status == WorkItemStatus.Queued);
-        Assert.Equal((MailJobKinds.SyncInbox, gmail, WorkItemStatus.Queued), (refresh.Kind, refresh.ConnectionAlias, refresh.Status));
-        Assert.Equal("Running · 1", jobsLabel);
-        Assert.Single(gmailMessages);
-        Assert.DoesNotContain("Gmail needs a reply", handledMarkup);
-        Assert.Contains("Outlook needs action", handledMarkup);
-        var handled = Assert.Single(inbox.Messages, message => message.MessageId == "shared");
-        Assert.NotNull(handled.HandledAtUtc);
-        Assert.False(handled.IsRead);
+        Assert.Empty(test.Provider.InboxReads);
+        Assert.Empty(test.Provider.AttemptedWrites);
+    }
+
+    [PostgresTheory]
+    [InlineData("refresh")]
+    [InlineData("handle")]
+    public async Task TodayInboxActionsApplyOnlyToTheSelectedMailbox(string action)
+    {
+        // Arrange
+        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
+        var (gmail, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice-gmail");
+        var (outlook, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Graph, "alice-outlook");
+        var (other, _) = await test.ConnectAsync(test.OtherOwnerId, ConnectedAccountProviders.Google, "bob-gmail");
+        await test.SeedAsync(test.OwnerId, gmail, InboxDatabaseTest.Message("shared", "Gmail needs a reply"));
+        await test.SeedAsync(test.OwnerId, outlook, InboxDatabaseTest.Message("shared", "Outlook needs action"));
+        await test.SeedAsync(test.OtherOwnerId, other, InboxDatabaseTest.Message("shared", "Other owner's mail"));
+        await test.ClassifyAsync(test.OwnerId, gmail, ("shared", MailCategory.Reply, MailSuggestion.Keep));
+        await test.ClassifyAsync(test.OwnerId, outlook, ("shared", MailCategory.TakeAction, MailSuggestion.Keep));
+        await test.ClassifyAsync(test.OtherOwnerId, other, ("shared", MailCategory.Reply, MailSuggestion.Keep));
+        test.Provider.InboxReads.Clear();
+        await using var ui = new BunitContext();
+        var paneViews = await ConfigureTodayAsync(ui, test, outlook);
+        var refreshCount = 0;
+        var paneContext = new PaneViewContext([], null, default, default,
+            EventCallback.Factory.Create(ui, () => { refreshCount++; }), OwnerId: test.OwnerId);
+        var tab = RenderToday(ui, paneViews, paneContext);
+        tab.WaitForState(() => tab.Markup.Contains("Gmail needs a reply", StringComparison.Ordinal)
+            && tab.Markup.Contains("Outlook needs action", StringComparison.Ordinal));
+        var refreshInbox = action == "refresh";
+        const string gmailRefresh = "#today-sources .pane-refresh[aria-label^='Refresh Inbox for '][aria-label*='alice-gmail']";
+        if (refreshInbox)
+        {
+            await tab.InvokeAsync(() => tab.Find(".today-sources-toggle").ClickAsync(new MouseEventArgs()));
+            tab.WaitForElement(gmailRefresh);
+        }
+        Func<IEnumerable<AngleSharp.Dom.IElement>> findTargets = refreshInbox
+            ? () => tab.FindAll(gmailRefresh)
+            : () => MessageRows(tab, "Gmail needs a reply").Select(message =>
+                message.QuerySelector(".today-row-actions button") ?? throw new InvalidOperationException("No action button on the message."));
+
+        // Act
+        var targets = await tab.InvokeAsync(async () =>
+        {
+            var buttons = findTargets().ToArray();
+            await buttons.First().ClickAsync(new MouseEventArgs());
+            return buttons;
+        });
+        var jobs = await test.Orchestrator.GetAllAsync();
+        var jobsLabel = refreshInbox ? ReadPendingJobLabel(tab, paneViews, paneContext with { WorkItems = jobs }) : null;
+        var handledMarkup = tab.Markup;
+        var inbox = await test.Inbox.GetOverviewAsync(new InboxQuery(Mailbox: gmail), default);
+        var bobsToday = await test.Bob.Mail.Inbox.GetTodayAsync(default);
+
+        // Assert
+        Assert.Single(targets);
+        if (refreshInbox)
+        {
+            Assert.Equal(1, refreshCount);
+            var refresh = Assert.Single(jobs, job => job.Kind == MailJobKinds.SyncInbox && job.Status == WorkItemStatus.Queued);
+            Assert.Equal((MailJobKinds.SyncInbox, gmail, WorkItemStatus.Queued), (refresh.Kind, refresh.ConnectionAlias, refresh.Status));
+            Assert.Equal("Running · 1", jobsLabel);
+        }
+        else
+        {
+            Assert.DoesNotContain("Gmail needs a reply", handledMarkup);
+            Assert.Contains("Outlook needs action", handledMarkup);
+            var handled = Assert.Single(inbox.Messages, message => message.MessageId == "shared");
+            Assert.NotNull(handled.HandledAtUtc);
+            Assert.False(handled.IsRead);
+        }
         Assert.Single(bobsToday.NeedsYou.Messages);
         Assert.Empty(test.Provider.InboxReads);
         Assert.Empty(test.Provider.AttemptedWrites);
-
-        IEnumerable<AngleSharp.Dom.IElement> MessageRows(string subject) =>
-            tab.FindAll(".today-message").Where(row => row.TextContent.Contains(subject, StringComparison.Ordinal));
     }
+
+    private static async Task<PaneViewManager> ConfigureTodayAsync(BunitContext ui, InboxDatabaseTest test, string calendarAlias)
+    {
+        ui.AddDashboardShell();
+        ui.Services.AddSingleton(test.Inbox);
+        ui.Services.AddSingleton(test.Alice.Mail.Content);
+        ui.Services.AddSingleton(TestAccountProviders.Settings());
+        var opened = test.Alice;
+        var user = ui.CascadeUser(test.OwnerId, opened.Changes);
+        user.Features.Set(opened.Mail);
+        user.Features.Set(test.Orchestrator);
+        var agenda = Substitute.For<ICalendarAgenda>();
+        agenda.ReadAsync(Arg.Any<CancellationToken>()).Returns(new[] { new CalendarAccount(calendarAlias, "alice-outlook", null, [], null) });
+        user.Features.Set(agenda);
+        ui.Services.AddSingleton(agenda);
+        ui.Services.AddHybridCache();
+        ui.Services.AddLogging();
+        ui.Services.AddSingleton<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(
+            new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider());
+        ui.Services.AddSingleton<ISharedCache, SharedCache>();
+        ui.Services.AddSingleton(test.Orchestrator);
+        ui.Services.AddSingleton(TimeProvider.System);
+        ui.Services.AddSingleton<ILogger<TodayTab>>(NullLogger<TodayTab>.Instance);
+        ui.Services.AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>();
+        ui.Services.AddJob<DashboardJobPayload, IJobHandler<DashboardJobPayload>>(MailJobKinds.SyncInbox);
+        ui.Services.AddJob<DashboardJobPayload, IJobHandler<DashboardJobPayload>>(CalendarJobKinds.SyncCalendar);
+        ui.Services.AddPaneViews();
+        ui.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, test.OwnerId.ToString()));
+        ui.JSInterop.SetupModule("./_content/TayOs.Panes/today.js").Setup<string>("getTimeZone").SetResult("UTC");
+        await new CalendarPaneInputs.Link().BindAsync(user, ui.Services);
+        await new MailPaneInputs.Link().BindAsync(user, ui.Services);
+        await new TodayPaneInputs.Link().BindAsync(user, ui.Services);
+        return ui.Services.GetRequiredService<PaneViewManager>();
+    }
+
+    private static IRenderedComponent<DashboardShell> RenderToday(BunitContext ui, PaneViewManager paneViews, PaneViewContext context) =>
+        ui.Render<DashboardShell>(parameters => parameters
+            .Add(component => component.Tabs, paneViews.Compose(context))
+            .Add(component => component.WorkItems, context.WorkItems));
+
+    private static string ReadPendingJobLabel(IRenderedComponent<DashboardShell> tab, PaneViewManager paneViews, PaneViewContext context)
+    {
+        tab.Render(parameters => parameters
+            .Add(component => component.Tabs, paneViews.Compose(context))
+            .Add(component => component.WorkItems, context.WorkItems));
+        return tab.WaitForElement(".today-jobs-pill").TextContent.Trim();
+    }
+
+    private static IEnumerable<AngleSharp.Dom.IElement> MessageRows(IRenderedComponent<DashboardShell> tab, string subject) =>
+        tab.FindAll(".today-message").Where(row => row.TextContent.Contains(subject, StringComparison.Ordinal));
 }
