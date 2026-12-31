@@ -25,17 +25,19 @@ public sealed class WsdotCameraCatalogTests
     [Fact]
     public async Task LocationsJoinByIdOnlyToCamerasListedByRss()
     {
+        // Arrange
         var feed = new FakeFeed(Fixture);
         var catalog = Catalog(feed);
         var user = new TestUser();
 
+        // Act
         var located = await catalog.ListLocatedAsync(user, default);
 
+        // Assert
         Assert.Equal([
             new("8205", "I-90 at MP 52: Snoqualmie Summit") { Location = new(47.42234, -121.41025) },
             new("8206", "I-90 at MP 53.4: East Snoqualmie Summit") { Location = new(47.43, -121.40) },
         ], located);
-        Assert.Null((await catalog.FindAsync(user, "9000", default))!.Location);
         Assert.Collection(feed.Requests, rss => Assert.EndsWith("/rss.aspx", rss), kml => Assert.Equal(LocationsUrl, kml));
     }
 
@@ -45,8 +47,9 @@ public sealed class WsdotCameraCatalogTests
     [InlineData("181,47")]
     [InlineData("-121,NaN")]
     [InlineData("-121,47 -120,48")]
-    public async Task APlacemarkWithInvalidCoordinatesDoesNotRemoveTheCameraOrOtherLocations(string coordinates)
+    public async Task APlacemarkWithoutValidCoordinatesDoesNotAffectOtherLocations(string coordinates)
     {
+        // Arrange
         var feed = new FakeFeed(Fixture)
         {
             LocationsBody = LocationsFixture.Replace("-121.40,47.43,0", coordinates, StringComparison.Ordinal),
@@ -54,31 +57,128 @@ public sealed class WsdotCameraCatalogTests
         var catalog = Catalog(feed);
         var user = new TestUser();
 
-        Assert.Equal("8205", Assert.Single(await catalog.ListLocatedAsync(user, default)).CameraId);
-        Assert.NotNull(await catalog.FindAsync(user, "8206", default));
+        // Act
+        var located = await catalog.ListLocatedAsync(user, default);
+
+        // Assert
+        Assert.Equal("8205", Assert.Single(located).CameraId);
+    }
+
+    [Fact]
+    public async Task ACameraWithoutAMatchingPlacemarkIsStillListedWithoutALocation()
+    {
+        // Arrange
+        var catalog = Catalog(new FakeFeed(Fixture));
+
+        // Act
+        var camera = await catalog.FindAsync(new TestUser(), "9000", default);
+
+        // Assert
+        Assert.Equal(new("9000", "SR 520 @ MP 0.07: I-5 Interchange"), camera);
+        Assert.Null(camera?.Location);
     }
 
     [Theory]
-    [InlineData(HttpStatusCode.ServiceUnavailable, "")]
-    [InlineData(HttpStatusCode.Found, "")]
-    [InlineData(HttpStatusCode.OK, "<html/>")]
-    [InlineData(HttpStatusCode.OK, "<kml/>")]
-    [InlineData(HttpStatusCode.OK, "<!DOCTYPE kml [<!ENTITY x '-121,47'>]><kml><Placemark id='ID 8205'><Point><coordinates>&x;</coordinates></Point></Placemark></kml>")]
-    public async Task AnUnavailableKmlDoesNotBreakSearchOrBrowse(HttpStatusCode status, string body)
+    [InlineData("not-a-number,47")]
+    [InlineData("-121,91")]
+    [InlineData("181,47")]
+    [InlineData("-121,NaN")]
+    [InlineData("-121,47 -120,48")]
+    public async Task ACameraWithAnInvalidPlacemarkCanStillBeFound(string coordinates)
     {
+        // Arrange
+        var feed = new FakeFeed(Fixture)
+        {
+            LocationsBody = LocationsFixture.Replace("-121.40,47.43,0", coordinates, StringComparison.Ordinal),
+        };
+        var catalog = Catalog(feed);
+        var user = new TestUser();
+        await catalog.ListLocatedAsync(user, default);
+
+        // Act
+        var camera = await catalog.FindAsync(user, "8206", default);
+
+        // Assert
+        Assert.NotNull(camera);
+    }
+
+    public static TheoryData<HttpStatusCode, string> UnavailableKml => new()
+    {
+        { HttpStatusCode.ServiceUnavailable, "" },
+        { HttpStatusCode.Found, "" },
+        { HttpStatusCode.OK, "<html/>" },
+        { HttpStatusCode.OK, "<kml/>" },
+        { HttpStatusCode.OK, "<!DOCTYPE kml [<!ENTITY x '-121,47'>]><kml><Placemark id='ID 8205'><Point><coordinates>&x;</coordinates></Point></Placemark></kml>" },
+    };
+
+    [Theory]
+    [MemberData(nameof(UnavailableKml))]
+    public async Task AnUnavailableKmlPreventsListingLocatedCameras(HttpStatusCode status, string body)
+    {
+        // Arrange
         var catalog = Catalog(new FakeFeed(Fixture) { LocationsStatus = status, LocationsBody = body });
         var user = new TestUser();
 
+        // Act & Assert
         await Assert.ThrowsAsync<TrafficCatalogUnavailableException>(() => catalog.ListLocatedAsync(user, default));
-        Assert.Equal(2, (await catalog.SearchAsync(user, "I-90", default)).Count);
-        Assert.Equal(2, (await catalog.ListGroupAsync(user, "i-90", default)).Count);
+    }
+
+    [Theory]
+    [MemberData(nameof(UnavailableKml))]
+    public async Task AnUnavailableKmlDoesNotBreakSearch(HttpStatusCode status, string body)
+    {
+        // Arrange
+        var catalog = Catalog(new FakeFeed(Fixture) { LocationsStatus = status, LocationsBody = body });
+        var user = new TestUser();
+        await Assert.ThrowsAsync<TrafficCatalogUnavailableException>(() => catalog.ListLocatedAsync(user, default));
+
+        // Act
+        var cameras = await catalog.SearchAsync(user, "I-90", default);
+
+        // Assert
+        Assert.Equal(2, cameras.Count);
+    }
+
+    [Theory]
+    [MemberData(nameof(UnavailableKml))]
+    public async Task AnUnavailableKmlDoesNotBreakBrowsing(HttpStatusCode status, string body)
+    {
+        // Arrange
+        var catalog = Catalog(new FakeFeed(Fixture) { LocationsStatus = status, LocationsBody = body });
+        var user = new TestUser();
+        await Assert.ThrowsAsync<TrafficCatalogUnavailableException>(() => catalog.ListLocatedAsync(user, default));
+
+        // Act
+        var cameras = await catalog.ListGroupAsync(user, "i-90", default);
+
+        // Assert
+        Assert.Equal(2, cameras.Count);
+    }
+
+    [Fact]
+    public async Task LocationsAreSharedAcrossOwnersForADay()
+    {
+        // Arrange
+        var clock = new FakeTimeProvider();
+        var feed = new FakeFeed(Fixture);
+        var catalog = Catalog(feed, clock);
+        var initial = await catalog.ListLocatedAsync(new TestUser(), default);
+        clock.Advance(TimeSpan.FromDays(1) - TimeSpan.FromSeconds(1));
+
+        // Act
+        var cached = await catalog.ListLocatedAsync(new TestUser(), default);
+
+        // Assert
+        Assert.Equal(initial, cached);
+        Assert.Single(feed.Requests, url => url == LocationsUrl);
     }
 
     [Theory]
     [InlineData(HttpStatusCode.ServiceUnavailable, "")]
     [InlineData(HttpStatusCode.OK, "<kml><Placemark id='ID 8205'><Point><coordinates>-121,92</coordinates></Point></Placemark></kml>")]
-    public async Task LocationsAreSharedForADayAndKeepTheLastGoodCopyOnFailure(HttpStatusCode status, string body)
+    public async Task AFailedLocationRefreshKeepsTheLastGoodCopy(HttpStatusCode status, string body)
     {
+        // Arrange
         var clock = new FakeTimeProvider();
         var feed = new FakeFeed(Fixture);
         var catalog = Catalog(feed, clock);
@@ -86,41 +186,86 @@ public sealed class WsdotCameraCatalogTests
 
         feed.LocationsStatus = status;
         feed.LocationsBody = body;
-        clock.Advance(TimeSpan.FromHours(24) - TimeSpan.FromSeconds(1));
-        Assert.Equal(initial, await catalog.ListLocatedAsync(new TestUser(), default));
-        Assert.Single(feed.Requests, url => url == LocationsUrl);
-        clock.Advance(TimeSpan.FromSeconds(1));
-        Assert.Equal(initial, await catalog.ListLocatedAsync(new TestUser(), default));
+        clock.Advance(TimeSpan.FromDays(1));
+
+        // Act
+        var cached = await catalog.ListLocatedAsync(new TestUser(), default);
+
+        // Assert
+        Assert.Equal(initial, cached);
+        Assert.Equal(2, feed.Requests.Count(url => url == LocationsUrl));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "", 14, 47.42234, 2)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "", 15, 47.44, 3)]
+    [InlineData(HttpStatusCode.OK, "<kml><Placemark id='ID 8205'><Point><coordinates>-121,92</coordinates></Point></Placemark></kml>", 14, 47.42234, 2)]
+    [InlineData(HttpStatusCode.OK, "<kml><Placemark id='ID 8205'><Point><coordinates>-121,92</coordinates></Point></Placemark></kml>", 15, 47.44, 3)]
+    public async Task LocationsRetryAFailedRefreshAfterFifteenMinutes(
+        HttpStatusCode status, string body, int minutes, double latitude, int requests)
+    {
+        // Arrange
+        var clock = new FakeTimeProvider();
+        var feed = new FakeFeed(Fixture);
+        var catalog = Catalog(feed, clock);
+        await catalog.ListLocatedAsync(new TestUser(), default);
+        feed.LocationsStatus = status;
+        feed.LocationsBody = body;
+        clock.Advance(TimeSpan.FromDays(1));
+        await catalog.ListLocatedAsync(new TestUser(), default);
 
         feed.LocationsStatus = HttpStatusCode.OK;
         feed.LocationsBody = LocationsFixture.Replace("47.42234", "47.44", StringComparison.Ordinal);
-        clock.Advance(TimeSpan.FromMinutes(14));
-        Assert.Equal(initial, await catalog.ListLocatedAsync(new TestUser(), default));
-        Assert.Equal(2, feed.Requests.Count(url => url == LocationsUrl));
+        clock.Advance(TimeSpan.FromMinutes(minutes));
 
-        clock.Advance(TimeSpan.FromMinutes(1));
+        // Act
         var refreshed = await catalog.ListLocatedAsync(new TestUser(), default);
-        Assert.Equal(new TrafficCameraLocation(47.44, -121.41025), refreshed[0].Location);
-        Assert.Equal(3, feed.Requests.Count(url => url == LocationsUrl));
+
+        // Assert
+        Assert.Equal(new TrafficCameraLocation(latitude, -121.41025), refreshed[0].Location);
+        Assert.Equal(new TrafficCameraLocation(47.43, -121.40), refreshed[1].Location);
+        Assert.Equal(requests, feed.Requests.Count(url => url == LocationsUrl));
     }
 
     [Fact]
-    public async Task ListsOnlyValidCamerasWithAnHttpsWsdotSnapshot()
+    public async Task SearchTrimsTheQueryAndFindsCamerasWithAnHttpsWsdotSnapshot()
     {
+        // Arrange
         var feed = new FakeFeed(Fixture);
         var catalog = Catalog(feed);
         var user = new TestUser();
 
+        // Act
         var matches = await catalog.SearchAsync(user, "  i-90 ", default);
 
+        // Assert
         Assert.Equal(
             [new("8205", "I-90 at MP 52: Snoqualmie Summit"), new("8206", "I-90 at MP 53.4: East Snoqualmie Summit")],
             matches);
-        Assert.Equal(new("9000", "SR 520 @ MP 0.07: I-5 Interchange"), await catalog.FindAsync(user, "9000", default));
-        foreach (var excluded in new[] { "9909", "9910", "9911", "9912", "9913", "9914", "9915", "9916", "bad id!" })
-            Assert.Null(await catalog.FindAsync(user, excluded, default));
         Assert.Equal(["https://apps.wsdot.wa.gov/traffic/api/HighwayCameras/rss.aspx"], feed.Requests);
         Assert.Equal("wsdot-cameras", feed.Client);
+    }
+
+    [Theory]
+    [InlineData("9909")]
+    [InlineData("9910")]
+    [InlineData("9911")]
+    [InlineData("9912")]
+    [InlineData("9913")]
+    [InlineData("9914")]
+    [InlineData("9915")]
+    [InlineData("9916")]
+    [InlineData("bad id!")]
+    public async Task LookupExcludesInvalidCameras(string id)
+    {
+        // Arrange
+        var catalog = Catalog(new FakeFeed(Fixture));
+
+        // Act
+        var camera = await catalog.FindAsync(new TestUser(), id, default);
+
+        // Assert
+        Assert.Null(camera);
     }
 
     [Theory]
@@ -130,103 +275,199 @@ public sealed class WsdotCameraCatalogTests
     [InlineData("track.jpg")]
     public async Task SearchMatchesNamesOnly(string query, params string[] expected)
     {
-        var matches = await Catalog(new FakeFeed(Fixture)).SearchAsync(new TestUser(), query, default);
+        // Arrange
+        var catalog = Catalog(new FakeFeed(Fixture));
 
+        // Act
+        var matches = await catalog.SearchAsync(new TestUser(), query, default);
+
+        // Assert
         Assert.Equal(expected, matches.Select(camera => camera.CameraId));
     }
 
     [Fact]
     public async Task SearchReturnsAtMostTwentyFiveMatches()
     {
-        var items = string.Concat(Enumerable.Range(1, 30).Select(index =>
-            $"<item><guid>{index}</guid><link>https://images.wsdot.wa.gov/cam/{index}.jpg</link><title>I-5 camera {index}</title></item>"));
-        var feed = new FakeFeed($"<rss version=\"2.0\"><channel>{items}</channel></rss>");
-        var catalog = Catalog(feed);
+        // Arrange
+        var catalog = Catalog(new FakeFeed(CameraFeed(Enumerable.Range(1, 30).Select(id => (id, $"I-5 camera {id}")))));
         var user = new TestUser();
 
+        // Act
         var matches = await catalog.SearchAsync(user, "I-5", default);
 
+        // Assert
         Assert.Equal(Enumerable.Range(1, 25).Select(index => index.ToString()), matches.Select(camera => camera.CameraId));
+    }
+
+    [Fact]
+    public async Task BrowsingIsNotLimitedToTwentyFiveCameras()
+    {
+        // Arrange
+        var feed = new FakeFeed(CameraFeed(Enumerable.Range(1, 30).Select(id => (id, $"I-5 camera {id}"))));
+        var catalog = Catalog(feed);
+        var user = new TestUser();
         var group = Assert.Single(await catalog.ListGroupsAsync(user, default));
-        Assert.Equal(30, group.Count);
+
+        // Act
         var cameras = await catalog.ListGroupAsync(user, group.Id, default);
+
+        // Assert
+        Assert.Equal(30, group.Count);
         Assert.Equal(Enumerable.Range(1, 30).Select(index => index.ToString()), cameras.Select(camera => camera.CameraId));
         Assert.Single(feed.Requests);
     }
 
     [Fact]
-    public async Task BrowsingGroupsEveryCameraOnceInNumericRouteAndCatalogOrder()
+    public async Task BrowsingListsGroupsInNumericRouteOrder()
     {
-        string[] names = ["SR520 east", "US 97A at turn", "I-82 west", "I-5 Airport interchange", "SR 9 north",
-            "WSF Airport terminal", "County AIRFIELD", "US 2 at junction", "Hyak Looking East", "sr 520 west",
-            "US 97 at turn", "Regional Airport", "I-5 south", "US 97b ramp", "SR 520Connector"];
-        var items = string.Concat(names.Select((name, index) =>
-            $"<item><guid>{index}</guid><link>https://images.wsdot.wa.gov/{index}.jpg</link><title>{name}</title></item>"));
-        var feed = new FakeFeed($"<rss version=\"2.0\"><channel>{items}</channel></rss>");
-        var clock = new FakeTimeProvider();
-        var catalog = Catalog(feed, clock);
-        var user = new TestUser();
+        // Arrange
+        var feed = new FakeFeed(CameraFeed(BrowseNames.Select((name, id) => (id, name))));
+        var catalog = Catalog(feed);
 
-        var groups = await catalog.ListGroupsAsync(user, default);
+        // Act
+        var groups = await catalog.ListGroupsAsync(new TestUser(), default);
+
+        // Assert
         Assert.Equal(
             [("I-5", 2), ("I-82", 1), ("US 2", 1), ("US 97", 1), ("US 97A", 1), ("US 97B", 1),
                 ("SR 9", 1), ("SR 520", 2), ("Washington State Ferries", 1), ("Airports", 2), ("Other", 2)],
             groups.Select(group => (group.Name, group.Count)));
-        int[][] expected = [[3, 12], [2], [7], [10], [1], [13], [4], [0, 9], [5], [6, 11], [8, 14]];
-        for (var index = 0; index < groups.Count; index++)
-        {
-            var group = groups[index];
-            var cameras = await catalog.ListGroupAsync(user, group.Id, default);
-            Assert.Equal(expected[index].Select(id => (id.ToString(), names[id])),
-                cameras.Select(camera => (camera.CameraId, camera.Name)));
-        }
-        Assert.Empty(await catalog.ListGroupAsync(user, "not-a-group", default));
         Assert.Single(feed.Requests);
+    }
 
+    [Theory]
+    [InlineData("I-5", 3, 12)]
+    [InlineData("I-82", 2)]
+    [InlineData("US 2", 7)]
+    [InlineData("US 97", 10)]
+    [InlineData("US 97A", 1)]
+    [InlineData("US 97B", 13)]
+    [InlineData("SR 9", 4)]
+    [InlineData("SR 520", 0, 9)]
+    [InlineData("Washington State Ferries", 5)]
+    [InlineData("Airports", 6, 11)]
+    [InlineData("Other", 8, 14)]
+    public async Task AGroupListsItsCamerasInCatalogOrder(string name, params int[] expected)
+    {
+        // Arrange
+        var feed = new FakeFeed(CameraFeed(BrowseNames.Select((camera, id) => (id, camera))));
+        var catalog = Catalog(feed);
+        var user = new TestUser();
+        var groups = await catalog.ListGroupsAsync(user, default);
+        var group = Assert.Single(groups, group => group.Name == name);
+
+        // Act
+        var cameras = await catalog.ListGroupAsync(user, group.Id, default);
+
+        // Assert
+        Assert.Equal(expected.Select(id => (id.ToString(), BrowseNames[id])),
+            cameras.Select(camera => (camera.CameraId, camera.Name)));
+        Assert.Single(feed.Requests);
+    }
+
+    [Fact]
+    public async Task BrowsingAnUnknownGroupReturnsNoCameras()
+    {
+        // Arrange
+        var catalog = Catalog(new FakeFeed(Fixture));
+
+        // Act
+        var cameras = await catalog.ListGroupAsync(new TestUser(), "not-a-group", default);
+
+        // Assert
+        Assert.Empty(cameras);
+    }
+
+    [Fact]
+    public async Task RefreshedCatalogReplacesThePreviousBrowseGroups()
+    {
+        // Arrange
+        var feed = new FakeFeed(CameraFeed([(1, "I-5 Airport interchange")]));
+        var clock = new FakeTimeProvider();
+        var catalog = Catalog(feed, clock);
+        var user = new TestUser();
+        await catalog.ListGroupsAsync(user, default);
         feed.Body = Fixture;
         clock.Advance(TimeSpan.FromHours(24));
+
+        // Act
         var refreshed = await catalog.ListGroupsAsync(user, default);
+
+        // Assert
         Assert.DoesNotContain(refreshed, group => group.Name == "I-5");
         Assert.Equal(2, feed.Requests.Count);
     }
 
     [Fact]
-    public async Task AnEmptyQueryOrADisabledProviderMakesNoRequest()
+    public async Task AnEmptyQueryMakesNoRequest()
     {
+        // Arrange
         var feed = new FakeFeed(Fixture);
         var catalog = Catalog(feed);
 
-        Assert.Empty(await catalog.SearchAsync(new TestUser(), "   ", default));
-        await Assert.ThrowsAsync<ProviderDisabledException>(() => catalog.SearchAsync(new TestUser(enabled: false), "I-90", default));
-        await Assert.ThrowsAsync<ProviderDisabledException>(() => catalog.FindAsync(new TestUser(enabled: false), "8205", default));
-        await Assert.ThrowsAsync<ProviderDisabledException>(() => catalog.ListGroupsAsync(new TestUser(enabled: false), default));
-        await Assert.ThrowsAsync<ProviderDisabledException>(() => catalog.ListGroupAsync(new TestUser(enabled: false), "i-90", default));
-        await Assert.ThrowsAsync<ProviderDisabledException>(() => catalog.ListLocatedAsync(new TestUser(enabled: false), default));
+        // Act
+        var results = await catalog.SearchAsync(new TestUser(), "   ", default);
+
+        // Assert
+        Assert.Empty(results);
         Assert.Empty(feed.Requests);
         Assert.Equal("wsdot", catalog.Provider.Id);
     }
 
-    [Fact]
-    public async Task TheCatalogIsSharedAndRefreshedAtMostOnceADay()
+    [Theory]
+    [InlineData("search")]
+    [InlineData("find")]
+    [InlineData("groups")]
+    [InlineData("group")]
+    [InlineData("located")]
+    public async Task ADisabledProviderRejectsCatalogReadsWithoutARequest(string operation)
     {
+        // Arrange
+        var feed = new FakeFeed(Fixture);
+        var catalog = Catalog(feed);
+        var user = new TestUser(enabled: false);
+        Func<Task> read = operation switch
+        {
+            "search" => () => catalog.SearchAsync(user, "I-90", default),
+            "find" => () => catalog.FindAsync(user, "8205", default),
+            "groups" => () => catalog.ListGroupsAsync(user, default),
+            "group" => () => catalog.ListGroupAsync(user, "i-90", default),
+            "located" => () => catalog.ListLocatedAsync(user, default),
+            _ => throw new ArgumentOutOfRangeException(nameof(operation)),
+        };
+
+        // Act
+        var error = await Record.ExceptionAsync(read);
+
+        // Assert
+        Assert.IsType<ProviderDisabledException>(error);
+        Assert.Empty(feed.Requests);
+    }
+
+    [Theory]
+    [InlineData(23.9, 1)]
+    [InlineData(24, 2)]
+    public async Task TheCatalogIsSharedAcrossOwnersAndExpiresAfterADay(double hours, int requests)
+    {
+        // Arrange
         var clock = new FakeTimeProvider(DateTimeOffset.Parse("2026-12-26T08:00:00Z"));
         var feed = new FakeFeed(Fixture);
         var catalog = Catalog(feed, clock);
 
         await catalog.SearchAsync(new TestUser(), "I-90", default);
-        await catalog.FindAsync(new TestUser(), "8205", default);
-        clock.Advance(TimeSpan.FromHours(23.9));
-        await catalog.SearchAsync(new TestUser(), "I-90", default);
-        Assert.Single(feed.Requests);
+        clock.Advance(TimeSpan.FromHours(hours));
 
-        clock.Advance(TimeSpan.FromHours(0.1));
+        // Act
         await catalog.SearchAsync(new TestUser(), "I-90", default);
-        Assert.Equal(2, feed.Requests.Count);
+
+        // Assert
+        Assert.Equal(requests, feed.Requests.Count);
     }
 
     [Fact]
-    public async Task AFailedRefreshKeepsTheLastGoodCatalogAndWaitsBeforeRetrying()
+    public async Task AFailedRefreshKeepsTheLastGoodCatalog()
     {
+        // Arrange
         var clock = new FakeTimeProvider(DateTimeOffset.Parse("2026-12-26T08:00:00Z"));
         var feed = new FakeFeed(Fixture);
         var catalog = Catalog(feed, clock);
@@ -234,16 +475,38 @@ public sealed class WsdotCameraCatalogTests
 
         feed.Status = HttpStatusCode.InternalServerError;
         clock.Advance(TimeSpan.FromHours(25));
-        Assert.Equal(2, (await catalog.SearchAsync(new TestUser(), "I-90", default)).Count);
-        clock.Advance(TimeSpan.FromMinutes(14));
-        Assert.NotNull(await catalog.FindAsync(new TestUser(), "8205", default));
-        Assert.Equal(2, feed.Requests.Count);
 
+        // Act
+        var cameras = await catalog.SearchAsync(new TestUser(), "I-90", default);
+
+        // Assert
+        Assert.Equal(2, cameras.Count);
+        Assert.Equal(2, feed.Requests.Count);
+    }
+
+    [Theory]
+    [InlineData(14, 2)]
+    [InlineData(15, 3)]
+    public async Task TheCatalogRetriesAFailedRefreshAfterFifteenMinutes(int minutes, int requests)
+    {
+        // Arrange
+        var clock = new FakeTimeProvider();
+        var feed = new FakeFeed(Fixture);
+        var catalog = Catalog(feed, clock);
+        await catalog.SearchAsync(new TestUser(), "I-90", default);
+        feed.Status = HttpStatusCode.InternalServerError;
+        clock.Advance(TimeSpan.FromHours(25));
+        await catalog.SearchAsync(new TestUser(), "I-90", default);
         feed.Body = "<rss version=\"2.0\"><channel><item><guid>1</guid><link>https://images.wsdot.wa.gov/a.jpg</link><title>New camera</title></item></channel></rss>";
         feed.Status = HttpStatusCode.OK;
-        clock.Advance(TimeSpan.FromMinutes(1));
-        Assert.Null(await catalog.FindAsync(new TestUser(), "8205", default));
-        Assert.Equal(3, feed.Requests.Count);
+        clock.Advance(TimeSpan.FromMinutes(minutes));
+
+        // Act
+        var camera = await catalog.FindAsync(new TestUser(), "8205", default);
+
+        // Assert
+        Assert.Equal(minutes < 15 ? "8205" : null, camera?.CameraId);
+        Assert.Equal(requests, feed.Requests.Count);
     }
 
     [Theory]
@@ -255,35 +518,70 @@ public sealed class WsdotCameraCatalogTests
     [InlineData(HttpStatusCode.OK, "<!DOCTYPE rss [<!ENTITY x \"I-90\">]><rss version=\"2.0\"><channel><item><guid>1</guid><link>https://images.wsdot.wa.gov/a.jpg</link><title>&x;</title></item></channel></rss>")]
     public async Task WithoutAGoodCopyAFailedReadIsUnavailable(HttpStatusCode status, string body)
     {
+        // Arrange
         var catalog = Catalog(new FakeFeed(body) { Status = status });
 
+        // Act & Assert
         await Assert.ThrowsAsync<TrafficCatalogUnavailableException>(() => catalog.SearchAsync(new TestUser(), "I-90", default));
     }
 
     [Fact]
-    public async Task AStalledBodyTimesOutWithoutHoldingTheCatalog()
+    public async Task AStalledBodyTimesOut()
     {
+        // Arrange
         var clock = new FakeTimeProvider(DateTimeOffset.Parse("2026-12-26T08:00:00Z"));
         var feed = new FakeFeed(Fixture) { Stall = true };
         var catalog = Catalog(feed, clock);
 
         var search = catalog.SearchAsync(new TestUser(), "I-90", default);
         await feed.Stalled.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        // Act
         clock.Advance(TimeSpan.FromSeconds(30));
 
+        // Assert
+        await Assert.ThrowsAsync<TrafficCatalogUnavailableException>(() => search.WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+
+    [Fact]
+    public async Task AStalledBodyDoesNotPreventALaterRefresh()
+    {
+        // Arrange
+        var clock = new FakeTimeProvider();
+        var feed = new FakeFeed(Fixture) { Stall = true };
+        var catalog = Catalog(feed, clock);
+        var search = catalog.SearchAsync(new TestUser(), "I-90", default);
+        await feed.Stalled.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        clock.Advance(TimeSpan.FromSeconds(30));
         await Assert.ThrowsAsync<TrafficCatalogUnavailableException>(() => search.WaitAsync(TimeSpan.FromSeconds(10)));
         feed.Stall = false;
         clock.Advance(TimeSpan.FromMinutes(15));
-        Assert.Equal(2, (await catalog.SearchAsync(new TestUser(), "I-90", default)).Count);
+
+        // Act
+        var cameras = await catalog.SearchAsync(new TestUser(), "I-90", default);
+
+        // Assert
+        Assert.Equal(2, cameras.Count);
     }
 
     [Fact]
     public async Task AnOversizedFeedIsUnavailable()
     {
+        // Arrange
         var catalog = Catalog(new FakeFeed(Fixture) { Padding = 8 * 1024 * 1024 });
 
+        // Act & Assert
         await Assert.ThrowsAsync<TrafficCatalogUnavailableException>(() => catalog.SearchAsync(new TestUser(), "I-90", default));
     }
+
+    private static readonly string[] BrowseNames = ["SR520 east", "US 97A at turn", "I-82 west", "I-5 Airport interchange",
+        "SR 9 north", "WSF Airport terminal", "County AIRFIELD", "US 2 at junction", "Hyak Looking East", "sr 520 west",
+        "US 97 at turn", "Regional Airport", "I-5 south", "US 97b ramp", "SR 520Connector"];
+
+    private static string CameraFeed(IEnumerable<(int Id, string Name)> cameras) =>
+        "<rss version=\"2.0\"><channel>" + string.Concat(cameras.Select(camera =>
+            $"<item><guid>{camera.Id}</guid><link>https://images.wsdot.wa.gov/cam/{camera.Id}.jpg</link><title>{camera.Name}</title></item>"))
+        + "</channel></rss>";
 
     private static ITrafficCameraCatalog Catalog(FakeFeed feed, TimeProvider? clock = null)
     {

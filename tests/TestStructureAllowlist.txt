@@ -81,14 +81,6 @@ TayOs.Panes.Tests/Workstreams/JobLogStateTests.cs
 TayOs.Panes.Tests/Workstreams/TasksTabTests.cs
 TayOs.Today.Tests/TodayPaperCurationTests.cs
 TayOs.Today.Tests/TodayPaperScheduleTests.cs
-TayOs.Traffic.Tests/DriveBCCameraTests.cs
-TayOs.Traffic.Tests/Ibi511Tests.cs
-TayOs.Traffic.Tests/NearbyTrafficCamerasTests.cs
-TayOs.Traffic.Tests/TrafficAgentToolTests.cs
-TayOs.Traffic.Tests/TripCheckCameraTests.cs
-TayOs.Traffic.Tests/WsdotCameraCatalogTests.cs
-TayOs.Traffic.Tests/WsdotPassConditionsTests.cs
-TayOs.Traffic.Tests/WsdotSnapshotTests.cs
 os-web.Tests/AccountSetupBrowserTests.cs
 os-web.Tests/AgentModuleCompositionTests.cs
 os-web.Tests/AutheliaDevelopmentTests.cs
