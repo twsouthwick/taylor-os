@@ -18,33 +18,70 @@ public sealed class WeatherHttpPolicyTests
     [InlineData("weather-alerts", "https://alerts.example.test/", 1024 * 1024)]
     public void ProviderClientsUseTheirConfiguredHttpsEndpointAndLimits(string name, string address, int maxResponseSize)
     {
-        using var client = Clients(new()).CreateClient(name);
+        // Arrange
+        var clients = Clients(new());
 
+        // Act
+        using var client = clients.CreateClient(name);
+
+        // Assert
         Assert.Equal(new Uri(address), client.BaseAddress);
         Assert.Equal(TimeSpan.FromSeconds(10), client.Timeout);
         Assert.Equal(maxResponseSize, client.MaxResponseContentBufferSize);
     }
 
-    [Fact]
-    public void AlertsIdentifyTheDeploymentAndAcceptGeoJson()
+    [Theory]
+    [InlineData(null, "TayOs (+https://github.com/twsouthwick/taylor-os)")]
+    [InlineData("Example (+ops@example.test)", "Example (+ops@example.test)")]
+    public void AlertRequestsIdentifyTheDeployment(string? configured, string expected)
     {
-        using var standard = Clients(new()).CreateClient("weather-alerts");
-        using var custom = Clients(new() { ["Weather:AlertsUserAgent"] = "Example (+ops@example.test)" }).CreateClient("weather-alerts");
+        // Arrange
+        var clients = Clients(new() { ["Weather:AlertsUserAgent"] = configured });
 
-        Assert.Equal("TayOs (+https://github.com/twsouthwick/taylor-os)", standard.DefaultRequestHeaders.UserAgent.ToString());
-        Assert.Equal("Example (+ops@example.test)", custom.DefaultRequestHeaders.UserAgent.ToString());
-        Assert.Equal("application/geo+json", custom.DefaultRequestHeaders.Accept.ToString());
-        using var forecast = Clients(new()).CreateClient("weather-forecast");
+        // Act
+        using var alerts = clients.CreateClient("weather-alerts");
+
+        // Assert
+        Assert.Equal(expected, alerts.DefaultRequestHeaders.UserAgent.ToString());
+    }
+
+    [Fact]
+    public void AlertRequestsAcceptGeoJson()
+    {
+        // Arrange
+        var clients = Clients(new() { ["Weather:AlertsUserAgent"] = "Example (+ops@example.test)" });
+
+        // Act
+        using var alerts = clients.CreateClient("weather-alerts");
+
+        // Assert
+        Assert.Equal("application/geo+json", alerts.DefaultRequestHeaders.Accept.ToString());
+    }
+
+    [Fact]
+    public void ForecastRequestsSendNoDefaultHeaders()
+    {
+        // Arrange
+        var clients = Clients(new());
+
+        // Act
+        using var forecast = clients.CreateClient("weather-forecast");
+
+        // Assert
         Assert.Empty(forecast.DefaultRequestHeaders);
     }
 
     [Fact]
     public void EndpointsMustBeHttps()
     {
+        // Arrange
         var clients = Clients(new() { ["Weather:ForecastUrl"] = "http://forecast.example.test/" });
 
-        Assert.Equal("Weather:ForecastUrl must be an absolute HTTPS URL.",
-            Assert.Throws<InvalidOperationException>(() => clients.CreateClient("weather-forecast")).Message);
+        // Act
+        var failure = Assert.Throws<InvalidOperationException>(() => clients.CreateClient("weather-forecast"));
+
+        // Assert
+        Assert.Equal("Weather:ForecastUrl must be an absolute HTTPS URL.", failure.Message);
     }
 
     private static IHttpClientFactory Clients(Dictionary<string, string?> settings)

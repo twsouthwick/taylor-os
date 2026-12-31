@@ -18,58 +18,122 @@ public sealed class WeatherReadingTests
     private static readonly WeatherLocation Leeds = new(2, "Leeds", "England", "United Kingdom", 53.8, -1.55);
 
     [Fact]
-    public async Task ReadsOnASavedPlaceBecomeItsLatestReadingsAndAFailureKeepsTheLastReport()
+    public async Task ASavedPlaceStartsWithoutReadings()
     {
-        var providers = new FakeProviders();
-        var root = Build(providers, new FakePlaces([new(Oregon, null, true)]));
-        var place = Assert.Single(await (await OpenAsync(root)).WeatherPlaces.ListAsync(default));
-        var latest = place.Features.GetRequiredFeature<ILatestWeatherFeature>();
-        Assert.Equal(LatestWeather.None, latest.Read());
+        // Arrange
+        await using var root = Build(new FakeProviders(), new FakePlaces([new(Oregon, null, true)]));
+        var place = await SavedPlaceAsync(root);
 
-        var report = await place.Features.GetRequiredFeature<IForecastFeature>().ReadWeatherAsync(default);
-        var alerts = await place.Features.GetRequiredFeature<IAlertFeature>().ReadAlertsAsync(default);
-        Assert.Same(report, latest.Read().Weather);
-        Assert.Same(alerts, latest.Read().Alerts);
-        Assert.Null(latest.Read().Radar);
+        // Act
+        var latest = place.Features.GetRequiredFeature<ILatestWeatherFeature>().Read();
 
-        providers.Fail = true;
-        await Assert.ThrowsAsync<WeatherUnavailableException>(() => place.Features.GetRequiredFeature<IForecastFeature>().ReadWeatherAsync(default));
-        Assert.Equal((report, true), (latest.Read().Weather, latest.Read().WeatherFailed));
-        Assert.False(latest.Read().AlertsFailed);
-
-        // Another owner's place with the same ID has its own readings.
-        var other = Assert.Single(await (await OpenAsync(root)).WeatherPlaces.ListAsync(default));
-        Assert.Equal(LatestWeather.None, other.Features.GetRequiredFeature<ILatestWeatherFeature>().Read());
+        // Assert
+        Assert.Equal(LatestWeather.None, latest);
     }
 
     [Fact]
-    public async Task AnHourOldRadarReadingIsNoLongerServed()
+    public async Task AForecastReadOnASavedPlaceBecomesItsLatestWeather()
     {
-        var clock = new FixedClock();
-        var root = Build(new FakeProviders(), new FakePlaces([new(Oregon, null, true)]), clock: clock);
-        var place = Assert.Single(await (await OpenAsync(root)).WeatherPlaces.ListAsync(default));
-        var latest = place.Features.GetRequiredFeature<ILatestWeatherFeature>();
-        await place.Features.GetRequiredFeature<IRadarFeature>().ReadRadarAsync(default);
+        // Arrange
+        await using var root = Build(new FakeProviders(), new FakePlaces([new(Oregon, null, true)]));
+        var place = await SavedPlaceAsync(root);
+
+        // Act
+        var report = await place.Features.GetRequiredFeature<IForecastFeature>().ReadWeatherAsync(default);
+
+        // Assert
+        var latest = place.Features.GetRequiredFeature<ILatestWeatherFeature>().Read();
+        Assert.Same(report, latest.Weather);
+        Assert.Null(latest.Radar);
+    }
+
+    [Fact]
+    public async Task AnAlertReadOnASavedPlaceBecomesItsLatestAlerts()
+    {
+        // Arrange
+        await using var root = Build(new FakeProviders(), new FakePlaces([new(Oregon, null, true)]));
+        var place = await SavedPlaceAsync(root);
+
+        // Act
+        var alerts = await place.Features.GetRequiredFeature<IAlertFeature>().ReadAlertsAsync(default);
+
+        // Assert
+        var latest = place.Features.GetRequiredFeature<ILatestWeatherFeature>().Read();
+        Assert.Same(alerts, latest.Alerts);
+        Assert.Null(latest.Radar);
+    }
+
+    [Fact]
+    public async Task AFailedForecastReadKeepsTheLastReportAndMarksOnlyTheForecastFailed()
+    {
+        // Arrange
+        var providers = new FakeProviders();
+        await using var root = Build(providers, new FakePlaces([new(Oregon, null, true)]));
+        var place = await SavedPlaceAsync(root);
+        var forecast = place.Features.GetRequiredFeature<IForecastFeature>();
+        var report = await forecast.ReadWeatherAsync(default);
+        await place.Features.GetRequiredFeature<IAlertFeature>().ReadAlertsAsync(default);
+        providers.Fail = true;
+
+        // Act
+        await Assert.ThrowsAsync<WeatherUnavailableException>(() => forecast.ReadWeatherAsync(default));
+
+        // Assert
+        var latest = place.Features.GetRequiredFeature<ILatestWeatherFeature>().Read();
+        Assert.Equal((report, true), (latest.Weather, latest.WeatherFailed));
+        Assert.False(latest.AlertsFailed);
+    }
+
+    [Fact]
+    public async Task AnotherOwnersPlaceWithTheSameIdHasItsOwnReadings()
+    {
+        // Arrange
+        await using var root = Build(new FakeProviders(), new FakePlaces([new(Oregon, null, true)]));
+        var place = await SavedPlaceAsync(root);
         await place.Features.GetRequiredFeature<IForecastFeature>().ReadWeatherAsync(default);
 
-        clock.At = Now.AddMinutes(59);
-        Assert.NotNull(latest.Read().Radar);
-        clock.At = Now.AddMinutes(61);
-        Assert.Null(latest.Read().Radar);
-        Assert.NotNull(latest.Read().Weather);
+        // Act
+        var other = await SavedPlaceAsync(root);
+
+        // Assert
+        Assert.Equal(LatestWeather.None, other.Features.GetRequiredFeature<ILatestWeatherFeature>().Read());
+    }
+
+    [Theory]
+    [InlineData(59, true)]
+    [InlineData(61, false)]
+    public async Task AnHourOldRadarReadingIsNoLongerServed(int minutes, bool served)
+    {
+        // Arrange
+        var clock = new FixedClock();
+        await using var root = Build(new FakeProviders(), new FakePlaces([new(Oregon, null, true)]), clock: clock);
+        var place = await SavedPlaceAsync(root);
+        await place.Features.GetRequiredFeature<IRadarFeature>().ReadRadarAsync(default);
+        await place.Features.GetRequiredFeature<IForecastFeature>().ReadWeatherAsync(default);
+        clock.At = Now.AddMinutes(minutes);
+
+        // Act
+        var latest = place.Features.GetRequiredFeature<ILatestWeatherFeature>().Read();
+
+        // Assert
+        Assert.Equal(served, latest.Radar is not null);
+        Assert.NotNull(latest.Weather);
     }
 
     [Fact]
     public async Task ARefreshReadsEveryPlaceAndTellsTheOwnerAsEachFinishes()
     {
+        // Arrange
         var providers = new FakeProviders();
         var changes = new Publisher();
-        var root = Build(providers, new FakePlaces([new(Oregon, null, true), new(Leeds, null, false)]), changes);
+        await using var root = Build(providers, new FakePlaces([new(Oregon, null, true), new(Leeds, null, false)]), changes);
         await using var user = await WeatherTestUser.OpenAsync(root);
         var context = new TestJobContext(user);
 
+        // Act
         var outcome = await RunAsync(user, context);
 
+        // Assert
         Assert.Equal("Refreshed weather for 2 places.", outcome.Message);
         Assert.Equal((4, 0), (outcome.Result.SuccessfulSteps, outcome.Result.FailedSteps));
         Assert.Equal([(user.Id, WeatherChangeTopics.Readings), (user.Id, WeatherChangeTopics.Readings)], changes.Published);
@@ -83,6 +147,7 @@ public sealed class WeatherReadingTests
     [Fact]
     public async Task AnActiveRefreshIncludesAPlaceSavedWhileTheFirstForecastIsBlocked()
     {
+        // Arrange
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var providers = new FakeProviders
@@ -101,97 +166,170 @@ public sealed class WeatherReadingTests
         var refresh = RunAsync(user, new TestJobContext(user));
         await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
+        // Act
         places.Places = [.. places.Places, new(Leeds, null, false)];
         owner.PlacesChanged();
         release.SetResult();
+        var outcome = await refresh;
 
-        Assert.Equal("Refreshed weather for 2 places.", (await refresh).Message);
+        // Assert
+        Assert.Equal("Refreshed weather for 2 places.", outcome.Message);
         Assert.Equal([Oregon.Id, Oregon.Id, Oregon.Id, Leeds.Id], providers.Reads.Order());
         var newPlace = await user.WeatherPlaces.GetAsync(Leeds.Id, default);
         Assert.NotNull(newPlace?.Features.GetRequiredFeature<ILatestWeatherFeature>().Read().Weather);
     }
 
     [Fact]
-    public async Task ARefreshReportsPartialFailuresAndRetriesWhenEveryReadFails()
+    public async Task ARefreshReportsPartialFailures()
     {
-        var providers = new FakeProviders { FailAlerts = true };
-        var root = Build(providers, new FakePlaces([new(Oregon, null, true)]));
+        // Arrange
+        await using var root = Build(new FakeProviders { FailAlerts = true }, new FakePlaces([new(Oregon, null, true)]));
         await using var user = await WeatherTestUser.OpenAsync(root);
 
+        // Act
         var outcome = await RunAsync(user, new TestJobContext(user));
-        Assert.Equal("Refreshed weather for 1 place; 1 reading couldn't be updated.", outcome.Message);
 
-        providers.Fail = true;
+        // Assert
+        Assert.Equal("Refreshed weather for 1 place; 1 reading couldn't be updated.", outcome.Message);
+    }
+
+    [Fact]
+    public async Task ARefreshRetriesWhenEveryReadFails()
+    {
+        // Arrange
+        await using var root = Build(new FakeProviders { Fail = true }, new FakePlaces([new(Oregon, null, true)]));
+        await using var user = await WeatherTestUser.OpenAsync(root);
+
+        // Act & Assert
         await Assert.ThrowsAsync<TransientJobException>(() => RunAsync(user, new TestJobContext(user)));
     }
 
     [Fact]
     public async Task ARefreshSkipsUnconfiguredCompanionReadingsWithoutFailing()
     {
-        var providers = new FakeProviders { DisableNoaa = true };
-        var root = Build(providers, new FakePlaces([new(Oregon, null, true)]));
+        // Arrange
+        await using var root = Build(new FakeProviders { DisableNoaa = true }, new FakePlaces([new(Oregon, null, true)]));
         await using var user = await WeatherTestUser.OpenAsync(root);
 
+        // Act
         var outcome = await RunAsync(user, new TestJobContext(user));
 
+        // Assert
         Assert.Equal((1, 0), (outcome.Result.SuccessfulSteps, outcome.Result.FailedSteps));
         Assert.Equal("Refreshed weather for 1 place. NOAA is not configured in Weather places, so its readings were skipped.",
             outcome.Message);
-        var latest = Assert.Single(await user.WeatherPlaces.ListAsync(default)).Features.GetRequiredFeature<ILatestWeatherFeature>().Read();
+        var latest = await LatestAsync(user);
         Assert.NotNull(latest.Weather);
         Assert.Equal((false, "NOAA"), (latest.AlertsFailed, latest.AlertsDisabled));
         Assert.Equal((false, "NOAA"), (latest.RadarFailed, latest.RadarDisabled));
+    }
 
-        // Turning the provider back on replaces the disabled state with the new readings.
+    [Fact]
+    public async Task TurningTheCompanionProviderBackOnReplacesTheDisabledStateWithNewReadings()
+    {
+        // Arrange
+        var providers = new FakeProviders { DisableNoaa = true };
+        await using var root = Build(providers, new FakePlaces([new(Oregon, null, true)]));
+        await using var user = await WeatherTestUser.OpenAsync(root);
+        await RunAsync(user, new TestJobContext(user));
         providers.DisableNoaa = false;
+
+        // Act
         await RunAsync(user, new TestJobContext(user));
-        latest = Assert.Single(await user.WeatherPlaces.ListAsync(default)).Features.GetRequiredFeature<ILatestWeatherFeature>().Read();
+
+        // Assert
+        var latest = await LatestAsync(user);
         Assert.Equal((true, (string?)null), (latest.Alerts is not null, latest.AlertsDisabled));
+    }
 
-        // Turning it off again drops the earlier alerts so they can't mask the choice.
-        providers.DisableNoaa = true;
+    [Fact]
+    public async Task TurningTheCompanionProviderOffAgainDropsTheEarlierAlerts()
+    {
+        // Arrange
+        var providers = new FakeProviders();
+        await using var root = Build(providers, new FakePlaces([new(Oregon, null, true)]));
+        await using var user = await WeatherTestUser.OpenAsync(root);
         await RunAsync(user, new TestJobContext(user));
-        latest = Assert.Single(await user.WeatherPlaces.ListAsync(default)).Features.GetRequiredFeature<ILatestWeatherFeature>().Read();
+        providers.DisableNoaa = true;
+
+        // Act
+        await RunAsync(user, new TestJobContext(user));
+
+        // Assert
+        var latest = await LatestAsync(user);
         Assert.Equal((null, "NOAA"), (latest.Alerts, latest.AlertsDisabled));
+    }
 
-        // A failing enabled provider is still a failure alongside the skipped one.
-        providers.FailForecast = true;
+    [Fact]
+    public async Task AFailingEnabledProviderIsStillAFailureAlongsideASkippedOne()
+    {
+        // Arrange
+        var providers = new FakeProviders { DisableNoaa = true, FailForecast = true };
+        await using var root = Build(providers, new FakePlaces([new(Oregon, null, true)]));
+        await using var user = await WeatherTestUser.OpenAsync(root);
+
+        // Act & Assert
         await Assert.ThrowsAsync<TransientJobException>(() => RunAsync(user, new TestJobContext(user)));
+    }
 
-        // With every provider off, nothing was refreshed.
-        providers.FailForecast = false;
-        providers.DisableForecast = true;
+    [Fact]
+    public async Task ARefreshWithEveryProviderOffRefreshesNothing()
+    {
+        // Arrange
+        var providers = new FakeProviders { DisableNoaa = true, DisableForecast = true };
+        await using var root = Build(providers, new FakePlaces([new(Oregon, null, true)]));
+        await using var user = await WeatherTestUser.OpenAsync(root);
+
+        // Act & Assert
         await Assert.ThrowsAsync<ProviderDisabledException>(() => RunAsync(user, new TestJobContext(user)));
     }
 
     [Fact]
     public async Task ARefreshWithNoSavedPlacesSucceedsWithoutReading()
     {
+        // Arrange
         var providers = new FakeProviders();
-        await using var user = await WeatherTestUser.OpenAsync(Build(providers, new FakePlaces([])));
+        await using var root = Build(providers, new FakePlaces([]));
+        await using var user = await WeatherTestUser.OpenAsync(root);
 
+        // Act
         var outcome = await RunAsync(user, new TestJobContext(user));
 
+        // Assert
         Assert.Equal("No saved places to refresh.", outcome.Message);
         Assert.Empty(providers.Reads);
     }
 
-    [Fact]
-    public async Task APreviouslyBoundPlaceCannotReadAfterItsSavedConfigurationIsRemoved()
+    [Theory]
+    [InlineData(typeof(IForecastFeature), typeof(WeatherUnavailableException))]
+    [InlineData(typeof(IAlertFeature), typeof(AlertsUnavailableException))]
+    [InlineData(typeof(IRadarFeature), typeof(RadarUnavailableException))]
+    public async Task APreviouslyBoundPlaceCannotReadAfterItsSavedConfigurationIsRemoved(Type feature, Type expected)
     {
+        // Arrange
         var providers = new FakeProviders();
         var places = new FakePlaces([new(Oregon, null, true)]);
         await using var root = Build(providers, places);
         await using var user = await WeatherTestUser.OpenAsync(root);
-        var place = Assert.Single(await user.WeatherPlaces.ListAsync(default));
-        var features = place.Features;
+        var features = Assert.Single(await user.WeatherPlaces.ListAsync(default)).Features;
+        Func<Task> read = feature == typeof(IForecastFeature) ? () => features.GetRequiredFeature<IForecastFeature>().ReadWeatherAsync(default)
+            : feature == typeof(IAlertFeature) ? () => features.GetRequiredFeature<IAlertFeature>().ReadAlertsAsync(default)
+            : () => features.GetRequiredFeature<IRadarFeature>().ReadRadarAsync(default);
         places.Places = [];
 
-        await Assert.ThrowsAsync<WeatherUnavailableException>(() => features.GetRequiredFeature<IForecastFeature>().ReadWeatherAsync(default));
-        await Assert.ThrowsAsync<AlertsUnavailableException>(() => features.GetRequiredFeature<IAlertFeature>().ReadAlertsAsync(default));
-        await Assert.ThrowsAsync<RadarUnavailableException>(() => features.GetRequiredFeature<IRadarFeature>().ReadRadarAsync(default));
+        // Act
+        var failure = await Record.ExceptionAsync(read);
+
+        // Assert
+        Assert.IsType(expected, failure);
         Assert.Empty(providers.Reads);
     }
+
+    private static async Task<IWeatherPlace> SavedPlaceAsync(IServiceProvider root) =>
+        Assert.Single(await (await OpenAsync(root)).WeatherPlaces.ListAsync(default));
+
+    private static async Task<LatestWeather> LatestAsync(ITayOsUser user) =>
+        Assert.Single(await user.WeatherPlaces.ListAsync(default)).Features.GetRequiredFeature<ILatestWeatherFeature>().Read();
 
     private static Task<JobOutcome> RunAsync(WeatherTestUser.OpenedUser user, JobContext context)
     {
