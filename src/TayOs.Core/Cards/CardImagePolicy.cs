@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using TayOs.Images;
 
 namespace TayOs.Cards;
 
@@ -44,11 +45,25 @@ public sealed class CardImagePolicy
     /// <summary>The configured image proxy, if any.</summary>
     public Uri? Proxy => _proxy;
 
+    // A card image URL never points at an owner's private image handle, on any host: those resolve only from saved
+    // account image references.
+    // Handles are versioned, as in /images/v1.….
+    private static bool IsPrivateImageHandle(Uri source)
+    {
+        var prefix = IAccountImageLinks.RoutePrefix + "/v";
+        var path = source.AbsolutePath;
+        if (!path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            return false;
+        var version = path.AsSpan(prefix.Length);
+        var digits = version.IndexOfAnyExceptInRange('0', '9');
+        return digits > 0 && version[digits] == '.';
+    }
+
     /// <summary>The address to load <paramref name="source"/> from, or <see langword="null"/> when it's blocked.</summary>
     public Uri? Resolve(Uri source)
     {
         ArgumentNullException.ThrowIfNull(source);
-        if (!CardActionRules.IsAllowedUrl(source))
+        if (!CardActionRules.IsAllowedUrl(source) || IsPrivateImageHandle(source))
             return null;
 
         var host = source.IdnHost.ToLowerInvariant();

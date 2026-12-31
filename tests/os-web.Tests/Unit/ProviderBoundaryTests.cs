@@ -45,6 +45,7 @@ using TayOs.Provider.TripCheck;
 using TayOs.Traffic;
 using TayOs.Mountains;
 using TayOs.Provider.Test;
+using TayOs.Images;
 using Xunit;
 
 namespace TayOs.Tests.Unit;
@@ -243,10 +244,36 @@ public sealed partial class ProviderBoundaryTests
             "ConnectedAccountAccessGaps.cs", "DelegatedAccessTokens.cs", "DelegatedTokenRefresher.cs",
             // Shared cache, outbound HTTP policy, origins and composition.
             "SharedCache.cs", "ProviderHttpPolicy.cs", "DashboardOrigins.cs", "PlatformRegistration.cs",
+            // Private account images: handle signing, the validated image cache and its endpoint.
+            "AccountImageHandles.cs", "AccountImages.cs", "ImageMetadata.cs",
         ];
         var services = Path.Combine(SourceRoot().FullName, "src", "os-web", "Services");
         Assert.Equal(hostConcerns.Order(StringComparer.Ordinal),
             Directory.EnumerateFileSystemEntries(services).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void OnlyProvidersAndTheHostImageEndpointOpenAccountImages()
+    {
+        // Image bytes go only from a provider's binding to the owner's browser through the host endpoint. Modules, agents,
+        // AI tools, jobs and panes hold references, never the feature that opens the bytes.
+        var root = SourceRoot().FullName;
+        var src = Path.Combine(root, "src");
+        string[] allowed =
+        [
+            Path.Combine("src", "TayOs.Core", "Images", "AccountImages.cs"),
+            Path.Combine("src", "os-web", "Services", "AccountImages.cs"),
+        ];
+        var providers = Path.Combine("src", "Providers") + Path.DirectorySeparatorChar;
+
+        var openers = Directory.EnumerateFiles(src, "*.*", SearchOption.AllDirectories)
+            .Where(path => path.EndsWith(".cs", StringComparison.Ordinal) || path.EndsWith(".razor", StringComparison.Ordinal))
+            .Where(path => !path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+            .Where(path => File.ReadAllText(path).Contains(nameof(IAccountImageFeature), StringComparison.Ordinal))
+            .Select(path => Path.GetRelativePath(root, path))
+            .Where(path => !allowed.Contains(path) && !path.StartsWith(providers, StringComparison.Ordinal));
+
+        Assert.Empty(openers);
     }
 
     private static IEnumerable<string> ExportedTypes(Assembly assembly) =>

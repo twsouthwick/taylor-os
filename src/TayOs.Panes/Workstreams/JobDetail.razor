@@ -18,7 +18,7 @@
                     { Kind = PaneActionKind.Destructive })" />
             </PaneActionConfirmation>
         }
-        @if (_cards.Read(item.ResultCardJson) is { } resultCard)
+        @if (_cards.Read(item.ResultCardJson, item.ResultCardImages) is { } resultCard)
         {
             <section class="job-detail__section" aria-label="Result">
                 <h4>Result</h4>
@@ -44,7 +44,7 @@
                 <ul>
                     @foreach (var recommendation in item.Recommendations)
                     {
-                        @if (_cards.Read(recommendation.CardJson) is { } card)
+                        @if (_cards.Read(recommendation.CardJson, recommendation.CardImages) is { } card)
                         {
                             <li @key="recommendation.Id" class="job-detail__card-item">
                                 <CardView Context="Context" Model="card" Actions="Model.CardActions" />

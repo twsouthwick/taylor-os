@@ -103,6 +103,7 @@ internal static class DashboardRegistration
             app.MapCopilotSessionExport(OwnerIdentity.Policy);
             app.MapRadarImages();
             app.MapCardImages();
+            app.MapAccountImages();
             app.MapCachedImages();
             app.MapRazorComponents<App>()
                 .AddInteractiveServerRenderMode(options =>

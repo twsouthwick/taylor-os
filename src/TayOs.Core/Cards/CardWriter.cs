@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using TayOs.Images;
 
 namespace TayOs.Cards;
 
@@ -12,12 +13,23 @@ public static class CardWriter
     /// <exception cref="ArgumentException">
     /// The card only has fallback text, holds an element this writer can't save, or its JSON exceeds <see cref="CardParser.MaxJsonBytes"/>.
     /// </exception>
-    public static string Write(Card card)
+    public static string Write(Card card) => Save(card).Json;
+
+    /// <summary>
+    /// Writes <paramref name="card"/> and collects its account images. The JSON holds each image's slot and alt text only;
+    /// the references go in <see cref="SavedCard.Images"/>, bound to that exact JSON.
+    /// </summary>
+    /// <exception cref="ArgumentException">
+    /// The card only has fallback text, holds an element this writer can't save, an account image without a source or more
+    /// than <see cref="CardImages.MaxImages"/> of them, or its JSON exceeds <see cref="CardParser.MaxJsonBytes"/>.
+    /// </exception>
+    public static SavedCard Save(Card card)
     {
         ArgumentNullException.ThrowIfNull(card);
         if (card.UsesFallback)
             throw new ArgumentException("A card that only has fallback text can't be saved.", nameof(card));
 
+        var images = new List<AccountImageReference>();
         using var buffer = new MemoryStream();
         using (var writer = new Utf8JsonWriter(buffer))
         {
@@ -26,7 +38,7 @@ public static class CardWriter
             writer.WriteString("version", "1.5");
             if (card.FallbackText is { } fallbackText)
                 writer.WriteString("fallbackText", fallbackText);
-            WriteElements(writer, "body", card.Body);
+            WriteElements(writer, "body", card.Body, images);
             writer.WriteEndObject();
         }
 
@@ -34,10 +46,12 @@ public static class CardWriter
         if (buffer.Length > CardParser.MaxJsonBytes)
             throw new ArgumentException($"The card's JSON exceeds {CardParser.MaxJsonBytes} bytes.", nameof(card));
 
-        return Encoding.UTF8.GetString(buffer.GetBuffer().AsSpan(0, (int)buffer.Length));
+        var json = Encoding.UTF8.GetString(buffer.GetBuffer().AsSpan(0, (int)buffer.Length));
+        return new(json, images.Count == 0 ? null : new CardImages(CardImages.Digest(json), images.ToArray()));
     }
 
-    private static void WriteElements(Utf8JsonWriter writer, string name, IEnumerable<CardElement> elements)
+    private static void WriteElements(Utf8JsonWriter writer, string name, IEnumerable<CardElement> elements,
+        List<AccountImageReference> images)
     {
         writer.WriteStartArray(name);
         foreach (var element in elements)
@@ -68,7 +82,7 @@ public static class CardWriter
                 case Container container:
                     writer.WriteString("type", "Container");
                     WriteContainerStyle(writer, container.Style);
-                    WriteElements(writer, "items", container.Items);
+                    WriteElements(writer, "items", container.Items, images);
                     break;
                 case ActionSet set:
                     writer.WriteString("type", "ActionSet");
@@ -86,7 +100,7 @@ public static class CardWriter
                         else
                             writer.WriteNumber("width", column.Width.Weight);
                         WriteContainerStyle(writer, column.Style);
-                        WriteElements(writer, "items", column.Items);
+                        WriteElements(writer, "items", column.Items, images);
                         writer.WriteEndObject();
                     }
                     writer.WriteEndArray();
@@ -107,7 +121,7 @@ public static class CardWriter
                         {
                             writer.WriteStartObject();
                             writer.WriteString("type", "TableCell");
-                            WriteElements(writer, "items", cell.Items);
+                            WriteElements(writer, "items", cell.Items, images);
                             writer.WriteEndObject();
                         }
                         writer.WriteEndArray();
@@ -145,6 +159,18 @@ public static class CardWriter
                     writer.WriteString("altText", image.AltText);
                     if (image.Size != ImageSize.Auto)
                         writer.WriteString("size", image.Size.ToString().ToLowerInvariant());
+                    break;
+                case AccountImage accountImage:
+                    if (accountImage.Source is not { } source)
+                        throw new ArgumentException("An account image without a source can't be saved.", nameof(elements));
+                    if (images.Count >= CardImages.MaxImages)
+                        throw new ArgumentException($"A card holds at most {CardImages.MaxImages} account images.", nameof(elements));
+                    writer.WriteString("type", CardParser.AccountImageType);
+                    writer.WriteNumber("slot", images.Count);
+                    writer.WriteString("altText", accountImage.AltText);
+                    if (accountImage.Size != ImageSize.Auto)
+                        writer.WriteString("size", accountImage.Size.ToString().ToLowerInvariant());
+                    images.Add(source);
                     break;
                 default:
                     throw new ArgumentException($"The card element {element.GetType().Name} can't be saved.", nameof(elements));

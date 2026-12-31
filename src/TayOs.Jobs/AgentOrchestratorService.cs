@@ -86,6 +86,7 @@ internal sealed class AgentOrchestrator(
             job.CancelRequested, job.ReplaySafe, result?.SuccessfulSteps ?? 0, result?.FailedSteps ?? 0)
         {
             ResultCardJson = result?.CardJson,
+            ResultCardImages = result?.CardImages,
             ErrorCode = job.Error,
             RepeatScope = registration?.Coalescing switch
             {

@@ -1,6 +1,7 @@
 using System.Net;
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Accounts;
+using TayOs.Images;
 using TayOs.Photos;
 using TayOs.Services;
 using TayOs.Testing.Fakes;
@@ -224,7 +225,7 @@ public sealed class ImmichProviderTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task SavingAccessDoesNotBindPhotoFeaturesForTheMatchingOrAWrongRowType(bool matchingProvider)
+    public async Task SavingAccessBindsImagesOnlyForTheMatchingRowTypeWithoutContactingTheServer(bool matchingProvider)
     {
         // Arrange
         await using var host = CreateHost();
@@ -239,8 +240,85 @@ public sealed class ImmichProviderTests
         // Assert
         Assert.Equal(PhotosAccountAccess.Read, account.Access);
         Assert.Null(account.Features.Get<IPhotosReadFeature>());
+        Assert.Equal(matchingProvider, account.Features.Get<IAccountImageFeature>() is not null);
         Assert.Empty(fake.Requests);
     }
+
+    [Theory]
+    [InlineData(ImageVariant.Thumbnail, "?size=thumbnail")]
+    [InlineData(ImageVariant.Preview, "?size=preview")]
+    public async Task ImagesRequestOnlyTheThumbnailOrPreviewWithTheKeyHeader(ImageVariant variant, string query)
+    {
+        // Arrange
+        await using var host = CreateHost();
+        var fake = new FakeServer { Respond = _ => Jpeg() };
+        var images = await BindImagesAsync(host, fake);
+
+        // Act
+        await using var content = await images.OpenAsync(new(Asset, variant), default);
+
+        // Assert
+        Assert.NotNull(content);
+        Assert.Equal("image/jpeg", content.DeclaredType);
+        Assert.Equal(4, content.DeclaredLength);
+        Assert.Equal([$"/immich/api/assets/{Asset}/thumbnail{query}"], fake.Urls);
+        Assert.Equal([Key], fake.Keys);
+        Assert.DoesNotContain(fake.Urls, url => url.Contains("original", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Theory]
+    [InlineData("../server/version")]
+    [InlineData("not-an-asset")]
+    [InlineData("00000000-0000-0000-0000-000000000000/original")]
+    public async Task ImagesNeverSendAKeyThatIsNotAnAssetId(string key)
+    {
+        // Arrange
+        await using var host = CreateHost();
+        var fake = new FakeServer { Respond = _ => Jpeg() };
+        var images = await BindImagesAsync(host, fake);
+
+        // Act
+        var content = await images.OpenAsync(new(key), default);
+
+        // Assert
+        Assert.Null(content);
+        Assert.Empty(fake.Requests);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.NotFound, null)]
+    [InlineData(HttpStatusCode.BadRequest, null)]
+    [InlineData(HttpStatusCode.Unauthorized, AccountProviderFailure.ReconnectRequired)]
+    [InlineData(HttpStatusCode.Forbidden, AccountProviderFailure.ReconnectRequired)]
+    [InlineData(HttpStatusCode.TooManyRequests, AccountProviderFailure.Throttled)]
+    [InlineData(HttpStatusCode.BadGateway, AccountProviderFailure.Transient)]
+    public async Task ImageFailuresMapToProviderFailures(HttpStatusCode status, AccountProviderFailure? expected)
+    {
+        // Arrange
+        await using var host = CreateHost();
+        var images = await BindImagesAsync(host, new FakeServer { Respond = _ => new(status) });
+
+        // Act
+        var failure = await Record.ExceptionAsync(async () => Assert.Null(await images.OpenAsync(new(Asset), default)));
+
+        // Assert
+        Assert.Equal(expected, (failure as AccountProviderException)?.Failure);
+    }
+
+    private const string Asset = "6f1c2f0e-2b7d-4b8e-9a3c-1d2e3f4a5b6c";
+
+    private static async Task<IAccountImageFeature> BindImagesAsync(ProviderAccountTestHost host, FakeServer fake)
+    {
+        var credential = new ServerAccountCredential(new Uri(Server + "/"), Key);
+        var client = fake.Client(credential, "x-api-key");
+        var account = await host.BindCredentialAsync(ProviderId, new("instance", "Immich"), credential, client, PhotosAccountAccess.Read);
+        return Assert.IsAssignableFrom<IAccountImageFeature>(account.Features.Get<IAccountImageFeature>());
+    }
+
+    private static HttpResponseMessage Jpeg() => new(HttpStatusCode.OK)
+    {
+        Content = new ByteArrayContent([0xFF, 0xD8, 0xFF, 0xD9]) { Headers = { ContentType = new("image/jpeg") } }
+    };
 
     private static ProviderAccountTestHost CreateHost() => new(tayOs => tayOs.AddImmich());
 
@@ -258,6 +336,7 @@ public sealed class ImmichProviderTests
     private sealed class FakeServer : HttpMessageHandler
     {
         public List<string> Requests { get; } = [];
+        public List<string> Urls { get; } = [];
         public List<string?> Keys { get; } = [];
         public string Version { get; init; } = """{"major":4,"minor":0,"patch":1,"prerelease":null,"featureLevel":1}""";
         public string Permissions { get; init; } = ReadPermissions;
@@ -274,6 +353,7 @@ public sealed class ImmichProviderTests
         {
             var path = request.RequestUri!.AbsolutePath;
             Requests.Add(path);
+            Urls.Add(request.RequestUri.PathAndQuery);
             Keys.Add(request.Headers.TryGetValues("x-api-key", out var values) ? values.Single() : null);
             Assert.Equal(HttpMethod.Get, request.Method);
             Assert.Null(request.Headers.Authorization);

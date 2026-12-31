@@ -1,0 +1,88 @@
+@implements IDisposable
+@using TayOs.Images
+@using TayOs.Services
+
+@if (_state == ImageState.Loaded && _url is { } url)
+{
+    <img class="account-image @Class" src="@url" alt="@AltText" loading="lazy" decoding="async"
+         referrerpolicy="no-referrer" @onerror="RecoverAsync" />
+}
+else
+{
+    <p class="account-image-alt @AltClass" data-state="@_state.ToString().ToLowerInvariant()">@AltText</p>
+}
+
+@code {
+    /// <summary>The saved reference, or null for a slot the card couldn't resolve, which shows only its alt text.</summary>
+    [Parameter] public AccountImageReference? Source { get; set; }
+    [Parameter, EditorRequired] public string AltText { get; set; } = "";
+    [Parameter] public string? Class { get; set; }
+    [Parameter] public string? AltClass { get; set; }
+    [CascadingParameter] private ITayOsUser? User { get; set; }
+
+    private enum ImageState { Blocked, Loading, Loaded, Failed }
+
+    private string? _url;
+    private AccountImageReference? _resolvedFrom;
+    private ImageState _state = ImageState.Blocked;
+    private CancellationTokenSource? _loading;
+    private bool _recovered;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_resolvedFrom == Source && _state != ImageState.Blocked)
+            return;
+
+        (_url, _resolvedFrom, _recovered) = (null, Source, false);
+        await LoadAsync();
+    }
+
+    // A reconnect changes the link. Ask once for a fresh one before showing alt text.
+    private async Task RecoverAsync()
+    {
+        var failed = _url;
+        if (_recovered)
+        {
+            _state = ImageState.Failed;
+            return;
+        }
+
+        _recovered = true;
+        await LoadAsync();
+        if (_state == ImageState.Loaded && _url == failed)
+            _state = ImageState.Failed;
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading?.Cancel();
+        _loading?.Dispose();
+        _loading = null;
+
+        if (Source is not { } source || User?.Features.Get<IAccountImageLinks>() is not { } links)
+        {
+            _state = ImageState.Blocked;
+            return;
+        }
+
+        _state = ImageState.Loading;
+        var loading = _loading = new CancellationTokenSource();
+        try
+        {
+            var url = await links.GetUrlAsync(source, loading.Token);
+            if (loading.IsCancellationRequested || _resolvedFrom != source)
+                return;
+            (_url, _state) = (url, url is null ? ImageState.Failed : ImageState.Loaded);
+        }
+        catch (OperationCanceledException) when (loading.IsCancellationRequested)
+        {
+        }
+    }
+
+    public void Dispose()
+    {
+        _loading?.Cancel();
+        _loading?.Dispose();
+        _loading = null;
+    }
+}
