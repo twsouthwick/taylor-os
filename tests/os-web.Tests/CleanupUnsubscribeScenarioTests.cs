@@ -80,16 +80,17 @@ public sealed class CleanupUnsubscribeScenarioTests(PostgresFixture postgres)
         var promo = Promo(plan);
         var plans = Plans(test);
         var confirmed = plan;
+        CleanupPlanView? rejected = null;
         switch (state)
         {
             case "chosen by another owner":
-                await test.Bob.Mail.CleanupPlans.SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default);
+                rejected = await test.Bob.Mail.CleanupPlans.SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default);
                 break;
             case "chosen, then its group skipped":
                 await plans.SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default);
                 confirmed = (await plans.ExcludeGroupAsync(plan.Id, promo.Key, false, default))!;
                 // A skipped group can't be chosen again.
-                await plans.SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default);
+                rejected = await plans.SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default);
                 break;
             case "chosen, then the preview expired":
                 confirmed = (await plans.SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default))!;
@@ -103,7 +104,7 @@ public sealed class CleanupUnsubscribeScenarioTests(PostgresFixture postgres)
                 }
                 await plans.KeepSenderAsync(alias, "p1", default);
                 // Once its carrier's sender is kept, the group can't be chosen again.
-                await plans.SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default);
+                rejected = await plans.SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default);
                 confirmed = (await plans.GetAsync(plan.Id, default))!;
                 break;
         }
@@ -115,6 +116,11 @@ public sealed class CleanupUnsubscribeScenarioTests(PostgresFixture postgres)
         var outcome = await test.RunAsync(Guid.Parse(job.Id));
 
         // Assert
+        Assert.Null(rejected);
+        if (state == "chosen, then its group skipped")
+            Assert.Equal(0, confirmed.UnsubscribeSelected);
+        if (state == "chosen, then its carrier's sender kept")
+            Assert.Null(Assert.Single(confirmed.Groups, g => g.Key == promo.Key).Unsubscribe);
         Assert.Empty(transport.Targets);
         Assert.DoesNotContain("Unsubscribe: 1 of 1 succeeded", outcome.Message, StringComparison.Ordinal);
         AssertNoEndpoint(outcome.Result.Summaries);

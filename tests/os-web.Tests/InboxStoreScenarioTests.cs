@@ -461,6 +461,13 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
         // Another mailbox's scope can't save these IDs.
         await classifications.SaveAsync("other-alias", [new(read[1].Id, read[1].Subject, MailCategory.Reply, "Wrong mailbox.")], default);
         var messages = (await test.Inbox.GetOverviewAsync(new InboxQuery(), default)).Messages.ToDictionary(m => m.MessageId);
+        string previewAtRest, rationaleAtRest, cursorAtRest;
+        await using (var db = test.Factory.CreateDbContext())
+        {
+            previewAtRest = await Column(db, """SELECT "Preview" AS "Value" FROM mail.inbox_messages WHERE "ProviderMessageId" = 'b'""");
+            rationaleAtRest = await Column(db, """SELECT "ClassificationRationale" AS "Value" FROM mail.inbox_messages WHERE "ProviderMessageId" = 'b'""");
+            cursorAtRest = await Column(db, """SELECT "Cursor" AS "Value" FROM mail.inbox_sync_states""");
+        }
         // A result for content that changed after it was read is not saved, and the changed message is read first again.
         var stale = (await content.ReadMessagesAsync(alias, 10, default)).Single(m => m.Id.EndsWith(":b", StringComparison.Ordinal));
         test.Provider.Deliver(mailbox, Message("b", "Contract withdrawn"));
@@ -475,12 +482,9 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
             (messages["c"].Group, messages["c"].Suggestion, messages["c"].Rationale));
         Assert.Null(messages["a"].Attention);
         // Message content, rationales and cursors are saved protected.
-        await using (var db = test.Factory.CreateDbContext())
-        {
-            Assert.DoesNotContain("Contract", await Column(db, """SELECT "Preview" AS "Value" FROM mail.inbox_messages WHERE "ProviderMessageId" = 'b'"""));
-            Assert.DoesNotContain("Check this", await Column(db, """SELECT "ClassificationRationale" AS "Value" FROM mail.inbox_messages WHERE "ProviderMessageId" = 'b'"""));
-            Assert.DoesNotContain("fake:", await Column(db, """SELECT "Cursor" AS "Value" FROM mail.inbox_sync_states"""));
-        }
+        Assert.DoesNotContain("Contract", previewAtRest);
+        Assert.DoesNotContain("Check this", rationaleAtRest);
+        Assert.DoesNotContain("fake:", cursorAtRest);
         Assert.Null((await test.Inbox.GetOverviewAsync(new InboxQuery(), default)).Messages.Single(m => m.MessageId == "b").Attention);
         Assert.Equal("Contract withdrawn", (await content.ReadMessagesAsync(alias, 10, default))[0].Subject);
     }

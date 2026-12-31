@@ -224,6 +224,7 @@ public sealed class MailFolderSyncScenarioTests(PostgresFixture postgres)
         Assert.Equal("receipts", Assert.Single(memberships));
         var watched = Assert.Single(overview.Messages);
         Assert.Equal((before.MessageId, "Receipts"), (watched.MessageId, watched.FolderName));
+        Assert.NotNull(before.HandledAtUtc);
         Assert.Equal(before.HandledAtUtc, watched.HandledAtUtc);
         Assert.True(watched.ContentVersion > before.ContentVersion);
     }
