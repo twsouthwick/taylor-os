@@ -99,6 +99,7 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
         // Act
         var stillRejected = await Record.ExceptionAsync(() => test.SyncAsync(test.OwnerId, alias));
         var rejectedReads = test.Provider.InboxReads.Select(r => r.AccessToken).ToArray();
+        var refreshesAfterRejectedToken = refresher.Calls.Count;
         var afterRejectedToken = (await MailboxAsync(test)).Status;
         // A refresh the provider rejects requires reconnect too, and saves no tokens.
         await ReconnectAsync(test, alias, "alice", "synthetic-access-alice", DateTimeOffset.UtcNow.AddHours(1));
@@ -111,6 +112,7 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
 
         // Assert
         Assert.IsType<JobReconnectException>(stillRejected);
+        Assert.Equal(1, refreshesAfterRejectedToken);
         Assert.Equal(["synthetic-access-alice", "refreshed-1"], rejectedReads);
         Assert.Equal(InboxSyncStatus.Reconnect, afterRejectedToken);
         Assert.IsType<JobReconnectException>(refreshRejected);
@@ -197,6 +199,7 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
         test.Provider.Deliver(mailbox, Message("b", "Second"));
         var id = await QueueSyncAsync(test, alias);
         using var shutdown = new CancellationTokenSource();
+        bool? cancelAccepted = null;
         test.Provider.BeforeInboxRead = stop switch
         {
             // The worker stops an attempt, as on shutdown, without the owner cancelling it.
@@ -206,7 +209,7 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
                 ct.ThrowIfCancellationRequested();
             },
             // The owner cancels during the read.
-            "owner cancelled" => async (_, _) => await test.Orchestrator.CancelAsync(id.ToString()),
+            "owner cancelled" => async (_, _) => cancelAccepted = await test.Orchestrator.CancelAsync(id.ToString()),
             // The lease expires during the read.
             _ => async (_, _) =>
             {
@@ -221,6 +224,7 @@ public sealed class InboxSyncScenarioTests(PostgresFixture postgres)
 
         // Assert
         Assert.IsAssignableFrom<OperationCanceledException>(failure);
+        Assert.Equal(stop == "owner cancelled" ? true : null, cancelAccepted);
         var mailboxView = await MailboxAsync(test);
         Assert.Equal((status, error), (mailboxView.Status, mailboxView.LastError));
         Assert.Equal(["a"], await MessageIdsAsync(test));

@@ -70,7 +70,7 @@ public sealed class InboxBriefingScenarioTests(PostgresFixture postgres)
             .Select(_ => (object)new Func<CancellationToken, Task<AgentResponse>>(_ => Task.FromResult(Answer(test)))).ToArray());
         var briefings = test.Alice.Mail.Briefings;
         var first = await RefreshBriefingAsync(test, alias);
-        await briefings.UpdateAsync(alias, first.Revision, current => current with
+        var promotionSaved = await briefings.UpdateAsync(alias, first.Revision, current => current with
         {
             Messages = [.. current.Messages.Select(m => m.Id == "shipping-id" ? m with { Section = BriefingSection.NeedsYou } : m)]
         }, default);
@@ -81,6 +81,7 @@ public sealed class InboxBriefingScenarioTests(PostgresFixture postgres)
         await RunApplyAsync(test, alias, plan, plan.Digest);
 
         // Assert
+        Assert.True(promotionSaved);
         var promoted = briefing.Messages.Single(m => m.Id == "shipping-id");
         Assert.Equal(BriefingSection.NeedsYou, promoted.Section);
         Assert.False(promoted.CanMove);

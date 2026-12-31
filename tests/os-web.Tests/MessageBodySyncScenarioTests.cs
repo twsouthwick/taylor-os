@@ -130,7 +130,7 @@ public sealed class MessageBodySyncScenarioTests(PostgresFixture postgres)
         test.Provider.MessageBodies = _ => bodies;
         var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         var selection = test.Alice.Mail.FolderSelection;
-        await selection.SetWatchedAsync(alias, "archive", true, default);
+        var watched = await selection.SetWatchedAsync(alias, "archive", true, default);
         folders.Add("archive", At("a1", "Archived", 3, null));
         folders.Add("SENT", At("s1", "Sent", 2, null));
         await test.SeedAsync(test.OwnerId, alias, At("m1", "Inbox", 1, null));
@@ -141,10 +141,10 @@ public sealed class MessageBodySyncScenarioTests(PostgresFixture postgres)
         folders.Remove("SENT", "s1");
         await test.SyncAsync(test.OwnerId, alias);
         var afterLeaving = await BodiesAsync(test);
-        await selection.SetWatchedAsync(alias, "archive", false, default);
+        var unwatched = await selection.SetWatchedAsync(alias, "archive", false, default);
         var afterUnwatching = await BodiesAsync(test);
         // A folder unwatched while its message's body is read: the read is dropped, not saved.
-        await selection.SetWatchedAsync(alias, "archive", true, default);
+        var rewatched = await selection.SetWatchedAsync(alias, "archive", true, default);
         folders.Add("archive", At("a2", "Late", 1, null));
         bodies.BeforeRead = async id =>
         {
@@ -166,6 +166,8 @@ public sealed class MessageBodySyncScenarioTests(PostgresFixture postgres)
         await test.Alice.AccountConnections().RemoveAsync(alias, default);
 
         // Assert
+        Assert.Equal((MailFolderWatchResult.Saved, MailFolderWatchResult.Saved, MailFolderWatchResult.Saved),
+            (watched, unwatched, rewatched));
         Assert.Equal(["a1", "m1", "s1"], saved);
         Assert.Equal(["a1"], afterLeaving);
         Assert.Empty(afterUnwatching);
@@ -224,7 +226,7 @@ public sealed class MessageBodySyncScenarioTests(PostgresFixture postgres)
         test.Provider.MessageBodies = _ => bodies;
         var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice");
         // A watched folder makes Inbox removals hand off before they're discarded.
-        await test.Alice.Mail.FolderSelection.SetWatchedAsync(alias, "archive", true, default);
+        var watched = await test.Alice.Mail.FolderSelection.SetWatchedAsync(alias, "archive", true, default);
         folders.Add("SENT", At("self", "Plan", 1, "c1", "Alice <alice@example.test>"));
         await test.SeedAsync(test.OwnerId, alias, At("m1", "Plan", 2, "c1"), At("self", "Plan", 1, "c1", "Alice <alice@example.test>"));
         var source = test.Alice.Mail.Threads;
@@ -236,6 +238,7 @@ public sealed class MessageBodySyncScenarioTests(PostgresFixture postgres)
         await test.SyncAsync(test.OwnerId, alias);
 
         // Assert
+        Assert.Equal(MailFolderWatchResult.Saved, watched);
         Assert.Equal([("Sender m1", false), ("Alice", true)], before.Messages.Select(m => (m.Sender, m.IsFromOwner)));
         Assert.Equal(["m1", "self"], await BodiesAsync(test));
         var thread = Assert.Single((await source.ListRecentThreadsAsync(new(), default)).Threads);

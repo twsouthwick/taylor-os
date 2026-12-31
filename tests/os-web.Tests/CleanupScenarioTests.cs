@@ -29,14 +29,15 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
         test.Provider.Folders = _ => folders;
         var (alias, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice", cleanup: true);
         var selection = test.Alice.Mail.FolderSelection;
-        await selection.SetWatchedAsync(alias, "receipts", true, default);
-        await selection.SetWatchedAsync(alias, "archive", true, default);
+        var watched = (await selection.SetWatchedAsync(alias, "receipts", true, default),
+            await selection.SetWatchedAsync(alias, "archive", true, default));
         folders.Add("receipts", InboxDatabaseTest.Message("keep", "Old receipt"),
             InboxDatabaseTest.Message("stale", "Stale receipt"), InboxDatabaseTest.Message("moved", "Moved receipt"));
         await test.SyncAsync(test.OwnerId, alias);
         await test.ClassifyAsync(test.OwnerId, alias, ("keep", MailCategory.None, action),
             ("stale", MailCategory.None, action), ("moved", MailCategory.None, action));
         var plan = await PreviewAsync(test, alias);
+        var movesBeforeApply = test.Provider.FolderMoveRequests.Count;
         // One move is detected by sync. The other is only detected at the provider after the plan is approved.
         folders.Move("receipts", "archive", "moved");
         folders.Add("archive", InboxDatabaseTest.Message("keep", "Old receipt"));
@@ -56,8 +57,10 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
         var outcome = await RunApplyAsync(test, alias, plan, plan.Digest);
 
         // Assert
+        Assert.Equal((MailFolderWatchResult.Saved, MailFolderWatchResult.Saved), watched);
         Assert.Equal(3, plan.Included);
         Assert.All(plan.Groups, g => Assert.Equal(("Receipts", folderLabel), (g.SourceFolderName, g.FolderDestinationLabel)));
+        Assert.Equal(0, movesBeforeApply);
         Assert.Equal("Receipts", before.FolderName);
         Assert.Contains("Moved 1, skipped 2, failed 0", outcome.Message);
         Assert.Equal(["keep", "stale"], test.Provider.FolderMoveRequests.Select(w => w.MessageId).Order());
@@ -128,17 +131,19 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
         var editAfterConfirm = await plans.ExcludeGroupAsync(plan.Id, confirmed.Groups[0].Key, false, default);
         // The apply job ends without applying anything; confirming again returns it rather than queueing another.
         var job = await test.ClaimAsync(Guid.Parse(jobs[0].Id));
-        await test.System.GetRequiredService<IJobLeaseStore>().FinishAsync(job, WorkItemStatus.Completed, "Done.", null,
+        var finished = await test.System.GetRequiredService<IJobLeaseStore>().FinishAsync(job, WorkItemStatus.Completed, "Done.", null,
             new JobResult([], [], 1, 0), TimeSpan.Zero, default);
         var replay = await test.Orchestrator.QueueAsync(Apply(alias, plan, changed.Digest));
         var staleReplay = await Record.ExceptionAsync(() => test.Orchestrator.QueueAsync(Apply(alias, plan, plan.Digest)));
 
         // Assert
+        Assert.NotEqual(plan.Digest, changed.Digest);
         Assert.Null(bobEdit);
         Assert.Equal(jobs[0].Id, jobs[1].Id);
         Assert.Equal((MailJobKinds.ApplyCleanupPlan, alias), (jobs[0].Kind, jobs[0].ConnectionAlias));
         Assert.Equal(CleanupPlanStatus.Confirmed, confirmed.Status);
         Assert.Null(editAfterConfirm);
+        Assert.True(finished);
         Assert.Equal((jobs[0].Id, WorkItemStatus.Completed), (replay.Id, replay.Status));
         Assert.IsType<InvalidOperationException>(staleReplay);
         Assert.DoesNotContain(await test.Orchestrator.GetAllAsync(), j => j.Status == WorkItemStatus.Queued);
@@ -223,6 +228,7 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
         await SeedStandardAsync(test, test.OwnerId, other);
         var plans = Plans(test);
         var handledLate = false;
+        var setup = new List<object>();
         switch (state)
         {
             case "handled after the preview read it":
@@ -240,16 +246,16 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
                 await test.ClassifyAsync(test.OwnerId, alias, ("n1", MailCategory.Reply, MailSuggestion.Archive));
                 break;
             case "handled":
-                await test.Inbox.SetHandledAsync(alias, "n1", true, default);
+                setup.Add(await test.Inbox.SetHandledAsync(alias, "n1", true, default));
                 break;
             case "kept":
-                await plans.KeepSenderAsync(alias, "n1", default);
+                setup.Add(await plans.KeepSenderAsync(alias, "n1", default));
                 break;
             case "kept in another mailbox":
-                await plans.KeepSenderAsync(other, "n1", default);
+                setup.Add(await plans.KeepSenderAsync(other, "n1", default));
                 break;
             case "kept by another owner":
-                await test.Bob.Mail.CleanupPlans.KeepSenderAsync(alias, "n1", default);
+                setup.Add(await test.Bob.Mail.CleanupPlans.KeepSenderAsync(alias, "n1", default));
                 break;
             case "skipped in two previews":
                 for (var review = 0; review < 2; review++)
@@ -264,12 +270,12 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
                     await plans.ExcludeGroupAsync(plan.Id, group.Key, false, default);
                 break;
             case "kept, then forgotten":
-                await plans.KeepSenderAsync(alias, "n1", default);
-                await plans.ForgetSenderAsync(alias, "news@example.test", default);
+                setup.Add(await plans.KeepSenderAsync(alias, "n1", default));
+                setup.Add(await plans.ForgetSenderAsync(alias, "news@example.test", default));
                 break;
             case "kept, then reset":
-                await plans.KeepSenderAsync(alias, "n1", default);
-                await plans.ResetPreferencesAsync(alias, default);
+                setup.Add(await plans.KeepSenderAsync(alias, "n1", default));
+                setup.Add(await plans.ResetPreferencesAsync(alias, default));
                 break;
         }
 
@@ -280,6 +286,15 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
         Assert.Equal(newsletters, preview.Groups.Where(g => g.DestinationId == GmailCleanupDestination.Archive
             && g.Sender.Contains("news@", StringComparison.OrdinalIgnoreCase)).Sum(g => g.Count));
         Assert.DoesNotContain(preview.Groups, g => g.Subject is "Can you review this?" or "Old newsletter");
+        object[] expectedSetup = state switch
+        {
+            "handled" or "kept" or "kept in another mailbox" => [true],
+            "kept by another owner" => [false],
+            "kept, then forgotten" => [true, true],
+            "kept, then reset" => [true, 2],
+            _ => []
+        };
+        Assert.Equal(expectedSetup, setup);
         Assert.Equal(state == "handled after the preview read it", handledLate);
         Assert.Empty(test.Provider.AttemptedWrites);
     }
@@ -302,10 +317,11 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
         await SeedStandardAsync(test, test.OwnerId, other);
         await EmbedAsync(test, test.OwnerId);
         var plans = Plans(test);
+        var setup = new List<bool>();
         switch (state)
         {
             case "kept":
-                await plans.KeepSenderAsync(alias, "n1", default);
+                setup.Add(await plans.KeepSenderAsync(alias, "n1", default));
                 break;
             case "skipped in two previews":
                 for (var review = 0; review < 2; review++)
@@ -315,11 +331,11 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
                 }
                 break;
             case "kept in another mailbox":
-                await plans.KeepSenderAsync(other, "n1", default);
+                setup.Add(await plans.KeepSenderAsync(other, "n1", default));
                 break;
             case "kept, then forgotten":
-                await plans.KeepSenderAsync(alias, "n1", default);
-                await plans.ForgetSenderAsync(alias, "news@example.test", default);
+                setup.Add(await plans.KeepSenderAsync(alias, "n1", default));
+                setup.Add(await plans.ForgetSenderAsync(alias, "news@example.test", default));
                 break;
         }
         // A bulletin from another sender arrives that means nearly the same as the newsletter.
@@ -333,6 +349,7 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
 
         // Assert
         Assert.Equal(archived, preview.Groups.Where(g => g.DestinationId == GmailCleanupDestination.Archive).Sum(g => g.Count));
+        Assert.All(setup, ok => Assert.True(ok));
         Assert.Empty(test.Provider.AttemptedWrites);
     }
 
@@ -357,17 +374,21 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
         var plan = await PreviewAsync(test, alias);
         var news = NewsGroup(plan);
         var digest = plan.Digest;
+        CleanupPlanView? edited = null;
+        var setup = new List<bool>();
         switch (state)
         {
             case "newsletter group kept from the preview":
                 // Always keep on a group keeps only the sender it shows and drops that sender's other groups too.
-                digest = (await plans.ExcludeGroupAsync(plan.Id, news.Key, true, default))!.Digest;
+                edited = await plans.ExcludeGroupAsync(plan.Id, news.Key, true, default);
+                digest = edited!.Digest;
                 break;
             case "newsletter sender kept while the preview is open":
                 // Keeping the newsletter protects b1 as its neighbour; that isn't the owner skipping b1's sender.
-                await plans.KeepSenderAsync(alias, "n1", default);
+                setup.Add(await plans.KeepSenderAsync(alias, "n1", default));
                 var b2 = plan.Groups.Single(g => g.Subject == "Unrelated news");
-                digest = (await plans.ExcludeGroupAsync(plan.Id, b2.Key, false, default))!.Digest;
+                edited = await plans.ExcludeGroupAsync(plan.Id, b2.Key, false, default);
+                digest = edited!.Digest;
                 break;
             case "mail handled while the run is under way":
                 // Each write rechecks its message: mail handled after the first write starts is skipped.
@@ -377,7 +398,7 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
                     if (handled) return;
                     handled = true;
                     foreach (var id in new[] { "n1", "n2", "n3", "b1", "b2", "p1" }.Where(id => id != messageId))
-                        await test.Inbox.SetHandledAsync(alias, id, true, ct);
+                        setup.Add(await test.Inbox.SetHandledAsync(alias, id, true, ct));
                 };
                 break;
         }
@@ -388,6 +409,12 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
         // Assert
         Assert.Equal(6, plan.Included);
         Assert.Equal(3, news.Count);
+        Assert.All(setup, ok => Assert.True(ok));
+        if (newsKept)
+            Assert.IsType<CleanupPlanView>(edited);
+        if (state == "newsletter group kept from the preview")
+            Assert.All(edited!.Groups.Where(g => g.Sender.Contains("news@", StringComparison.OrdinalIgnoreCase)),
+                g => Assert.True(g.Excluded));
         Assert.Equal(writes, test.Provider.AttemptedWrites.Count);
         var finished = (await plans.GetAsync(plan.Id, default))!.Groups;
         Assert.Equal((writes, skipped), (finished.Sum(g => g.Moved), finished.Sum(g => g.Skipped)));
@@ -423,12 +450,17 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
         var bob = test.Bob.Mail.CleanupInstructions;
         const string text = "Archive newsletters\u0007after a week.";
         CleanupInstructionView? instruction = null;
+        var setup = new List<CleanupInstructionSaveResult>();
         if (saved is "then deleted by another owner" or "then the mailbox was disconnected")
-            instruction = (await store.SaveAsync(alias, "News", text, default)).Instruction;
+        {
+            var (setupResult, setupInstruction) = await store.SaveAsync(alias, "News", text, default);
+            setup.Add(setupResult);
+            instruction = setupInstruction;
+        }
         if (saved == "past the limit")
         {
             for (var i = 0; i < 20; i++)
-                await store.SaveAsync(alias, $"Rule {i}", $"Rule {i}.", default);
+                setup.Add((await store.SaveAsync(alias, $"Rule {i}", $"Rule {i}.", default)).Result);
         }
 
         // Act
@@ -446,6 +478,7 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
         var instructions = await store.ListAsync(alias, default);
 
         // Assert
+        Assert.All(setup, r => Assert.Equal(CleanupInstructionSaveResult.Saved, r));
         Assert.Equal(result, outcome);
         Assert.Equal(listed, instructions.Any(i => i.Text == "Archive newsletters after a week."));
         Assert.DoesNotContain(instructions, i => i.Text.Contains('\u0007', StringComparison.Ordinal));
@@ -619,7 +652,7 @@ public sealed class CleanupScenarioTests(PostgresFixture postgres)
         var job = await scope.Jobs.GetByIdAsync(preview.Plan.Id.ToString()) is not null;
         var status = Read(await scope.Mail.Operations.ConfirmReviewAsync(preview.Prepared,
             preview.Plan.MailboxAlias, dryRun: true), "status");
-        Assert.Equal(job, status == "confirmed-dry-run");
+        Assert.Equal(job ? "confirmed-dry-run" : "not-found", status);
         return job;
     }
 

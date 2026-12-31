@@ -79,36 +79,38 @@ public sealed class CleanupUnsubscribeScenarioTests(PostgresFixture postgres)
         var plan = await PreviewAsync(test, alias);
         var promo = Promo(plan);
         var plans = Plans(test);
-        var confirmed = plan;
+        CleanupPlanView? confirmed = plan;
+        CleanupPlanView? chosen = plan;
         CleanupPlanView? rejected = null;
+        var kept = true;
         switch (state)
         {
             case "chosen by another owner":
                 rejected = await test.Bob.Mail.CleanupPlans.SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default);
                 break;
             case "chosen, then its group skipped":
-                await plans.SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default);
-                confirmed = (await plans.ExcludeGroupAsync(plan.Id, promo.Key, false, default))!;
+                chosen = await plans.SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default);
+                confirmed = await plans.ExcludeGroupAsync(plan.Id, promo.Key, false, default);
                 // A skipped group can't be chosen again.
                 rejected = await plans.SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default);
                 break;
             case "chosen, then the preview expired":
-                confirmed = (await plans.SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default))!;
+                confirmed = await plans.SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default);
                 break;
             case "chosen, then its carrier's sender kept":
-                await plans.SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default);
+                chosen = await plans.SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default);
                 await using (var db = await test.Services.GetRequiredService<OwnerContexts>().CreateDbContextAsync(test.OwnerId))
                 {
                     await db.Database.ExecuteSqlAsync(
                         $"UPDATE mail.cleanup_plan_items SET \"GroupKey\" = {promo.Key} WHERE \"PlanId\" = {plan.Id} AND \"ProviderMessageId\" = 'n1'");
                 }
-                await plans.KeepSenderAsync(alias, "p1", default);
+                kept = await plans.KeepSenderAsync(alias, "p1", default);
+                confirmed = await plans.GetAsync(plan.Id, default);
                 // Once its carrier's sender is kept, the group can't be chosen again.
                 rejected = await plans.SetUnsubscribeSelectedAsync(alias, plan.Id, promo.Key, true, default);
-                confirmed = (await plans.GetAsync(plan.Id, default))!;
                 break;
         }
-        var job = await test.Orchestrator.QueueAsync(Apply(alias, plan, confirmed.Digest));
+        var job = await test.Orchestrator.QueueAsync(Apply(alias, plan, confirmed!.Digest));
         if (state == "chosen, then the preview expired")
             clock.Advance(TimeSpan.FromMinutes(11));
 
@@ -116,6 +118,9 @@ public sealed class CleanupUnsubscribeScenarioTests(PostgresFixture postgres)
         var outcome = await test.RunAsync(Guid.Parse(job.Id));
 
         // Assert
+        Assert.NotNull(chosen);
+        Assert.NotNull(confirmed);
+        Assert.True(kept);
         Assert.Null(rejected);
         if (state == "chosen, then its group skipped")
             Assert.Equal(0, confirmed.UnsubscribeSelected);

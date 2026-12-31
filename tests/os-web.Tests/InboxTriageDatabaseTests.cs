@@ -35,9 +35,9 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         test.Provider.Folders = _ => folders;
         var (alias, _) = await test.ConnectAsync(test.OwnerId, "graph", "mail");
         var run = new Harness(test, alias);
-        await run.EnableAsync();
+        var enabled = await run.EnableAsync();
         var selection = test.Alice.Mail.FolderSelection;
-        await selection.SetWatchedAsync(alias, "receipts", true, default);
+        var watched = await selection.SetWatchedAsync(alias, "receipts", true, default);
         folders.Add("receipts", InboxDatabaseTest.Message("a", "Review report"));
         await run.SyncAsync(true);
         await run.QueueAsync();
@@ -51,6 +51,8 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         var unwatched = await selection.SetWatchedAsync(alias, "receipts", false, default);
 
         // Assert
+        Assert.True(enabled);
+        Assert.Equal(MailFolderWatchResult.Saved, watched);
         var message = Assert.Single(today.NeedsYou.Messages);
         Assert.Equal(("a", "Receipts"), (message.MessageId, message.FolderName));
         var entry = Assert.Single(Assert.IsType<InboxBriefing>(briefing).Messages);
@@ -122,6 +124,7 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
             return true;
         }, () => Task.CompletedTask);
         var saved = Assert.IsType<InboxBriefing>(await run.Briefs.ReadAsync(alias, default));
+        var needsYouAfterBriefing = (await test.Inbox.GetTodayAsync(default)).NeedsYou.Messages;
         var dismissFyi = await test.Inbox.DismissAsync(alias, "b", saved.Messages.Single(m => m.Id == "b").ContentVersion,
             InboxDisposition.NotForMe, default);
 
@@ -153,7 +156,7 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         Assert.True(saved.Messages.Single(m => m.Id == "a").Actions[0].Done);
         Assert.Equal(BriefingSection.Fyi, saved.Messages.Single(m => m.Id == "b").Section);
         Assert.Equal(BriefingSection.Junk, saved.Messages.Single(m => m.Id == "c").Section);
-        Assert.DoesNotContain((await test.Inbox.GetTodayAsync(default)).NeedsYou.Messages, m => m.MessageId == "b");
+        Assert.DoesNotContain(needsYouAfterBriefing, m => m.MessageId == "b");
         Assert.Null(dismissFyi);
         Assert.Equal(BriefingSection.Fyi, (await run.Briefs.ReadAsync(alias, default))!.Messages.Single(m => m.Id == "b").Section);
         var digest = Assert.IsType<InboxDigestSummary>(await run.Briefs.ReadDigestAsync(alias, default));
@@ -226,7 +229,7 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
         var (alias, _) = await test.ConnectAsync(test.OwnerId, "graph", "mail");
         var run = new Harness(test, alias);
-        await run.EnableAsync();
+        var enabled = await run.EnableAsync();
         var grant = (await run.StatusAsync()).GrantRevision;
         await run.SyncAsync(true, InboxDatabaseTest.Message("a", "First"));
         await run.QueueAsync();
@@ -242,6 +245,7 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         var failure = await Record.ExceptionAsync(() => run.RunAsync(job, new Reader(_ => [Message("a", "Review report")]), agent));
 
         // Assert
+        Assert.True(enabled);
         Assert.True(revoked);
         Assert.Equal("triage_superseded", Assert.IsType<JobFailedException>(failure).ErrorCode);
         Assert.Single(agent.Runs);
@@ -292,7 +296,7 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         var blocked = await Record.ExceptionAsync(() => run.RunAsync(stale,
             new Reader(_ => throw new InvalidOperationException("An old consent must not read mail.")), new FakeAIAgent()));
         var failure = Assert.IsType<JobFailedException>(blocked);
-        await FinishAsync(test, stale, WorkItemStatus.Failed, failure.UserMessage!, failure.ErrorCode, null, TimeSpan.Zero, default);
+        var finished = await FinishAsync(test, stale, WorkItemStatus.Failed, failure.UserMessage!, failure.ErrorCode, null, TimeSpan.Zero, default);
         var retry = await run.Queue.RetryAsync(stale.Id, default);
         var beforeSync = await run.QueueErrorAsync();
         await run.SyncAsync(true);
@@ -302,6 +306,7 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         // Assert
         Assert.Equal("triage_superseded", failure.ErrorCode);
         Assert.NotNull(failure.UserMessage);
+        Assert.True(finished);
         Assert.Null(retry);
         Assert.Equal(Harness.NotDue, beforeSync);
         Assert.NotEqual(stale.Id, renewedJob.Id);
@@ -315,11 +320,11 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         await using var test = await InboxDatabaseTest.CreateAsync(postgres);
         var (alias, _) = await test.ConnectAsync(test.OwnerId, "graph", "mail");
         var run = new Harness(test, alias);
-        await run.EnableAsync();
+        var enabled = await run.EnableAsync();
         await run.SyncAsync(true, Enumerable.Range(0, 9).Select(i => InboxDatabaseTest.Message($"m{i}", "Review report")).ToArray());
         await run.QueueAsync();
         var failed = await run.ClaimAsync();
-        await FinishAsync(test, failed, WorkItemStatus.Reconnect, "Reconnect the mailbox.", "reconnect", null, TimeSpan.Zero, default);
+        var reconnect = await FinishAsync(test, failed, WorkItemStatus.Reconnect, "Reconnect the mailbox.", "reconnect", null, TimeSpan.Zero, default);
         var agent = new FakeAIAgent(Enumerable.Repeat<object>(NeedsReply, 10).ToArray());
         var reader = new Reader(thread => [Message(Assert.Single(thread.Targets).Id, "Review report")]);
 
@@ -332,6 +337,8 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
         var status = await run.StatusAsync();
 
         // Assert
+        Assert.True(enabled);
+        Assert.True(reconnect);
         Assert.Equal("Reconnect the mailbox.", failedError);
         Assert.Equal(Harness.NotDue, whileFailed);
         Assert.Equal(retry.Id, claimed.Id);
@@ -377,7 +384,7 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
     {
         var (alias, _) = await test.ConnectAsync(test.OwnerId, "graph", "mail");
         var run = new Harness(test, alias);
-        await run.EnableAsync();
+        Assert.True(await run.EnableAsync());
         await run.SyncAsync(true, InboxDatabaseTest.Message("a", "First"));
         await run.QueueAsync();
         await run.CompleteAsync(await run.ClaimAsync(), new Reader(_ => [Message("a", "Review report")]), new FakeAIAgent(NeedsReply));
@@ -451,8 +458,8 @@ public sealed class InboxTriageDatabaseTests(PostgresFixture postgres)
 
         public Task<JobSnapshot> QueueAsync() => Queue.EnqueueAsync(new(Guid.NewGuid().ToString("N"), "mail", "Automatic Inbox triage", Kind: MailJobKinds.TriageInbox, ConnectionAlias: alias), true, default);
 
-        /// <summary>Tries to queue a sweep and returns why it was refused, or null if it was queued.</summary>
-        public async Task<string?> QueueErrorAsync() => (await Record.ExceptionAsync(QueueAsync))?.Message;
+        /// <summary>Tries to queue a sweep and returns why it was refused, or null if it was queued or failed another way.</summary>
+        public async Task<string?> QueueErrorAsync() => (await Record.ExceptionAsync(QueueAsync) as InvalidOperationException)?.Message;
 
         public Task<JobSnapshot> ClaimAsync() => test.ClaimAsync();
 

@@ -230,7 +230,7 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
         var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice-gmail");
         await test.SeedAsync(test.OwnerId, alias, Message("a", "Invoice"), Message("b", "Lunch?"), Message("c", "Newsletter"),
             Message("s", "Sender changes"), Message("p", "Preview removed"), Message("k", "Unchanged"));
-        await test.Inbox.SetHandledAsync(alias, "a", true, default);
+        var handled = await test.Inbox.SetHandledAsync(alias, "a", true, default);
         await test.ClassifyAsync(test.OwnerId, alias, ("b", MailCategory.Reply, MailSuggestion.Keep), ("c", MailCategory.None, MailSuggestion.Archive),
             ("s", MailCategory.Reply, MailSuggestion.Keep), ("p", MailCategory.Reply, MailSuggestion.Keep), ("k", MailCategory.Verify, MailSuggestion.Keep));
         var before = (await test.Inbox.GetOverviewAsync(new InboxQuery(), default)).Messages.ToDictionary(m => m.MessageId);
@@ -248,6 +248,7 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
         var snapshot = Assert.Single((await test.SyncAsync(test.OwnerId, alias)).Result.Summaries).Value;
 
         // Assert
+        Assert.True(handled);
         Assert.Equal("1 new, 3 updated, 1 removed", delta);
         Assert.Equal(["a", "b", "d", "k", "p", "s"], messages.Keys.Order(StringComparer.Ordinal));
         Assert.NotNull(messages["a"].HandledAtUtc);
@@ -317,7 +318,7 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
         await test.ClassifyAsync(test.OwnerId, gmail, ("g1", MailCategory.Reply, MailSuggestion.Keep));
         var lastSync = (await test.Inbox.GetOverviewAsync(new InboxQuery(), default)).Mailboxes.Single(m => m.Alias == orphan).LastSuccessAtUtc;
         test.Provider.SetFailure(gmailMailbox, AccountProviderFailure.ReconnectRequired);
-        await Record.ExceptionAsync(() => test.SyncAsync(test.OwnerId, gmail));
+        var reconnectRequired = await Record.ExceptionAsync(() => test.SyncAsync(test.OwnerId, gmail));
         await using (var db = test.Factory.CreateDbContext())
         {
             await db.Database.ExecuteSqlAsync($"""DELETE FROM google.accounts WHERE "OwnerId" = {test.OwnerId} AND "Alias" = {orphan}""");
@@ -329,6 +330,7 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
         var list = await source.ListRecentThreadsAsync(new MessageThreadQuery(), default);
 
         // Assert
+        Assert.IsType<JobReconnectException>(reconnectRequired);
         Assert.Equal([("Gmail", true, MessageConnectionState.NeedsReconnect, 1), ("Re: Plan", false, MessageConnectionState.Connected, 2),
                 ("Solo", false, MessageConnectionState.Connected, 1), ("Saved before disconnecting", false, MessageConnectionState.Disconnected, 1)],
             list.Threads.Select(t => (t.Subject, t.NeedsYou, t.Connection.State, t.Messages.Count)));
@@ -447,7 +449,7 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
         await using var test = await CreateAsync(postgres);
         var (alias, mailbox) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Graph, "alice-outlook");
         await test.SeedAsync(test.OwnerId, alias, Message("a", "Old note"), Message("b", "Contract to sign"), Message("c", "Sale today only"));
-        await test.Inbox.SetHandledAsync(alias, "a", true, default);
+        var handled = await test.Inbox.SetHandledAsync(alias, "a", true, default);
         var content = test.Alice.Mail.Content;
         var classifications = test.Alice.Mail.Classifications;
 
@@ -475,6 +477,7 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
         await classifications.SaveAsync(alias, [new(stale.Id, stale.Subject, MailCategory.Reply, "Stale.")], default);
 
         // Assert
+        Assert.True(handled);
         Assert.Equal(["Sale today only", "Contract to sign"], read.Select(m => m.Subject));
         Assert.Equal("Preview of Contract to sign", read[1].Body);
         Assert.Equal((InboxGroup.NeedsYou, "Take action", "Check this\uFFFD"), (messages["b"].Group, messages["b"].StatusLabel, messages["b"].Rationale));
@@ -570,7 +573,7 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
         var otherKind = await DueAsync(CalendarJobKinds.SyncCalendar, recent);
         // One that asked for a reconnect isn't due until the owner reconnects.
         test.Provider.SetFailure(aliceMailbox, AccountProviderFailure.ReconnectRequired);
-        await Record.ExceptionAsync(() => test.RunAsync(Guid.Parse(alice.Id)));
+        var reconnectRequest = await Record.ExceptionAsync(() => test.RunAsync(Guid.Parse(alice.Id)));
         var afterReconnectRequest = await DueAsync(MailJobKinds.SyncInbox, DateTimeOffset.UtcNow.AddMinutes(1));
         // A sync queued within the interval isn't due until the interval passes.
         await test.SyncAsync(test.OtherOwnerId, bobAlias);
@@ -581,6 +584,7 @@ public sealed class InboxStoreScenarioTests(PostgresFixture postgres)
         Assert.Equal(both, initially);
         Assert.Equal([(test.OtherOwnerId, bobAlias)], whileQueued);
         Assert.Equal(both, otherKind);
+        Assert.IsType<JobReconnectException>(reconnectRequest);
         Assert.Equal([(test.OtherOwnerId, bobAlias)], afterReconnectRequest);
         Assert.Empty(withinInterval);
         Assert.Equal([(test.OtherOwnerId, bobAlias)], afterInterval);
