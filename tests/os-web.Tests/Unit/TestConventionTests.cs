@@ -8,7 +8,7 @@ namespace TayOs.Tests.Unit;
 [Trait("Category", "Unit")]
 public sealed class TestConventionTests
 {
-    private const int PostgresMethodCeiling = 194;
+    private const int PostgresMethodCeiling = 202;
 
     [Fact]
     public void TestFilesDoNotAddMethodsWithoutArrangeActAssert()

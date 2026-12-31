@@ -9,6 +9,26 @@ namespace TayOs.Tests.Unit;
 public sealed class PrivateAgentTreeTests
 {
     [Fact]
+    public async Task APrivateDraftCannotPinAnUnregisteredBuiltInRevision()
+    {
+        // Arrange
+        await using var host = new AgentUnitHost().Build();
+        await using var user = await host.OpenUserAsync();
+        var agents = user.Agents.PrivateAgents;
+        var draft = new PrivateAgentDraft(null, null, "Root", "Delegate.", [])
+        {
+            Subagents = [new("helper", "Helps the lead.", AgentUnitHost.Agent.Id, "removed")]
+        };
+
+        // Act
+        var error = await Record.ExceptionAsync(() => agents.SaveAsync(draft, default));
+
+        // Assert
+        Assert.Contains("built-in version", Assert.IsType<PrivateAgentException>(error).Message);
+        Assert.Empty((await agents.LoadAsync(default)).Agents);
+    }
+
+    [Fact]
     public async Task PinningAnAgentThatPinsAnEarlierRevisionOfItselfIsRejectedAsACycle()
     {
         // Arrange

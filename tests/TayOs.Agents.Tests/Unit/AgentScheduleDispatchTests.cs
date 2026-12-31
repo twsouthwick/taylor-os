@@ -10,6 +10,84 @@ public sealed class AgentScheduleDispatchTests
     private static readonly BuiltInAgentDefinition FeedAgent = new("test.scheduled", "1", "Scheduled read", "Synthetic agent.",
         "Read the feed.", [new(TestAgentTools.Feed, true)]);
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task APausedScheduleOrOneEnabledAtTheTickDoesNotDispatchThatTick(bool enableAtTick)
+    {
+        // Arrange
+        var test = new AgentUnitHost();
+        await using var host = test.Build();
+        var (user, jobs) = await OpenAsync(test, host);
+        var schedules = user.Agents.Schedules;
+        await schedules.SaveAsync(new(null, null, AgentUnitHost.AgentKey, "0 9 * * *", "America/Los_Angeles",
+            new Dictionary<string, string>()), default);
+        var draft = (await schedules.LoadAsync(default)).Schedules.Single().Draft;
+        test.Time.Advance(TimeSpan.FromMinutes(5));
+        if (enableAtTick)
+        {
+            await schedules.EnableAsync(draft.Id!.Value, draft.Revision!.Value, true, default);
+        }
+
+        // Act
+        await host.Services.GetRequiredService<IScheduledWork>().RunOnceAsync(default);
+
+        // Assert
+        Assert.Empty(jobs.Requests);
+        var schedule = Assert.Single((await schedules.LoadAsync(default)).Schedules);
+        Assert.Equal(enableAtTick, schedule.Enabled);
+        Assert.Null(schedule.LastRunId);
+        if (enableAtTick)
+        {
+            Assert.Equal("Tue 2026-12-22 09:00 (UTC-08:00)", schedule.Upcoming[0]);
+        }
+    }
+
+    [Fact]
+    public async Task DispatchPausesAnEnabledScheduleWithUnreadableSavedSettings()
+    {
+        // Arrange
+        var test = new AgentUnitHost();
+        await using var host = test.Build();
+        var (user, jobs) = await OpenAsync(test, host);
+        var enabled = await EnableAsync(user, AgentUnitHost.AgentKey);
+        await test.Schedules.UpdateAsync(user, enabled.Draft.Id!.Value, row => row with
+        {
+            ProtectedConfiguration = "unreadable"
+        }, default);
+        test.Time.Advance(TimeSpan.FromMinutes(1));
+
+        // Act
+        await host.Services.GetRequiredService<IScheduledWork>().RunOnceAsync(default);
+
+        // Assert
+        var schedule = Assert.Single((await user.Agents.Schedules.LoadAsync(default)).Schedules);
+        Assert.False(schedule.Enabled);
+        Assert.Contains("Paused because this schedule's saved settings couldn't be read", schedule.Error);
+        Assert.Empty(jobs.Requests);
+    }
+
+    [Fact]
+    public async Task RemovingAScheduleKeepsItsDispatchedRun()
+    {
+        // Arrange
+        var test = new AgentUnitHost();
+        await using var host = test.Build();
+        var (user, jobs) = await OpenAsync(test, host);
+        var schedule = await EnableAsync(user, AgentUnitHost.AgentKey);
+        test.Time.Advance(TimeSpan.FromMinutes(1));
+        await host.Services.GetRequiredService<IScheduledWork>().RunOnceAsync(default);
+        var run = jobs.Queued.Single();
+        var schedules = user.Agents.Schedules;
+
+        // Act
+        await schedules.RemoveAsync(schedule.Draft.Id!.Value, schedule.Draft.Revision!.Value, default);
+
+        // Assert
+        Assert.Empty((await schedules.LoadAsync(default)).Schedules);
+        Assert.Equal(run, Assert.Single((await user.Agents.History.ListAsync(null, default)).Runs).Id);
+    }
+
     [Fact]
     public async Task ADueScheduleQueuesOneScheduledRunOfItsAgent()
     {
