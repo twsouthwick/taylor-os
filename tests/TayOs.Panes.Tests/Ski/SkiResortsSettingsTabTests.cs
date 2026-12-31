@@ -17,28 +17,72 @@ public sealed class SkiResortsSettingsTabTests
     private static readonly SkiPlaceResult Skykomish = new(5, "Skykomish", "Washington, United States", 47.71, -121.36, 315);
 
     [Fact]
-    public async Task SearchingChoosingAndNamingAResortSavesTheChosenPlaceUnderTheOwnersName()
+    public async Task AnEmptySavedResortListExplainsTheLimit()
     {
+        // Arrange
+        await using var context = CreateContext(new SkiInputsFake());
+
+        // Act
+        var tab = context.Render<SkiResortsSettingsTab>();
+
+        // Assert
+        Assert.Contains("No saved ski resorts yet.", tab.Find("[data-state=ski-saved-empty]").TextContent);
+        Assert.Contains("Save up to 12 ski resorts", tab.Markup);
+    }
+
+    [Fact]
+    public async Task SearchingShowsMatchingPlacesWithoutSavingAResort()
+    {
+        // Arrange
         var inputs = new SkiInputsFake();
         inputs.Places.Add(Skykomish);
         await using var context = CreateContext(inputs);
         var tab = context.Render<SkiResortsSettingsTab>();
-
-        Assert.Contains("No saved ski resorts yet.", tab.Find("[data-state=ski-saved-empty]").TextContent);
-        Assert.Contains("Save up to 12 ski resorts", tab.Markup);
         await tab.Find("#ski-query").InputAsync(" skykomish ");
+
+        // Act
         await tab.Find("form").SubmitAsync();
 
+        // Assert
         Assert.Equal(["skykomish"], inputs.Queries);
         Assert.Contains("Washington, United States", tab.Find("[aria-labelledby=ski-results-title]").TextContent);
         Assert.Empty(inputs.Saved);
+    }
 
+    [Fact]
+    public async Task ChoosingAPlacePrefillsItsName()
+    {
+        // Arrange
+        var inputs = new SkiInputsFake();
+        inputs.Places.Add(Skykomish);
+        await using var context = CreateContext(inputs);
+        var tab = context.Render<SkiResortsSettingsTab>();
+        await SearchForSkykomishAsync(tab);
+
+        // Act
         await tab.Find("button[aria-label='Choose Skykomish, Washington, United States']").ClickAsync(new());
+
+        // Assert
         Assert.Equal("Skykomish", tab.Find("#ski-add-name").GetAttribute("value"));
+    }
+
+    [Fact]
+    public async Task SavingAChosenPlaceUsesTheOwnersResortNameAndConditionsLink()
+    {
+        // Arrange
+        var inputs = new SkiInputsFake();
+        inputs.Places.Add(Skykomish);
+        await using var context = CreateContext(inputs);
+        var tab = context.Render<SkiResortsSettingsTab>();
+        await SearchForSkykomishAsync(tab);
+        await tab.Find("button[aria-label='Choose Skykomish, Washington, United States']").ClickAsync(new());
         await tab.Find("#ski-add-name").InputAsync("Stevens Pass");
         await tab.Find("#ski-add-link").InputAsync("https://www.stevenspass.com/conditions");
+
+        // Act
         await tab.Find("form").SubmitAsync();
 
+        // Assert
         var saved = Assert.Single(inputs.Saved);
         Assert.Equal(("Stevens Pass", 47.71, -121.36, (double?)315, new Uri("https://www.stevenspass.com/conditions")),
             (saved.Name, saved.Latitude, saved.Longitude, saved.Elevation, saved.Link));
@@ -51,6 +95,7 @@ public sealed class SkiResortsSettingsTabTests
     [Fact]
     public async Task ChooserSaveReturnsTheNewlySavedResortEvenWhenTwoResortsHaveTheSameName()
     {
+        // Arrange
         var inputs = new SkiInputsFake();
         inputs.Places.Add(Skykomish);
         inputs.Saved.Add(new(1, "Skykomish", 47.71, -121.36, 315, null));
@@ -63,11 +108,13 @@ public sealed class SkiResortsSettingsTabTests
                 ConnectionAdded = EventCallback.Factory.Create<ConnectionAddResult>(this, saved => result = saved),
             }));
 
-        await tab.Find("#ski-query").InputAsync("Skykomish");
-        await tab.Find("form").SubmitAsync();
+        await SearchForSkykomishAsync(tab);
         await tab.Find("button[aria-label='Choose Skykomish, Washington, United States']").ClickAsync(new());
+
+        // Act
         await tab.Find("form").SubmitAsync();
 
+        // Assert
         Assert.Equal(new ConnectionAddResult(ConnectionRoutes.Item(new SkiConnections().Id, "100"), "Saved Skykomish."), result);
     }
 
@@ -77,42 +124,69 @@ public sealed class SkiResortsSettingsTabTests
     [InlineData("Stevens Pass", "stevenspass.com", "Enter a full link that starts with https://")]
     public async Task TheFormRejectsAnEmptyNameAndANonHttpsLinkWithoutSaving(string name, string link, string error)
     {
+        // Arrange
         var inputs = new SkiInputsFake();
         inputs.Places.Add(Skykomish);
         await using var context = CreateContext(inputs);
         var tab = context.Render<SkiResortsSettingsTab>();
-        await tab.Find("#ski-query").InputAsync("Skykomish");
-        await tab.Find("form").SubmitAsync();
+        await SearchForSkykomishAsync(tab);
         await tab.Find("button[aria-label='Choose Skykomish, Washington, United States']").ClickAsync(new());
-
         await tab.Find("#ski-add-name").InputAsync(name);
         await tab.Find("#ski-add-link").InputAsync(link);
+
+        // Act
         await tab.Find("form").SubmitAsync();
 
+        // Assert
         Assert.Contains(error, tab.Find("[role=alert]").TextContent);
         Assert.Empty(inputs.Saved);
         Assert.Equal(link, tab.Find("#ski-add-link").GetAttribute("value"));
     }
 
     [Fact]
-    public async Task SavedResortsCanBeRenamedAndRemoved()
+    public async Task SavedResortsShowTheirCountAndTheLimit()
     {
-        var inputs = new SkiInputsFake();
-        inputs.Saved.AddRange([new(1, "Skykomish", 47.71, -121.36, 315, null), new(2, "Crystal Mountain", 46.93, -121.47, null, null)]);
-        await using var context = CreateContext(inputs);
+        // Arrange
+        await using var context = CreateContext(TwoSavedResorts());
+
+        // Act
         var tab = context.Render<SkiResortsSettingsTab>();
 
+        // Assert
         Assert.Contains("Saved resorts (2 of 12)", tab.Markup);
+    }
+
+    [Fact]
+    public async Task RenamingASavedResortTrimsTheNameAndLeavesTheOtherResortAlone()
+    {
+        // Arrange
+        var inputs = TwoSavedResorts();
+        await using var context = CreateContext(inputs);
+        var tab = context.Render<SkiResortsSettingsTab>();
         await tab.Find("button[aria-label='Rename Skykomish']").ClickAsync(new());
         await tab.Find("#ski-rename-name").InputAsync("  Stevens Pass ");
+
+        // Act
         await tab.FindAll("form").Single(form => form.QuerySelector("#ski-rename-name") is not null).SubmitAsync();
 
+        // Assert
         Assert.Equal(["Stevens Pass", "Crystal Mountain"], inputs.Saved.Select(resort => resort.Name));
         Assert.Contains("Renamed to Stevens Pass.", tab.Find("[data-state=ski-write-notice]").TextContent);
         Assert.Empty(tab.FindAll("#ski-rename-name"));
+    }
 
+    [Fact]
+    public async Task RemovingASavedResortUpdatesTheListAndShowsANotice()
+    {
+        // Arrange
+        var inputs = TwoSavedResorts();
+        await using var context = CreateContext(inputs);
+        var tab = context.Render<SkiResortsSettingsTab>();
+
+        // Act
         await tab.Find("button[aria-label='Remove Crystal Mountain']").ClickAsync(new());
 
+        // Assert
         Assert.Equal([2L], inputs.Removed);
         Assert.Contains("Removed Crystal Mountain.", tab.Find("[data-state=ski-write-notice]").TextContent);
         Assert.DoesNotContain("Crystal Mountain", tab.Find("[aria-labelledby=ski-saved-title]").TextContent);
@@ -143,12 +217,15 @@ public sealed class SkiResortsSettingsTabTests
     [Fact]
     public async Task WithoutPlaceSearchTheTabExplainsWhyResortsCantBeAddedButKeepsSavedOnes()
     {
+        // Arrange
         var inputs = new SkiInputsFake { Search = SkiPlaceSearchStatus.Unregistered };
         inputs.Saved.Add(new(1, "Stevens Pass", 47.71, -121.36, null, null));
         await using var context = CreateContext(inputs);
 
+        // Act
         var tab = context.Render<SkiResortsSettingsTab>();
 
+        // Assert
         Assert.Contains("Place search isn't available on this server", tab.Find("[data-state=ski-search-unregistered]").TextContent);
         Assert.Empty(tab.FindAll("#ski-query"));
         Assert.NotNull(tab.Find("button[aria-label='Remove Stevens Pass']"));
@@ -157,11 +234,14 @@ public sealed class SkiResortsSettingsTabTests
     [Fact]
     public async Task ATurnedOffSearchProviderLinksToConnections()
     {
+        // Arrange
         var inputs = new SkiInputsFake { Search = new("Open-Meteo", false) };
         await using var context = CreateContext(inputs);
 
+        // Act
         var tab = context.Render<SkiResortsSettingsTab>();
 
+        // Assert
         var off = tab.Find("[data-state=ski-search-off]");
         Assert.Contains("Check Open-Meteo", off.TextContent);
         Assert.Equal("./connections", off.QuerySelector("a")!.GetAttribute("href"));
@@ -187,6 +267,17 @@ public sealed class SkiResortsSettingsTabTests
             Assert.Single(tab.PaneControls().OfType<PaneStateControl>(), control => control.Id == "ski-search-error").Text);
         Assert.Equal("Skykomish", tab.ControlModel<SkiResortSearch, SkiSearchControl>().Query);
     }
+
+    private static async Task SearchForSkykomishAsync(IRenderedComponent<SkiResortsSettingsTab> tab)
+    {
+        await tab.Find("#ski-query").InputAsync("Skykomish");
+        await tab.Find("form").SubmitAsync();
+    }
+
+    private static SkiInputsFake TwoSavedResorts() => new()
+    {
+        Saved = { new(1, "Skykomish", 47.71, -121.36, 315, null), new(2, "Crystal Mountain", 46.93, -121.47, null, null) },
+    };
 
     private static BunitContext CreateContext(SkiInputsFake inputs)
     {

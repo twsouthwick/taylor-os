@@ -35,6 +35,7 @@ public sealed class TasksTabTests
     [Fact]
     public async Task RowsShowEachJobStateAndProgressWithoutActions()
     {
+        // Arrange
         await using var ui = new BunitContext();
         WorkItemProgress[] items =
         [
@@ -45,8 +46,10 @@ public sealed class TasksTabTests
             Job("reconnect", WorkItemStatus.Reconnect) with { ReplaySafe = true },
         ];
 
+        // Act
         var rendered = Render(ui, items);
 
+        // Assert
         Assert.Equal(
             [("Queued", "test · 0% complete"), ("Running", "test · 40% complete"), ("Completed", "test · 100% complete"),
              ("Failed", "test · 0% complete"), ("Reconnect", "test · 0% complete")],
@@ -216,9 +219,9 @@ public sealed class TasksTabTests
 
         // Act
         reads.Late.SetResult(reads.First);
+        controller.WaitForState(() => controller.RenderCount > renderCount);
 
         // Assert
-        controller.WaitForState(() => controller.RenderCount > renderCount);
         Assert.Equal(reads.Saved.Title, tab.DetailHeading().TextContent);
     }
 
@@ -258,6 +261,7 @@ public sealed class TasksTabTests
     [Fact]
     public async Task DetailShowsMessageStepsSummariesAndRecommendations()
     {
+        // Arrange
         await using var ui = new BunitContext();
         var item = Job("r1", WorkItemStatus.Running) with
         {
@@ -268,8 +272,10 @@ public sealed class TasksTabTests
         };
         var rendered = Render(ui, [item]);
 
+        // Act
         await rendered.Find(".job-row").ClickAsync(new());
 
+        // Assert
         Assert.Equal("Message r1", rendered.Find(".job-detail__message").TextContent);
         Assert.Equal("3 succeeded · 1 failed", rendered.Find(".job-detail__steps").TextContent);
         Assert.Equal("12 messages synced", rendered.Find("[aria-label=Summaries] li").TextContent);
@@ -277,98 +283,149 @@ public sealed class TasksTabTests
     }
 
     [Fact]
-    public async Task DetailShowsSavedCardsInPlaceOfTheirListsAndFallsBackForInvalidCards()
+    public async Task SelectingAJobShowsItsSavedCardsAndFallsBackForRecommendationsWithoutValidCards()
     {
+        // Arrange
         await using var ui = new BunitContext();
-        var item = Job("r1", WorkItemStatus.Completed) with
-        {
-            Summaries = [new TabSummary("s1", "Inbox", "12 messages synced")],
-            Recommendations =
-            [
-                new RecommendationItem("rec1", "Archive", "5 newsletters") { CardJson = JobCards.Json("Archive") },
-                new RecommendationItem("rec2", "Reply", "Confirm the date") { CardJson = JobCards.Invalid },
-                new RecommendationItem("rec3", "Review", "Saved before cards"),
-            ],
-            ResultCardJson = JobCards.Json("Synced"),
-        };
-        var rendered = Render(ui, [item]);
+        var rendered = Render(ui, [JobWithSavedCards()]);
 
+        // Act
         await rendered.Find(".job-row").ClickAsync(new());
 
+        // Assert
         Assert.Empty(rendered.FindAll("[aria-label=Summaries]"));
         Assert.Equal("Synced", rendered.Find("[aria-label=Result] .adaptive-card h3").TextContent);
         var recommendations = rendered.FindAll("[aria-label=Recommendations] li");
         Assert.Contains("Archive", recommendations[0].QuerySelector(".adaptive-card")!.TextContent);
         Assert.Equal(["Reply: Confirm the date", "Review: Saved before cards"], recommendations.Skip(1).Select(li => li.TextContent));
         // Without a registered handler, submit actions stay disabled.
-        Assert.All(rendered.FindAll(".card-actions button"), button => Assert.True(button.HasAttribute("disabled")));
+        var buttons = rendered.FindAll(".card-actions button");
+        Assert.NotEmpty(buttons);
+        Assert.All(buttons, button => Assert.True(button.HasAttribute("disabled")));
+    }
 
+    [Fact]
+    public async Task UpdatingASelectedJobWithAnInvalidResultCardRestoresItsSummaries()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
+        var item = JobWithSavedCards();
+        var rendered = Render(ui, [item]);
+        await rendered.Find(".job-row").ClickAsync(new());
+
+        // Act
         rendered.Render(parameters => parameters.Add(tab => tab.Context,
             new PaneViewContext([item with { ResultCardJson = JobCards.Invalid }], null, default, default)));
+
+        // Assert
         Assert.Equal("12 messages synced", rendered.Find("[aria-label=Summaries] li").TextContent);
         Assert.Empty(rendered.FindAll("[aria-label=Result]"));
     }
 
     [Fact]
-    public async Task DetailCardActionsRunOnlyThroughTheRegisteredVerbHandler()
+    public async Task SelectingAJobDisablesCardActionsWithoutARegisteredVerbHandler()
     {
-        var owner = Guid.NewGuid();
+        // Arrange
         await using var ui = new BunitContext();
-        var handler = JobCards.AddHandler(ui, owner);
-        ui.Services.AddSingleton<IOwnerChanges>(new FakeOwnerChanges(owner));
-        ui.AddCurrentUser();
-        var item = Job("r1", WorkItemStatus.Completed) with
-        {
-            Recommendations =
-            [
-                new RecommendationItem("rec1", "Archive", "5 newsletters") { CardJson = JobCards.Json("Archive") },
-                new RecommendationItem("rec2", "Delete", "Old mail") { CardJson = JobCards.Json("Delete", "test.unregistered") },
-            ],
-        };
-        var rendered = Render(ui, new PaneViewContext([item], null, default, default, OwnerId: owner));
+        var (rendered, _) = RenderJobWithCardActions(ui);
+
+        // Act
         await rendered.Find(".job-row").ClickAsync(new());
 
+        // Assert
         Assert.True(rendered.FindAll(".card-actions button")[1].HasAttribute("disabled"));
+    }
+
+    [Fact]
+    public async Task SubmittingACardActionRunsTheRegisteredVerbHandler()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
+        var (rendered, handler) = RenderJobWithCardActions(ui);
+        await rendered.Find(".job-row").ClickAsync(new());
+
+        // Act
         await rendered.FindAll(".card-actions button")[0].ClickAsync(new());
 
+        // Assert
         var request = Assert.Single(handler.Requests);
         Assert.Equal((JobCards.Verb, "Archive"), (request.Verb, request.Data["id"]));
         Assert.Equal("Followed up on Archive", rendered.Find(".card-action-status").TextContent);
     }
 
     [Fact]
+    public async Task RenderingTheListWithoutASelectionDoesNotReadJobLogs()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
+        var logs = new JobLogReads();
+
+        // Act
+        Render(ui, logs.Context);
+
+        // Assert
+        Assert.Empty(logs.Reads);
+    }
+
+    [Fact]
+    public async Task SelectingAJobReadsAndShowsItsLogEntries()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
+        var logs = new JobLogReads();
+        var rendered = Render(ui, logs.Context);
+
+        // Act
+        await rendered.FindAll(".job-row")[0].ClickAsync(new());
+
+        // Assert
+        Assert.Contains("Started.", rendered.Find("[role=log]").TextContent);
+        Assert.All(logs.Reads, id => Assert.Equal(logs.Running.Id, id));
+    }
+
+    [Fact]
     public async Task SelectedJobShowsNewLogEntriesEvenWhenItsProgressHasNotChanged()
     {
+        // Arrange
         await using var ui = new BunitContext();
-        var running = Job("running", WorkItemStatus.Running);
-        var other = Job("other", WorkItemStatus.Failed);
-        var entries = new List<JobLogEntry> { new(running.UpdatedAt, 1, "Information", "Started.") };
-        var reads = new List<string>();
-        var context = new PaneViewContext([running, other], null, default, default, ReadJobLog: (id, _) =>
-        {
-            reads.Add(id);
-            return Task.FromResult<IReadOnlyList<JobLogEntry>?>(id == running.Id ? entries.ToArray() : []);
-        });
-        var rendered = Render(ui, context);
-
-        Assert.Empty(reads);
+        var logs = new JobLogReads();
+        var rendered = Render(ui, logs.Context);
         await rendered.FindAll(".job-row")[0].ClickAsync(new());
-        Assert.Contains("Started.", rendered.Find("[role=log]").TextContent);
+        logs.Entries.Add(new(logs.Running.UpdatedAt, 1, "Warning", "Microsoft returned HTTP 503."));
 
-        entries.Add(new(running.UpdatedAt, 1, "Warning", "Microsoft returned HTTP 503."));
-        rendered.Render(parameters => parameters.Add(tab => tab.Context, context with { WorkItems = [running, other] }));
+        // Act
+        rendered.Render(parameters => parameters.Add(tab => tab.Context,
+            logs.Context with { WorkItems = [logs.Running, logs.Other] }));
+
+        // Assert
         Assert.Contains("Microsoft returned HTTP 503.", rendered.Find("[role=log]").TextContent);
-        Assert.All(reads, id => Assert.Equal(running.Id, id));
+        Assert.All(logs.Reads, id => Assert.Equal(logs.Running.Id, id));
+    }
 
+    [Fact]
+    public async Task SelectingAnotherJobReplacesThePreviousLogWithTheNewJobsEmptyState()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
+        var logs = new JobLogReads();
+        var rendered = Render(ui, logs.Context);
+        await rendered.FindAll(".job-row")[0].ClickAsync(new());
+
+        // Act
         await rendered.FindAll(".job-row")[1].ClickAsync(new());
-        Assert.Equal(other.Id, reads[^1]);
+
+        // Assert
+        Assert.Equal(logs.Other.Id, logs.Reads[^1]);
         Assert.Empty(rendered.FindAll("[role=log]"));
         Assert.Contains("No recent log entries.", rendered.Find(".job-log").TextContent);
     }
 
-    [Fact]
-    public async Task SelectedJobRereadsItsLogWhenTheOwnersJobsChange()
+    [Theory]
+    [InlineData(true, "Microsoft returned HTTP 503.")]
+    [InlineData(false, "HTTP 503")]
+    public async Task ASelectedJobRereadsItsLogOnlyForItsOwnOwnersJobsChanges(bool forOwner, string logText)
     {
+        // Arrange
         var owner = Guid.NewGuid();
         var changes = new FakeOwnerChanges(owner);
         await using var ui = new BunitContext();
@@ -382,30 +439,66 @@ public sealed class TasksTabTests
         await rendered.FindAll(".job-row")[0].ClickAsync(new());
 
         // A new log entry doesn't change the job's progress, so the dashboard doesn't re-render; the jobs topic still fires.
-        entries.Add(new(running.UpdatedAt, 1, "Warning", "Microsoft returned HTTP 503."));
-        await rendered.InvokeAsync(() => changes.Publish(Guid.NewGuid(), ChangeTopic.Jobs));
-        Assert.DoesNotContain("HTTP 503", rendered.Find("[role=log]").TextContent);
-        await rendered.InvokeAsync(() => changes.Publish(owner, ChangeTopic.Jobs));
-        Assert.Contains("Microsoft returned HTTP 503.", rendered.Find("[role=log]").TextContent);
+        const string message = "Microsoft returned HTTP 503.";
+        entries.Add(new(running.UpdatedAt, 1, "Warning", message));
+        var changedOwner = forOwner ? owner : Guid.NewGuid();
+
+        // Act
+        await rendered.InvokeAsync(() => changes.Publish(changedOwner, ChangeTopic.Jobs));
+
+        // Assert
+        Assert.Equal(forOwner, rendered.Find("[role=log]").TextContent.Contains(logText, StringComparison.Ordinal));
     }
 
     [Fact]
-    public async Task JobLogAnnouncesLoadingFailureAndRecovery()
+    public async Task JobLogAnnouncesLoadingWhileItsReadIsPending()
     {
+        // Arrange
+        await using var ui = new BunitContext();
+        var item = Job("running", WorkItemStatus.Running);
+        var pending = new TaskCompletionSource<IReadOnlyList<JobLogEntry>?>();
+
+        // Act
+        var rendered = RenderJobLog(ui, item, (_, ct) => pending.Task.WaitAsync(ct));
+
+        // Assert
+        Assert.Equal("Loading job log…", rendered.Find("[role=status]").TextContent);
+    }
+
+    [Fact]
+    public async Task JobLogAnnouncesWhenAPendingReadReturnsNoResult()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
+        var item = Job("running", WorkItemStatus.Running);
+        var pending = new TaskCompletionSource<IReadOnlyList<JobLogEntry>?>();
+        var rendered = RenderJobLog(ui, item, (_, _) => pending.Task);
+
+        // Act
+        pending.SetResult(null);
+
+        // Assert
+        rendered.WaitForAssertion(() => Assert.Equal("The job log is temporarily unavailable.", rendered.Find("[role=status]").TextContent));
+    }
+
+    [Fact]
+    public async Task JobLogAnnouncesRecoveryWhenTheNextReadSucceedsWithoutEntries()
+    {
+        // Arrange
         await using var ui = new BunitContext();
         var item = Job("running", WorkItemStatus.Running);
         var pending = new TaskCompletionSource<IReadOnlyList<JobLogEntry>?>();
         var reads = 0;
-        Task<IReadOnlyList<JobLogEntry>?> Read(string id, CancellationToken ct) => ++reads == 1
+        var rendered = RenderJobLog(ui, item, (_, _) => ++reads == 1
             ? pending.Task
-            : Task.FromResult<IReadOnlyList<JobLogEntry>?>([]);
-        var rendered = ui.Render<JobLog>(parameters => parameters.Add(log => log.Item, item).Add(log => log.Read, Read));
-
-        Assert.Equal("Loading job log…", rendered.Find("[role=status]").TextContent);
+            : Task.FromResult<IReadOnlyList<JobLogEntry>?>([]));
         pending.SetResult(null);
-        rendered.WaitForAssertion(() => Assert.Equal("The job log is temporarily unavailable.", rendered.Find("[role=status]").TextContent));
+        rendered.WaitForState(() => rendered.Find("[role=status]").TextContent == "The job log is temporarily unavailable.");
 
+        // Act
         rendered.Render(parameters => parameters.Add(log => log.Item, item));
+
+        // Assert
         Assert.Equal("Waiting for log entries…", rendered.Find("[role=status]").TextContent);
     }
 
@@ -536,18 +629,37 @@ public sealed class TasksTabTests
     }
 
     [Fact]
-    public async Task DescriptorKeepsTheLegacyPaneIdAndComposesQueueAsAControlPage()
+    public async Task DescriptorKeepsTheLegacyPaneIdAndQueueMetadata()
     {
+        // Arrange
         await using var ui = new BunitContext();
         ui.Services.AddPaneView<TasksPaneView>();
+        var manager = ui.Services.GetRequiredService<PaneViewManager>();
+        var context = new PaneViewContext([Job("r1", WorkItemStatus.Running)], null, default, default);
 
-        var tab = Assert.Single(ui.Services.GetRequiredService<PaneViewManager>()
-            .Compose(new PaneViewContext([Job("r1", WorkItemStatus.Running)], null, default, default)));
+        // Act
+        var tabs = manager.Compose(context);
 
+        // Assert
+        var tab = Assert.Single(tabs);
         Assert.Equal(("workstreams", "Queue", "✓"), (tab.Id, tab.Title, tab.Icon));
         Assert.Equal(PaneGroup.Manage, tab.Group);
-        var page = tab.ControlPage;
+    }
+
+    [Fact]
+    public async Task TheComposedQueuePageRendersItsJobs()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
+        ui.Services.AddPaneView<TasksPaneView>();
+        var page = ui.Services.GetRequiredService<PaneViewManager>()
+            .Compose(new PaneViewContext([Job("r1", WorkItemStatus.Running)], null, default, default))
+            .Single().ControlPage;
+
+        // Act
         var rendered = ui.Render(page.Content(page.Context));
+
+        // Assert
         Assert.Equal("Queue", rendered.Find("h2").TextContent.Trim());
         Assert.Equal("Job r1", Assert.Single(rendered.FindAll(".job-row__title")).TextContent);
     }
@@ -594,8 +706,60 @@ public sealed class TasksTabTests
         return (Render(ui, context), cancelled, retried);
     }
 
+    private static WorkItemProgress JobWithSavedCards() => Job("r1", WorkItemStatus.Completed) with
+    {
+        Summaries = [new TabSummary("s1", "Inbox", "12 messages synced")],
+        Recommendations =
+        [
+            new RecommendationItem("rec1", "Archive", "5 newsletters") { CardJson = JobCards.Json("Archive") },
+            new RecommendationItem("rec2", "Reply", "Confirm the date") { CardJson = JobCards.Invalid },
+            new RecommendationItem("rec3", "Review", "Saved before cards"),
+        ],
+        ResultCardJson = JobCards.Json("Synced"),
+    };
+
+    private static (IRenderedComponent<TasksTab> Rendered, JobCards.RecordingHandler Handler) RenderJobWithCardActions(BunitContext ui)
+    {
+        var owner = Guid.NewGuid();
+        var handler = JobCards.AddHandler(ui, owner);
+        ui.Services.AddSingleton<IOwnerChanges>(new FakeOwnerChanges(owner));
+        ui.AddCurrentUser();
+        var item = Job("r1", WorkItemStatus.Completed) with
+        {
+            Recommendations =
+            [
+                new RecommendationItem("rec1", "Archive", "5 newsletters") { CardJson = JobCards.Json("Archive") },
+                new RecommendationItem("rec2", "Delete", "Old mail") { CardJson = JobCards.Json("Delete", "test.unregistered") },
+            ],
+        };
+        return (Render(ui, new PaneViewContext([item], null, default, default, OwnerId: owner)), handler);
+    }
+
+    private static IRenderedComponent<JobLog> RenderJobLog(BunitContext ui, WorkItemProgress item,
+        Func<string, CancellationToken, Task<IReadOnlyList<JobLogEntry>?>> read) =>
+        ui.Render<JobLog>(parameters => parameters.Add(log => log.Item, item).Add(log => log.Read, read));
+
     private static string[] Titles(IRenderedComponent<TasksTab> rendered) =>
         rendered.FindAll(".job-row__title").Select(title => title.TextContent).ToArray();
+
+    private sealed class JobLogReads
+    {
+        public WorkItemProgress Running { get; } = Job("running", WorkItemStatus.Running);
+        public WorkItemProgress Other { get; } = Job("other", WorkItemStatus.Failed);
+        public List<JobLogEntry> Entries { get; }
+        public List<string> Reads { get; } = [];
+        public PaneViewContext Context { get; }
+
+        public JobLogReads()
+        {
+            Entries = [new(Running.UpdatedAt, 1, "Information", "Started.")];
+            Context = new([Running, Other], null, default, default, ReadJobLog: (id, _) =>
+            {
+                Reads.Add(id);
+                return Task.FromResult<IReadOnlyList<JobLogEntry>?>(id == Running.Id ? Entries.ToArray() : []);
+            });
+        }
+    }
 
     private sealed class DeepLinkReads
     {

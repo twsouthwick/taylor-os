@@ -180,49 +180,104 @@ public sealed class TasksTabTests
     }
 
     [Fact]
-    public async Task RefreshQueuesOnlyThatAccountAndOnlyTasksChangesReload()
+    public async Task RefreshQueuesOnlyTheSelectedAccount()
     {
+        // Arrange
+        var source = Source("work", "Work", TaskSourceStatus.Fresh, List("work"));
+        var personal = Source("personal", "Personal", TaskSourceStatus.Fresh, List("personal"));
+        using var ui = CreateContext(new Inputs(new([source, personal], [])), out _);
+        var tab = Render(ui);
+
+        // Act
+        await tab.Find("button[aria-label='Refresh tasks for Work']").ClickAsync(new());
+
+        // Assert
+        var call = Assert.Single(_jobs.ReceivedCalls());
+        var request = Assert.IsType<TabWorkRequest>(call.GetArguments()[0]);
+        Assert.Equal(TaskJobKinds.Refresh, request.Kind);
+        Assert.Equal("work", request.ConnectionAlias);
+    }
+
+    [Fact]
+    public void ARunningRefreshShowsProgressAndDisablesItsRefreshButton()
+    {
+        // Arrange
+        var source = Source("work", "Work", TaskSourceStatus.Fresh, List("work"));
+        using var ui = CreateContext(new Inputs(new([source], [])), out _);
+        var tab = Render(ui);
+        var refresh = new WorkItemProgress("refresh", "Tasks", "Refresh tasks", WorkItemStatus.Running, 0, "",
+            Now, [], [], TaskJobKinds.Refresh, "work");
+
+        // Act
+        SetProgress(tab, refresh);
+
+        // Assert
+        Assert.Contains("Refreshing tasks", tab.Find("[aria-label=Work] [role=status]").TextContent);
+        Assert.True(tab.Find("button[aria-label='Refresh tasks for Work']").HasAttribute("disabled"));
+    }
+
+    [Theory]
+    [InlineData(false, true, 1)]
+    [InlineData(true, false, 1)]
+    [InlineData(true, true, 2)]
+    public async Task OnlyTaskSourceChangesForTheCurrentOwnerReloadTheLists(bool tasksTopic, bool currentOwner, int expectedReads)
+    {
+        // Arrange
         var source = Source("work", "Work", TaskSourceStatus.Fresh, List("work"));
         var inputs = new Inputs(new([source], []));
         using var ui = CreateContext(inputs, out var changes);
         var tab = Render(ui);
-        await tab.Find("button[aria-label='Refresh tasks for Work']").ClickAsync(new());
-        await _jobs.Received(1).QueueAsync(Arg.Is<TabWorkRequest>(request =>
-            request.Kind == TaskJobKinds.Refresh && request.ConnectionAlias == "work"), Arg.Any<CancellationToken>());
-
-        tab.Render(parameters => parameters.Add(component => component.Context, View([
-            new("refresh", "Tasks", "Refresh tasks", WorkItemStatus.Running, 0, "", Now, [], [], TaskJobKinds.Refresh, "work")
-        ])));
-        Assert.Contains("Refreshing tasks", tab.Find("[aria-label=Work] [role=status]").TextContent);
-        Assert.True(tab.Find("button[aria-label='Refresh tasks for Work']").HasAttribute("disabled"));
-        await tab.InvokeAsync(() => changes.Publish(_owner, ChangeTopic.Jobs));
-        await tab.InvokeAsync(() => changes.Publish(Guid.NewGuid(), TaskChangeTopics.Sources("work")));
-        Assert.Equal(1, inputs.Reads);
-
         inputs.Data = new([source with { Status = TaskSourceStatus.Reconnect, Lists = [] }], []);
-        await tab.InvokeAsync(() => changes.Publish(_owner, TaskChangeTopics.Sources("work")));
-        tab.WaitForAssertion(() => Assert.Equal(2, inputs.Reads));
-        Assert.Empty(tab.FindAll("[data-state=tasks-empty]"));
+        var topic = tasksTopic ? TaskChangeTopics.Sources("work") : ChangeTopic.Jobs;
+        var owner = currentOwner ? _owner : Guid.NewGuid();
+
+        // Act
+        await tab.InvokeAsync(() => changes.Publish(owner, topic));
+
+        // Assert
+        tab.WaitForAssertion(() =>
+        {
+            Assert.Equal(expectedReads, inputs.Reads);
+            Assert.Equal(expectedReads == 1 ? 1 : 0, tab.FindAll("[data-state=tasks-empty]").Count);
+        });
     }
 
     [Fact]
-    public async Task CreateKeepsItsDraftAcrossReloadsAndDoesNotReplayAnUnconfirmedWrite()
+    public async Task ANewTaskDraftKeepsItsTitleAcrossSourceReloads()
     {
+        // Arrange
         var source = Writable(List("work"));
         var inputs = new Inputs(new([source], []));
         using var ui = CreateContext(inputs, out var changes);
         var tab = Render(ui);
-        var queued = CaptureWrites();
+        FillNewTaskDraft(tab);
 
-        Button(tab, "New task").Click();
-        tab.Find("#task-editor-name").Input("Send synthetic quote");
-        tab.Find("#task-editor-notes").Input("Ask about terms.");
-        tab.Find("#task-editor-due").Change("2026-12-31");
+        // Act
         await tab.InvokeAsync(() => changes.Publish(_owner, TaskChangeTopics.Sources("work")));
-        tab.WaitForAssertion(() => Assert.Equal(2, inputs.Reads));
+
+        // Assert
+        tab.WaitForState(() => inputs.Reads == 2);
         Assert.Equal("Send synthetic quote", tab.Find("#task-editor-name").GetAttribute("value"));
+    }
+
+    [Fact]
+    public async Task SubmittingANewTaskQueuesTheDraftInItsSelectedListAfterReload()
+    {
+        // Arrange
+        var source = Writable(List("work"));
+        var inputs = new Inputs(new([source], []));
+        using var ui = CreateContext(inputs, out var changes);
+        var queued = CaptureWrites();
+        var tab = Render(ui);
+        FillNewTaskDraft(tab);
+        await tab.InvokeAsync(() => changes.Publish(_owner, TaskChangeTopics.Sources("work")));
+        tab.WaitForState(() => inputs.Reads == 2);
+
+        // Act
         await tab.Find(".task-editor").SubmitAsync(new());
-        var request = Assert.Single(queued);
+
+        // Assert
+        var request = Assert.IsType<TaskWriteRequest>(Assert.Single(queued));
         Assert.Equal(source.Source, request.Source);
         Assert.Equal(source.Lists[0].List.Key, request.List);
         Assert.Equal(TaskWriteAction.Create, request.Action);
@@ -230,89 +285,282 @@ public sealed class TasksTabTests
         Assert.Equal("Ask about terms.", request.Draft.Notes);
         Assert.Equal(new DateOnly(2026, 12, 31), request.Draft.Due!.Value.InTimeZone(TimeZoneInfo.Utc));
         Assert.Contains("Queued", tab.Find("[data-state=task-write-progress]").TextContent);
-
-        SetProgress(tab, Progress("write-1", WorkItemStatus.Failed, "The provider did not confirm this change.",
-            TaskJobKinds.WriteUnconfirmed));
-        Assert.Contains("did not confirm", tab.Find("[data-state=task-write-progress]").TextContent);
-        Assert.True(Button(tab, "Save task").HasAttribute("disabled"));
-        Assert.Equal("Send synthetic quote", tab.Find("#task-editor-name").GetAttribute("value"));
-        await tab.Find(".task-editor").SubmitAsync(new());
-        Assert.Single(queued);
     }
 
     [Fact]
-    public async Task EditConflictShowsCurrentTaskAndRebasesOnlyChangedFields()
+    public async Task AnUnconfirmedCreateKeepsItsDraftVisibleButDisablesSave()
     {
-        var list = List("work", ("Initial title", new TimedDue(Now), false, "Initial notes"));
-        var source = Writable(list);
-        var inputs = new Inputs(new([source], []));
-        using var ui = CreateContext(inputs, out _);
+        // Arrange
+        using var ui = CreateContext(new Inputs(new([Writable(List("work"))], [])), out _);
+        CaptureWrites();
         var tab = Render(ui);
-        var queued = CaptureWrites();
-
-        OpenNotes(tab, "Initial title");
-        tab.Find(".task-notes-detail button[aria-label='Edit Initial title']").Click();
-        tab.Find("#task-editor-name").Input("My edit");
+        FillNewTaskDraft(tab);
         await tab.Find(".task-editor").SubmitAsync(new());
-        Assert.Equal("v1", Assert.Single(queued).Version);
-        Assert.True(queued[0].Draft!.Due is { } due && due is TimedDue);
 
-        var updated = list.Items[0] with
-        {
-            Version = "v2", Fields = new("Provider title", "Provider notes", new TaskDue(new DateDue(new(2026, 12, 25))))
-        };
-        inputs.Data = new([source with { Lists = [list with { Items = [updated] }] }], []);
-        SetProgress(tab, Progress("write-1", WorkItemStatus.Failed, "Review the current task.", TaskJobKinds.WriteConflict));
-        Assert.Contains("Current task: Provider title", tab.Find(".task-notes-detail").TextContent);
-        Assert.Contains("Provider notes", tab.Find(".task-notes-detail").TextContent);
+        // Act
+        SetProgress(tab, UnconfirmedCreate());
+
+        // Assert
+        Assert.Contains("did not confirm", tab.Find("[data-state=task-write-progress]").TextContent);
         Assert.True(Button(tab, "Save task").HasAttribute("disabled"));
-        Button(tab, "Use current version").Click();
-        Assert.Equal("My edit", tab.Find("#task-editor-name").GetAttribute("value"));
+        Assert.Equal("Send synthetic quote", tab.Find("#task-editor-name").GetAttribute("value"));
+    }
+
+    [Fact]
+    public async Task SubmittingAnUnconfirmedCreateAgainDoesNotQueueAnotherWrite()
+    {
+        // Arrange
+        using var ui = CreateContext(new Inputs(new([Writable(List("work"))], [])), out _);
+        var queued = CaptureWrites();
+        var tab = Render(ui);
+        FillNewTaskDraft(tab);
+        await tab.Find(".task-editor").SubmitAsync(new());
+        SetProgress(tab, UnconfirmedCreate());
+
+        // Act
         await tab.Find(".task-editor").SubmitAsync(new());
 
+        // Assert
+        Assert.IsType<TaskWriteRequest>(Assert.Single(queued));
+    }
+
+    [Fact]
+    public async Task SubmittingAnEditUsesTheOriginalVersionAndPreservesItsTimedDueDate()
+    {
+        // Arrange
+        var list = List("work", ("Initial title", new TimedDue(Now), false, "Initial notes"));
+        using var ui = CreateContext(new Inputs(new([Writable(list)], [])), out _);
+        var queued = CaptureWrites();
+        var tab = Render(ui);
+        EditFromNotes(tab, "Initial title");
+        tab.Find("#task-editor-name").Input("My edit");
+
+        // Act
+        await tab.Find(".task-editor").SubmitAsync(new());
+
+        // Assert
+        var request = Assert.IsType<TaskWriteRequest>(Assert.Single(queued));
+        Assert.Equal("v1", request.Version);
+        Assert.True(request.Draft!.Due is { } due && due is TimedDue);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnEditConflictDisablesSaveAndShowsWhatCanBeReviewed(bool hasCurrentVersion)
+    {
+        // Arrange
+        var (inputs, latest, _) = EditConflictInputs();
+        using var ui = CreateContext(inputs, out _);
+        CaptureWrites();
+        var tab = Render(ui);
+        await QueueOriginalEditAsync(tab);
+        if (hasCurrentVersion)
+            inputs.Data = latest;
+
+        // Act
+        SetProgress(tab, WriteConflict());
+
+        // Assert
+        Assert.True(Button(tab, "Save task").HasAttribute("disabled"));
+        if (hasCurrentVersion)
+        {
+            Assert.Contains("Current task: Provider title", tab.Find(".task-notes-detail").TextContent);
+            Assert.Contains("Provider notes", tab.Find(".task-notes-detail").TextContent);
+        }
+        else
+        {
+            Assert.Contains("Refresh the account to check the current task.", tab.Markup);
+        }
+    }
+
+    [Fact]
+    public async Task UsingTheCurrentVersionKeepsTheEditedTitleInTheDraft()
+    {
+        // Arrange
+        var (inputs, latest, _) = EditConflictInputs();
+        using var ui = CreateContext(inputs, out _);
+        CaptureWrites();
+        var tab = Render(ui);
+        await QueueOriginalEditAsync(tab);
+        inputs.Data = latest;
+        SetProgress(tab, WriteConflict());
+
+        // Act
+        Button(tab, "Use current version").Click();
+
+        // Assert
+        Assert.Equal("My edit", tab.Find("#task-editor-name").GetAttribute("value"));
+    }
+
+    [Fact]
+    public async Task SubmittingARebasedEditUsesCurrentValuesForUnchangedFields()
+    {
+        // Arrange
+        var (inputs, latest, updated) = EditConflictInputs();
+        using var ui = CreateContext(inputs, out _);
+        var queued = CaptureWrites();
+        var tab = Render(ui);
+        await QueueOriginalEditAsync(tab);
+        inputs.Data = latest;
+        SetProgress(tab, WriteConflict());
+        Button(tab, "Use current version").Click();
+
+        // Act
+        await tab.Find(".task-editor").SubmitAsync(new());
+
+        // Assert
         Assert.Equal(2, queued.Count);
-        Assert.Equal("v2", queued[1].Version);
-        Assert.Equal(updated.Key.TaskId, queued[1].TaskId);
-        Assert.Equal("My edit", queued[1].Draft!.Title);
-        Assert.Equal("Provider notes", queued[1].Draft!.Notes);
-        Assert.Equal(updated.Fields.Due, queued[1].Draft!.Due);
+        var request = Assert.IsType<TaskWriteRequest>(queued[1]);
+        Assert.Equal("v2", request.Version);
+        Assert.Equal(updated.Key.TaskId, request.TaskId);
+        Assert.Equal("My edit", request.Draft!.Title);
+        Assert.Equal("Provider notes", request.Draft.Notes);
+        Assert.Equal(updated.Fields.Due, request.Draft.Due);
+    }
+
+    [Fact]
+    public async Task CompletingARebasedEditClosesTheEditor()
+    {
+        // Arrange
+        var (inputs, latest, _) = EditConflictInputs();
+        using var ui = CreateContext(inputs, out _);
+        CaptureWrites();
+        var tab = Render(ui);
+        await QueueOriginalEditAsync(tab);
+        inputs.Data = latest;
+        SetProgress(tab, WriteConflict());
+        Button(tab, "Use current version").Click();
+        await tab.Find(".task-editor").SubmitAsync(new());
+
+        // Act
         SetProgress(tab, Progress("write-2", WorkItemStatus.Completed, "Task saved."));
+
+        // Assert
         Assert.Empty(tab.FindAll(".task-editor"));
     }
 
     [Fact]
-    public async Task CompleteAndReopenFromDetailOnlyWithWriteAccessAndVersion()
+    public void ASourceWithoutWriteAccessShowsTheChangeAccessLinkInsteadOfWriteActions()
     {
-        var list = List("work", ("Call back", null, false, null), ("No version", null, false, null));
-        list = list with { Items = [list.Items[0], list.Items[1] with { Version = "" }] };
-        var source = Writable(list);
-        var inputs = new Inputs(new([source with { HasWriteGrant = false }], []));
-        using var ui = CreateContext(inputs, out var changes);
+        // Arrange
+        var source = Writable(List("work", ("Call back", null, false, null))) with { HasWriteGrant = false };
+        using var ui = CreateContext(new Inputs(new([source], [])), out _);
         var tab = Render(ui);
-        var queued = CaptureWrites();
 
+        // Act
+        OpenNotes(tab, "Call back");
+
+        // Assert
         Assert.DoesNotContain(tab.FindAll("button"), button => button.TextContent.Trim() is "New task" or "Edit" or "Complete" or "Reopen");
         Assert.Equal("./connections/accounts/work?accounts=change&account=work&addAccess=tasks.write", tab.Find("[data-state=task-write-access] a").GetAttribute("href"));
         Assert.DoesNotContain("Work", tab.Find("[data-state=task-write-access]").TextContent);
+    }
+
+    [Fact]
+    public async Task ReloadingAfterWriteAccessIsGrantedShowsTheNewTaskAction()
+    {
+        // Arrange
+        var source = Writable(List("work"));
+        var inputs = new Inputs(new([source with { HasWriteGrant = false }], []));
+        using var ui = CreateContext(inputs, out var changes);
+        var tab = Render(ui);
         inputs.Data = new([source], []);
+
+        // Act
         await tab.InvokeAsync(() => changes.Publish(_owner, TaskChangeTopics.Sources("work")));
+
+        // Assert
         tab.WaitForAssertion(() => Assert.NotNull(Button(tab, "New task")));
+    }
+
+    [Fact]
+    public void ATaskWithoutAVersionHasNoCompleteActionEvenWithWriteAccess()
+    {
+        // Arrange
+        var list = List("work", ("No version", null, false, null));
+        list = list with { Items = [list.Items[0] with { Version = "" }] };
+        using var ui = CreateContext(new Inputs(new([Writable(list)], [])), out _);
+        var tab = Render(ui);
+
+        // Act
         OpenNotes(tab, "No version");
+
+        // Assert
+        Assert.Contains("No version", tab.Find(".task-notes-detail").TextContent);
         Assert.Empty(tab.FindAll("button[aria-label='Complete No version']"));
+    }
+
+    [Theory]
+    [InlineData(false, TaskWriteAction.Complete, "v1")]
+    [InlineData(true, TaskWriteAction.Reopen, "v2")]
+    public async Task AVersionedTaskCanBeCompletedOrReopenedFromItsDetails(bool completed, TaskWriteAction action, string version)
+    {
+        // Arrange
+        var list = List("work", ("Call back", null, completed, null));
+        var item = list.Items[0] with { Version = version };
+        list = list with { Items = [item] };
+        using var ui = CreateContext(new Inputs(new([Writable(list)], [])), out _);
+        var queued = CaptureWrites();
+        var tab = Render(ui);
+        if (completed)
+            Button(tab, "Show completed").Click();
+        OpenNotes(tab, "Call back");
+
+        // Act
+        await tab.Find($".task-notes-detail button[aria-label='{action} Call back']").ClickAsync(new());
+
+        // Assert
+        var request = Assert.IsType<TaskWriteRequest>(Assert.Single(queued));
+        Assert.Equal(action, request.Action);
+        Assert.Equal(version, request.Version);
+        Assert.Equal(item.Key.TaskId, request.TaskId);
+    }
+
+    [Fact]
+    public async Task ACompletedWriteRemovesTheTaskFromTheIncompleteList()
+    {
+        // Arrange
+        var list = List("work", ("Call back", null, false, null), ("Other task", null, false, null));
+        var source = Writable(list);
+        var inputs = new Inputs(new([source], []));
+        using var ui = CreateContext(inputs, out _);
+        CaptureWrites();
+        var tab = Render(ui);
         OpenNotes(tab, "Call back");
         await tab.Find(".task-notes-detail button[aria-label='Complete Call back']").ClickAsync(new());
-        Assert.Equal(TaskWriteAction.Complete, Assert.Single(queued).Action);
-
         var completed = list.Items[0] with { IsCompleted = true, Version = "v2" };
         inputs.Data = new([source with { Lists = [list with { Items = [completed, list.Items[1]] }] }], []);
+
+        // Act
         SetProgress(tab, Progress("write-1", WorkItemStatus.Completed, "Task completed."));
-        Assert.DoesNotContain("Call back", Titles(tab));
-        Button(tab, "Show completed").Click();
-        tab.Find("button[aria-label='View notes for Call back']").Click();
-        await tab.Find(".task-notes-detail button[aria-label='Reopen Call back']").ClickAsync(new());
-        Assert.Equal(TaskWriteAction.Reopen, queued[1].Action);
-        Assert.Equal("v2", queued[1].Version);
-        Assert.Equal(completed.Key.TaskId, queued[1].TaskId);
+
+        // Assert
+        Assert.Equal(["Other task"], Titles(tab));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StartingADifferentDraftAfterAnEditConflictEnablesSave(bool create)
+    {
+        // Arrange
+        var list = List("work", ("First task", null, false, null), ("Other task", null, false, null));
+        using var ui = CreateContext(new Inputs(new([Writable(list)], [])), out _);
+        CaptureWrites();
+        var tab = Render(ui);
+        await QueueFirstTaskEditConflictAsync(tab);
+        if (!create)
+            OpenNotes(tab, "Other task");
+        var startDraft = create
+            ? Button(tab, "New task")
+            : tab.Find(".task-notes-detail button[aria-label='Edit Other task']");
+
+        // Act
+        startDraft.Click();
+
+        // Assert
+        Assert.False(Button(tab, "Save task").HasAttribute("disabled"));
     }
 
     [Theory]
@@ -320,73 +568,159 @@ public sealed class TasksTabTests
     [InlineData(true)]
     public async Task AnotherTaskOrNewDraftCanBeSavedAfterAnEditConflict(bool create)
     {
+        // Arrange
         var list = List("work", ("First task", null, false, null), ("Other task", null, false, null));
-        var source = Writable(list);
-        var inputs = new Inputs(new([source], []));
-        using var ui = CreateContext(inputs, out _);
-        var tab = Render(ui);
+        using var ui = CreateContext(new Inputs(new([Writable(list)], [])), out _);
         var queued = CaptureWrites();
-
-        EditFromNotes(tab, "First task");
-        tab.Find("#task-editor-name").Input("My first edit");
-        await tab.Find(".task-editor").SubmitAsync(new());
-        SetProgress(tab, Progress("write-1", WorkItemStatus.Failed, "Review the current task.", TaskJobKinds.WriteConflict));
-        Assert.True(Button(tab, "Save task").HasAttribute("disabled"));
-
+        var tab = Render(ui);
+        await QueueFirstTaskEditConflictAsync(tab);
         if (create)
             Button(tab, "New task").Click();
         else
             EditFromNotes(tab, "Other task");
         tab.Find("#task-editor-name").Input("My other draft");
-        Assert.False(Button(tab, "Save task").HasAttribute("disabled"));
+
+        // Act
         await tab.Find(".task-editor").SubmitAsync(new());
+
+        // Assert
         Assert.Equal(2, queued.Count);
-        Assert.Equal(create ? TaskWriteAction.Create : TaskWriteAction.Edit, queued[1].Action);
-        Assert.Equal(create ? null : list.Items[1].Key.TaskId, queued[1].TaskId);
+        var request = Assert.IsType<TaskWriteRequest>(queued[1]);
+        Assert.Equal(create ? TaskWriteAction.Create : TaskWriteAction.Edit, request.Action);
+        Assert.Equal(create ? null : list.Items[1].Key.TaskId, request.TaskId);
     }
 
     [Fact]
-    public async Task DismissingAnAlreadyCompletedConflictRestoresActionsAndKeepsAnotherDraft()
+    public async Task AnAlreadyCompletedConflictShowsTheCurrentStatusWithoutAReopenAction()
     {
-        var list = List("work", ("First task", null, false, null), ("Other task", null, false, null));
-        var source = Writable(list);
-        var inputs = new Inputs(new([source], []));
+        // Arrange
+        var (inputs, latest) = CompletionConflictInputs();
         using var ui = CreateContext(inputs, out _);
+        CaptureWrites();
         var tab = Render(ui);
-        var queued = CaptureWrites();
+        await QueueCompletionWithOtherDraftAsync(tab);
+        inputs.Data = latest;
 
-        EditFromNotes(tab, "Other task");
-        tab.Find("#task-editor-name").Input("Keep this draft");
-        OpenNotes(tab, "First task");
-        await tab.Find(".task-notes-detail button[aria-label='Complete First task']").ClickAsync(new());
-        var current = list.Items[0] with { IsCompleted = true, Version = "v2" };
-        inputs.Data = new([source with { Lists = [list with { Items = [current, list.Items[1]] }] }], []);
-        SetProgress(tab, Progress("write-1", WorkItemStatus.Failed, "Review the current task.", TaskJobKinds.WriteConflict));
+        // Act
+        SetProgress(tab, WriteConflict());
+
+        // Assert
         Assert.Contains("Completed", tab.Find(".task-notes-detail").TextContent);
         Assert.Empty(tab.FindAll("button[aria-label='Reopen First task']"));
+    }
 
+    [Fact]
+    public async Task DismissingAnAlreadyCompletedConflictRestoresActionsWithoutQueuingAnotherWrite()
+    {
+        // Arrange
+        var (inputs, latest) = CompletionConflictInputs();
+        using var ui = CreateContext(inputs, out _);
+        var queued = CaptureWrites();
+        var tab = Render(ui);
+        await QueueCompletionWithOtherDraftAsync(tab);
+        inputs.Data = latest;
+        SetProgress(tab, WriteConflict());
+
+        // Act
         Button(tab, "Dismiss conflict").Click();
+
+        // Assert
         Assert.NotNull(tab.Find(".task-notes-detail button[aria-label='Reopen First task']"));
         Assert.NotNull(tab.Find(".task-notes-detail button[aria-label='Edit First task']"));
+        Assert.IsType<TaskWriteRequest>(Assert.Single(queued));
+    }
+
+    [Fact]
+    public async Task ReopeningAnotherDraftAfterDismissingAConflictPreservesItsEdits()
+    {
+        // Arrange
+        var (inputs, latest) = CompletionConflictInputs();
+        using var ui = CreateContext(inputs, out _);
+        var queued = CaptureWrites();
+        var tab = Render(ui);
+        await QueueCompletionWithOtherDraftAsync(tab);
+        inputs.Data = latest;
+        SetProgress(tab, WriteConflict());
+        Button(tab, "Dismiss conflict").Click();
+
+        // Act
         OpenNotes(tab, "Other task");
+
+        // Assert
         Assert.Equal("Keep this draft", tab.Find("#task-editor-name").GetAttribute("value"));
-        Assert.Single(queued);
+        Assert.IsType<TaskWriteRequest>(Assert.Single(queued));
     }
 
     private TaskSourceSnapshot Writable(TaskListSnapshot list) =>
         Source("work", "Work", TaskSourceStatus.Fresh, list) with { HasWriteGrant = true };
 
-    private List<TaskWriteRequest> CaptureWrites()
+    private List<object?> CaptureWrites()
     {
-        var writes = new List<TaskWriteRequest>();
+        var writes = new List<object?>();
         _jobs.QueueAsync(Arg.Is<TabWorkRequest>(request => request.Kind == TaskJobKinds.Write), Arg.Any<CancellationToken>())
             .Returns(call =>
             {
-                writes.Add(Assert.IsType<TaskWriteRequest>(call.Arg<TabWorkRequest>().Input));
+                writes.Add(call.Arg<TabWorkRequest>().Input);
                 return Progress($"write-{writes.Count}", WorkItemStatus.Queued, "Queued.");
             });
         return writes;
     }
+
+    private static void FillNewTaskDraft(IRenderedComponent<TasksTab> tab)
+    {
+        Button(tab, "New task").Click();
+        tab.Find("#task-editor-name").Input("Send synthetic quote");
+        tab.Find("#task-editor-notes").Input("Ask about terms.");
+        tab.Find("#task-editor-due").Change("2026-12-31");
+    }
+
+    private (Inputs Inputs, TasksPaneData Latest, TaskItem Updated) EditConflictInputs()
+    {
+        var list = List("work", ("Initial title", new TimedDue(Now), false, "Initial notes"));
+        var source = Writable(list);
+        var updated = list.Items[0] with
+        {
+            Version = "v2", Fields = new("Provider title", "Provider notes", new TaskDue(new DateDue(new(2026, 12, 25))))
+        };
+        return (new(new([source], [])), new([source with { Lists = [list with { Items = [updated] }] }], []), updated);
+    }
+
+    private static async Task QueueOriginalEditAsync(IRenderedComponent<TasksTab> tab)
+    {
+        EditFromNotes(tab, "Initial title");
+        tab.Find("#task-editor-name").Input("My edit");
+        await tab.Find(".task-editor").SubmitAsync(new());
+    }
+
+    private async Task QueueFirstTaskEditConflictAsync(IRenderedComponent<TasksTab> tab)
+    {
+        EditFromNotes(tab, "First task");
+        tab.Find("#task-editor-name").Input("My first edit");
+        await tab.Find(".task-editor").SubmitAsync(new());
+        SetProgress(tab, WriteConflict());
+    }
+
+    private (Inputs Inputs, TasksPaneData Latest) CompletionConflictInputs()
+    {
+        var list = List("work", ("First task", null, false, null), ("Other task", null, false, null));
+        var source = Writable(list);
+        var current = list.Items[0] with { IsCompleted = true, Version = "v2" };
+        return (new(new([source], [])), new([source with { Lists = [list with { Items = [current, list.Items[1]] }] }], []));
+    }
+
+    private static async Task QueueCompletionWithOtherDraftAsync(IRenderedComponent<TasksTab> tab)
+    {
+        EditFromNotes(tab, "Other task");
+        tab.Find("#task-editor-name").Input("Keep this draft");
+        OpenNotes(tab, "First task");
+        await tab.Find(".task-notes-detail button[aria-label='Complete First task']").ClickAsync(new());
+    }
+
+    private static WorkItemProgress UnconfirmedCreate() =>
+        Progress("write-1", WorkItemStatus.Failed, "The provider did not confirm this change.", TaskJobKinds.WriteUnconfirmed);
+
+    private static WorkItemProgress WriteConflict() =>
+        Progress("write-1", WorkItemStatus.Failed, "Review the current task.", TaskJobKinds.WriteConflict);
 
     private static WorkItemProgress Progress(string id, WorkItemStatus status, string message, string? error = null) =>
         new(id, "Tasks", "Task change", status, 0, message, Now, [], [], TaskJobKinds.Write, "work") { ErrorCode = error };
@@ -395,26 +729,49 @@ public sealed class TasksTabTests
         tab.Render(parameters => parameters.Add(component => component.Context, View([job])));
 
     [Fact]
-    public void ATodayDestinationSelectsItsListAndTaskOnce()
+    public void ATodayDestinationSelectsItsListAndTask()
     {
-        var inputs = new Inputs(new([
-            Source("personal", "Personal", TaskSourceStatus.Fresh, List("personal", ("Personal task", null, false, null))),
-            Source("work", "Work", TaskSourceStatus.Fresh, List("work", ("Send report", null, false, "Quarterly numbers")))
-        ], []));
-        using var ui = CreateContext(inputs, out _);
-        var tab = ui.Render<CascadingValue<PaneNavigation>>(parameters => parameters
-            .Add(value => value.Value, new PaneNavigation(new(TasksPaneView.PaneId, "inbox", "work", "Send report"), default))
-            .AddChildContent<TasksTab>(child => child.Add(component => component.Context, View())));
+        // Arrange
+        using var ui = CreateContext(TodayDestinationInputs(), out _);
 
+        // Act
+        var tab = RenderTodayDestination(ui);
+
+        // Assert
         tab.WaitForAssertion(() => Assert.Equal("Quarterly numbers", tab.Find(".task-notes").TextContent));
         Assert.Equal(["Send report"], tab.FindAll(".task-items__title").Select(element => element.TextContent));
+    }
 
+    [Fact]
+    public void ReapplyingTheSameTodayDestinationKeepsTheManuallySelectedList()
+    {
+        // Arrange
+        using var ui = CreateContext(TodayDestinationInputs(), out _);
+        var tab = RenderTodayDestination(ui);
+        tab.WaitForState(() => tab.FindAll(".task-notes").Count > 0);
         tab.Find("[aria-label=Personal] li button").Click();
-        tab.Render(parameters => parameters.Add(value => value.Value,
-                new PaneNavigation(new(TasksPaneView.PaneId, "inbox", "work", "Send report"), default))
+
+        // Act
+        tab.Render(parameters => parameters
+            .Add(value => value.Value, ReportDestination())
             .AddChildContent<TasksTab>(child => child.Add(component => component.Context, View())));
+
+        // Assert
         Assert.Equal(["Personal task"], tab.FindAll(".task-items__title").Select(element => element.TextContent));
     }
+
+    private Inputs TodayDestinationInputs() => new(new([
+        Source("personal", "Personal", TaskSourceStatus.Fresh, List("personal", ("Personal task", null, false, null))),
+        Source("work", "Work", TaskSourceStatus.Fresh, List("work", ("Send report", null, false, "Quarterly numbers")))
+    ], []));
+
+    private IRenderedComponent<CascadingValue<PaneNavigation>> RenderTodayDestination(BunitContext ui) =>
+        ui.Render<CascadingValue<PaneNavigation>>(parameters => parameters
+            .Add(value => value.Value, ReportDestination())
+            .AddChildContent<TasksTab>(child => child.Add(component => component.Context, View())));
+
+    private static PaneNavigation ReportDestination() =>
+        new(new(TasksPaneView.PaneId, "inbox", "work", "Send report"), default);
 
     private Inputs AccountListsInputs() => new(new([
         Source("personal", "Personal", TaskSourceStatus.Fresh, List("personal",

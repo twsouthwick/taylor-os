@@ -14,14 +14,17 @@ public sealed class WeatherHourlyGraphTests
     [Fact]
     public async Task FortyEightHoursAreReadInOrderWithEachDayMarkedAndTheCurrentHourHighlighted()
     {
+        // Arrange
         await using var context = new BunitContext();
         var hours = Enumerable.Range(0, 48).Select(index => new HourlyForecast(Start.AddHours(index), index - 5, index * 2, 10 + index, 20 + index)
         {
             Condition = WeatherCondition.Rain, IsDay = true,
         }).ToArray();
 
+        // Act
         var graph = Render(context, hours.Reverse().ToArray(), now: Start.AddHours(5.5));
 
+        // Assert
         var region = graph.Find("[role=region]");
         Assert.Equal(("0", "weather-hourly-title"), (region.GetAttribute("tabindex"), region.GetAttribute("aria-labelledby")));
         var cells = WeatherFakes.GraphHours(graph.Find(".weather-graph"));
@@ -43,6 +46,7 @@ public sealed class WeatherHourlyGraphTests
     [Fact]
     public async Task TheLineBarsAndLabelsDrawTheValuesOnTheDaysScale()
     {
+        // Arrange
         await using var context = new BunitContext();
         // 08:00 to 13:00 in Portland: 0 °C rising to 10 °C, with a rising precipitation chance.
         var hours = Enumerable.Range(0, 6).Select(index => new HourlyForecast(Start.AddHours(index), index * 2, index * 20, 5, 10)
@@ -50,8 +54,10 @@ public sealed class WeatherHourlyGraphTests
             Condition = WeatherCondition.Cloudy, IsDay = true,
         }).ToArray();
 
+        // Act
         var graph = Render(context, hours, unit: TemperatureUnit.Fahrenheit);
 
+        // Assert
         Assert.Equal("0 0 6 100", graph.Find("svg.weather-graph__line").GetAttribute("viewBox"));
         Assert.Equal("true", graph.Find("svg.weather-graph__line").GetAttribute("aria-hidden"));
         Assert.Equal("0.5,75 1.5,65 2.5,55 3.5,45 4.5,35 5.5,25", Assert.Single(graph.FindAll("polyline")).GetAttribute("points"));
@@ -71,11 +77,14 @@ public sealed class WeatherHourlyGraphTests
     [Fact]
     public async Task MissingValuesBreakTheLineAndAreReadAsUnavailable()
     {
+        // Arrange
         await using var context = new BunitContext();
         HourlyForecast Hour(int offset, double? temperature) => new(Start.AddHours(offset), temperature, null, null, null);
 
+        // Act
         var graph = Render(context, [Hour(0, 4), Hour(1, 6), Hour(2, null), Hour(3, 5), Hour(4, 8), Hour(5, 7)]);
 
+        // Assert
         Assert.Equal(["0.5,75 1.5,50", "3.5,62.5 4.5,25 5.5,37.5"], graph.FindAll("polyline").Select(line => line.GetAttribute("points")));
         Assert.Empty(graph.FindAll(".weather-graph__bar"));
         Assert.Equal(["Tue 22 Dec", "10:00", "Condition unavailable", "Temperature Unavailable", "Precipitation chance Unavailable",
@@ -87,12 +96,17 @@ public sealed class WeatherHourlyGraphTests
     [Fact]
     public async Task AnIsolatedTemperatureIsStillDrawnAsAPoint()
     {
+        // Arrange
         await using var context = new BunitContext();
         HourlyForecast Hour(int offset, double? temperature) => new(Start.AddHours(offset), temperature, null, null, null);
 
         // 08:00, 10:00 and 11:00 aren't labelled, and 10:00 has no neighbour to draw a line to.
-        var graph = Render(context, [Hour(0, null), Hour(2, 4), Hour(3, null)], now: Start);
+        HourlyForecast[] hours = [Hour(0, null), Hour(2, 4), Hour(3, null)];
 
+        // Act
+        var graph = Render(context, hours, now: Start);
+
+        // Assert
         Assert.Empty(graph.FindAll("polyline"));
         Assert.Equal(["top: 50%"], graph.FindAll(".weather-graph__point").Select(point => point.GetAttribute("style")));
         Assert.Single(graph.FindAll(".weather-graph__hour")[1].QuerySelectorAll(".weather-graph__point"));
@@ -101,12 +115,15 @@ public sealed class WeatherHourlyGraphTests
     [Fact]
     public async Task EachDaysLabelIsLimitedToItsHoursAndNamedInFull()
     {
+        // Arrange
         await using var context = new BunitContext();
         // 23:00 on Tuesday, then Wednesday.
         var hours = Enumerable.Range(0, 4).Select(index => new HourlyForecast(Start.AddHours(15 + index), 1, null, null, null)).ToArray();
 
+        // Act
         var graph = Render(context, hours);
 
+        // Assert
         Assert.Equal([("Tue 22 Dec", "--weather-span: 1"), ("Wed 23 Dec", "--weather-span: 3")],
             graph.FindAll(".weather-graph__day").Select(day => (day.GetAttribute("title")!, day.GetAttribute("style")!)));
     }
@@ -114,13 +131,16 @@ public sealed class WeatherHourlyGraphTests
     [Fact]
     public async Task DaylightSavingStartKeepsPlaceTimesInOrderAndAnEvenTemperatureCentresTheLine()
     {
+        // Arrange
         await using var context = new BunitContext();
         var eastern = TimeZoneInfo.FindSystemTimeZoneById("America/New_York");
         var midnight = new DateTimeOffset(2026, 3, 8, 5, 0, 0, TimeSpan.Zero);
         HourlyForecast Hour(int offset) => new(midnight.AddHours(offset), 1, 10, 5, 8);
 
+        // Act
         var graph = Render(context, [Hour(3), Hour(0), Hour(2), Hour(1)], eastern);
 
+        // Assert
         Assert.Equal(["00:00", "01:00", "03:00", "04:00"], WeatherFakes.GraphHours(graph.Find(".weather-graph")).Select(cell => cell[1]));
         Assert.Equal(["Sun 8 Mar"], graph.FindAll(".weather-graph__day").Select(day => day.TextContent));
         Assert.Equal("0.5,50 1.5,50 2.5,50 3.5,50", graph.Find("polyline").GetAttribute("points"));
@@ -130,10 +150,13 @@ public sealed class WeatherHourlyGraphTests
     [Fact]
     public async Task AnEmptyForecastSaysTheHourlyForecastIsUnavailable()
     {
+        // Arrange
         await using var context = new BunitContext();
 
+        // Act
         var graph = Render(context, []);
 
+        // Assert
         Assert.Equal("The hourly forecast is unavailable.", graph.Find("[data-state=weather-hourly-unavailable]").TextContent);
         Assert.Empty(graph.FindAll(".weather-graph"));
     }

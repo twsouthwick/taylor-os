@@ -14,14 +14,17 @@ public sealed class WeatherHourlyStripTests
     [Fact]
     public async Task FortyEightHoursShowEveryValueMarkEachDayAndHighlightTheCurrentHour()
     {
+        // Arrange
         await using var context = new BunitContext();
         var hours = Enumerable.Range(0, 48).Select(index => new HourlyForecast(Start.AddHours(index), index - 5, index * 2, 10 + index, 20 + index)
         {
             Condition = WeatherCondition.Rain, IsDay = true,
         }).ToArray();
 
+        // Act
         var strip = Render(context, hours, now: Start.AddHours(5.5));
 
+        // Assert
         var region = strip.Find("[role=region]");
         Assert.Equal("0", region.GetAttribute("tabindex"));
         Assert.Equal("weather-hourly-title", region.GetAttribute("aria-labelledby"));
@@ -45,13 +48,16 @@ public sealed class WeatherHourlyStripTests
     [Fact]
     public async Task DaylightSavingStartKeepsPlaceTimesInOrder()
     {
+        // Arrange
         await using var context = new BunitContext();
         var eastern = TimeZoneInfo.FindSystemTimeZoneById("America/New_York");
         var midnight = new DateTimeOffset(2026, 3, 8, 5, 0, 0, TimeSpan.Zero);
         HourlyForecast Hour(int offset) => new(midnight.AddHours(offset), 1, 10, 5, 8);
 
+        // Act
         var strip = Render(context, [Hour(3), Hour(0), Hour(2), Hour(1)], eastern);
 
+        // Assert
         Assert.Equal(["00:00", "01:00", "03:00", "04:00"], WeatherFakes.HourCells(strip.Find(".weather-hourly")).Select(cell => cell[1]));
         Assert.Equal(["Sun 8 Mar"], strip.FindAll(".weather-hourly__day").Select(day => day.TextContent));
         Assert.Empty(strip.FindAll("[aria-current]"));
@@ -60,10 +66,13 @@ public sealed class WeatherHourlyStripTests
     [Fact]
     public async Task MissingValuesShowAsUnavailable()
     {
+        // Arrange
         await using var context = new BunitContext();
 
+        // Act
         var strip = Render(context, [new(Start, null, null, null, null)], unit: TemperatureUnit.Fahrenheit);
 
+        // Assert
         Assert.Equal([["Tue 22 Dec", "08:00", "Condition unavailable", "Temperature Unavailable", "Precipitation chance Unavailable",
             "Wind Unavailable", "Gusts Unavailable"]], WeatherFakes.HourCells(strip.Find(".weather-hourly")));
         Assert.Equal("width: 0%", strip.Find(".weather-hourly__bar > span").GetAttribute("style"));
@@ -72,10 +81,13 @@ public sealed class WeatherHourlyStripTests
     [Fact]
     public async Task AnEmptyForecastSaysTheHourlyForecastIsUnavailable()
     {
+        // Arrange
         await using var context = new BunitContext();
 
+        // Act
         var strip = Render(context, []);
 
+        // Assert
         Assert.Equal("The hourly forecast is unavailable.", strip.Find("[data-state=weather-hourly-unavailable]").TextContent);
         Assert.Empty(strip.FindAll(".weather-hourly"));
     }

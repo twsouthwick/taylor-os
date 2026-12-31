@@ -13,6 +13,7 @@ public sealed class WeatherConnectionsTests
     [Fact]
     public async Task UsesOwnerPlaceOrderAndShowsTheDefaultPlace()
     {
+        // Arrange
         using var services = new ServiceCollection().BuildServiceProvider();
         var user = new TestCurrentUser(Guid.NewGuid(), services);
         var places = Substitute.For<IUserWeatherPlaces>();
@@ -31,8 +32,10 @@ public sealed class WeatherConnectionsTests
             new(new(12, "Seattle", "WA", null, 47.6, -122.3), "Home", true),
         ]);
 
+        // Act
         var rows = (await new WeatherConnections().ReadAsync(user, new([], null, default, default), CancellationToken.None)).Rows;
 
+        // Assert
         Assert.Collection(rows,
             row =>
             {

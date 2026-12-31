@@ -1,33 +1,5 @@
 # Paths relative to tests/ with legacy test methods missing AAA comments.
 # Remove a path once all its tests comply. Do not add new entries.
-TayOs.Panes.Tests/Ski/PassConditionsRegionTests.cs
-TayOs.Panes.Tests/Ski/SkiConnectionsTests.cs
-TayOs.Panes.Tests/Ski/SkiNearbyCamerasTests.cs
-TayOs.Panes.Tests/Ski/SkiResortsSectionTests.cs
-TayOs.Panes.Tests/Ski/SkiResortsSettingsTabTests.cs
-TayOs.Panes.Tests/Ski/SkiTabTests.cs
-TayOs.Panes.Tests/Tasks/TasksTabTests.cs
-TayOs.Panes.Tests/Tasks/TasksTodayCardTests.cs
-TayOs.Panes.Tests/Today/TodayComponentTests.cs
-TayOs.Panes.Tests/Today/TodayTabTests.CustomPages.cs
-TayOs.Panes.Tests/Today/TodayTabTests.LayoutEditor.cs
-TayOs.Panes.Tests/Today/TodayTabTests.Newspaper.cs
-TayOs.Panes.Tests/Today/TodayTabTests.cs
-TayOs.Panes.Tests/Traffic/TrafficCamerasSettingsTabTests.cs
-TayOs.Panes.Tests/Traffic/TrafficConnectionsTests.cs
-TayOs.Panes.Tests/Traffic/TrafficTabTests.cs
-TayOs.Panes.Tests/Weather/WeatherConditionLabelTests.cs
-TayOs.Panes.Tests/Weather/WeatherConditionsTests.cs
-TayOs.Panes.Tests/Weather/WeatherConnectionsTests.cs
-TayOs.Panes.Tests/Weather/WeatherDailyOutlookTests.cs
-TayOs.Panes.Tests/Weather/WeatherHourlyGraphTests.cs
-TayOs.Panes.Tests/Weather/WeatherHourlyStripTests.cs
-TayOs.Panes.Tests/Weather/WeatherPlacesSectionTests.cs
-TayOs.Panes.Tests/Weather/WeatherTabTests.cs
-TayOs.Panes.Tests/Weather/WeatherTodayCardTests.cs
-TayOs.Panes.Tests/Workstreams/JobComponentTests.cs
-TayOs.Panes.Tests/Workstreams/JobLogStateTests.cs
-TayOs.Panes.Tests/Workstreams/TasksTabTests.cs
 os-web.Tests/AccountSetupBrowserTests.cs
 os-web.Tests/AgentModuleCompositionTests.cs
 os-web.Tests/AutheliaDevelopmentTests.cs

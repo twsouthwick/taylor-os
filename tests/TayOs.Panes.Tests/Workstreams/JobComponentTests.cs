@@ -12,57 +12,104 @@ namespace TayOs.Panes.Tests.Workstreams;
 public sealed class JobComponentTests
 {
     [Theory]
-    [InlineData(WorkItemStatus.Queued, true, false, false, false)]
-    [InlineData(WorkItemStatus.Running, true, false, false, false)]
-    [InlineData(WorkItemStatus.Failed, false, true, false, true)]
-    [InlineData(WorkItemStatus.Reconnect, false, true, false, true)]
-    [InlineData(WorkItemStatus.Completed, false, false, true, true)]
-    [InlineData(WorkItemStatus.Cancelled, false, false, true, true)]
-    public void FiltersMatchByStatus(WorkItemStatus status, bool active, bool attention, bool finished, bool terminal)
+    [InlineData(WorkItemStatus.Queued, JobFilter.Active)]
+    [InlineData(WorkItemStatus.Running, JobFilter.Active)]
+    [InlineData(WorkItemStatus.Failed, JobFilter.Attention)]
+    [InlineData(WorkItemStatus.Reconnect, JobFilter.Attention)]
+    [InlineData(WorkItemStatus.Completed, JobFilter.Finished)]
+    [InlineData(WorkItemStatus.Cancelled, JobFilter.Finished)]
+    public void FiltersMatchByStatus(WorkItemStatus status, JobFilter matchingFilter)
     {
+        // Arrange
         var job = Job("j", status);
-        Assert.Equal(terminal, job.IsTerminal);
-        Assert.True(JobFilter.All.Matches(job));
-        Assert.Equal(active, JobFilter.Active.Matches(job));
-        Assert.Equal(attention, JobFilter.Attention.Matches(job));
-        Assert.Equal(finished, JobFilter.Finished.Matches(job));
+        JobFilter[] filters = [JobFilter.All, JobFilter.Active, JobFilter.Attention, JobFilter.Finished];
+
+        // Act
+        var matches = filters.Where(filter => filter.Matches(job)).ToArray();
+
+        // Assert
+        Assert.Equal([JobFilter.All, matchingFilter], matches);
+    }
+
+    [Theory]
+    [InlineData(WorkItemStatus.Queued, false)]
+    [InlineData(WorkItemStatus.Running, false)]
+    [InlineData(WorkItemStatus.Failed, true)]
+    [InlineData(WorkItemStatus.Reconnect, true)]
+    [InlineData(WorkItemStatus.Completed, true)]
+    [InlineData(WorkItemStatus.Cancelled, true)]
+    public void TheJobStatusDeterminesWhetherTheJobIsTerminal(WorkItemStatus status, bool expected)
+    {
+        // Arrange
+        var job = Job("j", status);
+
+        // Act
+        var terminal = job.IsTerminal;
+
+        // Assert
+        Assert.Equal(expected, terminal);
     }
 
     [Fact]
     public async Task RowIsOneSelectableButtonWithStatusAndClampedProgress()
     {
+        // Arrange
         await using var ui = new BunitContext();
-        var selected = 0;
 
-        var row = ui.Render<JobRow>(parameters => parameters
-            .Add(r => r.Item, Job("r", WorkItemStatus.Running, percent: 140))
-            .Add(r => r.Selected, true)
-            .Add(r => r.OnSelected, () => selected++));
+        // Act
+        var row = RenderRow(ui, () => { });
 
+        // Assert
         var button = row.Find("button.job-row");
         Assert.Equal("true", button.GetAttribute("aria-current"));
         Assert.Equal("Job r", row.Find(".job-row__title").TextContent);
         Assert.Equal(["status-chip", "status-chip--accent"], row.Find(".status-chip").ClassList.ToArray());
         Assert.Equal("width: 100%", row.Find(".job-row__progress span").GetAttribute("style"));
         Assert.Single(row.FindAll("button"));
-        await button.ClickAsync(new());
+    }
+
+    [Fact]
+    public async Task ClickingAJobRowReportsOneSelection()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
+        var selected = 0;
+        var row = RenderRow(ui, () => selected++);
+
+        // Act
+        await row.Find("button.job-row").ClickAsync(new());
+
+        // Assert
         Assert.Equal(1, selected);
     }
 
     [Fact]
-    public async Task ListVirtualizesRowsAndReportsTheSelectedJob()
+    public async Task ListVirtualizesRowsAndMarksTheSelectedJob()
     {
+        // Arrange
         await using var ui = new BunitContext();
-        WorkItemProgress? picked = null;
-        WorkItemProgress[] items = [Job("a", WorkItemStatus.Queued), Job("b", WorkItemStatus.Running)];
 
-        var select = EventCallback.Factory.Create<WorkItemProgress>(this, item => picked = item);
-        var list = ui.Render<JobList>(parameters => parameters.Add(l => l.Model, new JobListData(items, "b", select)));
+        // Act
+        var list = RenderList(ui, _ => { });
 
+        // Assert
         Assert.Equal("Jobs", list.Find("[role=list]").GetAttribute("aria-label"));
         Assert.Equal(2, list.FindAll("[role=listitem] .job-row").Count);
         Assert.Equal(new string?[] { null, "true" }, list.FindAll(".job-row").Select(row => row.GetAttribute("aria-current")).ToArray());
+    }
+
+    [Fact]
+    public async Task ClickingAJobInTheListReportsThatJob()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
+        WorkItemProgress? picked = null;
+        var list = RenderList(ui, item => picked = item);
+
+        // Act
         await list.FindAll(".job-row")[0].ClickAsync(new());
+
+        // Assert
         Assert.Equal("a", picked?.Id);
     }
 
@@ -139,6 +186,19 @@ public sealed class JobComponentTests
 
         // Assert
         Assert.NotNull(detail.Find("[data-state=no-selection]"));
+    }
+
+    private static IRenderedComponent<JobRow> RenderRow(BunitContext ui, Action selected) =>
+        ui.Render<JobRow>(parameters => parameters
+            .Add(r => r.Item, Job("r", WorkItemStatus.Running, percent: 140))
+            .Add(r => r.Selected, true)
+            .Add(r => r.OnSelected, selected));
+
+    private IRenderedComponent<JobList> RenderList(BunitContext ui, Action<WorkItemProgress> picked)
+    {
+        WorkItemProgress[] items = [Job("a", WorkItemStatus.Queued), Job("b", WorkItemStatus.Running)];
+        var select = EventCallback.Factory.Create<WorkItemProgress>(this, picked);
+        return ui.Render<JobList>(parameters => parameters.Add(l => l.Model, new JobListData(items, "b", select)));
     }
 
     private static IRenderedComponent<JobRail> RenderRail(BunitContext ui, Action<JobFilter> chosen) =>

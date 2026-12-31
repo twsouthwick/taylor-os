@@ -12,16 +12,22 @@ namespace TayOs.Panes.Tests.Ski;
 [Trait("Category", "Unit")]
 public sealed class SkiResortsSectionTests
 {
-    [Fact]
-    public async Task SavedResortsCountAsASourceAndShowTheSkiPane()
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    public async Task TheSourceAndPaneRequirementsReflectTheRefreshedSavedResorts(bool checkPaneVisibility, bool saved)
     {
+        // Arrange
         var user = Substitute.For<ITayOsUser>();
         var features = new FeatureCollection();
         user.Features.Returns(features);
         var entries = Substitute.For<IUserSkiResorts>();
         features.Set(entries);
         var resort = Substitute.For<ISkiResort>();
-        var saved = true;
+        if (!saved)
+            features.SetKeyed("1", resort);
         entries.ListAsync(Arg.Any<CancellationToken>()).Returns(_ =>
         {
             if (saved)
@@ -31,15 +37,12 @@ public sealed class SkiResortsSectionTests
             return Task.FromResult<IReadOnlyList<ISkiResort>>(saved ? [resort] : []);
         });
         var failures = Substitute.For<IPaneFailures>();
-        var configured = new SkiResortsSection().ConfiguredWhen;
-        var visible = new SkiPaneView().Visibility.Requirement!;
+        var requirement = checkPaneVisibility ? new SkiPaneView().Visibility.Requirement! : new SkiResortsSection().ConfiguredWhen;
 
-        Assert.Empty(features.GetAll<ISkiResort>());
-        Assert.True(await configured.ReadAsync(user, failures, NullLogger.Instance, default));
-        Assert.True(await visible.ReadAsync(user, failures, NullLogger.Instance, default));
+        // Act
+        var met = await requirement.ReadAsync(user, failures, NullLogger.Instance, default);
 
-        saved = false;
-        Assert.False(await configured.ReadAsync(user, failures, NullLogger.Instance, default));
-        Assert.False(await visible.ReadAsync(user, failures, NullLogger.Instance, default));
+        // Assert
+        Assert.Equal(saved, met);
     }
 }

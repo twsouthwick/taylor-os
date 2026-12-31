@@ -16,10 +16,14 @@ public sealed class WeatherConditionLabelTests
     [InlineData(null, null, "Condition unavailable")]
     public async Task RendersAnAccessibleLabelWithADecorativeLocalIcon(WeatherCondition? condition, bool? isDay, string label)
     {
+        // Arrange
         await using var context = new BunitContext();
+
+        // Act
         var rendered = context.Render<WeatherConditionLabel>(parameters =>
             parameters.Add(c => c.Condition, condition).Add(c => c.IsDay, isDay));
 
+        // Assert
         Assert.Equal(label, rendered.Find(".weather-condition > span").TextContent);
         var icon = rendered.Find("svg");
         Assert.Equal("true", icon.GetAttribute("aria-hidden"));
