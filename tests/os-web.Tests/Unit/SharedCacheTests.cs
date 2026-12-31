@@ -323,23 +323,26 @@ public sealed class SharedCacheTests
         Assert.Empty(cache.Distributed.Entries);
     }
 
-    [Theory]
-    [InlineData(7 * 24 * 60, 15)]
-    [InlineData(1, 1)]
-    public async Task EveryEntryHasATimeToLiveCappedByItsFeature(int requestedMinutes, int expectedMinutes)
+    [Fact]
+    public async Task TwoEntriesKeepTheirOwnTimeToLiveCappedByTheirFeature()
     {
         // Arrange
         using var cache = new CacheHarness();
         var scope = CacheScope.Connection(Alice, "conn1", 0);
+        await cache.Shared().GetOrCreateAsync(CacheFeature.MailBody, scope, "m1", _ => ValueTask.FromResult("a"),
+            TimeSpan.FromDays(7));
 
         // Act
-        await cache.Shared().GetOrCreateAsync(CacheFeature.MailBody, scope, "m1", _ => ValueTask.FromResult("a"),
-            TimeSpan.FromMinutes(requestedMinutes));
+        await cache.Shared().GetOrCreateAsync(CacheFeature.MailBody, scope, "m2", _ => ValueTask.FromResult("b"),
+            TimeSpan.FromMinutes(1));
 
         // Assert
-        var (key, entry) = Assert.Single(cache.Distributed.Entries);
-        Assert.Equal(SharedCacheKeys.Build(CacheFeature.MailBody, scope, "m1"), key);
-        Assert.Equal(TimeSpan.FromMinutes(expectedMinutes), entry.Options.AbsoluteExpirationRelativeToNow);
+        var entries = cache.Distributed.Entries;
+        Assert.Equal(2, entries.Count);
+        Assert.Equal(TimeSpan.FromMinutes(15),
+            entries[SharedCacheKeys.Build(CacheFeature.MailBody, scope, "m1")].Options.AbsoluteExpirationRelativeToNow);
+        Assert.Equal(TimeSpan.FromMinutes(1),
+            entries[SharedCacheKeys.Build(CacheFeature.MailBody, scope, "m2")].Options.AbsoluteExpirationRelativeToNow);
     }
 
     [Fact]

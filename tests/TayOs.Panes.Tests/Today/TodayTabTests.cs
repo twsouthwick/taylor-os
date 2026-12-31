@@ -947,6 +947,7 @@ public sealed partial class TodayTabTests
         context.Services.AddSingleton<ITodayCardContributor>(contributor);
         context.Services.AddCascadingValue<ITayOsUser>(_ => currentUser);
         var tab = Render(context, new PaneViewContext([], null, default, default, OwnerId: OwnerId));
+        var beforeOwnerChange = tab.Markup;
         var nextOwner = Guid.NewGuid();
         currentUser.Id = nextOwner;
 
@@ -955,6 +956,7 @@ public sealed partial class TodayTabTests
             new PaneViewContext([], null, default, default, OwnerId: nextOwner)));
 
         // Assert
+        Assert.Contains($"Owner {OwnerId}", beforeOwnerChange);
         Assert.Contains($"Owner {nextOwner}", tab.Markup);
         Assert.Equal(2, contributor.Reads);
     }
@@ -970,12 +972,14 @@ public sealed partial class TodayTabTests
         context.AddCurrentUser(OwnerId);
         var tab = Render(context, new PaneViewContext([], null, default, default, OwnerId: OwnerId));
         tab.WaitForElement(".adaptive-card");
+        var beforeOwnerChange = tab.Markup;
 
         // Act
         tab.Render(parameters => parameters.Add(p => p.Context,
             new PaneViewContext([], null, default, default, OwnerId: Guid.NewGuid())));
 
         // Assert
+        Assert.Contains("Owner-specific card", beforeOwnerChange);
         Assert.Empty(tab.FindAll(".adaptive-card"));
         Assert.Equal(1, contributor.Reads);
     }
@@ -1430,10 +1434,13 @@ public sealed partial class TodayTabTests
         context.AddCurrentUser();
 
         var tab = Render(context, new PaneViewContext([], null, default, default, OwnerId: OwnerId));
+        var requestsAfterFailure = orchestrator.Requests.ToArray();
+
         // Act
         await tab.InvokeAsync(() => changes.Publish(OwnerId, CalendarChangeTopics.Calendar("outlook-1")));
 
         // Assert
+        Assert.Empty(requestsAfterFailure);
         Assert.Equal("refresh-1", Assert.Single(orchestrator.Requests).Request.Id);
     }
 

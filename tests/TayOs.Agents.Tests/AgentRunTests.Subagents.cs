@@ -24,15 +24,21 @@ public sealed partial class AgentRunTests
         var agents = scope.Agents.PrivateAgents;
         var (child, root) = await fixture.SaveTreeAsync(scope);
         await agents.SaveAsync(child with { Title = "New Child", Instructions = "New child instructions." }, default);
+        var builtIns = await scope.Agents.BuiltIn.LoadAsync(default);
+        var schedules = scope.Agents.Schedules;
+        await schedules.SaveAsync(new(null, null, $"private:{root.Id!.Value:N}", "* * * * *", "UTC",
+            new Dictionary<string, string>()), default);
+        var beforeEnable = await schedules.LoadAsync(default);
+        var draft = beforeEnable.Schedules.Single().Draft;
+        await schedules.EnableAsync(draft.Id!.Value, draft.Revision!.Value, true, default);
         var run = await agents.StartAsync(root.Id!.Value, root.Revision!.Value, true, default);
         string? childInstructions = null;
-        string? childReply = null;
+        object? childReply = null;
         fixture.Agent.Respond = async request =>
         {
             if (request.Tools.FirstOrDefault(tool => tool.Name == "read_child") is { } delegateChild)
             {
-                var reply = await delegateChild.InvokeAsync(new() { ["task"] = "Focus." });
-                childReply = ((JsonElement)reply!).GetProperty("UntrustedSubagentReply").GetString();
+                childReply = await delegateChild.InvokeAsync(new() { ["task"] = "Focus." });
                 return "Root response.";
             }
             childInstructions = request.Instructions;
@@ -46,14 +52,21 @@ public sealed partial class AgentRunTests
         // Assert
         Assert.True(ran);
         Assert.EndsWith("Pinned child instructions.", childInstructions);
-        Assert.Equal("Pinned child response.", childReply);
+        Assert.Equal("Pinned child response.", Assert.IsType<JsonElement>(childReply).GetProperty("UntrustedSubagentReply").GetString());
         var saved = (await agents.LoadAsync(default)).Agents.Single(candidate => candidate.Draft.Id == root.Id);
+        Assert.Equal(["read_child", "shared"], saved.Draft.Subagents.Select(reference => reference.FunctionName));
+        Assert.Equal("Child", saved.Subagents[0].Title);
         Assert.Equal([AgentSubagentStatus.UpdateAvailable, AgentSubagentStatus.UpdateAvailable],
             saved.Subagents.Select(child => child.Status));
         Assert.Equal([("root", "Root", "1"), ("root/read_child", "Child", "1"), ("root/shared", "Built-in", "v1")],
             saved.ApprovalNodes.Select(node => (node.Path, node.Title, node.Revision)));
         Assert.Equal(new AgentSelectedSource(TestAgentTools.Feed, TestAgentTools.Feed, "Synthetic source"),
             Assert.Single(saved.ApprovalNodes[2].Sources));
+        Assert.Equal("v2", Assert.Single(builtIns.Agents, card => card.Id == fixture.BuiltIn.Id && card.Version == fixture.BuiltIn.Version).UpdateVersion);
+        var schedule = Assert.Single(beforeEnable.Schedules);
+        Assert.Equal(saved.ApprovalNodes.Select(node => node.Path), schedule.ApprovalNodes.Select(node => node.Path));
+        Assert.Equal(Assert.Single(saved.ApprovalNodes[2].Sources), Assert.Single(schedule.ApprovalNodes[2].Sources));
+        Assert.True(Assert.Single((await schedules.LoadAsync(default)).Schedules).Enabled);
         var detail = (await scope.Agents.History.ReadAsync(run, default))!;
         Assert.Equal("Root response.", detail.Result!.Text);
         Assert.Equal(["Child", "Built-in"], detail.Tree!.Children.Select(node => node.Title));
@@ -96,6 +109,12 @@ public sealed partial class AgentRunTests
         // Assert
         Assert.Equal(errorCode, Assert.IsType<JobFailedException>(error).ErrorCode);
         Assert.Single((await scope.Agents.History.ListAsync(null, default)).Runs);
+        if (archived)
+        {
+            var saved = (await agents.LoadAsync(default)).Agents.Single(candidate => candidate.Draft.Id == root.Id);
+            var archivedPin = saved.Subagents[0];
+            Assert.Equal((AgentSubagentStatus.NeedsReview, true), (archivedPin.Status, archivedPin.Unavailable));
+        }
     }
 
     [PostgresFact]
@@ -121,9 +140,11 @@ public sealed partial class AgentRunTests
     }
 
     [PostgresTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task RetryRejectsAChangedRootOrAnArchivedChild(bool archiveChild)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task RetryRejectsAChangedRootOrAnArchivedChild(bool archiveChild, bool checkForWork)
     {
         // Arrange
         await using var database = await postgres.CreateAgentsMigratedAsync();
@@ -135,23 +156,44 @@ public sealed partial class AgentRunTests
         fixture.Agent.Respond = _ => Task.FromResult(new string('x', MaxOutputLength + 1));
         var run = await agents.StartAsync(root.Id!.Value, root.Revision!.Value, true, default);
         using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);
-        await worker.ClaimAndRunAsync(default);
+        var ran = await worker.ClaimAndRunAsync(default);
+        var schedules = scope.Agents.Schedules;
         if (archiveChild)
         {
+            await schedules.SaveAsync(new(null, null, $"private:{root.Id!.Value:N}", "* * * * *", "UTC",
+                new Dictionary<string, string>()), default);
+            var draft = (await schedules.LoadAsync(default)).Schedules.Single().Draft;
+            await schedules.EnableAsync(draft.Id!.Value, draft.Revision!.Value, true, default);
             await agents.ArchiveAsync(child.Id!.Value, child.Revision!.Value, default);
         }
         else
         {
             await agents.SaveAsync(root with { Instructions = "Revised instructions." }, default);
         }
+        var setupRetry = checkForWork ? await scope.Jobs.RetryAsync(run.ToString(), default) : null;
 
         // Act
-        var retry = await scope.Jobs.RetryAsync(run.ToString(), default);
+        object? outcome = checkForWork
+            ? await worker.ClaimAndRunAsync(default)
+            : await scope.Jobs.RetryAsync(run.ToString(), default);
 
         // Assert
-        Assert.Null(retry);
+        Assert.True(ran);
+        if (checkForWork)
+        {
+            Assert.Null(setupRetry);
+            Assert.False(Assert.IsType<bool>(outcome));
+        }
+        else
+        {
+            Assert.Null(outcome);
+        }
         Assert.Equal(WorkItemStatus.Failed, (await scope.Agents.History.ReadAsync(run, default))!.Run.Status);
         Assert.Single((await scope.Agents.History.ListAsync(null, default)).Runs);
+        if (archiveChild)
+        {
+            Assert.False(Assert.Single((await schedules.LoadAsync(default)).Schedules).Enabled);
+        }
     }
 
     private static async Task<PinnedAgentFixture> PinnedAgentAsync(IDbContextFactory<TayOsDbContext> factory)

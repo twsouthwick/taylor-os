@@ -108,12 +108,16 @@ public sealed class AccountFoldersTests
         await using var context = CreateSectionsContext();
         var tab = AccountsTabTests.Render(context);
         await tab.Find("[data-section=calendars] .account-section__header").ClickAsync(new());
+        var onlyCalendarsExpanded = Expanded(tab);
         await OpenAsync(tab);
 
         // Act
+        var bothSectionsExpanded = Expanded(tab);
         await tab.Find("[data-section=calendars] .account-section__header").ClickAsync(new());
 
         // Assert
+        Assert.Equal([false, true, false], onlyCalendarsExpanded);
+        Assert.Equal([false, true, true], bothSectionsExpanded);
         Assert.Equal([false, false, true], Expanded(tab));
         Assert.Equal(["access", "calendars", "folders"], Sections(tab).Select(section => section.GetAttribute("data-section")));
         Assert.True(tab.Find("[data-section=calendars] .account-section__body").HasAttribute("hidden"));
@@ -195,11 +199,13 @@ public sealed class AccountFoldersTests
         Assert.Contains("This folder is no longer available.", tab.Find("[data-section=folders]").TextContent);
     }
 
-    [Fact]
-    public async Task TogglingAgainAfterAFailedSaveStopsWatchingTheFolder()
+    [Theory]
+    [InlineData(null, "Inbox only")]
+    [InlineData("projects", "Inbox + 1 folder")]
+    public async Task TogglingAgainAfterAFailedSaveStopsWatchingTheFolder(string? additionalWatchedId, string summary)
     {
         // Arrange
-        var folders = new FakeFolders { SaveResult = MailFolderWatchResult.FolderNotFound };
+        var folders = new FakeFolders(additionalWatchedId: additionalWatchedId) { SaveResult = MailFolderWatchResult.FolderNotFound };
         await using var context = CreateContext(folders);
         var tab = AccountsTabTests.Render(context);
         await OpenAsync(tab);
@@ -211,7 +217,7 @@ public sealed class AccountFoldersTests
 
         // Assert
         Assert.Equal("false", Row(tab, "Builds").GetAttribute("aria-checked"));
-        Assert.Equal("Inbox only", Summary(tab));
+        Assert.Equal(summary, Summary(tab));
     }
 
     [Fact]
@@ -243,9 +249,11 @@ public sealed class AccountFoldersTests
         await OpenAsync(tab);
 
         // Act
+        var listedBeforeExpansion = folders.ListedParents.ToArray();
         await Row(tab, "Archive").QuerySelector(".pane-tree__chevron")!.ClickAsync(new());
 
         // Assert
+        Assert.DoesNotContain("archive", listedBeforeExpansion);
         tab.WaitForAssertion(() => Assert.Equal("2", Row(tab, "Receipts").GetAttribute("aria-level")));
         Assert.Equal([null, "projects", "archive"], folders.ListedParents);
     }
@@ -374,9 +382,9 @@ public sealed class AccountFoldersTests
     private static Task ToggleAsync(IRenderedComponent<AccountsTab> tab, string label) =>
         Row(tab, label).QuerySelector(".pane-tree__check")!.ClickAsync(new());
 
-    private sealed class FakeFolders(string watchedId = "builds") : IMailFolderSelection, IAccountFolderTree
+    private sealed class FakeFolders(string watchedId = "builds", string? additionalWatchedId = null) : IMailFolderSelection, IAccountFolderTree
     {
-        private readonly HashSet<string> _watched = [watchedId];
+        private readonly HashSet<string> _watched = additionalWatchedId is null ? [watchedId] : [watchedId, additionalWatchedId];
         public List<string?> ListedParents { get; } = [];
         public List<(string Alias, string Id, bool Watched)> Writes { get; } = [];
         public TaskCompletionSource<IReadOnlyList<MailFolderEntry>>? Archive { get; init; }

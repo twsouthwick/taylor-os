@@ -11,6 +11,7 @@ public sealed class CronScheduleTests
     [InlineData("* * * *", Pacific)]
     [InlineData("60 * * * *", Pacific)]
     [InlineData("*/0 * * * *", Pacific)]
+    [InlineData("0 25 * * *", Pacific)]
     [InlineData("5-1 * * * *", Pacific)]
     [InlineData("0 0 30 2 *", Pacific)]
     [InlineData("0 9 * * *", "Not/AZone")]
@@ -30,11 +31,12 @@ public sealed class CronScheduleTests
     }
 
     [Theory]
-    [InlineData("2026-12-25T10:45:00Z", "15,45 9-10/1 * * MON-FRI", "Mon 2026-12-28 09:15 (UTC+00:00)", "Mon 2026-12-28 09:45 (UTC+00:00)")]
-    [InlineData("2026-12-21T16:55:00Z", "0 0 1 * 7", "Sun 2026-12-27 00:00 (UTC+00:00)", "Fri 2027-01-01 00:00 (UTC+00:00)")]
-    [InlineData("2026-12-21T16:55:00Z", "0 12 29 feb *", "Tue 2028-02-29 12:00 (UTC+00:00)", "Sun 2032-02-29 12:00 (UTC+00:00)")]
+    [InlineData("2026-12-25T10:45:00Z", "15,45 9-10/1 * * MON-FRI", "UTC", "Mon 2026-12-28 09:15 (UTC+00:00)", "Mon 2026-12-28 09:45 (UTC+00:00)")]
+    [InlineData("2026-12-21T16:55:00Z", "0 0 1 * 7", "UTC", "Sun 2026-12-27 00:00 (UTC+00:00)", "Fri 2027-01-01 00:00 (UTC+00:00)")]
+    [InlineData("2026-12-21T16:55:00Z", "0 12 29 feb *", "UTC", "Tue 2028-02-29 12:00 (UTC+00:00)", "Sun 2032-02-29 12:00 (UTC+00:00)")]
+    [InlineData("2026-12-21T16:55:00Z", "0 9 * * *", Pacific, "Mon 2026-12-21 09:00 (UTC-08:00)", "Tue 2026-12-22 09:00 (UTC-08:00)")]
     public async Task ListsRangesStepsNamesLeapDaysAndEitherRestrictedDayFieldPreviewTheirNextRuns(string now, string expression,
-        string first, string second)
+        string zone, string first, string second)
     {
         // Arrange
         var test = new AgentUnitHost();
@@ -43,7 +45,7 @@ public sealed class CronScheduleTests
         await using var user = await host.OpenUserAsync();
 
         // Act
-        var preview = await user.Agents.Schedules.PreviewAsync(expression, "UTC", default);
+        var preview = await user.Agents.Schedules.PreviewAsync(expression, zone, default);
 
         // Assert
         Assert.Null(preview.Error);

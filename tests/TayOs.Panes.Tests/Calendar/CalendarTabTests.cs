@@ -324,9 +324,11 @@ public sealed class CalendarTabTests
         var changes = (FakeOwnerChanges)ui.Services.GetRequiredService<IOwnerChanges>();
 
         // Act
+        var detailBeforeDeselecting = tab.Find("#calendar-event-detail").TextContent;
         await tab.InvokeAsync(() => changes.Publish(_owner, CalendarChangeTopics.Calendar("outlook")));
 
         // Assert
+        Assert.Contains("Work event", detailBeforeDeselecting);
         tab.WaitForAssertion(() => Assert.DoesNotContain("Work event", tab.Markup));
         Assert.Contains("Personal event", tab.Markup);
     }

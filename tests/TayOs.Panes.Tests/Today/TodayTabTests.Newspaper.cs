@@ -97,6 +97,7 @@ public sealed partial class TodayTabTests
         AddPaper(context).Edition = Edition(Now, lead: null);
         var tab = RenderNewspaper(context);
         tab.WaitForElement(".today-edition__section");
+        var initialSections = tab.FindAll(".today-edition__section").Count;
 
         await Button(tab, "Edit layout").ClickAsync(new());
         await Button(tab, "Add a column to row 1").ClickAsync(new());
@@ -107,6 +108,7 @@ public sealed partial class TodayTabTests
         await Button(tab, "Save layout").ClickAsync(new());
 
         // Assert
+        Assert.Equal(1, initialSections);
         var (page, saved) = Assert.Single(layouts.Writes);
         Assert.Equal("newspaper", page);
         Assert.Equal(new PageLayout([new PageRow([new PageColumn(["today-paper-edition"]), new PageColumn(["today-now-next"])])]), saved);
@@ -189,6 +191,7 @@ public sealed partial class TodayTabTests
         var tab = context.Render<NewspaperTab>(parameters => parameters.Add(p => p.Title, "Newspaper")
             .Add(p => p.Context, OwnerContext() with { WorkItems = [running] }));
         tab.WaitForElement(".today-edition__section li");
+        var originalHeadlines = tab.FindAll(".today-edition__section li").Select(item => item.TextContent).ToArray();
 
         paper.Edition = Edition(Now, Mail("Fresh from the refresh"));
 
@@ -196,6 +199,7 @@ public sealed partial class TodayTabTests
         tab.Render(parameters => parameters.Add(p => p.Context, OwnerContext() with { WorkItems = [running with { Status = WorkItemStatus.Completed }] }));
 
         // Assert
+        Assert.Equal(["Morning headline"], originalHeadlines);
         tab.WaitForAssertion(() => Assert.Equal("Fresh from the refresh", tab.Find(".today-edition__lead h4").TextContent));
         Assert.Equal(2, paper.EditionReads.Count);
     }
@@ -212,6 +216,7 @@ public sealed partial class TodayTabTests
         var tab = context.Render<NewspaperTab>(parameters => parameters.Add(p => p.Title, "Newspaper")
             .Add(p => p.Context, OwnerContext() with { WorkItems = [running] }));
         tab.WaitForElement(".today-edition__section");
+        var initialSections = tab.FindAll(".today-edition__section").Count;
 
         paper.Edition = Edition(Now, Mail("Fresh from the refresh"));
         paper.PendingEdition = new();
@@ -223,6 +228,7 @@ public sealed partial class TodayTabTests
         paper.PendingEdition.SetResult();
 
         // Assert
+        Assert.Equal(1, initialSections);
         tab.WaitForAssertion(() => Assert.Equal("Fresh from the refresh", tab.Find(".today-edition__lead h4").TextContent));
     }
 
@@ -293,12 +299,15 @@ public sealed partial class TodayTabTests
             Saved = { ["newspaper"] = new([new PageRow([new PageColumn(["today-sources"])])]) },
         });
         var tab = RenderNewspaper(context);
-        await tab.WaitForElement(".today-sources-toggle").ClickAsync(new());
+        var toggle = tab.WaitForElement(".today-sources-toggle");
+        var sourceToggles = tab.FindAll(".today-sources-toggle").Count;
+        await toggle.ClickAsync(new());
 
         // Act
         await tab.InvokeAsync(() => tab.Find(".today-refresh").Click());
 
         // Assert
+        Assert.Equal(1, sourceToggles);
         Assert.Equal("Refreshing 1 source. 1 source couldn't be refreshed. Check Accounts, then try again.", tab.Find(".today-notice").TextContent);
     }
 

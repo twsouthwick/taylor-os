@@ -224,6 +224,7 @@ public sealed class SkiTabTests
 
         var today = RenderTodayContribution(context);
         await started.Task.WaitAsync(TimeSpan.FromSeconds(1));
+        var initialForecastReads = forecast.ReceivedCalls().Count();
         var retained = Resort(2, "Retained", null, null);
         AddTodayTrigger(retained, "forecast");
         inputs.Resorts.Clear();
@@ -238,6 +239,7 @@ public sealed class SkiTabTests
         pending.SetResult(new(Today, Today, Today.AddDays(1), 50, null, [], null));
 
         // Assert
+        Assert.Equal(1, initialForecastReads);
         card.WaitForState(() => card.RenderCount > renders);
         Assert.Contains("Retained", Assert.Single(today.FindAll(".ski-today li")).TextContent);
     }
@@ -535,6 +537,7 @@ public sealed class SkiTabTests
         // Assert
         tab.WaitForState(() => tab.FindAll(".ski-snow__facts").Count == 1);
         var region = tab.Find(".ski-resort__region[data-region=snow-depth]");
+        Assert.Empty(region.QuerySelectorAll("[data-state=snow-depth-loading]"));
         Assert.Equal("Snow depth", region.QuerySelector("h4")!.TextContent);
         Assert.Equal(["On the ground", "Snow water equivalent", "Past 24 hours", "Past 7 days"],
             region.QuerySelectorAll("dt").Select(term => term.TextContent));
@@ -559,6 +562,7 @@ public sealed class SkiTabTests
         // Assert
         tab.WaitForAssertion(() => Assert.Equal(["Unavailable", "0 mm", "Unavailable", "Unavailable"],
             tab.FindAll("[data-region=snow-depth] dd").Select(value => value.TextContent)));
+        Assert.Empty(tab.FindAll("[data-state=snow-depth-loading]"));
     }
 
     [Fact]
@@ -573,6 +577,7 @@ public sealed class SkiTabTests
         // Assert
         tab.WaitForState(() => tab.FindAll("[data-state=snow-depth-unavailable]").Count == 1);
         var region = tab.Find("[data-region=snow-depth]");
+        Assert.Empty(region.QuerySelectorAll("[data-state=snow-depth-loading]"));
         Assert.Equal("Snow depth is unavailable right now.", region.QuerySelector("[data-state=snow-depth-unavailable]")!.TextContent);
         Assert.Empty(region.QuerySelectorAll("dd"));
         Assert.StartsWith("Morse Lake station · 1,646 m · 3.3 km away", Normalize(region.QuerySelector(".ski-snow__station")!.TextContent));
@@ -591,6 +596,7 @@ public sealed class SkiTabTests
         // Assert
         tab.WaitForAssertion(() => Assert.Equal("USDA NRCS SNOTEL isn't available. Check its setup in Connections before trying again.",
             tab.Find("[data-state=snow-depth-unavailable]").TextContent));
+        Assert.Empty(tab.FindAll("[data-state=snow-depth-loading]"));
     }
 
     [Fact]

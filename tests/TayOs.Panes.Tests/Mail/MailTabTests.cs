@@ -1185,9 +1185,11 @@ public sealed class MailTabTests
         var token = await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         // Act
+        var cancelledBeforeDisposal = token.IsCancellationRequested;
         await context.DisposeComponentsAsync();
 
         // Assert
+        Assert.False(cancelledBeforeDisposal);
         Assert.True(token.IsCancellationRequested);
         await pending.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Single(inbox.Queries);
@@ -2197,9 +2199,11 @@ public sealed class MailTabTests
         var choice = tab.Find(".cleanup-group label.cleanup-unsubscribe input");
 
         // Act
+        var visibleConfirmations = tab.FindAll(".cleanup-confirm").Count;
         _ = tab.InvokeAsync(() => choice.ChangeAsync(new ChangeEventArgs { Value = false }));
 
         // Assert
+        Assert.Equal(1, visibleConfirmations);
         tab.WaitForAssertion(() =>
         {
             Assert.Empty(tab.FindAll(".cleanup-confirm"));

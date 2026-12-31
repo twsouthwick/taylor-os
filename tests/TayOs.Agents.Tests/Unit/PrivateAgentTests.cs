@@ -20,6 +20,7 @@ public sealed class PrivateAgentTests
         var test = new AgentUnitHost { BuiltIns = [builtIn], Sources = new TestSources(owner, feed) };
         await using var host = test.Build();
         await using var user = await host.OpenUserAsync(owner);
+        await using var other = await host.OpenUserAsync();
         var agents = user.Agents.PrivateAgents;
         var tool = (await agents.LoadAsync(default)).Tools.Single(choice => choice.Id == TestAgentTools.Feed);
         var source = tool.Options.Single().Value;
@@ -34,12 +35,14 @@ public sealed class PrivateAgentTests
         Assert.Equal(builtIn.Instructions, copy.Instructions);
         Assert.Equal([new(TestAgentTools.Feed, true, source), new(TestAgentTools.Mail, false, null)], copy.Tools);
         Assert.All(copy.Tools, copied => Assert.False(copied.AllowImages));
+        Assert.Empty((await other.Agents.PrivateAgents.LoadAsync(default)).Tools.Single(choice => choice.Id == tool.Id).Options);
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task APrivateDraftWithOversizedInstructionsOrAnUnavailableSourceIsNotSaved(bool oversized)
+    [InlineData("oversized")]
+    [InlineData("unavailable")]
+    [InlineData("image-on-text-tool")]
+    public async Task APrivateDraftWithInvalidInstructionsOrToolAccessIsNotSaved(string scenario)
     {
         // Arrange
         var owner = Guid.NewGuid();
@@ -49,8 +52,9 @@ public sealed class PrivateAgentTests
         await using var user = await host.OpenUserAsync(owner);
         var draft = Draft("Mine") with
         {
-            Instructions = oversized ? new('x', 16_001) : "Read the feed.",
-            Tools = [new(TestAgentTools.Feed, true, (oversized ? feed.FeedId : Guid.NewGuid()).ToString())]
+            Instructions = scenario == "oversized" ? new('x', 16_001) : "Read the feed.",
+            Tools = [new(TestAgentTools.Feed, true, (scenario == "unavailable" ? Guid.NewGuid() : feed.FeedId).ToString())
+                { AllowImages = scenario == "image-on-text-tool" }]
         };
 
         // Act
@@ -118,8 +122,10 @@ public sealed class PrivateAgentTests
         Assert.Equal([TestAgentTools.Feed], Assert.Single(page.Agents).UnavailableTools);
     }
 
-    [Fact]
-    public async Task AQueuedPrivateRunUsesItsSavedRevisionAfterAnEdit()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AQueuedPrivateRunUsesItsSavedRevision(bool queuedAfterEdit)
     {
         // Arrange
         var test = new AgentUnitHost();
@@ -132,17 +138,19 @@ public sealed class PrivateAgentTests
         await using var host = test.Build();
         var (user, jobs) = await test.OpenAsync(host, chat);
         var saved = await PrivateAgentRuns.SaveAsync(user, "Mine", []);
-        var run = await PrivateAgentRuns.StartAsync(test, host, user, jobs, saved);
+        var queuedBeforeEdit = queuedAfterEdit ? Guid.Empty : await PrivateAgentRuns.StartAsync(test, host, user, jobs, saved);
         await user.Agents.PrivateAgents.SaveAsync(saved with { Title = "Edited", Instructions = "Revised instructions." }, default);
+        var edited = (await user.Agents.PrivateAgents.LoadAsync(default)).Agents.Single().Draft;
+        var run = queuedAfterEdit ? await PrivateAgentRuns.StartAsync(test, host, user, jobs, edited) : queuedBeforeEdit;
 
         // Act
         var outcome = await jobs.RunAsync(run);
 
         // Assert
         Assert.Equal(WorkItemStatus.Completed, outcome.Status);
-        Assert.EndsWith(saved.Instructions, instructions);
+        Assert.EndsWith(queuedAfterEdit ? "Revised instructions." : saved.Instructions, instructions);
         var summary = (await user.Agents.History.ReadAsync(run, default))!.Run;
-        Assert.Equal(("Mine", "1"), (summary.Definition, summary.Revision));
+        Assert.Equal(queuedAfterEdit ? ("Edited", "2") : ("Mine", "1"), (summary.Definition, summary.Revision));
     }
 
     [Fact]
@@ -364,21 +372,27 @@ public sealed class PrivateAgentTests
         Assert.Contains(page.Agents, agent => agent.Key == AgentUnitHost.AgentKey);
     }
 
-    [Fact]
-    public async Task HidingABuiltInAgentMarksItHiddenOnlyForThatOwner()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ChangingABuiltInAgentsHiddenPreferenceOnlyAffectsThatOwner(bool hidden)
     {
         // Arrange
         await using var host = new AgentUnitHost().Build();
         await using var alice = await host.OpenUserAsync();
         await using var bob = await host.OpenUserAsync();
+        if (!hidden)
+        {
+            await alice.Agents.BuiltIn.SetHiddenAsync(AgentUnitHost.Agent.Id, AgentUnitHost.Agent.Version, true, default);
+        }
 
         // Act
-        var error = await alice.Agents.BuiltIn.SetHiddenAsync(AgentUnitHost.Agent.Id, AgentUnitHost.Agent.Version, true, default);
+        var error = await alice.Agents.BuiltIn.SetHiddenAsync(AgentUnitHost.Agent.Id, AgentUnitHost.Agent.Version, hidden, default);
 
         // Assert
         Assert.Null(error);
-        Assert.Equal([AgentUnitHost.Agent.Id], (await alice.Agents.BuiltIn.LoadAsync(default)).Agents
-            .Where(agent => agent.Hidden).Select(agent => agent.Id));
+        Assert.Equal(hidden, Assert.Single((await alice.Agents.BuiltIn.LoadAsync(default)).Agents,
+            agent => agent.Id == AgentUnitHost.Agent.Id).Hidden);
         Assert.DoesNotContain((await bob.Agents.BuiltIn.LoadAsync(default)).Agents, agent => agent.Hidden);
         Assert.Contains((alice.Id, ChangeTopic.AgentDefinitions), host.Changes.Published);
     }

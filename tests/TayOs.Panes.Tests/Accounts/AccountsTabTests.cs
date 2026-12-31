@@ -594,9 +594,11 @@ public sealed class AccountsTabTests
         var about = tab.FindComponent<AccountsAbout>().Instance;
 
         // Act
+        var initialRequests = source.Requests;
         await tab.InvokeAsync(() => changes.Publish(OwnerId, ChangeTopic.Account("personal")));
 
         // Assert
+        Assert.Equal(1, initialRequests);
         Assert.Equal(2, source.Requests);
         Assert.Same(about, tab.FindComponent<AccountsAbout>().Instance);
     }
@@ -629,9 +631,11 @@ public sealed class AccountsTabTests
         tab.WaitForState(() => tab.FindAll(".account-card").Count == 1);
 
         // Act
+        var newerCardBeforeCompletion = tab.Find(".account-card").TextContent;
         await tab.InvokeAsync(() => initial.SetResult([]));
 
         // Assert
+        Assert.Contains("Work", newerCardBeforeCompletion);
         Assert.Contains("Work", Assert.Single(tab.FindAll(".account-card")).TextContent);
         Assert.Empty(tab.FindAll("[data-state=loading-accounts]"));
     }
