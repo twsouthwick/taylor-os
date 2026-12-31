@@ -63,7 +63,8 @@ public sealed class ProviderAccountStore<TRow>(string provider,
     ITayOsUser user, IDataProtectionProvider protection, TimeProvider time,
     IOwnerChangePublisher changes, IJobLifecycleStore jobLifecycle, ILogger<ProviderAccountStore<TRow>> logger,
     IEnumerable<JobRegistration> jobs, IEnumerable<IAccountReconnectObserver> reconnectObservers,
-    IEnumerable<IAccountRemovalObserver> removalObservers, IOptions<ConnectedAccountScopeOptions> scopes) : IProviderAccountStore, ICredentialAccountStore
+    IEnumerable<IAccountRemovalObserver> removalObservers, IOptions<ConnectedAccountScopeOptions> scopes,
+    IEnumerable<IAccountDisconnectObserver> disconnectObservers) : IProviderAccountStore, ICredentialAccountStore
     where TRow : ProviderAccountRow, new()
 {
     internal UnreadableAccountWarnings ReadWarnings { private get; set; } = new();
@@ -207,6 +208,22 @@ public sealed class ProviderAccountStore<TRow>(string provider,
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         changes.Publish(ownerId, ChangeTopic.Account(account.Alias));
+
+        // The removal is committed, so a failing purge is logged and left to the hourly retention sweep.
+        foreach (var observer in disconnectObservers)
+        {
+            try
+            {
+                await observer.OnDisconnectedAsync(user, account.Alias, ct);
+            }
+            catch (Exception exception)
+            {
+                logger.LogWarning("Could not purge a removed account's data ({FailureType}). The retention sweep will.",
+                    exception.GetType().Name);
+                if (ct.IsCancellationRequested)
+                    break;
+            }
+        }
         return true;
     }
 

@@ -29,6 +29,7 @@ public sealed class CopilotSessionExportTests
     [Fact]
     public async Task TheOwnerDownloadsMetadataThenEveryRedactedEventInOrder()
     {
+        // Arrange
         var store = new FakeStore();
         var session = store.Add(Alice, CopilotSessionStatus.Completed);
         store.Append(session, CopilotSessionEventType.UserMessage,
@@ -44,8 +45,10 @@ public sealed class CopilotSessionExportTests
         await using var app = await StartAsync(store);
         using var client = await SignInAsync(app, Alice);
 
+        // Act
         using var response = await client.GetAsync(CopilotSessionExport.Url(session));
 
+        // Assert
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("application/x-ndjson", response.Content.Headers.ContentType?.MediaType);
         Assert.Equal("attachment", response.Content.Headers.ContentDisposition?.DispositionType);
@@ -74,47 +77,58 @@ public sealed class CopilotSessionExportTests
     [Fact]
     public async Task AnActiveSessionExportsTheEventsRecordedSoFar()
     {
+        // Arrange
         var store = new FakeStore();
         var session = store.Add(Alice, CopilotSessionStatus.Running);
         store.Append(session, CopilotSessionEventType.UserMessage, new JsonObject { ["text"] = "Still working" });
         await using var app = await StartAsync(store);
         using var client = await SignInAsync(app, Alice);
 
-        var lines = (await client.GetStringAsync(CopilotSessionExport.Url(session))).TrimEnd('\n').Split('\n');
+        // Act
+        var body = await client.GetStringAsync(CopilotSessionExport.Url(session));
 
+        // Assert
+        var lines = body.TrimEnd('\n').Split('\n');
         Assert.Equal(2, lines.Length);
         var meta = JsonNode.Parse(lines[0])!;
         Assert.Equal(("Running", JsonValueKind.Null), ((string?)meta["status"], meta["endedAt"]?.GetValueKind() ?? JsonValueKind.Null));
     }
 
-    [Fact]
-    public async Task AnotherOwnersOrAnUnknownSessionIsNotFound()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnotherOwnersOrAnUnknownSessionIsNotFound(bool belongsToBob)
     {
+        // Arrange
         var store = new FakeStore();
         var bobs = store.Add(Bob, CopilotSessionStatus.Completed);
         store.Append(bobs, CopilotSessionEventType.UserMessage, new JsonObject { ["text"] = "Bob's prompt" });
         await using var app = await StartAsync(store);
         using var client = await SignInAsync(app, Alice);
+        var id = belongsToBob ? bobs : Guid.NewGuid();
 
-        foreach (var id in new[] { bobs, Guid.NewGuid() })
-        {
-            using var response = await client.GetAsync(CopilotSessionExport.Url(id));
-            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
-            Assert.DoesNotContain("Bob's prompt", await response.Content.ReadAsStringAsync());
-        }
+        // Act
+        using var response = await client.GetAsync(CopilotSessionExport.Url(id));
+
+        // Assert
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.DoesNotContain("Bob's prompt", await response.Content.ReadAsStringAsync());
         Assert.Empty(store.EventReads);
     }
 
     [Fact]
     public async Task AnonymousRequestsAreRejected()
     {
+        // Arrange
         var store = new FakeStore();
         var session = store.Add(Alice, CopilotSessionStatus.Completed);
         await using var app = await StartAsync(store);
         using var client = app.GetTestClient();
 
+        // Act
         using var response = await client.GetAsync(CopilotSessionExport.Url(session));
 
+        // Assert
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
         Assert.Empty(store.SessionReads);
     }
@@ -122,13 +136,16 @@ public sealed class CopilotSessionExportTests
     [Fact]
     public async Task AnAuthorizedRequestWithoutAnOpenedUserIsRejected()
     {
+        // Arrange
         var store = new FakeStore();
         var session = store.Add(Alice, CopilotSessionStatus.Completed);
         await using var app = await StartAsync(store, openUser: false);
         using var client = await SignInAsync(app, Alice);
 
+        // Act
         using var response = await client.GetAsync(CopilotSessionExport.Url(session));
 
+        // Assert
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
         Assert.Empty(store.SessionReads);
     }

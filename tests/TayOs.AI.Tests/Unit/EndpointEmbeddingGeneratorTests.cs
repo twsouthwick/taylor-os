@@ -15,13 +15,16 @@ public sealed class EndpointEmbeddingGeneratorTests
     [Fact]
     public async Task SendsOnlyTheModelAndInputAndReturnsVectorsInInputOrder()
     {
+        // Arrange
         using var endpoint = FakeEmbeddingEndpoint.Returning("""
             {"data":[{"index":1,"embedding":[0,1]},{"index":0,"embedding":[1,0]}],"usage":{"total_tokens":4}}
             """);
         using var generator = new EndpointEmbeddingGenerator(new HttpClient(endpoint), Settings);
 
+        // Act
         var result = await generator.GenerateAsync(["first", "second"]);
 
+        // Assert
         Assert.Equal([[1f, 0f], [0f, 1f]], result.Select(e => e.Vector.ToArray()));
         var (request, body) = Assert.Single(endpoint.Requests);
         Assert.Equal((HttpMethod.Post, Settings.Endpoint), (request.Method, request.RequestUri!.AbsoluteUri));
@@ -34,11 +37,15 @@ public sealed class EndpointEmbeddingGeneratorTests
     [Fact]
     public async Task ConfiguredDimensionsAreRequestedAndEnforced()
     {
+        // Arrange
         using var endpoint = FakeEmbeddingEndpoint.Returning("""{"data":[{"index":0,"embedding":[1,0,0]}]}""");
         using var generator = new EndpointEmbeddingGenerator(new HttpClient(endpoint), Settings with { Dimensions = 2 });
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => generator.GenerateAsync(["first"]));
+        // Act
+        var failure = await Record.ExceptionAsync(() => generator.GenerateAsync(["first"]));
 
+        // Assert
+        Assert.IsType<InvalidOperationException>(failure);
         using var json = JsonDocument.Parse(Assert.Single(endpoint.Requests).Body);
         Assert.Equal(2, json.RootElement.GetProperty("dimensions").GetInt32());
     }
@@ -52,20 +59,25 @@ public sealed class EndpointEmbeddingGeneratorTests
     [InlineData("""{"data":[{"index":0,"embedding":[1e40]}]}""", 1)]
     public async Task UnexpectedVectorsAreRejected(string reply, int inputCount)
     {
+        // Arrange
         using var endpoint = FakeEmbeddingEndpoint.Returning(reply);
         using var generator = new EndpointEmbeddingGenerator(new HttpClient(endpoint), Settings);
 
+        // Act & Assert
         await Assert.ThrowsAsync<InvalidOperationException>(() => generator.GenerateAsync(Enumerable.Repeat("input", inputCount)));
     }
 
     [Fact]
     public async Task AnUnsuccessfulResponseCarriesItsStatusForTheRetryDecision()
     {
+        // Arrange
         using var endpoint = new FakeEmbeddingEndpoint(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests)));
         using var generator = new EndpointEmbeddingGenerator(new HttpClient(endpoint), Settings);
 
-        var failure = await Assert.ThrowsAsync<HttpRequestException>(() => generator.GenerateAsync(["first"]));
+        // Act
+        var failure = await Record.ExceptionAsync(() => generator.GenerateAsync(["first"]));
 
-        Assert.Equal(HttpStatusCode.TooManyRequests, failure.StatusCode);
+        // Assert
+        Assert.Equal(HttpStatusCode.TooManyRequests, Assert.IsType<HttpRequestException>(failure).StatusCode);
     }
 }

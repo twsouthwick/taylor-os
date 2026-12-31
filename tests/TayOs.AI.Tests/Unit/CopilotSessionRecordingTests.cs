@@ -30,21 +30,21 @@ public sealed class CopilotSessionRecordingTests
     [Fact]
     public async Task JobSessionsAreJournaledInOrderUnderTheJobOwnerAndRedacted()
     {
+        // Arrange
         await using var test = new Harness();
         var job = test.Job();
-        using (test.Journal.Begin(job.OwnerId, job.Id, job.Attempts))
-        {
-            var tool = AIFunctionFactory.Create((string sender) => $"3 messages from {sender}", "count_messages");
-            var agent = await test.Agents.CreateAsync(job.OwnerId,
-                new AgentRequest("synthetic-agent", "Be brief.") { Tools = [tool] }, default);
-            var session = await agent.CreateSessionAsync();
-            var reply = await agent.RunAsync($"Count mail. Authorization: Bearer {Secret}", session);
-            Assert.Equal("Done counting.", reply.Text);
-            Assert.Equal(1, test.OpenUsers);
-        }
+        using var attempt = test.Journal.Begin(job.OwnerId, job.Id, job.Attempts);
+        var tool = AIFunctionFactory.Create((string sender) => $"3 messages from {sender}", "count_messages");
+        var agent = await test.Agents.CreateAsync(job.OwnerId,
+            new AgentRequest("synthetic-agent", "Be brief.") { Tools = [tool] }, default);
+        var session = await agent.CreateSessionAsync();
 
-        // The attempt opened the job owner's user for its store and disposed it when the attempt ended.
-        Assert.Equal(0, test.OpenUsers);
+        // Act
+        var reply = await agent.RunAsync($"Count mail. Authorization: Bearer {Secret}", session);
+
+        // Assert
+        Assert.Equal("Done counting.", reply.Text);
+        Assert.Equal(1, test.OpenUsers);
         var started = Assert.Single(test.Store.Sessions);
         Assert.Equal((job.OwnerId, job.Id, job.Attempts, "synthetic-agent", "synthetic-model"),
             (started.OwnerId, started.JobId, started.Attempt, started.Agent, started.Model));
@@ -58,25 +58,27 @@ public sealed class CopilotSessionRecordingTests
         Assert.Equal("news@example.test", (string?)test.Store.Events[1].Payload["arguments"]!["sender"]);
         Assert.Equal("3 messages from news@example.test", (string?)test.Store.Events[2].Payload["result"]);
         Assert.DoesNotContain(Secret, string.Join('\n', test.Store.Events.Select(e => e.Payload.ToJsonString())), StringComparison.Ordinal);
-        Assert.Null(CopilotSessionJournal.Active);
     }
 
     [Fact]
     public async Task ToolImagesAreNeverJournaled()
     {
+        // Arrange
         await using var test = new Harness();
         var job = test.Job();
         byte[] image = [0xFF, 0xD8, 0xFF, .. "SyntheticImageBytes"u8.ToArray()];
-        using (test.Journal.Begin(job.OwnerId, job.Id, job.Attempts))
-        {
-            var tool = AIFunctionFactory.Create((string sender) =>
-                (AIContent[])[new TextContent($$"""{"status":"available","credential":"{{Secret}}"}"""),
-                    new DataContent(image, "image/jpeg")], "read_camera");
-            var agent = await test.Agents.CreateAsync(job.OwnerId,
-                new AgentRequest("synthetic-agent", "Be brief.") { Tools = [tool] }, default);
-            await agent.RunAsync("Read the camera.", await agent.CreateSessionAsync());
-        }
+        using var attempt = test.Journal.Begin(job.OwnerId, job.Id, job.Attempts);
+        var tool = AIFunctionFactory.Create((string sender) =>
+            (AIContent[])[new TextContent($$"""{"status":"available","credential":"{{Secret}}"}"""),
+                new DataContent(image, "image/jpeg")], "read_camera");
+        var agent = await test.Agents.CreateAsync(job.OwnerId,
+            new AgentRequest("synthetic-agent", "Be brief.") { Tools = [tool] }, default);
+        var session = await agent.CreateSessionAsync();
 
+        // Act
+        await agent.RunAsync("Read the camera.", session);
+
+        // Assert
         var result = test.Store.Events.Single(e => e.Type == CopilotSessionEventType.ToolResult).Payload["result"]!;
         Assert.Equal("""{"omitted":"binary"}""", result[1]!.ToJsonString());
         Assert.Contains("available", (string?)result[0]);
@@ -87,27 +89,46 @@ public sealed class CopilotSessionRecordingTests
     }
 
     [Fact]
-    public async Task AgentsOutsideAJobAreNotJournaledAndAnotherOwnerFailsClosed()
+    public async Task AgentsOutsideAJobAreNotJournaled()
     {
+        // Arrange
         await using var test = new Harness();
         var outside = await test.Agents.CreateAsync(Guid.NewGuid(), new AgentRequest("synthetic-agent", "Be brief."), default);
+
+        // Act
         await outside.RunAsync("Synthetic prompt.");
 
-        var job = test.Job();
-        using (test.Journal.Begin(job.OwnerId, job.Id, job.Attempts))
-        {
-            await Assert.ThrowsAsync<InvalidOperationException>(async () =>
-                await test.Agents.CreateAsync(Guid.NewGuid(), new AgentRequest("synthetic-agent", "Be brief."), default));
-        }
-
+        // Assert
         Assert.Empty(test.Store.Sessions);
         Assert.Empty(test.Store.Events);
         Assert.Equal(1, test.Created);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CreatingAnAgentForAnotherOwnerDuringAJobFailsClosed(bool privateTurn)
+    {
+        // Arrange
+        await using var test = new Harness();
+        var job = test.Job();
+        using var attempt = test.Journal.Begin(job.OwnerId, job.Id, job.Attempts);
+        var request = new AgentRequest("synthetic-agent", "Be brief.") { SuppressSessionJournal = privateTurn };
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => test.Agents.CreateAsync(Guid.NewGuid(), request, default).AsTask());
+
+        // Assert
+        Assert.IsType<InvalidOperationException>(failure);
+        Assert.Empty(test.Store.Sessions);
+        Assert.Empty(test.Store.Events);
+        Assert.Equal(0, test.Created);
+    }
+
     [Fact]
     public async Task PrivateTurnUsesTheHostDeadlineAndDoesNotJournalPromptsToolsOrReplies()
     {
+        // Arrange
         await using var test = new Harness();
         var job = test.Job();
         var clock = new FakeTimeProvider();
@@ -121,7 +142,7 @@ public sealed class CopilotSessionRecordingTests
             clock.Advance(TimeSpan.FromSeconds(3));
             return $"Synthetic private tool result for {sender}";
         }, "count_messages");
-        var reply = await chat.GetResponseAsync([new ChatMessage(ChatRole.User, "Synthetic private prompt.")], new ChatOptions
+        var options = new ChatOptions
         {
             Tools = [tool],
             AdditionalProperties = new()
@@ -129,28 +150,33 @@ public sealed class CopilotSessionRecordingTests
                 [AiChatOptions.TurnTimeout] = TimeSpan.FromSeconds(5),
                 [AiChatOptions.SuppressSessionJournal] = true
             }
-        });
+        };
 
+        // Act
+        var reply = await chat.GetResponseAsync([new ChatMessage(ChatRole.User, "Synthetic private prompt.")], options);
+
+        // Assert
         Assert.Equal("Done counting.", reply.Text);
         Assert.Equal(1, test.Runs);
         Assert.Empty(test.Store.Sessions);
         Assert.Empty(test.Store.Events);
-        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
-            await test.Agents.CreateAsync(Guid.NewGuid(), new AgentRequest("private", "") { SuppressSessionJournal = true }, default));
     }
 
     [Fact]
     public async Task AFailedRunIsJournaledWithOnlyItsErrorCode()
     {
+        // Arrange
         await using var test = new Harness(new CopilotServiceException(CopilotFailure.RateLimited,
             new InvalidOperationException($"Synthetic failure with {Secret}")));
         var job = test.Job();
-        using (test.Journal.Begin(job.OwnerId, job.Id, job.Attempts))
-        {
-            var agent = await test.Agents.CreateAsync(job.OwnerId, new AgentRequest("synthetic-agent", "Be brief."), default);
-            await Assert.ThrowsAsync<CopilotServiceException>(() => agent.RunAsync("Synthetic prompt."));
-        }
+        using var attempt = test.Journal.Begin(job.OwnerId, job.Id, job.Attempts);
+        var agent = await test.Agents.CreateAsync(job.OwnerId, new AgentRequest("synthetic-agent", "Be brief."), default);
 
+        // Act
+        var failure = await Record.ExceptionAsync(() => agent.RunAsync("Synthetic prompt."));
+
+        // Assert
+        Assert.IsType<CopilotServiceException>(failure);
         Assert.Equal([CopilotSessionEventType.UserMessage, CopilotSessionEventType.RunFailed], test.Store.Events.Select(e => e.Type));
         Assert.Equal("""{"error":"rate_limited"}""", test.Store.Events[1].Payload.ToJsonString());
     }
@@ -158,17 +184,19 @@ public sealed class CopilotSessionRecordingTests
     [Fact]
     public async Task AJournalWriteFailureStopsTheRunWithoutLoggingThePayload()
     {
+        // Arrange
         var logger = Substitute.For<ILogger<CopilotSessionJournal>>();
         await using var test = new Harness(logger: logger);
         test.Store.FailAppends = true;
         var job = test.Job();
-        using (test.Journal.Begin(job.OwnerId, job.Id, job.Attempts))
-        {
-            var agent = await test.Agents.CreateAsync(job.OwnerId, new AgentRequest("synthetic-agent", "Be brief."), default);
-            var failure = await Assert.ThrowsAsync<JobFailedException>(() => agent.RunAsync($"Prompt with {Secret}"));
-            Assert.Equal("copilot_session_unsaved", failure.ErrorCode);
-        }
+        using var attempt = test.Journal.Begin(job.OwnerId, job.Id, job.Attempts);
+        var agent = await test.Agents.CreateAsync(job.OwnerId, new AgentRequest("synthetic-agent", "Be brief."), default);
 
+        // Act
+        var failure = await Record.ExceptionAsync(() => agent.RunAsync($"Prompt with {Secret}"));
+
+        // Assert
+        Assert.Equal("copilot_session_unsaved", Assert.IsType<JobFailedException>(failure).ErrorCode);
         Assert.Equal((1, 0), (test.Created, test.Runs));
         var logged = logger.ReceivedCalls().SelectMany(call => call.GetArguments()).Select(argument => argument?.ToString() ?? "");
         Assert.DoesNotContain(logged, text => text.Contains(Secret, StringComparison.Ordinal));
@@ -177,22 +205,25 @@ public sealed class CopilotSessionRecordingTests
     [Fact]
     public async Task ARefusedAppendStopsTheRun()
     {
+        // Arrange
         await using var test = new Harness();
         test.Store.RefuseAppends = true;
         var job = test.Job();
-        using (test.Journal.Begin(job.OwnerId, job.Id, job.Attempts))
-        {
-            var agent = await test.Agents.CreateAsync(job.OwnerId, new AgentRequest("synthetic-agent", "Be brief."), default);
-            var failure = await Assert.ThrowsAsync<JobFailedException>(() => agent.RunAsync("Synthetic prompt."));
-            Assert.Equal("copilot_session_unsaved", failure.ErrorCode);
-        }
+        using var attempt = test.Journal.Begin(job.OwnerId, job.Id, job.Attempts);
+        var agent = await test.Agents.CreateAsync(job.OwnerId, new AgentRequest("synthetic-agent", "Be brief."), default);
 
+        // Act
+        var failure = await Record.ExceptionAsync(() => agent.RunAsync("Synthetic prompt."));
+
+        // Assert
+        Assert.Equal("copilot_session_unsaved", Assert.IsType<JobFailedException>(failure).ErrorCode);
         Assert.Equal(0, test.Runs);
     }
 
     [Fact]
     public async Task TheWorkerJournalsTheHandlersSessionsUnderTheJobAttempt()
     {
+        // Arrange
         await using var test = new Harness();
         var job = test.Job();
         var queue = Substitute.For<IJobLeaseStore>();
@@ -217,11 +248,15 @@ public sealed class CopilotSessionRecordingTests
             [JobRegistration.For<DashboardJobPayload>(job.Kind)], Options.Create(new JobRunnerOptions()),
             NullLogger<JobDispatchCycle>.Instance, new FakeTimeProvider(), copilotSessions: test.Journal);
 
-        Assert.True(await cycle.RunOnceAsync(default));
+        // Act
+        var ran = await cycle.RunOnceAsync(default);
 
+        // Assert
+        Assert.True(ran);
         var session = Assert.Single(test.Store.Sessions);
         Assert.Equal((job.OwnerId, job.Id, job.Attempts), (session.OwnerId, session.JobId, session.Attempt));
         Assert.Equal(2, test.Store.Events.Count);
+        Assert.Equal(0, test.OpenUsers);
         Assert.Null(CopilotSessionJournal.Active);
     }
 
