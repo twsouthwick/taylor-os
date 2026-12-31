@@ -485,6 +485,10 @@ internal static class CredentialAccountEndpoints
             if (names.Count > 1 || name is { Length: > 256 } || name?.Any(char.IsControl) == true)
                 return Outcome("credential-invalid");
 
+            if (provider.RefuseInput(input) is { } refusal)
+                return ShowDecision(context, "Key refused", refusal,
+                    ConnectedAccountOAuth.AccountsUrl(context, "credential-refused", properties));
+
             try
             {
                 if (provider.Validate(input) is not { } validated || http.Normalize(validated, provider.CredentialHeader) is not { } normalized)

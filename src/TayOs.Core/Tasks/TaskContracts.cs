@@ -24,13 +24,26 @@ public sealed record TaskItem(TaskKey Key, TaskDraft Fields, bool IsCompleted, s
 {
     /// <summary>Optional provider-reported priority on a scale of 1 (highest) to 9 (lowest).</summary>
     public int? Priority { get; init; }
+
+    /// <summary>Optional HTTPS link to the task in its original source.</summary>
+    public Uri? Link
+    {
+        get;
+        init
+        {
+            if (value is not null && (!value.IsAbsoluteUri || value.Scheme != Uri.UriSchemeHttps
+                || value.Host.Length == 0 || value.UserInfo.Length != 0))
+                throw new ArgumentException("A task link must be an absolute HTTPS URI without credentials.", nameof(value));
+            field = value;
+        }
+    }
 }
 
 public sealed record TaskConflict(TaskItem Current);
 public sealed record TaskAccessLost(bool Reconnect);
 public union TaskWriteResult(TaskItem, TaskConflict, TaskAccessLost);
 
-/// <summary>Returns complete lists and tasks, including all pages, or throws without returning partial data.</summary>
+/// <summary>Returns complete lists and tasks within the source's defined limits, or throws without returning partial data.</summary>
 public interface ITaskReadFeature
 {
     /// <summary>Whether these items may be copied into durable outputs that outlive access to the live source.</summary>

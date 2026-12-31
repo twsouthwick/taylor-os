@@ -97,7 +97,8 @@ calendars shows none found. With task read access, its to-do lists appear in Tas
 read-only source; complete or edit items in Home Assistant. Taylor OS finds to-do lists in Home
 Assistant's entity registry, so YAML to-do lists without a `unique_id` don't appear. While any to-do
 list is offline, or the registry lists one that no longer exists, Tasks keeps the last refreshed lists;
-remove or disable to-do entities that no longer exist in Home Assistant.
+remove or disable to-do entities that no longer exist in Home Assistant. When a list Tasks already
+shows no longer exists, the failed refresh in **Queue** names it.
 
 With **Read home status** granted, open **Home devices** to search your server by name or entity ID
 and choose up to 50 devices per account. Search results aren't saved. People, device trackers,
@@ -277,6 +278,9 @@ refresh automatically every 15 minutes; this only reads tasks and never changes 
 reopen tasks, grant **Read and change** under **Accounts → Change access → Tasks**. Each change saves
 to the selected account and list. If the task changed elsewhere, review the current version before
 retrying. If a creation isn't confirmed, refresh and check the list before creating it again.
+With GitHub Tasks read access, **Assigned issues** and **Review requests** are read-only lists of up
+to 100 of the most recently updated open items each. Items show the repository and any milestone
+due date and link back to GitHub. Private items require the separate **Private repositories** grant.
 
 In **News**, add an RSS 2.0 or Atom feed by URL or preview an OPML file before importing it. To keep up
 with a reading list that changes, choose **Follow list** with the OPML file's URL: each refresh adds

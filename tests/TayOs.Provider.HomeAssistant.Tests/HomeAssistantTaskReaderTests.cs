@@ -121,11 +121,12 @@ public sealed class HomeAssistantTaskReaderTests
 
         // Assert
         Assert.Equal(AccountProviderFailure.Transient, ex.Failure);
+        Assert.Null(ex.Detail);
         Assert.DoesNotContain(fake.Requests, request => request.Method == HttpMethod.Post);
     }
 
     [Fact]
-    public async Task RegisteredListsWhoseIntegrationIsNotLoadedFailAsTransientInsteadOfShowingNoneFound()
+    public async Task RegisteredListsWhoseIntegrationIsNotLoadedFailAsTransientAndNameTheStoredList()
     {
         // Arrange
         await using var host = CreateHost();
@@ -136,7 +137,7 @@ public sealed class HomeAssistantTaskReaderTests
             [GetItems] = """{"service_response":{"todo.shopping":{"items":[{"summary":"Milk","uid":"a1"}]}}}"""
         };
         var reader = (await BindAsync(host, fake, socket)).Features.Get<ITaskReadFeature>()!;
-        Assert.Single(await reader.ListListsAsync(default));
+        var stored = Assert.Single(await reader.ListListsAsync(default));
         // The integration stops loading: its entities have no state and the service no longer exists.
         fake.Remove("/house/api/states/todo.shopping");
         fake.Remove(GetItems);
@@ -147,6 +148,8 @@ public sealed class HomeAssistantTaskReaderTests
 
         // Assert
         Assert.Equal(AccountProviderFailure.Transient, ex.Failure);
+        Assert.Equal(stored.Key.ListId, ex.Detail?.SourceId);
+        Assert.Equal(nameof(AccountProviderFailure.Transient), ex.Message);
         Assert.Equal(["/house/api/states/todo.shopping"], fake.Requests.Select(request => request.Path));
     }
 

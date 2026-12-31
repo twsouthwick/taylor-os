@@ -78,7 +78,8 @@ a currently granted feature.
 - Use `ICredentialAccountExchange` to turn submitted secrets into a storable credential and
   `ICredentialAccountTokenSource` to turn a saved key into short-lived authorization. Report saved
   key expiry on `ServerAccountCredential.ExpiresAtUtc`; override `CheckAsync` for safe refusals or
-  warnings that require confirmation.
+  warnings that require confirmation, and `RefuseInput` to refuse an unusable key type with a fixed
+  reason before anything is sent (see `GitHubPatAccountProvider.cs`).
 - Match `context.ProviderRow<TRow>()` before binding. Capture `context.Http`, which is already
   authenticated and origin-bound; do not read `context.Tokens`. The host handles destination
   checks, owner-confirmed private IP pins, bounded reads, and revision-fenced credential rejection.

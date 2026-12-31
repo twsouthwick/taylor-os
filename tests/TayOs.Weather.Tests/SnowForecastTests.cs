@@ -31,26 +31,30 @@ public sealed class SnowForecastTests
     [InlineData(48.999, -121.645, false, true)] // Conservative buffer on US side
     public async Task BothRegistrationOrdersSelectOffline(double lat, double lon, bool noaa, bool reverse)
     {
+        // Arrange
         var clients = new Fixtures();
         await using var services = WeatherTestServices.Build(builder => reverse
             ? builder.AddNoaa().AddOpenMeteo() : builder.AddOpenMeteo().AddNoaa(), clients, new FakeTimeProvider(Now));
 
+        // Act
         var feature = await BindAsync(services, lat, lon);
 
+        // Assert
         Assert.Equal(noaa ? "National Weather Service" : "Open-Meteo.com (CC BY 4.0)", feature.Credit.Name);
         Assert.Empty(clients.Requests);
     }
 
     [Fact]
-    public async Task NwsSplitsSixHourAmountsAtLocalMidnightAndReusesGridAcrossCoordinatesAndOwners()
+    public async Task NwsSplitsSixHourAmountsAtLocalMidnight()
     {
-        var clock = new FakeTimeProvider(Now);
-        var clients = new Fixtures();
-        await using var services = WeatherTestServices.Build(builder => builder.AddNoaa(), clients, clock);
-        var first = await BindAsync(services, 48.859, -121.666);
-        var neighbour = await BindAsync(services, 48.861, -121.663);
+        // Arrange
+        await using var services = WeatherTestServices.Build(builder => builder.AddNoaa(), new Fixtures(), new FakeTimeProvider(Now));
+        var feature = await BindAsync(services, 48.859, -121.666);
 
-        var forecast = Assert.IsType<SnowForecast>(await first.ReadAsync(default));
+        // Act
+        var forecast = Assert.IsType<SnowForecast>(await feature.ReadAsync(default));
+
+        // Assert
         Assert.Equal(24, forecast.Next24Hours);
         Assert.Equal(24, forecast.Next72Hours);
         Assert.Equal(2, forecast.Days[0].Centimetres);
@@ -58,29 +62,74 @@ public sealed class SnowForecastTests
         Assert.Equal(22, forecast.Days[1].Centimetres);
         Assert.Equal(1400, forecast.SnowLevel);
         Assert.Equal(Now.AddHours(-2), forecast.AsOf);
+    }
 
-        await neighbour.ReadAsync(default);
+    [Fact]
+    public async Task NwsReusesTheGridForANearbyResortOfAnotherOwner()
+    {
+        // Arrange
+        var clients = new Fixtures();
+        await using var services = WeatherTestServices.Build(builder => builder.AddNoaa(), clients, new FakeTimeProvider(Now));
+        var first = await BindAsync(services, 48.859, -121.666);
+        var neighbour = await BindAsync(services, 48.861, -121.663);
         await first.ReadAsync(default);
+
+        // Act
+        await neighbour.ReadAsync(default);
+
+        // Assert
         Assert.Equal(2, clients.Requests.Count(uri => uri.AbsolutePath.StartsWith("/points/", StringComparison.Ordinal)));
         Assert.Single(clients.Requests, uri => uri.AbsolutePath == "/gridpoints/SEW/1,2");
+    }
 
+    [Fact]
+    public async Task NwsRereadsWithinFifteenMinutesComeFromTheCache()
+    {
+        // Arrange
+        var clients = new Fixtures();
+        await using var services = WeatherTestServices.Build(builder => builder.AddNoaa(), clients, new FakeTimeProvider(Now));
+        var feature = await BindAsync(services, 48.859, -121.666);
+        await feature.ReadAsync(default);
+        var count = clients.Requests.Count;
+
+        // Act
+        await feature.ReadAsync(default);
+
+        // Assert
+        Assert.Equal(count, clients.Requests.Count);
+    }
+
+    [Fact]
+    public async Task NwsRefreshesTheGridAfterFifteenMinutesButKeepsThePointLookup()
+    {
+        // Arrange
+        var clock = new FakeTimeProvider(Now);
+        var clients = new Fixtures();
+        await using var services = WeatherTestServices.Build(builder => builder.AddNoaa(), clients, clock);
+        var feature = await BindAsync(services, 48.859, -121.666);
+        await feature.ReadAsync(default);
         clock.Advance(TimeSpan.FromMinutes(15));
-        await first.ReadAsync(default);
+
+        // Act
+        await feature.ReadAsync(default);
+
+        // Assert
         Assert.Equal(2, clients.Requests.Count(uri => uri.AbsolutePath == "/gridpoints/SEW/1,2"));
-        Assert.Equal(2, clients.Requests.Count(uri => uri.AbsolutePath.StartsWith("/points/", StringComparison.Ordinal)));
+        Assert.Single(clients.Requests, uri => uri.AbsolutePath.StartsWith("/points/", StringComparison.Ordinal));
     }
 
     [Fact]
     public async Task OpenMeteoUsesElevationAndHourlySnowfallAndDoesNotTurnMissingIntoZero()
     {
+        // Arrange
         var clients = new Fixtures();
         await using var services = WeatherTestServices.Build(builder => builder.AddOpenMeteo(), clients, new FakeTimeProvider(Now));
         var feature = await BindAsync(services, 50.116, -122.957, 2284);
-        var anotherOwner = await BindAsync(services, 50.116, -122.957, 2284);
 
+        // Act
         var forecast = Assert.IsType<SnowForecast>(await feature.ReadAsync(default));
-        await anotherOwner.ReadAsync(default);
 
+        // Assert
         Assert.Equal(12, forecast.Next24Hours);
         Assert.Null(forecast.Next72Hours);
         Assert.Equal(1, forecast.Days[0].Centimetres);
@@ -96,11 +145,29 @@ public sealed class SnowForecastTests
         Assert.Equal("50.116", query["latitude"]);
     }
 
+    [Fact]
+    public async Task OpenMeteoReusesTheForecastForAnotherOwnerOfTheSameResort()
+    {
+        // Arrange
+        var clients = new Fixtures();
+        await using var services = WeatherTestServices.Build(builder => builder.AddOpenMeteo(), clients, new FakeTimeProvider(Now));
+        var feature = await BindAsync(services, 50.116, -122.957, 2284);
+        var anotherOwner = await BindAsync(services, 50.116, -122.957, 2284);
+        await feature.ReadAsync(default);
+
+        // Act
+        await anotherOwner.ReadAsync(default);
+
+        // Assert
+        Assert.Single(clients.Requests);
+    }
+
     [Theory]
     [InlineData(48.859, -121.666)]
     [InlineData(50.116, -122.957)]
     public async Task ABoundFeatureChecksItsOwnerBeforeEvenReadingAWarmCache(double lat, double lon)
     {
+        // Arrange
         var clients = new Fixtures();
         await using var services = WeatherTestServices.Build(builder => builder.AddNoaa().AddOpenMeteo(), clients, new FakeTimeProvider(Now));
         var allowed = await BindAsync(services, lat, lon);
@@ -108,8 +175,10 @@ public sealed class SnowForecastTests
         await allowed.ReadAsync(default);
         var count = clients.Requests.Count;
 
+        // Act
         await Assert.ThrowsAsync<ProviderDisabledException>(() => denied.ReadAsync(default));
 
+        // Assert
         Assert.Equal(count, clients.Requests.Count);
     }
 
