@@ -324,6 +324,10 @@ An account whose provider declares nothing is `AccountDataUse.Unrestricted`.
   `Sensitive = true` on a briefing's `AgentReadItem`, and implement `IModelSafeResult<TResult>` on a tool result whose
   items can be sensitive. The host drops them before the result is validated, sent to the model, recorded in the
   Copilot session or cited in the run's sources.
+- Today Paper contributors set `SourceAccount` on a `PaperStory` read from a connected account, and `Sensitive` on a
+  story that must never reach the model. Curation sends only stories whose account allows automatic use. The saved
+  edition drops sensitive stories, `Never` stories and stories whose account no longer resolves, and stamps
+  `ExpiresAt` from the account's maximum cache age. Readers of the saved edition hide expired stories.
 
 ### Image results
 

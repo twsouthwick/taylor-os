@@ -74,7 +74,23 @@ public sealed record PaperAppointment(PaperCalendarSource Source, CalendarEvent 
 [JsonDerivedType(typeof(PaperCorrespondence), "correspondence")]
 [JsonDerivedType(typeof(PaperReport), "report")]
 [JsonDerivedType(typeof(PaperArticle), "article")]
-public abstract record PaperStory;
+public abstract record PaperStory
+{
+    /// <summary>Marks a story that must never reach the model or a saved edition, such as presence or health detail.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Sensitive { get; init; }
+
+    /// <summary>
+    /// The alias of the connected account the story came from, so Today applies that account's data-use policy. A story
+    /// whose account no longer resolves is treated as display-only.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SourceAccount { get; init; }
+
+    /// <summary>When a saved copy stops being shown, set from the source account's maximum cache age.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? ExpiresAt { get; init; }
+}
 
 public sealed record PaperArticle(string Title, string Text, string? Url = null) : PaperStory
 {
