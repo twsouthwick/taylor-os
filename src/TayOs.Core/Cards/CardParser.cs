@@ -442,7 +442,15 @@ public static partial class CardParser
         if (ReadText(value, "altText", required: false) is not { } altText || string.IsNullOrWhiteSpace(altText))
             throw new RejectedCard(CardFailure.MissingAltText);
 
-        return new AccountImage(null, altText, ReadImageSize(value)) { Slot = index };
+        return new AccountImage(null, altText, ReadImageSize(value)) { Slot = index, SelectAction = ReadSelectAction(value) };
+    }
+
+    // Only a link can be an image's selectAction; any other supported action, or one that falls back to nothing, is dropped.
+    private static OpenUrlAction? ReadSelectAction(JsonElement value)
+    {
+        if (!value.TryGetProperty("selectAction", out var action))
+            return null;
+        return ReadAction(action) as OpenUrlAction;
     }
 
     private static ImmutableArray<CardAction> ReadActions(JsonElement parent, bool required)

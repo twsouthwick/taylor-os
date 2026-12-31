@@ -1,0 +1,21 @@
+@using TayOs.Images
+@inherits PaneControlComponent<MediaShelfModel>
+
+<section class="media-shelf" aria-labelledby="@Model.HeadingId">
+    <h3 id="@Model.HeadingId" class="media-shelf__title">@Model.Title</h3>
+    @if (Model.Items.Count == 0)
+    {
+        <p class="media-shelf__empty" data-state="media-shelf-empty">@Model.EmptyText</p>
+    }
+    else
+    {
+        <ul class="media-shelf__items">
+            @foreach (var item in Model.Items)
+            {
+                <li @key="item.Id" class="media-shelf__item">
+                    <MediaTile AccountAlias="@Model.AccountAlias" Item="item" />
+                </li>
+            }
+        </ul>
+    }
+</section>

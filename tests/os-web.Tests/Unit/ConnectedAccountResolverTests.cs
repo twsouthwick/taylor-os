@@ -476,8 +476,14 @@ public sealed class ConnectedAccountResolverTests
     private void Seed(Guid owner, string alias, string provider, ConnectedAccountAccess access, bool cleanupEnabled = false)
     {
         var grant = Grant(alias, provider, access | (cleanupEnabled ? MailAccountAccess.Write : default));
-        _accounts[owner].GetGrantAsync(alias, Arg.Any<CancellationToken>()).Returns(grant);
-        _accounts[owner].GetReconnectTargetAsync(alias, Arg.Any<CancellationToken>()).Returns(new ReconnectTarget(alias, grant.Revision));
+        var store = _accounts[owner];
+        var refresh = Substitute.For<IAccountTokenRefreshScope>();
+        refresh.ReadGrantAsync(Arg.Any<CancellationToken>()).Returns(call => store.GetGrantAsync(alias, call.Arg<CancellationToken>()));
+        refresh.SaveAsync(Arg.Any<AccountGrant>(), Arg.Any<DelegatedTokens>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.Arg<AccountGrant>() with { Tokens = call.Arg<DelegatedTokens>() });
+        store.OpenTokenRefreshAsync(alias, Arg.Any<CancellationToken>()).Returns(refresh);
+        store.GetGrantAsync(alias, Arg.Any<CancellationToken>()).Returns(grant);
+        store.GetReconnectTargetAsync(alias, Arg.Any<CancellationToken>()).Returns(new ReconnectTarget(alias, grant.Revision));
     }
 
     private AccountGrant Grant(string alias, string provider, ConnectedAccountAccess capabilities) =>
@@ -543,7 +549,7 @@ public sealed class ConnectedAccountResolverTests
         boundUser.Features.Set<IUserChanges>(new OwnerUserChanges(user, _changes));
         services.AddSingleton<IAccountBindingClients>(sp => new AccountBindingClients(settings,
             refresher ?? new DelegatedTokenRefresher(), http, sp.GetRequiredService<CredentialAccountHttp>(),
-            _time, NullLogger<ConnectedAccountResolver>.Instance, sp.GetRequiredService<CredentialAccessTokens>()));
+            _time, sp.GetRequiredService<CredentialAccessTokens>()));
         var provider = services.BuildServiceProvider();
         var grants = new UserAccountGrants(boundUser, new AccountConnections(boundUser, provider.GetServices<AccountProviderDefinition>()), provider);
         boundUser.Features.Set<IUserAccountGrants>(grants);
