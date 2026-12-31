@@ -164,13 +164,28 @@ public sealed class NewsRefreshJobTests
     }
 
     [Fact]
-    public async Task APausedFeedIsSkippedUntilItIsResumed()
+    public async Task APausedFeedIsNotFetched()
     {
         // Arrange
         await using var test = new NewsSourceTestHost(_ => Rss(Items(("sample", "Example", null, "Excerpt"))));
         var id = Guid.Empty;
         var (user, _) = await test.OpenAsync(owner => id = owner.Feeds.Seed(FeedUrl, "Feed", paused: true));
+
+        // Act
         var paused = await test.RefreshAsync(user, id);
+
+        // Assert
+        Assert.Equal((0, 0), (paused.Result.SuccessfulSteps, paused.Result.FailedSteps));
+        Assert.Empty(Requests(test));
+    }
+
+    [Fact]
+    public async Task AResumedFeedCanBeRefreshed()
+    {
+        // Arrange
+        await using var test = new NewsSourceTestHost(_ => Rss(Items(("sample", "Example", null, "Excerpt"))));
+        var id = Guid.Empty;
+        var (user, _) = await test.OpenAsync(owner => id = owner.Feeds.Seed(FeedUrl, "Feed", paused: true));
         var feed = Assert.Single(await user.News.Subscriptions.ListAsync());
         Assert.Equal(NewsEditResult.Updated, await user.News.Subscriptions.EditAsync(id, feed.Version, feed.Title, null, false));
 
@@ -178,7 +193,6 @@ public sealed class NewsRefreshJobTests
         var resumed = await test.RefreshAsync(user, id);
 
         // Assert
-        Assert.Equal((0, 0), (paused.Result.SuccessfulSteps, paused.Result.FailedSteps));
         Assert.Equal(1, resumed.Result.SuccessfulSteps);
         Assert.Single(Requests(test));
     }

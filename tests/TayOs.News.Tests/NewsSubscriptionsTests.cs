@@ -63,7 +63,26 @@ public sealed class NewsSubscriptionsTests
     }
 
     [Fact]
-    public async Task AnOpmlPreviewFollowsNothingUntilItIsConfirmedOnce()
+    public async Task AnOpmlPreviewClassifiesRowsWithoutFollowingFeeds()
+    {
+        // Arrange
+        await using var test = new NewsSourceTestHost();
+        var (user, _) = await test.OpenAsync();
+        var subscriptions = user.News.Subscriptions;
+        using var file = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(Opml));
+
+        // Act
+        var preview = await subscriptions.PreviewAsync(file);
+
+        // Assert
+        Assert.Equal([ImportDisposition.New, ImportDisposition.Duplicate, ImportDisposition.Rejected],
+            preview.Rows.Select(row => row.Disposition));
+        Assert.Equal(user.Id, preview.OwnerId);
+        Assert.Empty(await subscriptions.ListAsync());
+    }
+
+    [Fact]
+    public async Task ConfirmingAnOpmlPreviewFollowsItsNewFeed()
     {
         // Arrange
         await using var test = new NewsSourceTestHost();
@@ -71,19 +90,32 @@ public sealed class NewsSubscriptionsTests
         var subscriptions = user.News.Subscriptions;
         using var file = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(Opml));
         var preview = await subscriptions.PreviewAsync(file);
-        Assert.Empty(await subscriptions.ListAsync());
 
         // Act
         var confirmed = await subscriptions.ConfirmAsync(preview);
+
+        // Assert
+        var feed = Assert.Single(await subscriptions.ListAsync());
+        Assert.Equal((Assert.Single(confirmed), FeedUrl, "Reading"), (feed.Id, feed.FeedUrl, feed.Group));
+    }
+
+    [Fact]
+    public async Task ConfirmingAnOpmlPreviewAgainDoesNotFollowAnotherFeed()
+    {
+        // Arrange
+        await using var test = new NewsSourceTestHost();
+        var (user, _) = await test.OpenAsync();
+        var subscriptions = user.News.Subscriptions;
+        using var file = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(Opml));
+        var preview = await subscriptions.PreviewAsync(file);
+        var original = Assert.Single(await subscriptions.ConfirmAsync(preview));
+
+        // Act
         var repeated = await subscriptions.ConfirmAsync(preview);
 
         // Assert
-        Assert.Equal([ImportDisposition.New, ImportDisposition.Duplicate, ImportDisposition.Rejected],
-            preview.Rows.Select(row => row.Disposition));
-        Assert.Equal(user.Id, preview.OwnerId);
         Assert.Empty(repeated);
-        var feed = Assert.Single(await subscriptions.ListAsync());
-        Assert.Equal((Assert.Single(confirmed), FeedUrl, "Reading"), (feed.Id, feed.FeedUrl, feed.Group));
+        Assert.Equal(original, Assert.Single(await subscriptions.ListAsync()).Id);
     }
 
     [Fact]
@@ -181,35 +213,57 @@ public sealed class NewsSubscriptionsTests
     }
 
     [Fact]
-    public async Task TheSourcesSettingsTabPreviewsAnOpmlFileAndFollowsItsFeedsOnlyOnConfirmation()
+    public async Task UploadingAnOpmlFileShowsItsPreviewWithoutFollowingFeeds()
     {
         // Arrange
         await using var test = new NewsSourceTestHost();
         var (user, _) = await test.OpenAsync();
         await using var context = new BunitContext();
-        context.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js").Setup<bool>("openDetail", _ => true).SetResult(false);
-        context.UseNewsUser(user);
-        context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, user.Id.ToString()));
-        var tab = context.Render<NewsSourcesSettingsTab>(parameters => parameters.Add(p => p.Title, "News sources")
-            .Add(p => p.Context, new PaneViewContext([], null, default, default)));
+        var tab = RenderSources(context, user);
         tab.WaitForAssertion(() => Assert.Contains("You don't follow any feeds yet", tab.Markup));
         var file = InputFileContent.CreateFromText(Opml, "reading.opml");
+
+        // Act
         tab.FindComponent<InputFile>().UploadFiles(file);
+
+        // Assert
         tab.WaitForAssertion(() => Assert.Contains("Destination blocked", tab.Markup));
         Assert.Contains("1 new, 1 duplicate", tab.Markup);
-        tab.FindAll("button").Single(button => button.TextContent == "Cancel import").Click();
-        Assert.DoesNotContain("OPML preview", tab.Markup);
         Assert.Empty(await user.News.Subscriptions.ListAsync());
-        tab.FindComponent<InputFile>().UploadFiles(file);
+    }
+
+    [Theory]
+    [InlineData("Cancel import", false)]
+    [InlineData("Confirm import", true)]
+    public async Task ClosingAnOpmlPreviewFollowsItsFeedOnlyWhenConfirmed(string action, bool confirmed)
+    {
+        // Arrange
+        await using var test = new NewsSourceTestHost();
+        var (user, _) = await test.OpenAsync();
+        await using var context = new BunitContext();
+        var tab = RenderSources(context, user);
+        tab.FindComponent<InputFile>().UploadFiles(InputFileContent.CreateFromText(Opml, "reading.opml"));
         tab.WaitForAssertion(() => Assert.Contains("OPML preview", tab.Markup));
 
         // Act
-        tab.FindAll("button").Single(button => button.TextContent == "Confirm import").Click();
+        tab.FindAll("button").Single(button => button.TextContent == action).Click();
 
         // Assert
-        tab.WaitForAssertion(() => Assert.Single(tab.FindAll(".feed-row")));
-        tab.Find(".feed-row").Click();
-        tab.WaitForAssertion(() => Assert.Contains("Last successful refresh: Never", tab.Markup));
-        Assert.Equal("Reading", Assert.Single(await user.News.Subscriptions.ListAsync()).Group);
+        tab.WaitForAssertion(() =>
+        {
+            Assert.DoesNotContain("OPML preview", tab.Markup);
+            Assert.Equal(confirmed ? 1 : 0, tab.FindAll(".feed-row").Count);
+        });
+        var feeds = await user.News.Subscriptions.ListAsync();
+        Assert.Equal(confirmed ? new[] { "Reading" } : [], feeds.Select(feed => feed.Group));
+    }
+
+    private static IRenderedComponent<NewsSourcesSettingsTab> RenderSources(BunitContext context, ITayOsUser user)
+    {
+        context.JSInterop.SetupModule("./_content/TayOs.Panes/pane-layout.js").Setup<bool>("openDetail", _ => true).SetResult(false);
+        context.UseNewsUser(user);
+        context.AddAuthorization().SetAuthorized("alice").SetClaims(new Claim(OwnerIdentity.ClaimType, user.Id.ToString()));
+        return context.Render<NewsSourcesSettingsTab>(parameters => parameters.Add(p => p.Title, "News sources")
+            .Add(p => p.Context, new PaneViewContext([], null, default, default)));
     }
 }

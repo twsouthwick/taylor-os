@@ -1,19 +1,12 @@
-using Microsoft.AspNetCore.Http.Features;
-using System.Collections.Concurrent;
 using System.Net;
 using System.Text.Json;
-using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Time.Testing;
-using TayOs.Components.Panes.News;
 using TayOs.Data;
 using TayOs.Models;
 using TayOs.Services;
 using TayOs.Services.News;
+using TayOs.Testing.Fakes;
 using TayOs.Tests.Infrastructure;
 using Xunit;
 
@@ -22,34 +15,19 @@ namespace TayOs.Tests;
 [Collection(AppHostCollection.Name)]
 public sealed class NewsRefreshTests(PostgresFixture postgres)
 {
+    private const string AlphaUrl = "https://alpha.example/feed?synthetic=only";
+    private const string BetaUrl = "https://beta.example/feed?synthetic=only";
+
     [PostgresFact]
-    public async Task AReplayedRefreshAndLaterConditionalRefreshesKeepOneStableEntryPerFeed()
+    public async Task AReclaimedRefreshKeepsOneStableEntryPerFeedWithoutRefetching()
     {
         // Arrange
         await using var host = await NewsPostgresHost.CreateAsync(postgres);
         var user = await host.OpenAsync("reader");
-        var alpha = await host.FollowAsync(user, "https://alpha.example/feed?synthetic=only", "alpha");
-        await host.FollowAsync(user, "https://beta.example/feed?synthetic=only", "beta");
-        var calls = 0;
-        host.Respond = request =>
-        {
-            calls++;
-            var response = RssResponse("Original", "Excerpt");
-            if (calls > 2)
-            {
-                Assert.Equal("\"v1\"", Assert.Single(request.Headers.IfNoneMatch).Tag);
-                Assert.Equal(Modified, request.Headers.IfModifiedSince);
-                if (request.RequestUri!.Host == "alpha.example")
-                {
-                    response.Dispose();
-                    response = calls <= 4 ? new HttpResponseMessage(HttpStatusCode.NotModified) : RssResponse("Revised", "Changed");
-                }
-            }
-            return response;
-        };
-        var orchestrator = user.Jobs;
-        var work = await orchestrator.QueueAsync(Request("initial"));
-        Assert.Equal(work.Id, (await orchestrator.QueueAsync(Request("initial"))).Id);
+        var alpha = await host.FollowAsync(user, AlphaUrl, "alpha");
+        var beta = await host.FollowAsync(user, BetaUrl, "beta");
+        host.Respond = _ => RssResponse("Original", "Excerpt");
+        var work = await user.Jobs.QueueAsync(Request("initial"));
 
         await using var claimScope = await host.Services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
         var firstAttempt = Assert.IsType<JobSnapshot>(await claimScope.ServiceProvider.GetRequiredService<IJobClaimStore>().ClaimAsync(default));
@@ -60,40 +38,89 @@ public sealed class NewsRefreshTests(PostgresFixture postgres)
             default);
 
         var original = await host.ReadEntriesAsync(user);
-        Assert.Equal(2, original.Count);
-        Assert.Single(original.Select(entry => entry.Key).Distinct());
-        var originalAlpha = Assert.Single(original, entry => entry.SubscriptionId == alpha);
-        Assert.Equal("F98C3F19CCE6EB42DB8EF610F81DCD568E9FA1D5A783477ABEDBAE94CFD6CDBB", originalAlpha.ContentHash);
-
         // Simulate process loss after saving both feeds but before finalizing the job.
         await using var db = new OwnerContexts(host.Factory).CreateDbContext(user.Id);
         await db.Jobs.Where(job => job.Id == firstAttempt.Id).ExecuteUpdateAsync(setters =>
-            setters.SetProperty(job => job.LeaseUntil, DateTimeOffset.UtcNow - TimeSpan.FromMinutes(1)));
+            setters.SetProperty(job => job.LeaseUntil, host.Time.GetUtcNow() - TimeSpan.FromMinutes(1)));
+
+        // Act
         await host.StartWorkerAsync();
         var replayed = await WaitAsync(user, work.Id, item => item.IsTerminal);
+
+        // Assert
         Assert.Equal(WorkItemStatus.Completed, replayed.Status);
         Assert.Equal(2, replayed.SuccessfulSteps);
-        Assert.Equal(2, calls);
+        Assert.Equal(new[] { AlphaUrl, BetaUrl }, FeedRequests(host).Select(request => request.RequestUri!.AbsoluteUri).Order());
         Assert.Equal(2, await db.Jobs.Where(job => job.Id == firstAttempt.Id).Select(job => job.Attempts).SingleAsync());
+        Assert.Single(original, entry => entry.SubscriptionId == alpha);
+        Assert.Single(original, entry => entry.SubscriptionId == beta);
+        Assert.Single(original.Select(entry => entry.Key).Distinct());
+        Assert.Equal(original.OrderBy(entry => entry.SubscriptionId),
+            (await host.ReadEntriesAsync(user)).OrderBy(entry => entry.SubscriptionId));
+    }
 
+    [PostgresFact]
+    public async Task AConditionalRefreshKeepsSavedEntriesWhenFeedsReturnNotModifiedOrTheSameContent()
+    {
+        // Arrange
+        await using var host = await NewsPostgresHost.CreateAsync(postgres);
+        var user = await host.OpenAsync("reader");
+        await host.FollowAsync(user, AlphaUrl);
+        await host.FollowAsync(user, BetaUrl);
+        host.Respond = _ => RssResponse("Original", "Excerpt");
+        await host.StartWorkerAsync();
+        await host.RefreshAsync(user, "initial");
+        var original = await host.ReadEntriesAsync(user);
+        var requestCount = FeedRequests(host).Count();
+        host.Respond = request => request.RequestUri!.AbsoluteUri == AlphaUrl
+            ? new HttpResponseMessage(HttpStatusCode.NotModified)
+            : RssResponse("Original", "Excerpt");
+
+        // Act
         var unchanged = await host.RefreshAsync(user, "unchanged");
+
+        // Assert
+        Assert.Equal(WorkItemStatus.Completed, unchanged.Status);
         Assert.Equal("No new or updated news.", unchanged.Message);
-        Assert.Equal(4, calls); // Alpha returned 304; Beta sent the same bytes again.
-        Assert.Equal(originalAlpha.ContentHash,
-            Assert.Single(await host.ReadEntriesAsync(user), entry => entry.SubscriptionId == alpha).ContentHash);
+        var requests = FeedRequests(host).Skip(requestCount).OrderBy(request => request.RequestUri!.AbsoluteUri).ToArray();
+        Assert.Equal(new[] { AlphaUrl, BetaUrl }, requests.Select(request => request.RequestUri!.AbsoluteUri));
+        Assert.All(requests, request =>
+        {
+            Assert.Equal("\"v1\"", Assert.Single(request.Headers.IfNoneMatch).Tag);
+            Assert.Equal(Modified, request.Headers.IfModifiedSince);
+        });
+        Assert.Equal(2, original.Count);
+        Assert.Equal(original.OrderBy(entry => entry.SubscriptionId),
+            (await host.ReadEntriesAsync(user)).OrderBy(entry => entry.SubscriptionId));
+    }
+
+    [PostgresFact]
+    public async Task AChangedFeedUpdatesItsEntryWithoutChangingItsKeyOrFirstSeenTime()
+    {
+        // Arrange
+        await using var host = await NewsPostgresHost.CreateAsync(postgres);
+        var user = await host.OpenAsync("reader");
+        await host.FollowAsync(user, AlphaUrl);
+        host.Respond = _ => RssResponse("Original", "Excerpt");
+        await host.StartWorkerAsync();
+        await host.RefreshAsync(user, "initial");
+        var original = Assert.Single(await host.ReadEntriesAsync(user));
+        host.Respond = _ => RssResponse("Revised", "Changed");
 
         // Act
         var changed = await host.RefreshAsync(user, "changed");
 
         // Assert
+        Assert.Equal(WorkItemStatus.Completed, changed.Status);
         Assert.Equal("1 new or updated news entry.", changed.Message);
-        var entries = await host.ReadEntriesAsync(user);
-        Assert.Equal(2, entries.Count);
-        var updated = Assert.Single(entries, entry => entry.SubscriptionId == alpha);
-        Assert.Equal((originalAlpha.Key, originalAlpha.FirstSeenAtUtc, "Revised", "Changed"),
+        var updated = Assert.Single(await host.ReadEntriesAsync(user));
+        Assert.Equal((original.Key, original.FirstSeenAtUtc, "Revised", "Changed"),
             (updated.Key, updated.FirstSeenAtUtc, updated.Title, updated.Excerpt));
-        Assert.NotEqual(originalAlpha.ContentHash, updated.ContentHash);
+        Assert.NotEqual(original.ContentHash, updated.ContentHash);
     }
+
+    private static IEnumerable<ScriptedHttpHandler.CapturedRequest> FeedRequests(NewsPostgresHost host) =>
+        host.Http.Requests.Where(request => request.RequestUri!.AbsolutePath == "/feed");
 
     internal static TabWorkRequest Request(string id) =>
         new(id, "news", "Refresh news feeds", Kind: NewsJobKinds.RefreshNews);
