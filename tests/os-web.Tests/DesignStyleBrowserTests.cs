@@ -36,72 +36,64 @@ namespace TayOs.Tests;
 /// </summary>
 [Trait("Category", "Integration")]
 [Trait("Browser", "Chromium")]
-public sealed class DesignStyleBrowserTests
+public sealed class DesignStyleBrowserTests(ChromiumFixture chromium, DesignStyleBrowserTests.Host host)
+    : IClassFixture<ChromiumFixture>, IClassFixture<DesignStyleBrowserTests.Host>, IAsyncLifetime
 {
-    private static readonly Guid Alice = Guid.NewGuid();
-    private static readonly Guid Bob = Guid.NewGuid();
+    private readonly Guid Alice = Guid.NewGuid();
+    private readonly Guid Bob = Guid.NewGuid();
+    private readonly List<IBrowserContext> _contexts = [];
+
+    public static TheoryData<string, int> AgentLayouts
+    {
+        get
+        {
+            var data = new TheoryData<string, int>();
+            foreach (var style in new[] { "material", "fluent", "cupertino" })
+            {
+                foreach (var width in new[] { 375, 768, 1280, 1920 })
+                    data.Add(style, width);
+            }
+            return data;
+        }
+    }
+
+    public static TheoryData<string, int> SettingsLayouts => new()
+    {
+        { "material", 390 }, { "material", 1280 }, { "fluent", 390 }, { "fluent", 1280 }, { "cupertino", 390 }, { "cupertino", 1280 },
+    };
+
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    public async Task DisposeAsync()
+    {
+        foreach (var context in _contexts)
+            await context.DisposeAsync();
+    }
 
     [BrowserTheory]
-    [InlineData("material", 375)]
-    [InlineData("material", 768)]
-    [InlineData("material", 1280)]
-    [InlineData("material", 1920)]
-    [InlineData("fluent", 375)]
-    [InlineData("fluent", 768)]
-    [InlineData("fluent", 1280)]
-    [InlineData("fluent", 1920)]
-    [InlineData("cupertino", 375)]
-    [InlineData("cupertino", 768)]
-    [InlineData("cupertino", 1280)]
-    [InlineData("cupertino", 1920)]
-    public async Task AgentsSectionsFitAndCanBeOpenedWithTheKeyboard(string style, int width)
+    [MemberData(nameof(AgentLayouts))]
+    public async Task AgentsActivityFitsWithTappableSectionsAndFilters(string style, int width)
     {
         // Arrange
-        var designs = new FakeDesignStyles();
-        designs.Save(Alice, style);
-        var now = new DateTimeOffset(2026, 12, 29, 12, 0, 0, TimeSpan.Zero);
-        var agents = Substitute.For<IUserAgents>();
-        agents.History.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage(
-        [
-            new(Guid.NewGuid(), "Daily briefing with a deliberately long definition name", "3", "Scheduled", WorkItemStatus.Running,
-                now.AddMinutes(-2), now.AddMinutes(-1), now, null, false, "Running."),
-            new(Guid.NewGuid(), "Inbox triage", "1", "Manual", WorkItemStatus.Failed,
-                now.AddHours(-1), now.AddHours(-1), now.AddMinutes(-58), now.AddMinutes(-58), false, "Failed."),
-        ], 50));
-        agents.PrivateAgents.LoadAsync(Arg.Any<CancellationToken>()).Returns(new PrivateAgentsPage([], [], null));
-        agents.Schedules.LoadAsync(Arg.Any<CancellationToken>()).Returns(new AgentSchedulesPage([], [], [], null));
-        var sessions = Substitute.For<ICopilotSessionsPaneSource>();
-        sessions.ListAsync(Arg.Any<CancellationToken>()).Returns(
-        [
-            new(Guid.NewGuid(), "job-1", "Summarize unread mail", null, 1, "summarizer", null, CopilotSessionState.Running,
-                now.AddMinutes(-5), null),
-        ]);
-        await using var app = await StartAsync(designs, agents, sessions: sessions);
-        var origin = new Uri(app.Urls.Single());
-        using var playwright = await Playwright.CreateAsync();
-        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
-        var page = await OpenAsync(browser, origin, Alice, new() { Width = width, Height = 850 });
-        await page.RouteAsync("**/*", route => route.Request.Url.StartsWith(origin.AbsoluteUri, StringComparison.Ordinal)
-            ? route.FallbackAsync() : route.AbortAsync());
+        var page = await OpenActivityAsync(style, width);
+
         // Act
-        await page.GotoAsync(new Uri(origin, "/agents").AbsoluteUri);
+        await page.GotoAsync(Url("/agents"));
         await page.WaitForDashboardNavigationReadyAsync();
 
         // Assert
-        var sections = page.GetByRole(AriaRole.Navigation, new() { Name = "Agents sections" });
-        var activity = sections.GetByRole(AriaRole.Button, new() { Name = "Activity", Exact = true });
-        var myAgents = sections.GetByRole(AriaRole.Button, new() { Name = "My agents", Exact = true });
-        var schedules = sections.GetByRole(AriaRole.Button, new() { Name = "Schedules", Exact = true });
-        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
-        await Expect(sections.GetByRole(AriaRole.Button)).ToHaveTextAsync(["Activity", "My agents", "Schedules"]);
-        await Expect(activity).ToHaveAttributeAsync("aria-current", "page");
+        var sections = AgentsSections(page);
+        var activity = Section(sections, "Activity");
         var summary = page.GetByRole(AriaRole.Group, new() { Name = "Activity summary" });
         var filter = page.GetByRole(AriaRole.Group, new() { Name = "Show" });
         var rows = page.Locator(".activity-row");
+        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
+        await Expect(sections.GetByRole(AriaRole.Button)).ToHaveTextAsync(["Activity", "My agents", "Schedules"]);
+        await Expect(activity).ToHaveAttributeAsync("aria-current", "page");
         await Expect(rows).ToHaveCountAsync(3);
         await Expect(rows.Locator(".activity-row__kind")).ToHaveTextAsync(["Run", "Session", "Run"]);
         await Expect(filter.GetByRole(AriaRole.Button)).ToHaveTextAsync(["All activity", "Runs", "Sessions"]);
-        var targets = new[] { activity, myAgents, schedules }
+        var targets = new[] { activity, Section(sections, "My agents"), Section(sections, "Schedules") }
             .Concat(await summary.GetByRole(AriaRole.Button).AllAsync())
             .Concat(await filter.GetByRole(AriaRole.Button).AllAsync())
             .Append(page.GetByRole(AriaRole.Button, new() { Name = "Show older runs" }));
@@ -119,46 +111,1060 @@ public sealed class DesignStyleBrowserTests
         Assert.True(await page.EvaluateAsync<bool>("() => document.documentElement.scrollWidth <= innerWidth"));
         if (Environment.GetEnvironmentVariable("TAYOS_SCREENSHOTS") is { Length: > 0 } screenshots)
             await page.ScreenshotAsync(new() { Path = Path.Combine(screenshots, $"agents-activity-{style}-{width}.png"), FullPage = true });
+    }
 
-        var attention = summary.GetByRole(AriaRole.Button, new() { Name = "1 Needs attention" });
+    [BrowserTheory]
+    [MemberData(nameof(AgentLayouts))]
+    public async Task TheNeedsAttentionSummaryFiltersActivityFromTheKeyboard(string style, int width)
+    {
+        // Arrange
+        var page = await OpenActivityAsync(style, width, "/agents");
+        var attention = NeedsAttention(page);
         await attention.FocusAsync();
-        await page.Keyboard.PressAsync("Enter");
-        await Expect(attention).ToHaveAttributeAsync("aria-pressed", "true");
-        await Expect(rows).ToHaveCountAsync(1);
-        await summary.GetByRole(AriaRole.Button, new() { Name = "Clear filter: Needs attention" }).ClickAsync();
-        await Expect(rows).ToHaveCountAsync(3);
 
-        await activity.FocusAsync();
-        await page.Keyboard.PressAsync("Tab");
-        await Expect(myAgents).ToBeFocusedAsync();
+        // Act
         await page.Keyboard.PressAsync("Enter");
+
+        // Assert
+        await Expect(attention).ToHaveAttributeAsync("aria-pressed", "true");
+        await Expect(page.Locator(".activity-row")).ToHaveCountAsync(1);
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(AgentLayouts))]
+    public async Task ClearingTheSummaryFilterShowsAllActivityAgain(string style, int width)
+    {
+        // Arrange
+        var page = await OpenActivityAsync(style, width, "/agents");
+        var rows = page.Locator(".activity-row");
+        await NeedsAttention(page).PressAsync("Enter");
+        await rows.Nth(1).WaitForAsync(new() { State = WaitForSelectorState.Detached });
+
+        // Act
+        await page.GetByRole(AriaRole.Group, new() { Name = "Activity summary" })
+            .GetByRole(AriaRole.Button, new() { Name = "Clear filter: Needs attention" }).ClickAsync();
+
+        // Assert
+        await Expect(rows).ToHaveCountAsync(3);
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(AgentLayouts))]
+    public async Task TabAndEnterOpenMyAgentsFromActivity(string style, int width)
+    {
+        // Arrange
+        var page = await OpenActivityAsync(style, width, "/agents");
+        var myAgents = Section(AgentsSections(page), "My agents");
+        await Section(AgentsSections(page), "Activity").FocusAsync();
+
+        // Act
+        await page.Keyboard.PressAsync("Tab");
+        var focused = await IsFocusedAsync(myAgents);
+        await page.Keyboard.PressAsync("Enter");
+
+        // Assert
+        Assert.True(focused);
         await Expect(myAgents).ToHaveAttributeAsync("aria-current", "page");
         await Expect(page.Locator("section[aria-label='My agents']")).ToBeVisibleAsync();
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(AgentLayouts))]
+    public async Task TabAndSpaceOpenSchedulesFromMyAgents(string style, int width)
+    {
+        // Arrange
+        var page = await OpenActivityAsync(style, width, "/agents");
+        var myAgents = Section(AgentsSections(page), "My agents");
+        var schedules = Section(AgentsSections(page), "Schedules");
+        await myAgents.PressAsync("Enter");
+        await page.Locator("section[aria-label='My agents']").WaitForAsync();
+        await myAgents.FocusAsync();
+
+        // Act
         await page.Keyboard.PressAsync("Tab");
-        await Expect(schedules).ToBeFocusedAsync();
+        var focused = await IsFocusedAsync(schedules);
         await page.Keyboard.PressAsync("Space");
+
+        // Assert
+        Assert.True(focused);
         await Expect(schedules).ToHaveAttributeAsync("aria-current", "page");
         await Expect(page.Locator("section[aria-label='Schedules']")).ToBeVisibleAsync();
     }
 
     [BrowserTheory]
-    [InlineData("material", 375)]
-    [InlineData("material", 768)]
+    [MemberData(nameof(AgentLayouts))]
+    public async Task RemovingABuiltInAgentSaysItsSchedulesKeepRunning(string style, int width)
+    {
+        // Arrange
+        var (page, _) = await OpenMyAgentsAsync(style, width);
+        await BuiltInAgent(page).PressAsync("Enter");
+
+        // Act
+        await page.GetByRole(AriaRole.Button, new() { Name = "Remove", Exact = true }).PressAsync("Enter");
+
+        // Assert
+        await Expect(page.GetByRole(AriaRole.Region, new() { Name = "Built-in agent details" }))
+            .ToContainTextAsync("Any active schedules will keep running");
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(AgentLayouts))]
+    public async Task ConfirmingRemovalTakesTheBuiltInAgentOffMyAgents(string style, int width)
+    {
+        // Arrange
+        var (page, _) = await OpenMyAgentsAsync(style, width);
+        await BuiltInAgent(page).PressAsync("Enter");
+        await page.GetByRole(AriaRole.Button, new() { Name = "Remove", Exact = true }).PressAsync("Enter");
+
+        // Act
+        await page.GetByRole(AriaRole.Button, new() { Name = "Confirm removal" }).PressAsync("Enter");
+
+        // Assert
+        await Expect(BuiltInAgent(page)).ToHaveCountAsync(0);
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(AgentLayouts))]
+    public async Task ARemovedBuiltInAgentIsOfferedAsATemplateThatFits(string style, int width)
+    {
+        // Arrange
+        var (page, _) = await OpenMyAgentsAsync(style, width);
+        await RemoveBuiltInAgentAsync(page);
+
+        // Act
+        await page.GetByRole(AriaRole.Button, new() { Name = "New agent", Exact = true }).PressAsync("Enter");
+        await page.GetByRole(AriaRole.Button, new() { Name = "Start from a template" }).PressAsync("Enter");
+
+        // Assert
+        var templates = Templates(page);
+        await Expect(templates).ToContainTextAsync("Removed from My agents");
+        Assert.True(await templates.EvaluateAsync<bool>("""
+            list => list.scrollWidth <= list.clientWidth + 1 &&
+                list.getBoundingClientRect().right <= innerWidth + 1 &&
+                document.documentElement.scrollWidth <= innerWidth
+            """));
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(AgentLayouts))]
+    public async Task AddingBackARemovedBuiltInAgentSelectsIt(string style, int width)
+    {
+        // Arrange
+        var (page, _) = await OpenMyAgentsAsync(style, width);
+        await RemoveBuiltInAgentAsync(page);
+        await page.GetByRole(AriaRole.Button, new() { Name = "New agent", Exact = true }).PressAsync("Enter");
+        await page.GetByRole(AriaRole.Button, new() { Name = "Start from a template" }).PressAsync("Enter");
+
+        // Act
+        await Templates(page).GetByRole(AriaRole.Button, new() { Name = "Add back Fixture morning briefing (version 1)" }).PressAsync("Enter");
+
+        // Assert
+        await Expect(BuiltInAgent(page)).ToHaveAttributeAsync("aria-current", "true");
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(AgentLayouts))]
+    public async Task ANewAgentStacksItsRowsAndFocusesTheName(string style, int width)
+    {
+        // Arrange
+        var (page, _) = await OpenMyAgentsAsync(style, width);
+
+        // Act
+        await page.GetByRole(AriaRole.Button, new() { Name = "New agent", Exact = true }).ClickAsync();
+
+        // Assert
+        await Expect(page.Locator(".agent-editor .agent-editor-row h4")).ToHaveTextAsync(["Instructions", "Tools & sources"]);
+        await Expect(page.GetByRole(AriaRole.Textbox, new() { Name = "Agent name" })).ToBeFocusedAsync();
+        await Expect(AddTool(page)).ToBeDisabledAsync();
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(AgentLayouts))]
+    public async Task AddingAToolWithSourceChoicesFocusesItsSourcePicker(string style, int width)
+    {
+        // Arrange
+        var (page, _) = await OpenNewAgentAsync(style, width);
+
+        // Act
+        await ToolPicker(page).SelectOptionAsync("fixture.feed");
+        await AddTool(page).ClickAsync();
+
+        // Assert
+        await Expect(FeedSource(page)).ToBeFocusedAsync();
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(AgentLayouts))]
+    public async Task AddingAToolWithAFreeTextSourceFocusesItsField(string style, int width)
+    {
+        // Arrange
+        var (page, _) = await OpenNewAgentAsync(style, width);
+        await ToolPicker(page).SelectOptionAsync("fixture.feed");
+        await AddTool(page).ClickAsync();
+        await FeedSource(page).SelectOptionAsync("feed-2");
+
+        // Act
+        await ToolPicker(page).SelectOptionAsync("fixture.notes");
+        await AddTool(page).ClickAsync();
+
+        // Assert
+        await Expect(NotesSource(page)).ToBeFocusedAsync();
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(AgentLayouts))]
+    public async Task RequiringASourceCountsTheSelectedSources(string style, int width)
+    {
+        // Arrange
+        var (page, _) = await OpenNewAgentAsync(style, width);
+        await AddFeedAndNotesToolsAsync(page);
+
+        // Act
+        await RequireNotesSource(page).CheckAsync();
+
+        // Assert
+        await Expect(page.Locator("[data-state='agent-editor-summary']")).ToContainTextAsync("1 source selected.");
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(AgentLayouts))]
+    public async Task SavingAnAgentWithoutANameAsksForOneAndSavesNothing(string style, int width)
+    {
+        // Arrange
+        var (page, agents) = await OpenNewAgentAsync(style, width);
+        await AddFeedAndNotesToolsAsync(page);
+        await RequireNotesSource(page).CheckAsync();
+
+        // Act
+        await page.GetByRole(AriaRole.Button, new() { Name = "Save agent", Exact = true }).ClickAsync();
+
+        // Assert
+        await Expect(page.GetByRole(AriaRole.Alert)).ToContainTextAsync("Enter an agent name.");
+        await Expect(page.GetByRole(AriaRole.Textbox, new() { Name = "Agent name" })).ToBeFocusedAsync();
+        await agents.PrivateAgents.DidNotReceive().SaveAsync(Arg.Any<PrivateAgentDraft>(), Arg.Any<CancellationToken>());
+        var editor = page.Locator(".agent-editor");
+        Assert.True(await editor.EvaluateAsync<bool>("""
+            editor => editor.scrollWidth <= editor.clientWidth + 1 &&
+                editor.getBoundingClientRect().right <= innerWidth + 1 &&
+                document.documentElement.scrollWidth <= innerWidth
+            """), $"{style} at {width}px overflows");
+        foreach (var button in await editor.Locator(".agent-tool button, .agent-tool-picker button").AllAsync())
+        {
+            var box = await button.BoundingBoxAsync();
+            Assert.NotNull(box);
+            Assert.True(box.X >= 0 && box.X + box.Width <= width + 1);
+        }
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(AgentLayouts))]
+    public async Task RemovingAToolReturnsFocusToTheToolPicker(string style, int width)
+    {
+        // Arrange
+        var (page, _) = await OpenNewAgentAsync(style, width);
+        await AddFeedAndNotesToolsAsync(page);
+
+        // Act
+        await page.Locator("[data-tool-id='fixture.feed']").GetByRole(AriaRole.Button, new() { Name = "Remove Fixture feed reader" }).ClickAsync();
+
+        // Assert
+        await Expect(ToolPicker(page)).ToBeFocusedAsync();
+    }
+
+    [BrowserTheory]
+    [InlineData("material", 390)]
+    [InlineData("material", 1440)]
+    [InlineData("fluent", 390)]
+    [InlineData("fluent", 1440)]
+    [InlineData("cupertino", 390)]
+    [InlineData("cupertino", 1440)]
+    public async Task RunTreeFitsAndOpensTheSelectedNode(string style, int width)
+    {
+        // Arrange
+        var (page, run) = await OpenRunTreeAsync(style, width);
+
+        // Act
+        await page.GotoAsync(Url($"/agents/runs/{run:D}/nodes/5"));
+        await page.WaitForDashboardNavigationReadyAsync();
+
+        // Assert
+        var selected = SelectedRunNode(page);
+        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
+        await Expect(selected).ToContainTextAsync("Research");
+        await Expect(selected).ToHaveAttributeAsync("aria-level", "6");
+        await Expect(RunExcerpt(page)).ToBeVisibleAsync();
+        Assert.True(await selected.Locator(":scope > .agent-tree__node").EvaluateAsync<bool>("""
+            node => node.getBoundingClientRect().left >= 0 &&
+                node.getBoundingClientRect().right <= innerWidth + 1 &&
+                node.scrollWidth <= node.clientWidth + 1
+            """));
+    }
+
+    [BrowserTheory]
+    [InlineData("material", 390)]
+    [InlineData("material", 1440)]
+    [InlineData("fluent", 390)]
+    [InlineData("fluent", 1440)]
+    [InlineData("cupertino", 390)]
+    [InlineData("cupertino", 1440)]
+    public async Task ReloadingARunNodeAddressRestoresTheSelectedNode(string style, int width)
+    {
+        // Arrange
+        var (page, run) = await OpenRunTreeAsync(style, width);
+        await page.GotoAsync(Url($"/agents/runs/{run:D}/nodes/5"));
+        await page.WaitForDashboardNavigationReadyAsync();
+
+        // Act
+        await page.ReloadAsync();
+        await page.WaitForDashboardNavigationReadyAsync();
+
+        // Assert
+        await Expect(SelectedRunNode(page)).ToContainTextAsync("Research");
+        await Expect(RunExcerpt(page)).ToBeVisibleAsync();
+    }
+
+    [BrowserTheory]
+    [InlineData("material", 390)]
     [InlineData("material", 1280)]
-    [InlineData("material", 1920)]
-    [InlineData("fluent", 375)]
-    [InlineData("fluent", 768)]
+    [InlineData("fluent", 390)]
     [InlineData("fluent", 1280)]
-    [InlineData("fluent", 1920)]
-    [InlineData("cupertino", 375)]
-    [InlineData("cupertino", 768)]
+    [InlineData("cupertino", 390)]
     [InlineData("cupertino", 1280)]
-    [InlineData("cupertino", 1920)]
-    public async Task AgentEditorStacksRowsFitsAndMovesFocusPredictably(string style, int width)
+    public async Task SkiAvalancheDangerFitsAndLinksToTheAuthoritativeForecast(string style, int width)
     {
         // Arrange
         var designs = new FakeDesignStyles();
         designs.Save(Alice, style);
+        host.Use(designs, showSki: true);
+        var page = await OpenAsync(Alice, new() { Width = width, Height = 850 });
+
+        // Act
+        await page.GotoAsync(Url("/ski"));
+        await page.WaitForDashboardNavigationReadyAsync();
+
+        // Assert
+        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
+        var region = page.Locator("[data-region=avalanche-danger]");
+        await Expect(region.GetByText("3 - Considerable", new() { Exact = true })).ToBeVisibleAsync();
+        await Expect(region.GetByText("Summit Zone · Fixture Avalanche Center")).ToBeVisibleAsync();
+        await Expect(region.Locator("time")).ToHaveCountAsync(2);
+        await Expect(region.GetByRole(AriaRole.Link, new() { Name = "Full forecast for Summit Zone" }))
+            .ToHaveAttributeAsync("href", "https://forecast.example/forecasts/#/summit");
+        Assert.True(await region.EvaluateAsync<bool>("""
+            region => region.scrollWidth <= region.clientWidth + 1 &&
+                region.getBoundingClientRect().right <= window.innerWidth
+            """));
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(SettingsLayouts))]
+    public async Task TheFirstResponseRendersTheOwnersSavedDesign(string style, int width)
+    {
+        // Arrange
+        var page = await OpenSettingsAsync(style, width, saved: style);
+
+        // Act
+        var response = await page.GotoAsync(Url("/settings"));
+        await page.WaitForDashboardNavigationReadyAsync();
+
+        // Assert
+        Assert.Contains($"data-design=\"{style}\"", await response!.TextAsync());
+        await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Account" })).ToBeVisibleAsync();
+        await Expect(page.GetByLabel("Design")).ToHaveValueAsync(style);
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(SettingsLayouts))]
+    public async Task SettingsShowsTheShortRevisionAndCopiesTheFullOne(string style, int width)
+    {
+        // Arrange
+        var page = await OpenSettingsAsync(style, width, saved: style, path: "/settings");
+        await page.Context.GrantPermissionsAsync(["clipboard-read", "clipboard-write"]);
+
+        // Act
+        await page.GetByRole(AriaRole.Button, new() { Name = "Copy full revision" }).PressAsync("Enter");
+
+        // Assert
+        await Expect(page.Locator(".settings-revision code")).ToHaveTextAsync(FixtureRevision[..12]);
+        await Expect(page.GetByRole(AriaRole.Status).Filter(new() { HasText = "Revision copied." })).ToBeVisibleAsync();
+        Assert.Equal(FixtureRevision, await page.EvaluateAsync<string>("navigator.clipboard.readText()"));
+    }
+
+    [BrowserTheory]
+    [InlineData("material", 390, "4px")]
+    [InlineData("material", 1280, "4px")]
+    [InlineData("fluent", 390, "4px")]
+    [InlineData("fluent", 1280, "4px")]
+    [InlineData("cupertino", 390, "10px")]
+    [InlineData("cupertino", 1280, "10px")]
+    public async Task ChoosingADesignAppliesAndSavesItForTheOwnerWithoutBrowserStorage(string style, int width, string fieldRadius)
+    {
+        // Arrange
+        var page = await OpenSettingsAsync(style, width, saved: Other(style), path: "/settings");
+        var design = page.GetByLabel("Design");
+
+        // Act
+        await design.SelectOptionAsync(style);
+
+        // Assert
+        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
+        Assert.Equal(style, host.Scenario.Designs.Saved(Alice));
+        Assert.Null(await page.EvaluateAsync<string?>("localStorage.getItem('taylor-os.design')"));
+        await Expect(design).ToHaveCSSAsync("border-top-left-radius", fieldRadius);
+        Assert.True(await page.Locator(".settings-grid").EvaluateAsync<bool>(
+            """
+            (grid, desktop) => {
+                const [account, appearance, about] = [...grid.children].map(card => card.getBoundingClientRect());
+                const fits = document.documentElement.scrollWidth <= window.innerWidth;
+                return fits && (desktop
+                    ? account.right <= appearance.left && appearance.right <= about.left
+                        && account.top === appearance.top && appearance.top === about.top
+                    : account.bottom <= appearance.top && appearance.bottom <= about.top
+                        && appearance.top - account.bottom < 24 && about.top - appearance.bottom < 24);
+            }
+            """, width > 896));
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(SettingsLayouts))]
+    public async Task TheNavigationHasNoManageEntryAndOpensConnectionsThatFit(string style, int width)
+    {
+        // Arrange
+        var page = await OpenSettingsAsync(style, width, saved: style, path: "/settings");
+        var navigation = DashboardNavigation(page);
+        if (width <= 896)
+            await page.Locator(".pane-list-toggle").ClickAsync();
+
+        // Act
+        await navigation.GetByRole(AriaRole.Link, new() { Name = "Connections", Exact = true }).ClickAsync();
+
+        // Assert
+        await Expect(navigation.GetByRole(AriaRole.Link, new() { Name = "Manage", Exact = true })).ToHaveCountAsync(0);
+        await Expect(page).ToHaveURLAsync(Url("/connections"));
+        await Expect(page.Locator(".settings-revision code")).ToHaveCountAsync(0);
+        await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Dashboard: Connections", Level = 1 })).ToBeAttachedAsync();
+        await Expect(page.Locator("main").GetByRole(AriaRole.Heading, new() { Name = "Connections", Level = 2 })).ToBeVisibleAsync();
+        Assert.True(await page.EvaluateAsync<bool>("document.documentElement.scrollWidth <= window.innerWidth"));
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(SettingsLayouts))]
+    public async Task InteractiveNavigationKeepsAChosenDesign(string style, int width)
+    {
+        // Arrange
+        var page = await ChooseDesignAsync(style, width);
+        if (width <= 896)
+            await page.Locator(".pane-list-toggle").ClickAsync();
+
+        // Act
+        await DashboardNavigation(page).GetByRole(AriaRole.Link, new() { Name = "Pages", Exact = true }).ClickAsync();
+
+        // Assert
+        await Expect(page).ToHaveURLAsync(Url("/pages"));
+        await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Dashboard: Pages", Level = 1 })).ToBeAttachedAsync();
+        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
+        Assert.True(await page.EvaluateAsync<bool>("document.documentElement.scrollWidth <= window.innerWidth"));
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(SettingsLayouts))]
+    public async Task AReloadRendersAChosenDesignInTheFirstResponse(string style, int width)
+    {
+        // Arrange
+        var page = await ChooseDesignAsync(style, width);
+
+        // Act
+        var response = await page.ReloadAsync();
+        await page.WaitForDashboardNavigationReadyAsync();
+
+        // Assert
+        Assert.Contains($"data-design=\"{style}\"", await response!.TextAsync());
+        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(SettingsLayouts))]
+    public async Task AnotherBrowserWithNoLocalStateGetsAChosenDesignInItsFirstResponse(string style, int width)
+    {
+        // Arrange
+        await ChooseDesignAsync(style, width);
+        var elsewhere = await OpenAsync(Alice, new() { Width = width, Height = 850 });
+
+        // Act
+        var response = await elsewhere.GotoAsync(Url("/settings/appearance"));
+        await elsewhere.WaitForDashboardNavigationReadyAsync();
+
+        // Assert
+        Assert.Contains($"data-design=\"{style}\"", await response!.TextAsync());
+        await Expect(elsewhere.GetByLabel("Design")).ToHaveValueAsync(style);
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(SettingsLayouts))]
+    public async Task AnotherOwnerGetsTheirOwnDesignEvenWithAnEarlierBrowserKey(string style, int width)
+    {
+        // Arrange
+        var designs = new FakeDesignStyles();
+        designs.Save(Alice, style);
+        host.Use(designs);
+        var other = await OpenAsync(Bob, new() { Width = width, Height = 850 }, preseed: "localStorage.setItem('taylor-os.design', 'material')");
+
+        // Act
+        var response = await other.GotoAsync(Url("/settings/appearance"));
+        await other.WaitForDashboardNavigationReadyAsync();
+
+        // Assert
+        Assert.Contains("data-design=\"fluent\"", await response!.TextAsync());
+        await Expect(other.Locator("html")).ToHaveAttributeAsync("data-design", "fluent");
+        await Expect(other.GetByLabel("Design")).ToHaveValueAsync("fluent");
+        Assert.Null(designs.Saved(Bob));
+    }
+
+    [BrowserTheory]
+    [InlineData(390)]
+    [InlineData(1280)]
+    public async Task ANewOwnerGetsTheDefaultThemeAndNoTimeZoneDespiteALegacyBrowserTheme(int width)
+    {
+        // Arrange
+        host.Use(new FakeDesignStyles());
+        var page = await OpenProfileAsync(Alice, width, ColorScheme.Dark);
+
+        // Act
+        await page.GotoAsync(Url("/settings"));
+        await page.WaitForDashboardNavigationReadyAsync();
+
+        // Assert
+        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-theme", "sage");
+        await Expect(page.GetByLabel("Display time zone")).ToHaveValueAsync("");
+    }
+
+    [BrowserTheory]
+    [InlineData(390)]
+    [InlineData(1280)]
+    public async Task ChoosingTheSystemThemeAppliesIt(int width)
+    {
+        // Arrange
+        host.Use(new FakeDesignStyles());
+        var page = await OpenProfileAsync(Alice, width, ColorScheme.Dark, "/settings");
+
+        // Act
+        await page.GetByLabel("Theme", new() { Exact = true }).SelectOptionAsync("system");
+
+        // Assert
+        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-theme", "system");
+    }
+
+    [BrowserTheory]
+    [InlineData(390)]
+    [InlineData(1280)]
+    public async Task ChoosingADisplayTimeZoneShowsIt(int width)
+    {
+        // Arrange
+        host.Use(new FakeDesignStyles());
+        var page = await OpenProfileAsync(Alice, width, ColorScheme.Dark, "/settings");
+        var zonePicker = page.GetByLabel("Display time zone");
+        await zonePicker.WaitForAsync();
+
+        // Act
+        await zonePicker.SelectOptionAsync("Pacific/Auckland");
+
+        // Assert
+        await Expect(page.GetByLabel("Display time zone")).ToHaveValueAsync("Pacific/Auckland");
+    }
+
+    [BrowserTheory]
+    [InlineData(390)]
+    [InlineData(1280)]
+    public async Task ProfileThemeAndTimeZoneFollowTheOwnerToAnotherBrowserWithoutLegacyThemeLeakage(int width)
+    {
+        // Arrange
+        host.Use(new FakeDesignStyles());
+        var page = await OpenProfileAsync(Alice, width, ColorScheme.Dark, "/settings");
+        await page.GetByLabel("Theme", new() { Exact = true }).SelectOptionAsync("system");
+        await page.WaitForSelectorAsync("html[data-theme=system]", new() { State = WaitForSelectorState.Attached });
+        await page.GetByLabel("Display time zone").SelectOptionAsync("Pacific/Auckland");
+        await page.WaitForFunctionAsync("element => element.value === 'Pacific/Auckland'",
+            await page.GetByLabel("Display time zone").ElementHandleAsync());
+        var elsewhere = await OpenProfileAsync(Alice, width, ColorScheme.Light);
+
+        // Act
+        var response = await elsewhere.GotoAsync(Url("/settings"));
+        await elsewhere.WaitForDashboardNavigationReadyAsync();
+
+        // Assert
+        Assert.Contains("data-theme=\"system\"", await response!.TextAsync());
+        await Expect(elsewhere.GetByLabel("Theme", new() { Exact = true })).ToHaveValueAsync("system");
+        await Expect(elsewhere.GetByLabel("Display time zone")).ToHaveValueAsync("Pacific/Auckland");
+        Assert.NotEqual(await page.Locator("body").EvaluateAsync<string>("body => getComputedStyle(body).backgroundColor"),
+            await elsewhere.Locator("body").EvaluateAsync<string>("body => getComputedStyle(body).backgroundColor"));
+        await Expect(page.GetByLabel("Theme", new() { Exact = true })).ToHaveValueAsync("system");
+    }
+
+    [BrowserTheory]
+    [InlineData(390)]
+    [InlineData(1280)]
+    public async Task SwitchingProfilesInABrowserShowsTheOtherOwnersThemeAndTimeZone(int width)
+    {
+        // Arrange
+        var designs = new FakeDesignStyles();
+        await designs.DisplayFor(Alice).SetThemeAsync("system", default);
+        await designs.DisplayFor(Alice).SetTimeZoneAsync("Pacific/Auckland", default);
+        host.Use(designs);
+        var page = await OpenProfileAsync(Alice, width, ColorScheme.Light, "/settings");
+
+        // Act
+        // Switch profiles without clearing browser storage.
+        await page.Context.AddCookiesAsync([new() { Name = FixtureAuthentication.Cookie, Value = Bob.ToString("D"), Url = host.Origin.AbsoluteUri }]);
+        await page.ReloadAsync();
+
+        // Assert
+        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-theme", "sage");
+        await Expect(page.GetByLabel("Display time zone")).ToHaveValueAsync("");
+    }
+
+    [BrowserTheory]
+    [InlineData(390)]
+    [InlineData(1280)]
+    public async Task ClearingTheDisplayTimeZoneShowsNoZoneAndKeepsThePickerEnabled(int width)
+    {
+        // Arrange
+        var page = await OpenWithTimeZoneAsync(width);
+
+        // Act
+        await page.GetByLabel("Display time zone").SelectOptionAsync("");
+
+        // Assert
+        await Expect(page.GetByLabel("Display time zone")).ToHaveValueAsync("");
+        await Expect(page.GetByLabel("Display time zone")).ToBeEnabledAsync();
+    }
+
+    [BrowserTheory]
+    [InlineData(390)]
+    [InlineData(1280)]
+    public async Task AClearedDisplayTimeZoneStaysClearedAfterAReload(int width)
+    {
+        // Arrange
+        var page = await OpenWithTimeZoneAsync(width);
+        var zone = page.GetByLabel("Display time zone");
+        await zone.SelectOptionAsync("");
+        await page.WaitForFunctionAsync("element => element.value === '' && !element.disabled", await zone.ElementHandleAsync());
+
+        // Act
+        await page.ReloadAsync();
+
+        // Assert
+        await Expect(page.GetByLabel("Display time zone")).ToHaveValueAsync("");
+        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-theme", "system");
+    }
+
+    [BrowserTheory]
+    [InlineData("fluent")]
+    [InlineData("cupertino")]
+    public async Task DesignKeepsFieldsAndNavigationTappableOnPhones(string style)
+    {
+        // Arrange
+        var page = await OpenPhoneAppearanceWithFieldAsync(style);
+        var field = page.Locator("main.tab-panel").GetByRole(AriaRole.Textbox);
+        var brand = page.Locator(".masthead a.brand");
+
+        // Act
+        await page.Locator(".pane-list-toggle").ClickAsync();
+
+        // Assert
+        var destination = DashboardNavigation(page).GetByRole(AriaRole.Link, new() { Name = "Settings" });
+        foreach (var target in new[] { field, page.GetByLabel("Design"), brand, destination })
+        {
+            await Expect(target).ToBeVisibleAsync();
+            Assert.True((await target.BoundingBoxAsync())!.Height >= 44);
+        }
+    }
+
+    [BrowserTheory]
+    [InlineData("fluent", false)]
+    [InlineData("cupertino", true)]
+    public async Task OnlyCupertinoKeepsLargeFieldsOnDesktops(string style, bool keepsLargeFieldsOnDesktop)
+    {
+        // Arrange
+        var page = await OpenPhoneAppearanceWithFieldAsync(style);
+        var field = page.Locator("main.tab-panel").GetByRole(AriaRole.Textbox);
+
+        // Act
+        await page.SetViewportSizeAsync(1280, 850);
+
+        // Assert
+        Assert.Equal(keepsLargeFieldsOnDesktop, (await field.BoundingBoxAsync())!.Height >= 44);
+    }
+
+    [BrowserTheory]
+    [InlineData(390)]
+    [InlineData(1280)]
+    public async Task UnknownSavedStyleRendersFluentFromTheFirstResponse(int width)
+    {
+        // Arrange
+        var designs = new FakeDesignStyles();
+        designs.Save(Alice, "taylor");
+        host.Use(designs);
+        var page = await OpenAsync(Alice, new() { Width = width, Height = 850 });
+
+        // Act
+        var response = await page.GotoAsync(Url("/settings/appearance"));
+        await page.WaitForDashboardNavigationReadyAsync();
+
+        // Assert
+        Assert.Contains("data-design=\"fluent\"", await response!.TextAsync());
+        var design = page.GetByLabel("Design");
+        await Expect(design).ToHaveValueAsync("fluent");
+        Assert.Equal(["Fluent", "Material", "Cupertino"], await design.Locator("option").AllTextContentsAsync());
+        await Expect(page.GetByRole(AriaRole.Alert)).ToHaveCountAsync(0);
+        Assert.Equal("taylor", designs.Saved(Alice));
+    }
+
+    [BrowserTheory]
+    [InlineData(390)]
+    [InlineData(1280)]
+    public async Task SignedOutPagesAndUnknownStylesGetFluentsTokens(int width)
+    {
+        // Arrange
+        var designs = new FakeDesignStyles();
+        designs.Save(Alice, "taylor");
+        host.Use(designs);
+        var page = await OpenAsync(Alice, new() { Width = width, Height = 850 });
+        await page.GotoAsync(Url("/settings/appearance"));
+        await page.WaitForDashboardNavigationReadyAsync();
+
+        // Act
+        // Signed-out pages have no attribute, and an unknown value matches no style rule; both get Fluent's tokens.
+        var tokens = await page.EvaluateAsync<string[]>(
+            """
+            () => [undefined, "taylor", "fluent"].map(value => {
+                const html = document.documentElement;
+                if (value === undefined) html.removeAttribute("data-design"); else html.dataset.design = value;
+                const style = getComputedStyle(html);
+                return ["--radius-field", "--radius-nav", "--nav-selected-bg", "--button-bg", "--separator", "--focus-ring", "--font-body"]
+                    .map(token => style.getPropertyValue(token)).join("|");
+            })
+            """);
+
+        // Assert
+        Assert.Single(tokens.Distinct());
+    }
+
+    [BrowserTheory]
+    [InlineData("sage")]
+    [InlineData("midnight")]
+    public async Task EachStyleIsVisiblyDistinct(string theme)
+    {
+        // Arrange
+        var page = await OpenStyleProbeAsync(theme);
+        var styles = new Dictionary<string, Dictionary<string, string>>();
+
+        // Act
+        foreach (var style in new[] { "fluent", "material", "cupertino" })
+        {
+            await ChooseProbeStyleAsync(page, style);
+            styles[style] = await page.EvaluateAsync<Dictionary<string, string>>(ReadStyleParts);
+        }
+
+        // Assert
+        foreach (var part in styles["fluent"].Keys)
+            Assert.True(styles.Values.Select(style => style[part]).Distinct().Count() == 3,
+                $"The {part} looks the same in two styles: {string.Join(" / ", styles.Values.Select(style => style[part]))}");
+    }
+
+    [BrowserTheory]
+    [InlineData("sage", "fluent")]
+    [InlineData("sage", "material")]
+    [InlineData("sage", "cupertino")]
+    [InlineData("midnight", "fluent")]
+    [InlineData("midnight", "material")]
+    [InlineData("midnight", "cupertino")]
+    public async Task EachStyleKeepsTextReadable(string theme, string style)
+    {
+        // Arrange
+        var page = await OpenStyleProbeAsync(theme);
+
+        // Act
+        await ChooseProbeStyleAsync(page, style);
+        var ratios = await page.EvaluateAsync<double[]>(ReadContrast);
+
+        // Assert
+        Assert.True(ratios.All(ratio => ratio >= 4.5), $"{style} on {theme}: {string.Join(", ", ratios)}");
+    }
+
+    [BrowserTheory]
+    [InlineData(1280)]
+    public async Task FailedSaveKeepsTheSavedStyleAndSaysSo(int width)
+    {
+        // Arrange
+        var designs = new FakeDesignStyles { FailNextSave = new TimeoutException() };
+        host.Use(designs);
+        var page = await OpenAsync(Alice, new() { Width = width, Height = 850 });
+        await page.GotoAsync(Url("/settings/appearance"));
+        await page.WaitForDashboardNavigationReadyAsync();
+        var design = page.GetByLabel("Design");
+
+        // Act
+        await design.SelectOptionAsync("material");
+
+        // Assert
+        await Expect(page.GetByText("Your design style could not be saved. The previous style is still selected.")).ToBeVisibleAsync();
+        await Expect(design).ToHaveValueAsync("fluent");
+        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", "fluent");
+        Assert.Null(designs.Saved(Alice));
+    }
+
+    [BrowserTheory]
+    [InlineData(390)]
+    public async Task BriefDisconnectRejoinsTheExistingCircuit(int width)
+    {
+        // Arrange
+        var (page, socket) = await OpenRoutedAppearanceAsync(width);
+        await page.EvaluateAsync("window.recoveryTestMarker = true");
+
+        // Act
+        await (await socket.WaitAsync(TimeSpan.FromSeconds(10))).CloseAsync(new() { Code = 1011 });
+
+        // Assert
+        var dialog = ConnectionDialog(page);
+        await Expect(dialog).ToBeVisibleAsync();
+        await Expect(dialog).ToBeHiddenAsync();
+        Assert.True(await page.EvaluateAsync<bool>("window.recoveryTestMarker === true"));
+    }
+
+    [BrowserTheory]
+    [InlineData(390)]
+    public async Task ARejoinedCircuitStillAppliesDesignChanges(int width)
+    {
+        // Arrange
+        var (page, socket) = await OpenRoutedAppearanceAsync(width);
+        var dialog = ConnectionDialog(page);
+        await (await socket.WaitAsync(TimeSpan.FromSeconds(10))).CloseAsync(new() { Code = 1011 });
+        await dialog.WaitForAsync();
+        await dialog.WaitForAsync(new() { State = WaitForSelectorState.Hidden });
+
+        // Act
+        await page.GetByLabel("Design").SelectOptionAsync("fluent");
+
+        // Assert
+        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", "fluent");
+    }
+
+    [BrowserTheory]
+    [InlineData(390)]
+    public async Task WhileTheServerIsDownReconnectionBacksOffWithoutReloading(int width)
+    {
+        // Arrange
+        var recovery = await OpenRecoveryAsync(width);
+
+        // Act
+        await recovery.GoDownAsync();
+
+        // Assert
+        var attempts = recovery.AttemptsWhileDown.ToArray();
+        Assert.Equal(3, attempts.Length);
+        for (var i = 1; i < attempts.Length; i++)
+            Assert.True(Stopwatch.GetElapsedTime(attempts[i - 1], attempts[i]) >= TimeSpan.FromSeconds(2));
+        Assert.Equal(0, recovery.Navigations);
+        await Expect(ConnectionDialog(recovery.Page).GetByText("You may need to sign in again", new() { Exact = false })).ToBeVisibleAsync();
+    }
+
+    [BrowserTheory]
+    [InlineData("material", 390)]
+    [InlineData("material", 1280)]
+    [InlineData("fluent", 390)]
+    [InlineData("fluent", 1280)]
+    [InlineData("cupertino", 390)]
+    [InlineData("cupertino", 1280)]
+    public async Task TheRecoveryDialogFitsEachDesignAndWidth(string style, int width)
+    {
+        // Arrange
+        var recovery = await OpenRecoveryAsync(390);
+        await recovery.GoDownAsync();
+        var page = recovery.Page;
+        var dialog = ConnectionDialog(page);
+        await dialog.GetByText("You may need to sign in again", new() { Exact = false }).WaitForAsync();
+
+        // Act
+        await page.Locator("html").EvaluateAsync("(html, style) => html.dataset.design = style", style);
+        await page.SetViewportSizeAsync(width, 850);
+
+        // Assert
+        await Expect(dialog.GetByRole(AriaRole.Button, new() { Name = "Retry" })).ToBeInViewportAsync();
+        var bounds = (await dialog.BoundingBoxAsync())!;
+        Assert.True(bounds.X >= 0 && bounds.X + bounds.Width <= width);
+    }
+
+    [BrowserTheory]
+    [InlineData(390)]
+    public async Task AfterAStaleSessionTheVisibleTabReloadsOnceToTheSameAddress(int width)
+    {
+        // Arrange
+        var recovery = await OpenRecoveryAsync(width);
+        await recovery.GoDownAsync();
+        var page = recovery.Page;
+        await ConnectionDialog(page).GetByText("You may need to sign in again", new() { Exact = false }).WaitForAsync();
+        var visibilityChanges = await page.EvaluateAsync<int>("window.recoveryVisibilityChanges");
+
+        // Act
+        var reload = await recovery.RecoverAsync();
+
+        // Assert
+        Assert.Equal(0, visibilityChanges);
+        Assert.Equal(200, reload.Status);
+        Assert.Equal(recovery.Address, page.Url);
+        Assert.Equal(1, recovery.Navigations);
+        await Expect(ConnectionDialog(page)).ToBeHiddenAsync();
+    }
+
+    [BrowserTheory]
+    [InlineData(390)]
+    public async Task ARecoveredTabStillAppliesDesignChanges(int width)
+    {
+        // Arrange
+        var recovery = await OpenRecoveryAsync(width);
+        await recovery.GoDownAsync();
+        await ConnectionDialog(recovery.Page).GetByText("You may need to sign in again", new() { Exact = false }).WaitForAsync();
+        await recovery.RecoverAsync();
+
+        // Act
+        await recovery.Page.GetByLabel("Design").SelectOptionAsync("cupertino");
+
+        // Assert
+        await Expect(recovery.Page.Locator("html")).ToHaveAttributeAsync("data-design", "cupertino");
+    }
+
+    private const string ReadStyleParts = """
+        () => {
+            const read = (selector, properties) => {
+                const style = getComputedStyle(document.querySelector(selector));
+                return properties.map(property => style.getPropertyValue(property)).join("|");
+            };
+            return {
+                navigation: read(".tab-button.active", ["background-color", "color", "border-top-left-radius", "box-shadow"]),
+                card: read(".settings-appearance", ["background-color", "border-top-color", "border-top-left-radius", "box-shadow"]),
+                lists: read("html", ["--separator", "--list-row-padding"]),
+                heading: read("#style-probe h2", ["font-size", "font-weight", "letter-spacing", "font-family"]),
+                secondary: read("#probe-secondary", ["background-color", "color", "border-top-color", "border-top-left-radius", "font-weight"]),
+                primary: read("#probe-primary", ["border-top-left-radius", "font-weight", "letter-spacing", "min-height"]),
+                destructive: read("html", ["--button-destructive-bg", "--button-destructive-border-color"]),
+                field: read("#probe-field", ["background-color", "border-top-color", "border-bottom-color", "border-bottom-left-radius", "outline-style", "outline-width", "outline-offset", "box-shadow"]),
+                switch: read("#probe-switch", ["width", "height", "background-color", "border-top-color"]),
+            };
+        }
+        """;
+
+    private const string ReadContrast = """
+        () => {
+            const channels = value => {
+                const numbers = value.match(/[\d.]+/g).map(Number);
+                return value.startsWith("color(") ? numbers.slice(0, 3) : numbers.slice(0, 3).map(n => n / 255);
+            };
+            const luminance = value => {
+                const [r, g, b] = channels(value).map(c => c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+                return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            };
+            const ratio = selector => {
+                const style = getComputedStyle(document.querySelector(selector));
+                const [a, b] = [luminance(style.color), luminance(style.backgroundColor)].sort((x, y) => y - x);
+                return (a + 0.05) / (b + 0.05);
+            };
+            return [".tab-button.active", "#probe-secondary", "#probe-primary", "#probe-field"].map(ratio);
+        }
+        """;
+
+    private string Url(string path) => new Uri(host.Origin, path).AbsoluteUri;
+
+    private static string Other(string style) => style == "fluent" ? "material" : "fluent";
+
+    private static Task<bool> IsFocusedAsync(ILocator locator) =>
+        locator.EvaluateAsync<bool>("element => element === document.activeElement");
+
+    private static ILocator AgentsSections(IPage page) => page.GetByRole(AriaRole.Navigation, new() { Name = "Agents sections" });
+
+    private static ILocator Section(ILocator sections, string name) => sections.GetByRole(AriaRole.Button, new() { Name = name, Exact = true });
+
+    private static ILocator NeedsAttention(IPage page) => page.GetByRole(AriaRole.Group, new() { Name = "Activity summary" })
+        .GetByRole(AriaRole.Button, new() { Name = "1 Needs attention" });
+
+    private static ILocator BuiltInAgent(IPage page) => page.GetByRole(AriaRole.List, new() { Name = "Agent definitions" })
+        .GetByRole(AriaRole.Button, new() { Name = "Fixture morning briefing (version 1) Built-in" });
+
+    private static ILocator Templates(IPage page) => page.GetByRole(AriaRole.List, new() { Name = "Built-in templates" });
+
+    private static ILocator AddTool(IPage page) => page.GetByRole(AriaRole.Button, new() { Name = "Add tool", Exact = true });
+
+    private static ILocator ToolPicker(IPage page) => page.GetByRole(AriaRole.Combobox, new() { Name = "Tool to add" });
+
+    private static ILocator FeedSource(IPage page) =>
+        page.GetByRole(AriaRole.Combobox, new() { Name = "Fixture feed reader source (Followed feed)" });
+
+    private static ILocator NotesSource(IPage page) =>
+        page.GetByRole(AriaRole.Textbox, new() { Name = "Fixture notes reader source (Plugin source)" });
+
+    private static ILocator RequireNotesSource(IPage page) =>
+        page.Locator("[data-tool-id='fixture.notes']").GetByRole(AriaRole.Checkbox, new() { Name = "Require a source to run" });
+
+    private static ILocator SelectedRunNode(IPage page) =>
+        page.GetByRole(AriaRole.Tree, new() { Name = "Run agent tree" }).Locator("[aria-selected=true]");
+
+    private static ILocator RunExcerpt(IPage page) => page.GetByText("<strong>Fixture excerpt</strong>", new() { Exact = true });
+
+    private static ILocator DashboardNavigation(IPage page) => page.GetByRole(AriaRole.Navigation, new() { Name = "Dashboard navigation" });
+
+    private static ILocator ConnectionDialog(IPage page) => page.GetByRole(AriaRole.Dialog, new() { Name = "Dashboard connection" });
+
+    private async Task<IPage> OpenAsync(Guid owner, ViewportSize viewport, string? preseed = null)
+    {
+        var context = await chromium.NewContextAsync(new() { ViewportSize = viewport });
+        _contexts.Add(context);
+        await context.ServeSubresourcesAsync(host.Origin);
+        await context.AddCookiesAsync([new() { Name = FixtureAuthentication.Cookie, Value = owner.ToString("D"), Url = host.Origin.AbsoluteUri }]);
+        if (preseed is not null)
+            await context.AddInitScriptAsync(preseed);
+        return await context.NewPageAsync();
+    }
+
+    private async Task<IPage> OpenAgentsAsync(string style, int width, IUserAgents agents, ICopilotSessionsPaneSource? sessions, string? path)
+    {
+        var designs = new FakeDesignStyles();
+        designs.Save(Alice, style);
+        host.Use(designs, agents, sessions: sessions);
+        var page = await OpenAsync(Alice, new() { Width = width, Height = 850 });
+        var origin = host.Origin;
+        await page.RouteAsync("**/*", route => route.Request.Url.StartsWith(origin.AbsoluteUri, StringComparison.Ordinal)
+            ? route.FallbackAsync() : route.AbortAsync());
+        if (path is not null)
+        {
+            await page.GotoAsync(Url(path));
+            await page.WaitForDashboardNavigationReadyAsync();
+        }
+        return page;
+    }
+
+    private Task<IPage> OpenActivityAsync(string style, int width, string? path = null)
+    {
+        var now = new DateTimeOffset(2026, 12, 29, 12, 0, 0, TimeSpan.Zero);
+        var agents = Substitute.For<IUserAgents>();
+        agents.History.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage(
+        [
+            new(Guid.NewGuid(), "Daily briefing with a deliberately long definition name", "3", "Scheduled", WorkItemStatus.Running,
+                now.AddMinutes(-2), now.AddMinutes(-1), now, null, false, "Running."),
+            new(Guid.NewGuid(), "Inbox triage", "1", "Manual", WorkItemStatus.Failed,
+                now.AddHours(-1), now.AddHours(-1), now.AddMinutes(-58), now.AddMinutes(-58), false, "Failed."),
+        ], 50));
+        agents.PrivateAgents.LoadAsync(Arg.Any<CancellationToken>()).Returns(new PrivateAgentsPage([], [], null));
+        agents.Schedules.LoadAsync(Arg.Any<CancellationToken>()).Returns(new AgentSchedulesPage([], [], [], null));
+        var sessions = Substitute.For<ICopilotSessionsPaneSource>();
+        sessions.ListAsync(Arg.Any<CancellationToken>()).Returns(
+        [
+            new(Guid.NewGuid(), "job-1", "Summarize unread mail", null, 1, "summarizer", null, CopilotSessionState.Running,
+                now.AddMinutes(-5), null),
+        ]);
+        return OpenAgentsAsync(style, width, agents, sessions, path);
+    }
+
+    private async Task<(IPage Page, IUserAgents Agents)> OpenMyAgentsAsync(string style, int width)
+    {
         var agents = Substitute.For<IUserAgents>();
         agents.History.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
         var builtIn = new BuiltInAgentCard("fixture.brief", "1", "Fixture morning briefing", "Summarize fixture sources.", [], 0);
@@ -176,88 +1182,39 @@ public sealed class DesignStyleBrowserTests
                 return Task.FromResult<string?>(null);
             });
         agents.Schedules.LoadAsync(Arg.Any<CancellationToken>()).Returns(new AgentSchedulesPage([], [], [], null));
-        await using var app = await StartAsync(designs, agents);
-        var origin = new Uri(app.Urls.Single());
-        using var playwright = await Playwright.CreateAsync();
-        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
-        var page = await OpenAsync(browser, origin, Alice, new() { Width = width, Height = 850 });
-        await page.RouteAsync("**/*", route => route.Request.Url.StartsWith(origin.AbsoluteUri, StringComparison.Ordinal)
-            ? route.FallbackAsync() : route.AbortAsync());
-        // Act
-        await page.GotoAsync(new Uri(origin, "/agents").AbsoluteUri);
-        await page.WaitForDashboardNavigationReadyAsync();
-
-        // Assert
-        await page.GetByRole(AriaRole.Navigation, new() { Name = "Agents sections" })
-            .GetByRole(AriaRole.Button, new() { Name = "My agents", Exact = true }).ClickAsync();
-        var builtInButton = page.GetByRole(AriaRole.List, new() { Name = "Agent definitions" })
-            .GetByRole(AriaRole.Button, new() { Name = "Fixture morning briefing (version 1) Built-in" });
-        await builtInButton.PressAsync("Enter");
-        await page.GetByRole(AriaRole.Button, new() { Name = "Remove", Exact = true }).PressAsync("Enter");
-        await Expect(page.GetByRole(AriaRole.Region, new() { Name = "Built-in agent details" }))
-            .ToContainTextAsync("Any active schedules will keep running");
-        await page.GetByRole(AriaRole.Button, new() { Name = "Confirm removal" }).PressAsync("Enter");
-        await Expect(builtInButton).ToHaveCountAsync(0);
-        await page.GetByRole(AriaRole.Button, new() { Name = "New agent", Exact = true }).PressAsync("Enter");
-        await page.GetByRole(AriaRole.Button, new() { Name = "Start from a template" }).PressAsync("Enter");
-        var templates = page.GetByRole(AriaRole.List, new() { Name = "Built-in templates" });
-        await Expect(templates).ToContainTextAsync("Removed from My agents");
-        Assert.True(await templates.EvaluateAsync<bool>("""
-            list => list.scrollWidth <= list.clientWidth + 1 &&
-                list.getBoundingClientRect().right <= innerWidth + 1 &&
-                document.documentElement.scrollWidth <= innerWidth
-            """));
-        await templates.GetByRole(AriaRole.Button, new() { Name = "Add back Fixture morning briefing (version 1)" }).PressAsync("Enter");
-        await Expect(builtInButton).ToHaveAttributeAsync("aria-current", "true");
-        await page.GetByRole(AriaRole.Button, new() { Name = "New agent", Exact = true }).ClickAsync();
-        var editor = page.Locator(".agent-editor");
-        await Expect(editor.Locator(".agent-editor-row h4")).ToHaveTextAsync(["Instructions", "Tools & sources"]);
-        await Expect(page.GetByRole(AriaRole.Textbox, new() { Name = "Agent name" })).ToBeFocusedAsync();
-        var add = page.GetByRole(AriaRole.Button, new() { Name = "Add tool", Exact = true });
-        await Expect(add).ToBeDisabledAsync();
-
-        var picker = page.GetByRole(AriaRole.Combobox, new() { Name = "Tool to add" });
-        await picker.SelectOptionAsync("fixture.feed");
-        await add.ClickAsync();
-        var source = page.GetByRole(AriaRole.Combobox, new() { Name = "Fixture feed reader source (Followed feed)" });
-        await Expect(source).ToBeFocusedAsync();
-        await source.SelectOptionAsync("feed-2");
-        await picker.SelectOptionAsync("fixture.notes");
-        await add.ClickAsync();
-        await Expect(page.GetByRole(AriaRole.Textbox, new() { Name = "Fixture notes reader source (Plugin source)" })).ToBeFocusedAsync();
-        await page.Locator("[data-tool-id='fixture.notes']").GetByRole(AriaRole.Checkbox, new() { Name = "Require a source to run" }).CheckAsync();
-        await Expect(page.Locator("[data-state='agent-editor-summary']")).ToContainTextAsync("1 source selected.");
-
-        await page.GetByRole(AriaRole.Button, new() { Name = "Save agent", Exact = true }).ClickAsync();
-        await Expect(page.GetByRole(AriaRole.Alert)).ToContainTextAsync("Enter an agent name.");
-        await Expect(page.GetByRole(AriaRole.Textbox, new() { Name = "Agent name" })).ToBeFocusedAsync();
-        await agents.PrivateAgents.DidNotReceive().SaveAsync(Arg.Any<PrivateAgentDraft>(), Arg.Any<CancellationToken>());
-        Assert.True(await editor.EvaluateAsync<bool>("""
-            editor => editor.scrollWidth <= editor.clientWidth + 1 &&
-                editor.getBoundingClientRect().right <= innerWidth + 1 &&
-                document.documentElement.scrollWidth <= innerWidth
-            """), $"{style} at {width}px overflows");
-        foreach (var button in await editor.Locator(".agent-tool button, .agent-tool-picker button").AllAsync())
-        {
-            var box = await button.BoundingBoxAsync();
-            Assert.NotNull(box);
-            Assert.True(box.X >= 0 && box.X + box.Width <= width + 1);
-        }
-
-        await page.Locator("[data-tool-id='fixture.feed']").GetByRole(AriaRole.Button, new() { Name = "Remove Fixture feed reader" }).ClickAsync();
-        await Expect(picker).ToBeFocusedAsync();
+        var page = await OpenAgentsAsync(style, width, agents, sessions: null, "/agents");
+        await Section(AgentsSections(page), "My agents").ClickAsync();
+        return (page, agents);
     }
 
-    [BrowserTheory]
-    [InlineData("material", 390)]
-    [InlineData("material", 1440)]
-    [InlineData("fluent", 390)]
-    [InlineData("fluent", 1440)]
-    [InlineData("cupertino", 390)]
-    [InlineData("cupertino", 1440)]
-    public async Task RunTreeFitsAndRestoresSelectedNode(string style, int width)
+    private async Task<(IPage Page, IUserAgents Agents)> OpenNewAgentAsync(string style, int width)
     {
-        // Arrange
+        var (page, agents) = await OpenMyAgentsAsync(style, width);
+        await page.GetByRole(AriaRole.Button, new() { Name = "New agent", Exact = true }).ClickAsync();
+        await page.GetByRole(AriaRole.Textbox, new() { Name = "Agent name" }).WaitForAsync();
+        return (page, agents);
+    }
+
+    private static async Task RemoveBuiltInAgentAsync(IPage page)
+    {
+        await BuiltInAgent(page).PressAsync("Enter");
+        await page.GetByRole(AriaRole.Button, new() { Name = "Remove", Exact = true }).PressAsync("Enter");
+        await page.GetByRole(AriaRole.Button, new() { Name = "Confirm removal" }).PressAsync("Enter");
+        await BuiltInAgent(page).WaitForAsync(new() { State = WaitForSelectorState.Detached });
+    }
+
+    private static async Task AddFeedAndNotesToolsAsync(IPage page)
+    {
+        await ToolPicker(page).SelectOptionAsync("fixture.feed");
+        await AddTool(page).ClickAsync();
+        await FeedSource(page).SelectOptionAsync("feed-2");
+        await ToolPicker(page).SelectOptionAsync("fixture.notes");
+        await AddTool(page).ClickAsync();
+        await NotesSource(page).WaitForAsync();
+    }
+
+    private async Task<(IPage Page, Guid Run)> OpenRunTreeAsync(string style, int width)
+    {
         var designs = new FakeDesignStyles();
         designs.Save(Alice, style);
         var run = Guid.NewGuid();
@@ -276,311 +1233,73 @@ public sealed class DesignStyleBrowserTests
         history.ReadAsync(run, Arg.Any<CancellationToken>()).Returns(new AgentRunDetail(summary, null, null) { Tree = tree });
         var agents = Substitute.For<IUserAgents>();
         agents.History.Returns(history);
-        await using var app = await StartAsync(designs, agents);
-        var origin = new Uri(app.Urls.Single());
-        using var playwright = await Playwright.CreateAsync();
-        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
-        var page = await OpenAsync(browser, origin, Alice, new() { Width = width, Height = 850 });
-        var address = new Uri(origin, $"/agents/runs/{run:D}/nodes/5").AbsoluteUri;
-        // Act
-        await page.GotoAsync(address);
-        await page.WaitForDashboardNavigationReadyAsync();
-
-        // Assert
-        var selected = page.GetByRole(AriaRole.Tree, new() { Name = "Run agent tree" }).Locator("[aria-selected=true]");
-        var excerpt = page.GetByText("<strong>Fixture excerpt</strong>", new() { Exact = true });
-        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
-        await Expect(selected).ToContainTextAsync("Research");
-        await Expect(selected).ToHaveAttributeAsync("aria-level", "6");
-        await Expect(excerpt).ToBeVisibleAsync();
-        Assert.True(await selected.Locator(":scope > .agent-tree__node").EvaluateAsync<bool>("""
-            node => node.getBoundingClientRect().left >= 0 &&
-                node.getBoundingClientRect().right <= innerWidth + 1 &&
-                node.scrollWidth <= node.clientWidth + 1
-            """));
-        await page.ReloadAsync();
-        await page.WaitForDashboardNavigationReadyAsync();
-        await Expect(selected).ToContainTextAsync("Research");
-        await Expect(excerpt).ToBeVisibleAsync();
+        host.Use(designs, agents);
+        return (await OpenAsync(Alice, new() { Width = width, Height = 850 }), run);
     }
 
-    [BrowserTheory]
-    [InlineData("material", 390)]
-    [InlineData("material", 1280)]
-    [InlineData("fluent", 390)]
-    [InlineData("fluent", 1280)]
-    [InlineData("cupertino", 390)]
-    [InlineData("cupertino", 1280)]
-    public async Task SkiAvalancheDangerFitsAndLinksToTheAuthoritativeForecast(string style, int width)
+    private async Task<IPage> OpenSettingsAsync(string style, int width, string saved, string? path = null)
     {
-        // Arrange
         var designs = new FakeDesignStyles();
-        designs.Save(Alice, style);
-        await using var app = await StartAsync(designs, showSki: true);
-        using var playwright = await Playwright.CreateAsync();
-        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
-        var origin = new Uri(app.Urls.Single());
-        var page = await OpenAsync(browser, origin, Alice, new() { Width = width, Height = 850 });
-        // Act
-        await page.GotoAsync(new Uri(origin, "/ski").AbsoluteUri);
-        await page.WaitForDashboardNavigationReadyAsync();
-
-        // Assert
-        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
-        var region = page.Locator("[data-region=avalanche-danger]");
-        await Expect(region.GetByText("3 - Considerable", new() { Exact = true })).ToBeVisibleAsync();
-        await Expect(region.GetByText("Summit Zone · Fixture Avalanche Center")).ToBeVisibleAsync();
-        await Expect(region.Locator("time")).ToHaveCountAsync(2);
-        await Expect(region.GetByRole(AriaRole.Link, new() { Name = "Full forecast for Summit Zone" }))
-            .ToHaveAttributeAsync("href", "https://forecast.example/forecasts/#/summit");
-        Assert.True(await region.EvaluateAsync<bool>("""
-            region => region.scrollWidth <= region.clientWidth + 1 &&
-                region.getBoundingClientRect().right <= window.innerWidth
-            """));
-    }
-
-    [BrowserTheory]
-    [InlineData("material", 390, "4px")]
-    [InlineData("material", 1280, "4px")]
-    [InlineData("fluent", 390, "4px")]
-    [InlineData("fluent", 1280, "4px")]
-    [InlineData("cupertino", 390, "10px")]
-    [InlineData("cupertino", 1280, "10px")]
-    public async Task DesignFollowsTheOwnerAcrossReloadsNavigationAndBrowsers(string style, int width, string fieldRadius)
-    {
-        // Arrange
-        var designs = new FakeDesignStyles();
-        var initial = style == "fluent" ? "material" : "fluent";
-        designs.Save(Alice, initial);
-        await using var app = await StartAsync(designs);
-        var origin = new Uri(app.Urls.Single());
-        var settings = new Uri(origin, "/settings").AbsoluteUri;
-        var connections = new Uri(origin, "/connections").AbsoluteUri;
-        var pages = new Uri(origin, "/pages").AbsoluteUri;
-        var appearance = new Uri(origin, "/settings/appearance").AbsoluteUri;
-        using var playwright = await Playwright.CreateAsync();
-        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
-        var viewport = new ViewportSize { Width = width, Height = 850 };
-
-        var page = await OpenAsync(browser, origin, Alice, viewport);
-        Assert.Contains($"data-design=\"{initial}\"", await (await page.GotoAsync(settings))!.TextAsync());
-        await page.WaitForDashboardNavigationReadyAsync();
-        var design = page.GetByLabel("Design");
-        await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Account" })).ToBeVisibleAsync();
-        var revision = page.Locator(".settings-revision code");
-        await Expect(revision).ToHaveTextAsync(FixtureRevision[..12]);
-        await page.Context.GrantPermissionsAsync(["clipboard-read", "clipboard-write"]);
-        var copyRevision = page.GetByRole(AriaRole.Button, new() { Name = "Copy full revision" });
-        await Expect(copyRevision).ToBeEnabledAsync();
-        await copyRevision.PressAsync("Enter");
-        await Expect(page.GetByRole(AriaRole.Status).Filter(new() { HasText = "Revision copied." })).ToBeVisibleAsync();
-        Assert.Equal(FixtureRevision, await page.EvaluateAsync<string>("navigator.clipboard.readText()"));
-        await Expect(design).ToHaveValueAsync(initial);
-
-        // Act
-        await design.SelectOptionAsync(style);
-
-        // Assert
-        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
-        Assert.Equal(style, designs.Saved(Alice));
-        Assert.Null(await page.EvaluateAsync<string?>("localStorage.getItem('taylor-os.design')"));
-        await Expect(design).ToHaveCSSAsync("border-top-left-radius", fieldRadius);
-        Assert.True(await page.Locator(".settings-grid").EvaluateAsync<bool>(
-            """
-            (grid, desktop) => {
-                const [account, appearance, about] = [...grid.children].map(card => card.getBoundingClientRect());
-                const fits = document.documentElement.scrollWidth <= window.innerWidth;
-                return fits && (desktop
-                    ? account.right <= appearance.left && appearance.right <= about.left
-                        && account.top === appearance.top && appearance.top === about.top
-                    : account.bottom <= appearance.top && appearance.bottom <= about.top
-                        && appearance.top - account.bottom < 24 && about.top - appearance.bottom < 24);
-            }
-            """, width > 896));
-
-        var dashboardNav = page.GetByRole(AriaRole.Navigation, new() { Name = "Dashboard navigation" });
-        if (width <= 896)
-            await page.Locator(".pane-list-toggle").ClickAsync();
-        await Expect(dashboardNav.GetByRole(AriaRole.Link, new() { Name = "Manage", Exact = true })).ToHaveCountAsync(0);
-        await dashboardNav.GetByRole(AriaRole.Link, new() { Name = "Connections", Exact = true }).ClickAsync();
-        await Expect(page).ToHaveURLAsync(connections);
-        await Expect(revision).ToHaveCountAsync(0);
-        await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Dashboard: Connections", Level = 1 })).ToBeAttachedAsync();
-        await Expect(page.Locator("main").GetByRole(AriaRole.Heading, new() { Name = "Connections", Level = 2 })).ToBeVisibleAsync();
-        Assert.True(await page.EvaluateAsync<bool>("document.documentElement.scrollWidth <= window.innerWidth"));
-
-        // Interactive navigation keeps the style the server rendered.
-        if (width <= 896)
-            await page.Locator(".pane-list-toggle").ClickAsync();
-        await dashboardNav.GetByRole(AriaRole.Link, new() { Name = "Pages", Exact = true }).ClickAsync();
-        await Expect(page).ToHaveURLAsync(pages);
-        await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Dashboard: Pages", Level = 1 })).ToBeAttachedAsync();
-        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
-        Assert.True(await page.EvaluateAsync<bool>("document.documentElement.scrollWidth <= window.innerWidth"));
-
-        Assert.Contains($"data-design=\"{style}\"", await (await page.ReloadAsync())!.TextAsync());
-        await page.WaitForDashboardNavigationReadyAsync();
-        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
-
-        // Another browser with no local state gets the owner's style in its first response.
-        var elsewhere = await OpenAsync(browser, origin, Alice, viewport);
-        Assert.Contains($"data-design=\"{style}\"", await (await elsewhere.GotoAsync(appearance))!.TextAsync());
-        await elsewhere.WaitForDashboardNavigationReadyAsync();
-        await Expect(elsewhere.GetByLabel("Design")).ToHaveValueAsync(style);
-
-        // A different owner gets their own style, even with an experimental browser key from earlier work.
-        var other = await OpenAsync(browser, origin, Bob, viewport, preseed: "localStorage.setItem('taylor-os.design', 'material')");
-        Assert.Contains("data-design=\"fluent\"", await (await other.GotoAsync(appearance))!.TextAsync());
-        await other.WaitForDashboardNavigationReadyAsync();
-        await Expect(other.Locator("html")).ToHaveAttributeAsync("data-design", "fluent");
-        await Expect(other.GetByLabel("Design")).ToHaveValueAsync("fluent");
-        Assert.Null(designs.Saved(Bob));
-    }
-
-    [BrowserTheory]
-    [InlineData(390)]
-    [InlineData(1280)]
-    public async Task ProfileThemeAndTimeZoneFollowTheOwnerToAnotherBrowserWithoutLegacyThemeLeakage(int width)
-    {
-        // Arrange
-        var designs = new FakeDesignStyles();
-        await using var app = await StartAsync(designs);
-        var origin = new Uri(app.Urls.Single());
-        var settings = new Uri(origin, "/settings").AbsoluteUri;
-        using var playwright = await Playwright.CreateAsync();
-        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
-        var viewport = new ViewportSize { Width = width, Height = 850 };
-        const string legacyTheme = "localStorage.setItem('taylor-os.theme', 'violet')";
-        var page = await OpenAsync(browser, origin, Alice, viewport, legacyTheme);
-        await page.EmulateMediaAsync(new() { ColorScheme = ColorScheme.Dark });
-        await page.GotoAsync(settings);
-        await page.WaitForDashboardNavigationReadyAsync();
-        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-theme", "sage");
-        await Expect(page.GetByLabel("Display time zone")).ToHaveValueAsync("");
-
-        // Act
-        await page.GetByLabel("Theme", new() { Exact = true }).SelectOptionAsync("system");
-        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-theme", "system");
-        var zonePicker = page.GetByLabel("Display time zone");
-        await Expect(zonePicker).ToBeVisibleAsync();
-        await zonePicker.SelectOptionAsync("Pacific/Auckland");
-        await Expect(page.GetByLabel("Display time zone")).ToHaveValueAsync("Pacific/Auckland");
-
-        // Assert
-        var elsewhere = await OpenAsync(browser, origin, Alice, viewport, legacyTheme);
-        await elsewhere.EmulateMediaAsync(new() { ColorScheme = ColorScheme.Light });
-        Assert.Contains("data-theme=\"system\"", await (await elsewhere.GotoAsync(settings))!.TextAsync());
-        await elsewhere.WaitForDashboardNavigationReadyAsync();
-        await Expect(elsewhere.GetByLabel("Theme", new() { Exact = true })).ToHaveValueAsync("system");
-        await Expect(elsewhere.GetByLabel("Display time zone")).ToHaveValueAsync("Pacific/Auckland");
-        Assert.NotEqual(await page.Locator("body").EvaluateAsync<string>("body => getComputedStyle(body).backgroundColor"),
-            await elsewhere.Locator("body").EvaluateAsync<string>("body => getComputedStyle(body).backgroundColor"));
-        await Expect(page.GetByLabel("Theme", new() { Exact = true })).ToHaveValueAsync("system");
-
-        // Switch profiles without clearing browser storage.
-        await elsewhere.Context.AddCookiesAsync([new() { Name = FixtureAuthentication.Cookie, Value = Bob.ToString("D"), Url = origin.AbsoluteUri }]);
-        await elsewhere.ReloadAsync();
-        await Expect(elsewhere.Locator("html")).ToHaveAttributeAsync("data-theme", "sage");
-        await Expect(elsewhere.GetByLabel("Display time zone")).ToHaveValueAsync("");
-
-        await page.GetByLabel("Display time zone").SelectOptionAsync("");
-        await Expect(page.GetByLabel("Display time zone")).ToHaveValueAsync("");
-        await Expect(page.GetByLabel("Display time zone")).ToBeEnabledAsync();
-        await page.ReloadAsync();
-        await Expect(page.GetByLabel("Display time zone")).ToHaveValueAsync("");
-        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-theme", "system");
-    }
-
-    [BrowserTheory]
-    [InlineData("fluent", false)]
-    [InlineData("cupertino", true)]
-    public async Task DesignKeepsFieldsAndNavigationTappableOnPhones(string style, bool keepsLargeFieldsOnDesktop)
-    {
-        // Arrange
-        var designs = new FakeDesignStyles();
-        designs.Save(Alice, style);
-        await using var app = await StartAsync(designs);
-        var origin = new Uri(app.Urls.Single());
-        using var playwright = await Playwright.CreateAsync();
-        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
-        var page = await OpenAsync(browser, origin, Alice, new() { Width = 390, Height = 850 });
-        await page.GotoAsync(new Uri(origin, "/settings/appearance").AbsoluteUri);
-        await page.WaitForDashboardNavigationReadyAsync();
-
-        var panel = page.Locator("main.tab-panel");
-        await panel.EvaluateAsync("panel => { panel.appendChild(document.createElement('input')); }");
-        var field = panel.GetByRole(AriaRole.Textbox);
-        var brand = page.Locator(".masthead a.brand");
-        // Act
-        await page.Locator(".pane-list-toggle").ClickAsync();
-
-        // Assert
-        var destination = page.GetByRole(AriaRole.Navigation, new() { Name = "Dashboard navigation" }).GetByRole(AriaRole.Link, new() { Name = "Settings" });
-
-        foreach (var target in new[] { field, page.GetByLabel("Design"), brand, destination })
+        designs.Save(Alice, saved);
+        host.Use(designs);
+        var page = await OpenAsync(Alice, new() { Width = width, Height = 850 });
+        if (path is not null)
         {
-            await Expect(target).ToBeVisibleAsync();
-            Assert.True((await target.BoundingBoxAsync())!.Height >= 44);
+            await page.GotoAsync(Url(path));
+            await page.WaitForDashboardNavigationReadyAsync();
         }
-
-        await page.SetViewportSizeAsync(1280, 850);
-        Assert.Equal(keepsLargeFieldsOnDesktop, (await field.BoundingBoxAsync())!.Height >= 44);
+        return page;
     }
 
-    [BrowserTheory]
-    [InlineData(390)]
-    [InlineData(1280)]
-    public async Task UnknownSavedStyleRendersFluentFromTheFirstResponse(int width)
+    // Opens Settings with another style saved and chooses this one there, as the owner would.
+    private async Task<IPage> ChooseDesignAsync(string style, int width)
     {
-        // Arrange
+        var page = await OpenSettingsAsync(style, width, saved: Other(style), path: "/settings");
+        await page.GetByLabel("Design").SelectOptionAsync(style);
+        await page.WaitForSelectorAsync($"html[data-design={style}]", new() { State = WaitForSelectorState.Attached });
+        return page;
+    }
+
+    private async Task<IPage> OpenProfileAsync(Guid owner, int width, ColorScheme scheme, string? path = null)
+    {
+        var page = await OpenAsync(owner, new() { Width = width, Height = 850 }, "localStorage.setItem('taylor-os.theme', 'violet')");
+        await page.EmulateMediaAsync(new() { ColorScheme = scheme });
+        if (path is not null)
+        {
+            await page.GotoAsync(Url(path));
+            await page.WaitForDashboardNavigationReadyAsync();
+        }
+        return page;
+    }
+
+    private async Task<IPage> OpenWithTimeZoneAsync(int width)
+    {
         var designs = new FakeDesignStyles();
-        designs.Save(Alice, "taylor");
-        await using var app = await StartAsync(designs);
-        var origin = new Uri(app.Urls.Single());
-        using var playwright = await Playwright.CreateAsync();
-        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
-        var page = await OpenAsync(browser, origin, Alice, new() { Width = width, Height = 850 });
-
-        // Act
-        var response = await page.GotoAsync(new Uri(origin, "/settings/appearance").AbsoluteUri);
-        await page.WaitForDashboardNavigationReadyAsync();
-
-        // Assert
-        Assert.Contains("data-design=\"fluent\"", await response!.TextAsync());
-        var design = page.GetByLabel("Design");
-        await Expect(design).ToHaveValueAsync("fluent");
-        Assert.Equal(["Fluent", "Material", "Cupertino"], await design.Locator("option").AllTextContentsAsync());
-        await Expect(page.GetByRole(AriaRole.Alert)).ToHaveCountAsync(0);
-        Assert.Equal("taylor", designs.Saved(Alice));
-
-        // Signed-out pages have no attribute, and an unknown value matches no style rule; both get Fluent's tokens.
-        var tokens = await page.EvaluateAsync<string[]>(
-            """
-            () => [undefined, "taylor", "fluent"].map(value => {
-                const html = document.documentElement;
-                if (value === undefined) html.removeAttribute("data-design"); else html.dataset.design = value;
-                const style = getComputedStyle(html);
-                return ["--radius-field", "--radius-nav", "--nav-selected-bg", "--button-bg", "--separator", "--focus-ring", "--font-body"]
-                    .map(token => style.getPropertyValue(token)).join("|");
-            })
-            """);
-        Assert.Single(tokens.Distinct());
+        await designs.DisplayFor(Alice).SetThemeAsync("system", default);
+        await designs.DisplayFor(Alice).SetTimeZoneAsync("Pacific/Auckland", default);
+        host.Use(designs);
+        return await OpenProfileAsync(Alice, width, ColorScheme.Dark, "/settings");
     }
 
-    [BrowserTheory]
-    [InlineData("sage")]
-    [InlineData("midnight")]
-    public async Task EachStyleIsVisiblyDistinctAndKeepsTextReadable(string theme)
+    private async Task<IPage> OpenPhoneAppearanceWithFieldAsync(string style)
     {
-        // Arrange
+        var designs = new FakeDesignStyles();
+        designs.Save(Alice, style);
+        host.Use(designs);
+        var page = await OpenAsync(Alice, new() { Width = 390, Height = 850 });
+        await page.GotoAsync(Url("/settings/appearance"));
+        await page.WaitForDashboardNavigationReadyAsync();
+        await page.Locator("main.tab-panel").EvaluateAsync("panel => { panel.appendChild(document.createElement('input')); }");
+        return page;
+    }
+
+    private async Task<IPage> OpenStyleProbeAsync(string theme)
+    {
         var designs = new FakeDesignStyles();
         await designs.DisplayFor(Alice).SetThemeAsync(theme, default);
-        await using var app = await StartAsync(designs);
-        var origin = new Uri(app.Urls.Single());
-        using var playwright = await Playwright.CreateAsync();
-        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
-        var page = await OpenAsync(browser, origin, Alice, new() { Width = 1280, Height = 850 });
-        await page.GotoAsync(new Uri(origin, "/settings/appearance").AbsoluteUri);
+        host.Use(designs);
+        var page = await OpenAsync(Alice, new() { Width = 1280, Height = 850 });
+        await page.GotoAsync(Url("/settings/appearance"));
         await page.WaitForDashboardNavigationReadyAsync();
         await page.Locator("main.tab-panel").EvaluateAsync(
             """
@@ -590,207 +1309,32 @@ public sealed class DesignStyleBrowserTests
                 <input id="probe-field" aria-label="Probe field" value="Text">
                 <input id="probe-switch" type="checkbox" role="switch" aria-label="Probe switch"></div>`)
             """);
-        var styles = new Dictionary<string, Dictionary<string, string>>();
-        var contrast = new Dictionary<string, double[]>();
-
-        // Act
-        foreach (var style in new[] { "fluent", "material", "cupertino" })
-        {
-            await page.GetByLabel("Design").SelectOptionAsync(style);
-            await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
-            await page.Locator("#probe-field").FocusAsync();
-            styles[style] = await page.EvaluateAsync<Dictionary<string, string>>(
-                """
-                () => {
-                    const read = (selector, properties) => {
-                        const style = getComputedStyle(document.querySelector(selector));
-                        return properties.map(property => style.getPropertyValue(property)).join("|");
-                    };
-                    return {
-                        navigation: read(".tab-button.active", ["background-color", "color", "border-top-left-radius", "box-shadow"]),
-                        card: read(".settings-appearance", ["background-color", "border-top-color", "border-top-left-radius", "box-shadow"]),
-                        lists: read("html", ["--separator", "--list-row-padding"]),
-                        heading: read("#style-probe h2", ["font-size", "font-weight", "letter-spacing", "font-family"]),
-                        secondary: read("#probe-secondary", ["background-color", "color", "border-top-color", "border-top-left-radius", "font-weight"]),
-                        primary: read("#probe-primary", ["border-top-left-radius", "font-weight", "letter-spacing", "min-height"]),
-                        destructive: read("html", ["--button-destructive-bg", "--button-destructive-border-color"]),
-                        field: read("#probe-field", ["background-color", "border-top-color", "border-bottom-color", "border-bottom-left-radius", "outline-style", "outline-width", "outline-offset", "box-shadow"]),
-                        switch: read("#probe-switch", ["width", "height", "background-color", "border-top-color"]),
-                    };
-                }
-                """);
-            contrast[style] = await page.EvaluateAsync<double[]>(
-                """
-                () => {
-                    const channels = value => {
-                        const numbers = value.match(/[\d.]+/g).map(Number);
-                        return value.startsWith("color(") ? numbers.slice(0, 3) : numbers.slice(0, 3).map(n => n / 255);
-                    };
-                    const luminance = value => {
-                        const [r, g, b] = channels(value).map(c => c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
-                        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-                    };
-                    const ratio = selector => {
-                        const style = getComputedStyle(document.querySelector(selector));
-                        const [a, b] = [luminance(style.color), luminance(style.backgroundColor)].sort((x, y) => y - x);
-                        return (a + 0.05) / (b + 0.05);
-                    };
-                    return [".tab-button.active", "#probe-secondary", "#probe-primary", "#probe-field"].map(ratio);
-                }
-                """);
-        }
-
-        // Assert
-        foreach (var part in styles["fluent"].Keys)
-            Assert.True(styles.Values.Select(style => style[part]).Distinct().Count() == 3,
-                $"The {part} looks the same in two styles: {string.Join(" / ", styles.Values.Select(style => style[part]))}");
-        foreach (var (style, ratios) in contrast)
-            Assert.True(ratios.All(ratio => ratio >= 4.5), $"{style} on {theme}: {string.Join(", ", ratios)}");
+        return page;
     }
 
-    [BrowserTheory]
-    [InlineData(1280)]
-    public async Task FailedSaveKeepsTheSavedStyleAndSaysSo(int width)
+    private static async Task ChooseProbeStyleAsync(IPage page, string style)
     {
-        // Arrange
-        var designs = new FakeDesignStyles { FailNextSave = new TimeoutException() };
-        await using var app = await StartAsync(designs);
-        var origin = new Uri(app.Urls.Single());
-        using var playwright = await Playwright.CreateAsync();
-        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
-        var page = await OpenAsync(browser, origin, Alice, new() { Width = width, Height = 850 });
-        await page.GotoAsync(new Uri(origin, "/settings/appearance").AbsoluteUri);
-        await page.WaitForDashboardNavigationReadyAsync();
-
-        var design = page.GetByLabel("Design");
-        // Act
-        await design.SelectOptionAsync("material");
-
-        // Assert
-        await Expect(page.GetByText("Your design style could not be saved. The previous style is still selected.")).ToBeVisibleAsync();
-        await Expect(design).ToHaveValueAsync("fluent");
-        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", "fluent");
-        Assert.Null(designs.Saved(Alice));
+        await page.GetByLabel("Design").SelectOptionAsync(style);
+        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
+        await page.Locator("#probe-field").FocusAsync();
     }
 
-    [BrowserTheory]
-    [InlineData(390)]
-    public async Task BriefDisconnectRejoinsTheExistingCircuit(int width)
+    private async Task<(IPage Page, Task<IWebSocketRoute> Socket)> OpenRoutedAppearanceAsync(int width)
     {
-        // Arrange
-        var designs = new FakeDesignStyles();
-        await using var app = await StartAsync(designs);
-        var origin = new Uri(app.Urls.Single());
-        using var playwright = await Playwright.CreateAsync();
-        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
-        var page = await OpenAsync(browser, origin, Alice, new() { Width = width, Height = 850 });
+        host.Use(new FakeDesignStyles());
+        var page = await OpenAsync(Alice, new() { Width = width, Height = 850 });
         var socket = new TaskCompletionSource<IWebSocketRoute>(TaskCreationOptions.RunContinuationsAsynchronously);
         await RouteCircuitsAsync(page, socket);
-        await page.GotoAsync(new Uri(origin, "/settings/appearance").AbsoluteUri);
+        await page.GotoAsync(Url("/settings/appearance"));
         await page.WaitForDashboardNavigationReadyAsync();
-        await page.EvaluateAsync("window.recoveryTestMarker = true");
-
-        // Act
-        await (await socket.Task.WaitAsync(TimeSpan.FromSeconds(10))).CloseAsync(new() { Code = 1011 });
-
-        // Assert
-        var dialog = page.GetByRole(AriaRole.Dialog, new() { Name = "Dashboard connection" });
-        await Expect(dialog).ToBeVisibleAsync();
-        await Expect(dialog).ToBeHiddenAsync();
-
-        Assert.True(await page.EvaluateAsync<bool>("window.recoveryTestMarker === true"));
-        await page.GetByLabel("Design").SelectOptionAsync("fluent");
-        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", "fluent");
+        return (page, socket.Task);
     }
 
-    [BrowserTheory]
-    [InlineData(390, 1280)]
-    public async Task RestartRecoversInTheVisibleTabAfterStaleSessionNegotiation(int phoneWidth, int desktopWidth)
+    private async Task<Recovery> OpenRecoveryAsync(int width)
     {
-        // Arrange
-        var designs = new FakeDesignStyles();
-        await using var app = await StartAsync(designs);
-        var origin = new Uri(app.Urls.Single());
-        var address = new Uri(origin, "/settings/appearance?source=recovery#design").AbsoluteUri;
-        using var playwright = await Playwright.CreateAsync();
-        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
-        var page = await OpenAsync(browser, origin, Alice, new() { Width = phoneWidth, Height = 850 });
-        var socket = new TaskCompletionSource<IWebSocketRoute>(TaskCreationOptions.RunContinuationsAsynchronously);
-        await RouteCircuitsAsync(page, socket);
-        var down = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var navigated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var attemptsWhileDown = new ConcurrentQueue<long>();
-        await page.RouteAsync("**/_blazor/negotiate?**", route =>
-        {
-            if (!down.Task.IsCompleted || navigated.Task.IsCompleted)
-                return route.ContinueAsync();
-            if (ready.Task.IsCompleted)
-                return route.FulfillAsync(new() { Status = 401 });
-
-            attemptsWhileDown.Enqueue(Stopwatch.GetTimestamp());
-            return route.FulfillAsync(new() { Status = 503, Body = "no available server" });
-        });
-        await page.RouteAsync("**/health", route => route.FulfillAsync(ready.Task.IsCompleted
-            ? new() { Status = 200, Body = "Healthy" }
-            : new() { Status = 503, Body = "Unhealthy" }));
-        await page.GotoAsync(address);
-        await page.WaitForDashboardNavigationReadyAsync();
-        await page.EvaluateAsync("""
-            () => {
-                window.recoveryVisibilityChanges = 0;
-                document.addEventListener("visibilitychange", () => window.recoveryVisibilityChanges++);
-            }
-            """);
-        var navigationCount = 0;
-        page.Request += (_, request) =>
-        {
-            if (request.IsNavigationRequest && request.Frame == page.MainFrame)
-            {
-                Interlocked.Increment(ref navigationCount);
-                navigated.TrySetResult();
-            }
-        };
-
-        // Act
-        down.SetResult();
-        var unavailable = page.WaitForResponseAsync(response => response.Url.EndsWith("/health", StringComparison.Ordinal) && response.Status == 503);
-        await (await socket.Task.WaitAsync(TimeSpan.FromSeconds(10))).CloseAsync(new() { Code = 1011 });
-        await unavailable;
-
-        // Assert
-        var attempts = attemptsWhileDown.ToArray();
-        Assert.Equal(3, attempts.Length);
-        for (var i = 1; i < attempts.Length; i++)
-            Assert.True(Stopwatch.GetElapsedTime(attempts[i - 1], attempts[i]) >= TimeSpan.FromSeconds(2));
-        Assert.Equal(0, Volatile.Read(ref navigationCount));
-        var dialog = page.GetByRole(AriaRole.Dialog, new() { Name = "Dashboard connection" });
-        await Expect(dialog.GetByText("You may need to sign in again", new() { Exact = false })).ToBeVisibleAsync();
-        foreach (var style in new[] { "material", "fluent", "cupertino" })
-        {
-            await page.Locator("html").EvaluateAsync("(html, style) => html.dataset.design = style", style);
-            foreach (var width in new[] { phoneWidth, desktopWidth })
-            {
-                await page.SetViewportSizeAsync(width, 850);
-                await Expect(dialog.GetByRole(AriaRole.Button, new() { Name = "Retry" })).ToBeInViewportAsync();
-                var bounds = (await dialog.BoundingBoxAsync())!;
-                Assert.True(bounds.X >= 0 && bounds.X + bounds.Width <= width);
-            }
-        }
-
-        Assert.Equal(0, await page.EvaluateAsync<int>("window.recoveryVisibilityChanges"));
-        var stale = page.WaitForResponseAsync(response => response.Url.Contains("/_blazor/negotiate?", StringComparison.Ordinal) && response.Status == 401);
-        var reload = page.WaitForResponseAsync(response => response.Request.IsNavigationRequest && response.Request.Frame == page.MainFrame);
-        ready.SetResult();
-        await stale;
-        Assert.Equal(200, (await reload).Status);
-        await page.WaitForDashboardNavigationReadyAsync();
-
-        Assert.Equal(address, page.Url);
-        Assert.Equal(1, Volatile.Read(ref navigationCount));
-        await Expect(dialog).ToBeHiddenAsync();
-        await page.GetByLabel("Design").SelectOptionAsync("cupertino");
-        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", "cupertino");
+        host.Use(new FakeDesignStyles());
+        var page = await OpenAsync(Alice, new() { Width = width, Height = 850 });
+        return await Recovery.OpenAsync(page, Url("/settings/appearance?source=recovery#design"));
     }
 
     private static Task RouteCircuitsAsync(IPage page, TaskCompletionSource<IWebSocketRoute> connected) =>
@@ -800,18 +1344,110 @@ public sealed class DesignStyleBrowserTests
             connected.TrySetResult(route);
         });
 
-    private static async Task<IPage> OpenAsync(IBrowser browser, Uri origin, Guid owner, ViewportSize viewport, string? preseed = null)
+    /// <summary>
+    /// Simulates a server restart for one page through routes: the circuit socket drops, negotiation and health report the
+    /// server unavailable until it is ready again, and then negotiation rejects the stale session.
+    /// </summary>
+    private sealed class Recovery
     {
-        var context = await browser.NewContextAsync(new() { ViewportSize = viewport });
-        await context.ServeSubresourcesAsync(origin);
-        await context.AddCookiesAsync([new() { Name = FixtureAuthentication.Cookie, Value = owner.ToString("D"), Url = origin.AbsoluteUri }]);
-        if (preseed is not null)
-            await context.AddInitScriptAsync(preseed);
-        return await context.NewPageAsync();
+        private readonly TaskCompletionSource<IWebSocketRoute> _socket = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _down = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _navigated = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _navigations;
+
+        private Recovery(IPage page, string address) => (Page, Address) = (page, address);
+
+        public IPage Page { get; }
+        public string Address { get; }
+        public ConcurrentQueue<long> AttemptsWhileDown { get; } = new();
+        public int Navigations => Volatile.Read(ref _navigations);
+
+        public static async Task<Recovery> OpenAsync(IPage page, string address)
+        {
+            var recovery = new Recovery(page, address);
+            await RouteCircuitsAsync(page, recovery._socket);
+            await page.RouteAsync("**/_blazor/negotiate?**", route =>
+            {
+                if (!recovery._down.Task.IsCompleted || recovery._navigated.Task.IsCompleted)
+                    return route.ContinueAsync();
+                if (recovery._ready.Task.IsCompleted)
+                    return route.FulfillAsync(new() { Status = 401 });
+
+                recovery.AttemptsWhileDown.Enqueue(Stopwatch.GetTimestamp());
+                return route.FulfillAsync(new() { Status = 503, Body = "no available server" });
+            });
+            await page.RouteAsync("**/health", route => route.FulfillAsync(recovery._ready.Task.IsCompleted
+                ? new() { Status = 200, Body = "Healthy" }
+                : new() { Status = 503, Body = "Unhealthy" }));
+            await page.GotoAsync(address);
+            await page.WaitForDashboardNavigationReadyAsync();
+            await page.EvaluateAsync("""
+                () => {
+                    window.recoveryVisibilityChanges = 0;
+                    document.addEventListener("visibilitychange", () => window.recoveryVisibilityChanges++);
+                }
+                """);
+            page.Request += (_, request) =>
+            {
+                if (request.IsNavigationRequest && request.Frame == page.MainFrame)
+                {
+                    Interlocked.Increment(ref recovery._navigations);
+                    recovery._navigated.TrySetResult();
+                }
+            };
+            return recovery;
+        }
+
+        /// <summary>Drops the circuit while the server is unavailable and returns once health reports it down.</summary>
+        public async Task GoDownAsync()
+        {
+            _down.SetResult();
+            var unavailable = Page.WaitForResponseAsync(response => response.Url.EndsWith("/health", StringComparison.Ordinal) && response.Status == 503);
+            await (await _socket.Task.WaitAsync(TimeSpan.FromSeconds(10))).CloseAsync(new() { Code = 1011 });
+            await unavailable;
+        }
+
+        /// <summary>Brings the server back with the session gone and returns the reload the page makes once negotiation rejects it.</summary>
+        public async Task<IResponse> RecoverAsync()
+        {
+            var stale = Page.WaitForResponseAsync(response => response.Url.Contains("/_blazor/negotiate?", StringComparison.Ordinal) && response.Status == 401);
+            var reload = Page.WaitForResponseAsync(response => response.Request.IsNavigationRequest && response.Request.Frame == Page.MainFrame);
+            _ready.SetResult();
+            await stale;
+            var response = await reload;
+            await Page.WaitForDashboardNavigationReadyAsync();
+            return response;
+        }
     }
 
-    private static async Task<WebApplication> StartAsync(FakeDesignStyles designs, IUserAgents? agents = null, bool showSki = false,
-        ICopilotSessionsPaneSource? sessions = null)
+    internal sealed record Scenario(FakeDesignStyles Designs, IUserAgents? Agents, bool ShowSki, ICopilotSessionsPaneSource? Sessions);
+
+    /// <summary>
+    /// Serves the real <c>App</c> once for the class with every pane these tests open. Each test chooses the scenario its
+    /// fixture owners see; panes stay hidden for owners without their features. xUnit runs a class's tests one at a time,
+    /// so they don't share that state concurrently.
+    /// </summary>
+    public sealed class Host : IAsyncLifetime
+    {
+        private WebApplication? _app;
+
+        internal Scenario Scenario { get; private set; } = new(new FakeDesignStyles(), null, false, null);
+        internal Uri Origin => new(_app!.Urls.Single());
+
+        internal void Use(FakeDesignStyles designs, IUserAgents? agents = null, bool showSki = false, ICopilotSessionsPaneSource? sessions = null) =>
+            Scenario = new(designs, agents, showSki, sessions);
+
+        public async Task InitializeAsync() => _app = await StartAsync(this);
+
+        public async Task DisposeAsync()
+        {
+            if (_app is not null)
+                await _app.DisposeAsync();
+        }
+    }
+
+    private static async Task<WebApplication> StartAsync(Host host)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -827,20 +1463,16 @@ public sealed class DesignStyleBrowserTests
         builder.Services.AddPaneNotifications().AddPaneView<SettingsPaneView>()
             .AddSingleton(new SettingsBuildInfo(FixtureRevision))
             .AddPaneView<TayOs.Components.Panes.Settings.ConnectionsPaneView>().AddPaneView<PagesPaneView>()
-            .AddScoped<ConnectionGroups>();
-        if (agents is not null)
-        {
-            builder.Services.AddPaneView<AgentsPaneView>();
-        }
-        if (showSki)
-            builder.Services.AddBrowserLocalePreferences().AddPaneView<SkiPaneView>().AddSingleton<ISkiResortCardRegion, AvalancheDangerRegion>();
+            .AddScoped<ConnectionGroups>()
+            .AddPaneView<AgentsPaneView>()
+            .AddBrowserLocalePreferences().AddPaneView<SkiPaneView>().AddSingleton<ISkiResortCardRegion, AvalancheDangerRegion>();
         var changes = Substitute.For<IOwnerChanges>();
         changes.Watch(Arg.Any<ChangeTopic>()).Returns(NullChangeToken.Singleton);
         var failures = Substitute.For<IPaneFailures>();
         failures.IsTransient(Arg.Any<Exception>()).Returns(call => call.Arg<Exception>() is TimeoutException);
         builder.Services.AddSingleton(changes).AddSingleton(failures).AddSingleton(TimeProvider.System)
             .AddSingleton<ITransientFailureDetector, TransientDatabaseFailureDetector>()
-            .AddSingleton<TayOsUsers>(new Users(designs, agents, showSki, sessions));
+            .AddSingleton<TayOsUsers>(new Users(host));
 
         var app = builder.Build();
         app.UseAuthentication();
@@ -866,11 +1498,11 @@ public sealed class DesignStyleBrowserTests
         }
     }
 
-    private sealed class Users(FakeDesignStyles designs, IUserAgents? agents, bool showSki, ICopilotSessionsPaneSource? sessions)
-        : TayOsUsers
+    private sealed class Users(Host host) : TayOsUsers
     {
         public override ValueTask<IOpenTayOsUser> OpenAsync(TayOsUser owner, CancellationToken ct = default)
         {
+            var (designs, agents, showSki, sessions) = host.Scenario;
             var user = TestUsers.Features(owner.Id);
             user.Features.Set(designs.For(owner.Id));
             user.Features.Set(designs.DisplayFor(owner.Id));

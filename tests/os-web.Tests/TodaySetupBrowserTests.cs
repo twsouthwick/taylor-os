@@ -39,7 +39,8 @@ namespace TayOs.Tests;
 
 [Trait("Category", "Integration")]
 [Trait("Browser", "Chromium")]
-public sealed class TodaySetupBrowserTests
+public sealed class TodaySetupBrowserTests(ChromiumFixture chromium, TodaySetupBrowserTests.Host host)
+    : IClassFixture<ChromiumFixture>, IClassFixture<TodaySetupBrowserTests.Host>
 {
     private static readonly AccountProvider Provider = new("Fixture Mail", "/unused/connect",
         [new(TestAccountProviders.MailRead, ["mail.read"])], ["openid"]);
@@ -51,58 +52,119 @@ public sealed class TodaySetupBrowserTests
     private static readonly NewsSubscriptionView Feed = new(Guid.NewGuid(), "https://news.example.test/feed", "Fixture feed", null, null,
         false, null, null, 1);
 
+    public static TheoryData<int, string> Designs => new()
+    {
+        { 390, "material" }, { 1280, "material" }, { 390, "fluent" }, { 1280, "fluent" }, { 390, "cupertino" }, { 1280, "cupertino" },
+    };
+
+    public static TheoryData<int, string> ServiceDesigns
+    {
+        get
+        {
+            var data = new TheoryData<int, string> { { 360, "fluent" } };
+            foreach (var row in Designs)
+                data.Add((int)row[0], (string)row[1]);
+            return data;
+        }
+    }
+
+    public static TheoryData<int, string, string> DesignsAndSources => Cross(Designs, "weather", "mail", "all");
+
+    public static TheoryData<int, string, string> DesignsAndSkiPaths => Cross(Designs, "/", "/p/today", "/today");
+
+    public static TheoryData<int, string, string, string> DesignsAndRoutes
+    {
+        get
+        {
+            var data = new TheoryData<int, string, string, string>();
+            foreach (var row in Designs)
+            {
+                foreach (var (path, title) in new[] { ("/weather", "Weather"), ("/news", "News"), ("/connections", "Connections"),
+                    ("/settings/connections", "Connections"), ("/manage", "Connections"), ("/pages", "Pages"), ("/settings/pages", "Pages") })
+                    data.Add((int)row[0], (string)row[1], path, title);
+            }
+            return data;
+        }
+    }
+
     [BrowserTheory]
-    [InlineData(390, "material")]
-    [InlineData(1280, "material")]
-    [InlineData(390, "fluent")]
-    [InlineData(1280, "fluent")]
-    [InlineData(390, "cupertino")]
-    [InlineData(1280, "cupertino")]
-    public async Task SavedSourcesExposeTheirManagementActions(int width, string style)
+    [MemberData(nameof(Designs))]
+    public async Task ASavedAccountOffersItsRemoveAction(int width, string style)
     {
         // Arrange
-        var designs = new FakeDesignStyles();
-        designs.Save(Guid.Parse(FixtureAuthentication.Owner), style);
-        var list = new NewsOpmlListView(Guid.NewGuid(), "https://news.example.test/list.opml", "Fixture list", null, null);
-        var traffic = Substitute.For<ITrafficSettingsInputs>();
-        traffic.ReadAsync(Arg.Any<CancellationToken>()).Returns(new TrafficSettingsData(
-            [new("offline", "Fixture catalog", false)],
-            [new(1, "offline", "7", "Fixture camera", false) { SourceName = "Fixture catalog" }]));
-        await using var app = await StartAsync(new Fixture
-        {
-            Designs = designs,
-            Accounts = { Accounts = [Account] },
-            Places = [Place],
-            Feeds = [Feed with { OpmlListId = list.Id, IsPaused = true }],
-            OpmlLists = [list],
-            Traffic = traffic,
-        });
-        using var playwright = await Playwright.CreateAsync();
-        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
-        var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 850 } });
-        var origin = new Uri(app.Urls.Single());
-        await page.Context.ServeSubresourcesAsync(origin);
-
-        async Task OpenAsync(string group)
-        {
-            await page.GotoAsync(new Uri(origin, "/connections/" + group).AbsoluteUri);
-            await page.WaitForDashboardNavigationReadyAsync();
-            await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
-        }
+        await using var context = await OpenAsync(SavedSources(style), width, path: null);
+        var page = context.Pages.Single();
 
         // Act
-        await OpenAsync("accounts/fixture");
+        await OpenConnectionAsync(page, "accounts/fixture");
 
         // Assert
+        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
         await Expect(page.GetByRole(AriaRole.Button, new() { Name = "Remove account Fixture account" })).ToBeVisibleAsync();
-        await OpenAsync("news");
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(Designs))]
+    public async Task AFollowedOpmlListOffersUnfollow(int width, string style)
+    {
+        // Arrange
+        await using var context = await OpenAsync(SavedSources(style), width, path: null);
+        var page = context.Pages.Single();
+
+        // Act
+        await OpenConnectionAsync(page, "news");
+
+        // Assert
+        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
         await Expect(page.GetByRole(AriaRole.Button, new() { Name = "Unfollow list" })).ToBeVisibleAsync();
-        await OpenAsync($"news/{Feed.Id:D}");
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(Designs))]
+    public async Task APausedFeedFromAListNamesItsListAndOffersResume(int width, string style)
+    {
+        // Arrange
+        await using var context = await OpenAsync(SavedSources(style), width, path: null);
+        var page = context.Pages.Single();
+
+        // Act
+        await OpenConnectionAsync(page, $"news/{Feed.Id:D}");
+
+        // Assert
+        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
         await Expect(page.GetByText("Added by the OPML list", new() { Exact = false })).ToBeVisibleAsync();
         await Expect(page.GetByRole(AriaRole.Button, new() { Name = "Resume feed" })).ToBeEnabledAsync();
-        await OpenAsync("weather/1");
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(Designs))]
+    public async Task ASavedWeatherPlaceOffersItsRemoveAction(int width, string style)
+    {
+        // Arrange
+        await using var context = await OpenAsync(SavedSources(style), width, path: null);
+        var page = context.Pages.Single();
+
+        // Act
+        await OpenConnectionAsync(page, "weather/1");
+
+        // Assert
+        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
         await Expect(page.GetByRole(AriaRole.Button, new() { Name = "Remove place: Portland", Exact = false })).ToBeVisibleAsync();
-        await OpenAsync("traffic-cameras/1");
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(Designs))]
+    public async Task ASavedTrafficCameraOffersItsRemoveAction(int width, string style)
+    {
+        // Arrange
+        await using var context = await OpenAsync(SavedSources(style), width, path: null);
+        var page = context.Pages.Single();
+
+        // Act
+        await OpenConnectionAsync(page, "traffic-cameras/1");
+
+        // Assert
+        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
         await Expect(page.GetByRole(AriaRole.Button, new() { Name = "Remove Fixture camera" })).ToBeEnabledAsync();
     }
 
@@ -122,89 +184,101 @@ public sealed class TodaySetupBrowserTests
     ];
 
     [BrowserTheory]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public async Task DisabledAssistantNeedsAttentionOnlyAfterOptInAndWithAnActiveDependency(bool previouslyEnabled, bool dailyEditionEnabled)
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, true)]
+    public async Task ADisabledAssistantNeedsAttentionOnlyAfterOptInAndWithAnActiveDependency(bool previouslyEnabled,
+        bool dailyEditionEnabled, bool needsAttention)
     {
         // Arrange
-        await using var app = await StartAsync(new Fixture
+        var fixture = new Fixture
         {
             ShowProviderSettings = true,
             AssistantPreviouslyEnabled = previouslyEnabled,
             DailyEditionEnabled = dailyEditionEnabled,
-        });
-        using var playwright = await Playwright.CreateAsync();
-        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
-        var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = 1280, Height = 850 } });
-        var origin = new Uri(app.Urls.Single());
-        await page.Context.ServeSubresourcesAsync(origin);
+        };
+        await using var context = await OpenAsync(fixture, 1280, path: null);
+        var page = context.Pages.Single();
 
         // Act
-        await page.GotoAsync(new Uri(origin, "/connections").AbsoluteUri);
-        await page.WaitForDashboardNavigationReadyAsync();
+        await GoToAsync(page, "/connections");
 
         // Assert
         var assistance = page.GetByRole(AriaRole.Region, new() { Name = "AI and assistance", Exact = true });
-        var attention = page.Locator(".connections-attention");
         await Expect(assistance.GetByRole(AriaRole.Link, new() { Name = "Fixture assistant Off" })).ToBeVisibleAsync();
-        if (!previouslyEnabled || !dailyEditionEnabled)
-        {
+        var attention = page.Locator(".connections-attention");
+        if (needsAttention)
+            await Expect(AssistantAttention(page)).ToContainTextAsync("Your daily Today Paper edition needs this service.");
+        else
             await Expect(attention).ToHaveCountAsync(0);
-            return;
-        }
-
-        var link = attention.GetByRole(AriaRole.Link, new() { Name = "Fixture assistant", Exact = false });
-        await Expect(link).ToContainTextAsync("Your daily Today Paper edition needs this service.");
-        await link.PressAsync("Enter");
-        await Expect(page).ToHaveURLAsync(new Uri(origin, "/connections/assistance/~s~fixture-assistant").AbsoluteUri);
-        var toggle = page.GetByRole(AriaRole.Switch, new() { Name = "Fixture assistant" });
-        await toggle.PressAsync("Space");
-        await Expect(toggle).ToHaveAttributeAsync("aria-checked", "true");
-        await Expect(attention).ToHaveCountAsync(0);
     }
 
     [BrowserTheory]
-    [InlineData(360, "fluent")]
-    [InlineData(390, "material")]
-    [InlineData(1280, "material")]
-    [InlineData(390, "fluent")]
-    [InlineData(1280, "fluent")]
-    [InlineData(390, "cupertino")]
-    [InlineData(1280, "cupertino")]
-    public async Task ConnectionServiceSetupWorksWithKeyboardInSplitViewAndSheet(int width, string style)
+    [InlineData(1280)]
+    public async Task TheAssistantsAttentionLinkOpensItsSettings(int width)
     {
         // Arrange
-        var designs = new FakeDesignStyles();
-        designs.Save(Guid.Parse(FixtureAuthentication.Owner), style);
-        await using var app = await StartAsync(new Fixture { ShowProviderSettings = true, Designs = designs });
-        using var playwright = await Playwright.CreateAsync();
-        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
-        var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 850 } });
-        var origin = new Uri(app.Urls.Single());
-        await page.Context.ServeSubresourcesAsync(origin);
+        await using var context = await OpenAsync(AssistantNeedingAttention(), width, "/connections");
+        var page = context.Pages.Single();
 
         // Act
-        await page.GotoAsync(new Uri(origin, "/connections").AbsoluteUri);
-        await page.WaitForDashboardNavigationReadyAsync();
+        await AssistantAttention(page).PressAsync("Enter");
+
+        // Assert
+        await Expect(page).ToHaveURLAsync(Url("/connections/assistance/~s~fixture-assistant"));
+    }
+
+    [BrowserTheory]
+    [InlineData(1280)]
+    public async Task TurningOnTheAssistantClearsItsAttention(int width)
+    {
+        // Arrange
+        await using var context = await OpenAsync(AssistantNeedingAttention(), width, "/connections");
+        var page = context.Pages.Single();
+        await AssistantAttention(page).PressAsync("Enter");
+        var toggle = page.GetByRole(AriaRole.Switch, new() { Name = "Fixture assistant" });
+
+        // Act
+        await toggle.PressAsync("Space");
+
+        // Assert
+        await Expect(toggle).ToHaveAttributeAsync("aria-checked", "true");
+        await Expect(page.Locator(".connections-attention")).ToHaveCountAsync(0);
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(ServiceDesigns))]
+    public async Task ConnectionsListsTappableServicesWithoutProvidersOrAttention(int width, string style)
+    {
+        // Arrange
+        await using var context = await OpenAsync(new Fixture { ShowProviderSettings = true, Designs = DesignsFor(style) }, width, path: null);
+        var page = context.Pages.Single();
+
+        // Act
+        await GoToAsync(page, "/connections");
 
         // Assert
         await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
         await Expect(page.GetByRole(AriaRole.Link, new() { Name = "Providers", IncludeHidden = true })).ToHaveCountAsync(0);
-        var assistance = page.GetByRole(AriaRole.Region, new() { Name = "AI and assistance", Exact = true });
-        var service = assistance.GetByRole(AriaRole.Link, new() { Name = "Fixture assistant Off" });
         await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Needs attention", Exact = true })).ToHaveCountAsync(0);
-        var bounds = (await service.BoundingBoxAsync())!;
+        var bounds = (await AssistantService(page).BoundingBoxAsync())!;
         Assert.True(bounds.Width >= 44 && bounds.Height >= 44);
-        await service.PressAsync("Enter");
-        await Expect(page).ToHaveURLAsync(new Uri(origin, "/connections/assistance/~s~fixture-assistant").AbsoluteUri);
-        var detailPane = page.Locator(".pane-layout__detail");
-        var toggle = detailPane.GetByRole(AriaRole.Switch, new() { Name = "Fixture assistant" });
-        await Expect(toggle).ToBeVisibleAsync();
-        await toggle.PressAsync("Space");
-        await Expect(toggle).ToHaveAttributeAsync("aria-checked", "true");
-        await Expect(detailPane.GetByRole(AriaRole.Status)).ToContainTextAsync("Fixture assistant is set up.");
-        await AssertNoGapsAsync(page, width);
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(ServiceDesigns))]
+    public async Task OpeningAServiceFromTheKeyboardShowsItBesideTheListOrInASheet(int width, string style)
+    {
+        // Arrange
+        await using var context = await OpenAsync(new Fixture { ShowProviderSettings = true, Designs = DesignsFor(style) }, width, "/connections");
+        var page = context.Pages.Single();
+
+        // Act
+        await AssistantService(page).PressAsync("Enter");
+
+        // Assert
+        await Expect(page).ToHaveURLAsync(Url("/connections/assistance/~s~fixture-assistant"));
+        await Expect(page.Locator(".pane-layout__detail").GetByRole(AriaRole.Switch, new() { Name = "Fixture assistant" })).ToBeVisibleAsync();
         if (width > 896)
         {
             await Expect(page.Locator(".pane-layout__detail:popover-open")).ToHaveCountAsync(0);
@@ -214,132 +288,454 @@ public sealed class TodaySetupBrowserTests
         }
         else
             await Expect(page.GetByRole(AriaRole.Dialog, new() { Name = "Fixture assistant" })).ToBeVisibleAsync();
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(ServiceDesigns))]
+    public async Task TurningOnAServiceConfirmsItIsSetUp(int width, string style)
+    {
+        // Arrange
+        await using var context = await OpenAsync(new Fixture { ShowProviderSettings = true, Designs = DesignsFor(style) }, width, "/connections");
+        var page = context.Pages.Single();
+        await AssistantService(page).PressAsync("Enter");
+        var detailPane = page.Locator(".pane-layout__detail");
+        var toggle = detailPane.GetByRole(AriaRole.Switch, new() { Name = "Fixture assistant" });
+
+        // Act
+        await toggle.PressAsync("Space");
+
+        // Assert
+        await Expect(toggle).ToHaveAttributeAsync("aria-checked", "true");
+        await Expect(detailPane.GetByRole(AriaRole.Status)).ToContainTextAsync("Fixture assistant is set up.");
+        await AssertNoGapsAsync(page, width);
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(ServiceDesigns))]
+    public async Task ClosingAServiceReturnsToConnections(int width, string style)
+    {
+        // Arrange
+        await using var context = await OpenAsync(new Fixture { ShowProviderSettings = true, Designs = DesignsFor(style) }, width, "/connections");
+        var page = context.Pages.Single();
+        await AssistantService(page).PressAsync("Enter");
+        await page.Locator(".pane-layout__detail").GetByRole(AriaRole.Switch, new() { Name = "Fixture assistant" }).WaitForAsync();
+
+        // Act
         if (width <= 896)
             await page.Keyboard.PressAsync("Escape");
         else
             await CloseConnectionAsync(page, width);
-        await Expect(page).ToHaveURLAsync(new Uri(origin, "/connections").AbsoluteUri);
+
+        // Assert
+        await Expect(page).ToHaveURLAsync(Url("/connections"));
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(ServiceDesigns))]
+    public async Task TheSamplesServiceListsItsFeaturesButNotItself(int width, string style)
+    {
+        // Arrange
+        await using var context = await OpenAsync(new Fixture { ShowProviderSettings = true, Designs = DesignsFor(style) }, width, "/connections");
+        var page = context.Pages.Single();
         var samples = page.GetByRole(AriaRole.Region, new() { Name = "Development samples", Exact = true });
+
+        // Act
         await samples.GetByRole(AriaRole.Link, new() { Name = "Fixture samples", Exact = false }).PressAsync("Enter");
+
+        // Assert
+        var detailPane = page.Locator(".pane-layout__detail");
         await Expect(detailPane.GetByRole(AriaRole.Switch)).ToHaveCountAsync(5);
         await Expect(detailPane.GetByRole(AriaRole.Switch, new() { Name = "Fixture samples" })).ToHaveCountAsync(0);
     }
 
     [BrowserTheory]
-    [InlineData(390, "material")]
-    [InlineData(1280, "material")]
-    [InlineData(390, "fluent")]
-    [InlineData(1280, "fluent")]
-    [InlineData(390, "cupertino")]
-    [InlineData(1280, "cupertino")]
-    public async Task TodayShowsOnlyUsefulSectionsForEachFixture(int width, string style)
+    [MemberData(nameof(Designs))]
+    public async Task WithoutSourcesTheRootLandsInGetStartedWithoutToday(int width, string style)
     {
         // Arrange
-        var designs = new FakeDesignStyles();
-        designs.Save(Guid.Parse(FixtureAuthentication.Owner), style);
-        var fixture = new Fixture { Designs = designs };
-        await using var app = await StartAsync(fixture);
-        using var playwright = await Playwright.CreateAsync();
-        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
-        var page = await browser.NewPageAsync(new()
-        {
-            ViewportSize = new() { Width = width, Height = 850 },
-            ServiceWorkers = ServiceWorkerPolicy.Block
-        });
-        var origin = new Uri(app.Urls.Single());
-        await page.Context.ServeSubresourcesAsync(origin);
-        await page.RouteAsync("**/*", route => new Uri(route.Request.Url).Authority == origin.Authority
-            ? route.FallbackAsync() : route.AbortAsync());
+        await using var context = await OpenAsync(new Fixture { Designs = DesignsFor(style) }, width, path: null, isolated: true);
+        var page = context.Pages.Single();
 
         // Act
-        await page.GotoAsync(new Uri(origin, "/").AbsoluteUri);
-        await page.WaitForDashboardNavigationReadyAsync();
+        await GoToAsync(page, "/");
 
         // Assert
-        // Zero sources: the root lands in onboarding, with one-action setup links and no Today link.
         await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
-        await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Get started", Level = 2 })).ToBeVisibleAsync();
+        await Expect(GetStarted(page)).ToBeVisibleAsync();
         await Expect(page.Locator("#pane-list [aria-current=true]")).ToHaveTextAsync("Get started");
         await Expect(page.Locator("#pane-list a[href='./p/today'], .page-layout")).ToHaveCountAsync(0);
-        var addAccount = page.GetByRole(AriaRole.Link, new() { Name = "Add account", Exact = true });
-        var followFeed = page.GetByRole(AriaRole.Link, new() { Name = "Follow a feed", Exact = true });
-        var addPlace = page.GetByRole(AriaRole.Link, new() { Name = "Add a weather place", Exact = true });
-        await addAccount.FocusAsync();
-        await page.Keyboard.PressAsync("Tab");
-        await Expect(addPlace).ToBeFocusedAsync();
-        Assert.Equal("solid", await addPlace.EvaluateAsync<string>("link => getComputedStyle(link).outlineStyle"));
-        await page.Keyboard.PressAsync("Tab");
-        await Expect(followFeed).ToBeFocusedAsync();
         await AssertNoGapsAsync(page, width);
+    }
 
-        // The first saved source leaves onboarding for Today, and removing it brings Get started back.
+    [BrowserTheory]
+    [MemberData(nameof(Designs))]
+    public async Task GetStartedSetupLinksFollowTheKeyboardOrderWithAVisibleFocus(int width, string style)
+    {
+        // Arrange
+        await using var context = await OpenAsync(new Fixture { Designs = DesignsFor(style) }, width, "/", isolated: true);
+        var page = context.Pages.Single();
+        var addPlace = page.GetByRole(AriaRole.Link, new() { Name = "Add a weather place", Exact = true });
+        var followFeed = page.GetByRole(AriaRole.Link, new() { Name = "Follow a feed", Exact = true });
+        await page.GetByRole(AriaRole.Link, new() { Name = "Add account", Exact = true }).FocusAsync();
+
+        // Act
+        await page.Keyboard.PressAsync("Tab");
+        var placeFocused = await IsFocusedAsync(addPlace);
+        var outline = await addPlace.EvaluateAsync<string>("link => getComputedStyle(link).outlineStyle");
+        await page.Keyboard.PressAsync("Tab");
+
+        // Assert
+        Assert.True(placeFocused);
+        Assert.Equal("solid", outline);
+        await Expect(followFeed).ToBeFocusedAsync();
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(Designs))]
+    public async Task TheFirstSavedSourceLeavesGetStartedForToday(int width, string style)
+    {
+        // Arrange
+        var fixture = new Fixture { Designs = DesignsFor(style) };
+        await using var context = await OpenAsync(fixture, width, "/", isolated: true);
+        var page = context.Pages.Single();
+
+        // Act
+        fixture.ChangePlaces([Place]);
+
+        // Assert
+        await Expect(page.Locator("#pane-list [aria-current=true]")).ToHaveTextAsync("Today");
+        await Expect(page.Locator("#pane-list a[href='./get-started']")).ToHaveCountAsync(0);
+        await Expect(page.Locator(".onboarding-progress")).ToHaveCountAsync(0);
+        await Expect(page).ToHaveURLAsync(Url("/"));
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(Designs))]
+    public async Task RemovingTheLastSourceBringsGetStartedBack(int width, string style)
+    {
+        // Arrange
+        var fixture = new Fixture { Designs = DesignsFor(style) };
+        await using var context = await OpenAsync(fixture, width, "/", isolated: true);
+        var page = context.Pages.Single();
         var getStarted = page.Locator("#pane-list a[href='./get-started']");
         fixture.ChangePlaces([Place]);
-        await Expect(page.Locator("#pane-list [aria-current=true]")).ToHaveTextAsync("Today");
-        await Expect(getStarted).ToHaveCountAsync(0);
-        await Expect(page.Locator(".onboarding-progress")).ToHaveCountAsync(0);
-        await Expect(page).ToHaveURLAsync(new Uri(origin, "/").AbsoluteUri);
-        fixture.ChangePlaces([]);
-        await Expect(getStarted).ToHaveCountAsync(1);
+        await getStarted.WaitForAsync(new() { State = WaitForSelectorState.Detached });
 
-        // A hidden reader's route explains itself and leads to its Settings section, without a link to the hidden Today.
-        await page.GotoAsync(new Uri(origin, "/weather").AbsoluteUri);
-        await page.WaitForDashboardNavigationReadyAsync();
+        // Act
+        fixture.ChangePlaces([]);
+
+        // Assert
+        await Expect(getStarted).ToHaveCountAsync(1);
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(Designs))]
+    public async Task AHiddenReadersRouteExplainsItselfWithOnlyASetupLink(int width, string style)
+    {
+        // Arrange
+        await using var context = await OpenAsync(new Fixture { Designs = DesignsFor(style) }, width, path: null, isolated: true);
+        var page = context.Pages.Single();
+
+        // Act
+        await GoToAsync(page, "/weather");
+
+        // Assert
         var unavailable = page.Locator("section.pane-unavailable");
         await Expect(unavailable.GetByRole(AriaRole.Heading, new() { Name = "Weather isn't available yet" })).ToBeVisibleAsync();
         await Expect(unavailable.GetByRole(AriaRole.Link)).ToHaveCountAsync(1);
         await AssertNoGapsAsync(page, width);
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(Designs))]
+    public async Task AHiddenReadersSetupLinkOpensItsConnectionsSetup(int width, string style)
+    {
+        // Arrange
+        await using var context = await OpenAsync(new Fixture { Designs = DesignsFor(style) }, width, "/weather", isolated: true);
+        var page = context.Pages.Single();
+
+        // Act
+        await page.Locator("section.pane-unavailable").GetByRole(AriaRole.Link, new() { Name = "Set up Weather in Connections" })
+            .PressAsync("Enter");
+
+        // Assert
+        await Expect(page).ToHaveURLAsync(Url("/connections/weather/add"));
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(Designs))]
+    public async Task GoingBackFromSetupReturnsToTheHiddenReadersExplanation(int width, string style)
+    {
+        // Arrange
+        await using var context = await OpenAsync(new Fixture { Designs = DesignsFor(style) }, width, "/weather", isolated: true);
+        var page = context.Pages.Single();
+        var unavailable = page.Locator("section.pane-unavailable");
         await unavailable.GetByRole(AriaRole.Link, new() { Name = "Set up Weather in Connections" }).PressAsync("Enter");
-        await Expect(page).ToHaveURLAsync(new Uri(origin, "/connections/weather/add").AbsoluteUri);
+        await page.WaitForURLAsync(Url("/connections/weather/add"));
+
+        // Act
         await page.GoBackAsync();
+
+        // Assert
         await Expect(unavailable.GetByRole(AriaRole.Heading, new() { Name = "Weather isn't available yet" })).ToBeVisibleAsync();
-        await page.GotoAsync(new Uri(origin, "/").AbsoluteUri);
-        await page.WaitForDashboardNavigationReadyAsync();
+    }
 
-        await addPlace.PressAsync("Enter");
-        await Expect(page).ToHaveURLAsync(new Uri(origin, "/connections/weather/add").AbsoluteUri);
+    [BrowserTheory]
+    [MemberData(nameof(Designs))]
+    public async Task AddAWeatherPlaceOpensItsSetup(int width, string style)
+    {
+        // Arrange
+        await using var context = await OpenAsync(new Fixture { Designs = DesignsFor(style) }, width, "/", isolated: true);
+        var page = context.Pages.Single();
+
+        // Act
+        await page.GetByRole(AriaRole.Link, new() { Name = "Add a weather place", Exact = true }).PressAsync("Enter");
+
+        // Assert
+        await Expect(page).ToHaveURLAsync(Url("/connections/weather/add"));
         await Expect(page.GetByLabel("City or postal code", new() { Exact = true })).ToBeVisibleAsync();
-        await AssertSettingsKeyboardAsync(page, origin, width);
+    }
 
-        // The first source adds Today and its reader without moving the owner out of Settings.
-        var weatherPane = page.Locator("#pane-list a[href='./weather']");
-        var todayPane = page.Locator("#pane-list a[href='./p/today']");
-        await Expect(weatherPane).ToHaveCountAsync(0);
+    [BrowserTheory]
+    [MemberData(nameof(Designs))]
+    public async Task ClosingWeatherSetupReturnsToConnections(int width, string style)
+    {
+        // Arrange
+        await using var context = await OpenAsync(new Fixture { Designs = DesignsFor(style) }, width, "/", isolated: true);
+        var page = context.Pages.Single();
+        await page.GetByRole(AriaRole.Link, new() { Name = "Add a weather place", Exact = true }).PressAsync("Enter");
+        await page.GetByLabel("City or postal code", new() { Exact = true }).WaitForAsync();
+
+        // Act
+        await CloseConnectionAsync(page, width);
+
+        // Assert
+        await Expect(page).ToHaveURLAsync(Url("/connections"));
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(Designs))]
+    public async Task ConnectionsIsTheCurrentDestinationWithoutManageOrAppearance(int width, string style)
+    {
+        // Arrange
+        await using var context = await OpenAsync(new Fixture { Designs = DesignsFor(style) }, width, path: null, isolated: true);
+        var page = context.Pages.Single();
+
+        // Act
+        await GoToAsync(page, "/connections");
+
+        // Assert
+        var navigation = Navigation(page);
+        await Expect(navigation.GetByRole(AriaRole.Link, new() { Name = "Manage", Exact = true, IncludeHidden = true })).ToHaveCountAsync(0);
+        await Expect(navigation.GetByRole(AriaRole.Link, new() { Name = "Appearance", IncludeHidden = true })).ToHaveCountAsync(0);
+        await Expect(NavigationLink(page, "Connections")).ToHaveAttributeAsync("aria-current", "true");
+        Assert.True(await page.EvaluateAsync<int>("document.documentElement.scrollWidth") <= width);
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(Designs))]
+    public async Task TabbingFromConnectionsInTheNavigationOpensPages(int width, string style)
+    {
+        // Arrange
+        var phone = width <= 896;
+        await using var context = await OpenAsync(new Fixture { Designs = DesignsFor(style) }, width, "/connections", isolated: true);
+        var page = context.Pages.Single();
+        var connections = NavigationLink(page, "Connections");
+        var pages = NavigationLink(page, "Pages");
+        await OpenNavigationAsync(page, phone);
+        var connectionsBox = await connections.BoundingBoxAsync();
+        await connections.FocusAsync();
+
+        // Act
+        await page.Keyboard.PressAsync("Tab");
+        var pagesFocused = await IsFocusedAsync(pages);
+        await page.Keyboard.PressAsync("Enter");
+
+        // Assert
+        Assert.True(pagesFocused);
+        if (phone)
+            Assert.True(connectionsBox?.Height >= 44);
+        await Expect(page).ToHaveURLAsync(Url("/pages"));
+        await Expect(page.GetByRole(AriaRole.Link, new() { Name = "New page", Exact = true })).ToBeVisibleAsync();
+        await Expect(pages).ToHaveAttributeAsync("aria-current", "true");
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(Designs))]
+    public async Task ConnectionsInTheNavigationReturnsFromPagesWithTheKeyboard(int width, string style)
+    {
+        // Arrange
+        await using var context = await OpenAsync(new Fixture { Designs = DesignsFor(style) }, width, "/pages", isolated: true);
+        var page = context.Pages.Single();
+        var connections = NavigationLink(page, "Connections");
+        await OpenNavigationAsync(page, width <= 896);
+        await connections.FocusAsync();
+
+        // Act
+        await page.Keyboard.PressAsync("Enter");
+
+        // Assert
+        await Expect(page).ToHaveURLAsync(Url("/connections"));
+        await Expect(connections).ToHaveAttributeAsync("aria-current", "true");
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(Designs))]
+    public async Task FollowingANewsFeedOpensItsSetupInASheetOrBesideTheList(int width, string style)
+    {
+        // Arrange
+        await using var context = await OpenAsync(new Fixture { Designs = DesignsFor(style) }, width, "/connections", isolated: true);
+        var page = context.Pages.Single();
+
+        // Act
+        await FollowANewsFeed(page).PressAsync("Enter");
+
+        // Assert
+        await Expect(page).ToHaveURLAsync(Url("/connections/news/add"));
+        await Expect(page.GetByLabel("Feed URL", new() { Exact = true })).ToBeVisibleAsync();
+        if (width <= 896)
+            await Expect(page.Locator(".pane-layout__detail:popover-open .pane-layout__sheet-title")).ToBeFocusedAsync();
+        Assert.True(await page.EvaluateAsync<int>("document.documentElement.scrollWidth") <= width);
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(Designs))]
+    public async Task BrowserBackFromFeedSetupClosesItAndShowsConnections(int width, string style)
+    {
+        // Arrange
+        await using var context = await OpenAsync(new Fixture { Designs = DesignsFor(style) }, width, "/connections", isolated: true);
+        var page = context.Pages.Single();
+        await FollowANewsFeed(page).PressAsync("Enter");
+        await page.GetByLabel("Feed URL", new() { Exact = true }).WaitForAsync();
+
+        // Act
+        await page.GoBackAsync();
+
+        // Assert
+        await Expect(page).ToHaveURLAsync(Url("/connections"));
+        await Expect(page.Locator(".pane-layout__detail:popover-open")).ToHaveCountAsync(0);
+        await Expect(FollowANewsFeed(page)).ToBeVisibleAsync();
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(Designs))]
+    public async Task BrowserForwardReopensFeedSetup(int width, string style)
+    {
+        // Arrange
+        await using var context = await OpenAsync(new Fixture { Designs = DesignsFor(style) }, width, "/connections", isolated: true);
+        var page = context.Pages.Single();
+        await FollowANewsFeed(page).PressAsync("Enter");
+        await page.GetByLabel("Feed URL", new() { Exact = true }).WaitForAsync();
+        await page.GoBackAsync();
+        await page.WaitForURLAsync(Url("/connections"));
+
+        // Act
+        await page.GoForwardAsync();
+
+        // Assert
+        await Expect(page.GetByLabel("Feed URL", new() { Exact = true })).ToBeVisibleAsync();
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(Designs))]
+    public async Task TheFirstSourceAddsTodayAndItsReaderWithoutLeavingConnections(int width, string style)
+    {
+        // Arrange
+        var fixture = new Fixture { Designs = DesignsFor(style) };
+        await using var context = await OpenAsync(fixture, width, "/connections", isolated: true);
+        var page = context.Pages.Single();
+
+        // Act
         fixture.ChangePlaces([Place]);
-        await Expect(weatherPane).ToHaveCountAsync(1);
-        await Expect(todayPane).ToHaveCountAsync(1);
-        await Expect(page).ToHaveURLAsync(new Uri(origin, "/connections").AbsoluteUri);
+
+        // Assert
+        await Expect(page.Locator("#pane-list a[href='./weather']")).ToHaveCountAsync(1);
+        await Expect(page.Locator("#pane-list a[href='./p/today']")).ToHaveCountAsync(1);
+        await Expect(page).ToHaveURLAsync(Url("/connections"));
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(Designs))]
+    public async Task RemovingTheLastSourceRemovesTodayAndItsReader(int width, string style)
+    {
+        // Arrange
+        var fixture = new Fixture { Designs = DesignsFor(style) };
+        await using var context = await OpenAsync(fixture, width, "/connections", isolated: true);
+        var page = context.Pages.Single();
+        var weatherPane = page.Locator("#pane-list a[href='./weather']");
+        fixture.ChangePlaces([Place]);
+        await weatherPane.WaitForAsync(new() { State = WaitForSelectorState.Attached });
+
+        // Act
         fixture.ChangePlaces([]);
+
+        // Assert
         await Expect(weatherPane).ToHaveCountAsync(0);
-        await Expect(todayPane).ToHaveCountAsync(0);
+        await Expect(page.Locator("#pane-list a[href='./p/today']")).ToHaveCountAsync(0);
+    }
 
+    [BrowserTheory]
+    [MemberData(nameof(Designs))]
+    public async Task TheBrandLinkLeadsToGetStartedWithoutSources(int width, string style)
+    {
+        // Arrange
+        await using var context = await OpenAsync(new Fixture { Designs = DesignsFor(style) }, width, "/connections", isolated: true);
+        var page = context.Pages.Single();
+
+        // Act
         await page.GetByRole(AriaRole.Link, new() { Name = "Taylor OS", Exact = true }).PressAsync("Enter");
-        await Expect(page).ToHaveURLAsync(new Uri(origin, "/").AbsoluteUri);
-        await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Get started", Level = 2 })).ToBeVisibleAsync();
 
-        // Weather only works without a mailbox, and setup discovery moves to a compact entry.
-        fixture.Places = [Place];
-        await OpenTodayAsync(page, origin);
+        // Assert
+        await Expect(page).ToHaveURLAsync(Url("/"));
+        await Expect(GetStarted(page)).ToBeVisibleAsync();
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(Designs))]
+    public async Task TodayWithOnlyWeatherShowsWeatherWithoutNeedsYouOrTheAgenda(int width, string style)
+    {
+        // Arrange
+        await using var context = await OpenAsync(WithSources("weather", style), width, path: null, isolated: true);
+        var page = context.Pages.Single();
+
+        // Act
+        await OpenTodayAsync(page, host.Origin);
+
+        // Assert
         await Expect(page.Locator("#weather-today-title")).ToBeVisibleAsync();
-        await AssertConfiguredAsync(page, width, expectAgenda: false);
         await Expect(page.Locator("#today-needs-you-heading")).ToHaveCountAsync(0);
-
-        // Mail only: no calendar placeholders or jumps.
-        fixture.Places = [];
-        fixture.Accounts.Accounts = [Account];
-        fixture.Inbox = new([Mailbox], new(PaneInboxGroup.NeedsYou, 0, []));
-        await OpenTodayAsync(page, origin);
-        await Expect(page.Locator("#today-needs-you-heading")).ToBeVisibleAsync();
         await AssertConfiguredAsync(page, width, expectAgenda: false);
-        await Expect(page.Locator("#weather-today-title")).ToHaveCountAsync(0);
+    }
 
-        // Every kind of source.
-        fixture.Places = [Place];
-        fixture.Feeds = [Feed];
-        fixture.Calendars = [new("fixture", "Fixture account", new CalendarSnapshot(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(8),
-            [new ProviderCalendar("work", "Work", [new("Review", null, "Review", DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddMinutes(5),
-                null, null, "busy", "accepted", false)])]), [], DateTimeOffset.UtcNow)];
-        await OpenTodayAsync(page, origin);
+    [BrowserTheory]
+    [MemberData(nameof(Designs))]
+    public async Task TodayWithOnlyMailShowsNeedsYouWithoutCalendarPlaceholdersOrWeather(int width, string style)
+    {
+        // Arrange
+        await using var context = await OpenAsync(WithSources("mail", style), width, path: null, isolated: true);
+        var page = context.Pages.Single();
+
+        // Act
+        await OpenTodayAsync(page, host.Origin);
+
+        // Assert
+        await Expect(page.Locator("#today-needs-you-heading")).ToBeVisibleAsync();
+        await Expect(page.Locator("#weather-today-title")).ToHaveCountAsync(0);
+        await AssertConfiguredAsync(page, width, expectAgenda: false);
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(Designs))]
+    public async Task TodayWithEveryKindOfSourceUsesTheDefaultTwoRowLayout(int width, string style)
+    {
+        // Arrange
+        await using var context = await OpenAsync(WithSources("all", style), width, path: null, isolated: true);
+        var page = context.Pages.Single();
+
+        // Act
+        await OpenTodayAsync(page, host.Origin);
+
+        // Assert
         await AssertConfiguredAsync(page, width, expectAgenda: true);
         await Expect(page.Locator("#today-needs-you-heading, #weather-today-title")).ToHaveCountAsync(2);
         await Expect(page.Locator(".now-next__links a")).ToHaveCountAsync(1);
@@ -351,11 +747,42 @@ public sealed class TodaySetupBrowserTests
         await Expect(defaultColumns.Nth(0).Locator("#today-needs-you-heading")).ToBeVisibleAsync();
         await Expect(defaultColumns.Nth(1).GetByRole(AriaRole.Region, new() { Name = "Today’s timeline" })).ToContainTextAsync("Review");
         await Expect(page.Locator(".now-next__links").GetByRole(AriaRole.Button, new() { Name = "Open Calendar" })).ToBeVisibleAsync();
+    }
 
-        fixture.Layout = new([new PageRow([
-            new PageColumn(["today-needs-you"]), new PageColumn(["today-now-next", "today-agenda"]), new PageColumn(["weather-today"]),
-        ])]);
-        await OpenTodayAsync(page, origin);
+    [BrowserTheory]
+    [MemberData(nameof(DesignsAndSources))]
+    public async Task TodaysAddSourcesEntryOpensAndTakesFocusFromTheKeyboard(int width, string style, string sources)
+    {
+        // Arrange
+        await using var context = await OpenAsync(WithSources(sources, style), width, path: null, isolated: true);
+        var page = context.Pages.Single();
+        await OpenTodayAsync(page, host.Origin);
+        var entry = page.Locator(".today-add-sources");
+        var connect = entry.GetByRole(AriaRole.Link, new() { Name = "Connect an account" });
+        await entry.Locator("summary").FocusAsync();
+
+        // Act
+        await page.Keyboard.PressAsync("Enter");
+        var opened = await connect.IsVisibleAsync();
+        await page.Keyboard.PressAsync("Tab");
+
+        // Assert
+        Assert.True(opened);
+        await Expect(connect).ToBeFocusedAsync();
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(Designs))]
+    public async Task ACustomThreeColumnLayoutStacksOnPhonesAndSitsSideBySideWhenWider(int width, string style)
+    {
+        // Arrange
+        await using var context = await OpenAsync(WithCustomLayout(style), width, path: null, isolated: true);
+        var page = context.Pages.Single();
+
+        // Act
+        await OpenTodayAsync(page, host.Origin);
+
+        // Assert
         var columns = page.Locator(".page-layout__column");
         await Expect(columns).ToHaveCountAsync(3);
         var boxes = await Task.WhenAll(Enumerable.Range(0, 3).Select(index => columns.Nth(index).BoundingBoxAsync()));
@@ -375,70 +802,334 @@ public sealed class TodaySetupBrowserTests
             Assert.Equal(first.Y, third.Y);
             Assert.True(first.X < second.X && second.X < third.X);
         }
+    }
 
+    [BrowserTheory]
+    [MemberData(nameof(Designs))]
+    public async Task RemovingWeatherFromACustomLayoutDropsItsColumnAndWidensTheRest(int width, string style)
+    {
+        // Arrange
+        var fixture = WithCustomLayout(style);
+        await using var context = await OpenAsync(fixture, width, path: null, isolated: true);
+        var page = context.Pages.Single();
+        await OpenTodayAsync(page, host.Origin);
+        var columns = page.Locator(".page-layout__column");
+        var before = (await columns.First.BoundingBoxAsync())!;
+
+        // Act
         fixture.ChangePlaces([]);
+
+        // Assert
         await Expect(page.Locator(".page-layout #weather-today-title")).ToHaveCountAsync(0);
         await Expect(page.Locator(".page-layout__column:visible")).ToHaveCountAsync(2);
         if (width >= 600)
-            Assert.True((await columns.First.BoundingBoxAsync())!.Width > first.Width);
+            Assert.True((await columns.First.BoundingBoxAsync())!.Width > before.Width);
+    }
 
+    [BrowserTheory]
+    [MemberData(nameof(Designs))]
+    public async Task RestoringWeatherBringsItsCustomLayoutColumnBack(int width, string style)
+    {
+        // Arrange
+        var fixture = WithCustomLayout(style);
+        await using var context = await OpenAsync(fixture, width, path: null, isolated: true);
+        var page = context.Pages.Single();
+        await OpenTodayAsync(page, host.Origin);
+        fixture.ChangePlaces([]);
+        await page.Locator(".page-layout #weather-today-title").WaitForAsync(new() { State = WaitForSelectorState.Detached });
+
+        // Act
         fixture.ChangePlaces([Place]);
+
+        // Assert
         await Expect(page.Locator(".page-layout #weather-today-title")).ToBeVisibleAsync();
         await Expect(page.Locator(".page-layout__column:visible")).ToHaveCountAsync(3);
-
-        foreach (var (path, title) in new[] { ("/weather", "Weather"), ("/news", "News"), ("/connections", "Connections"),
-            ("/settings/connections", "Connections"), ("/manage", "Connections"), ("/pages", "Pages"), ("/settings/pages", "Pages") })
-        {
-            await page.GotoAsync(new Uri(origin, path).AbsoluteUri);
-            await Expect(page.GetByRole(AriaRole.Heading, new() { Name = title }).First).ToBeVisibleAsync();
-        }
     }
 
-    private static async Task AssertSettingsKeyboardAsync(IPage page, Uri origin, int width)
+    [BrowserTheory]
+    [MemberData(nameof(DesignsAndRoutes))]
+    public async Task ReaderAndSettingsRoutesIncludingOldAddressesOpenTheirPanes(int width, string style, string path, string title)
     {
-        var phone = width <= 896;
-        await CloseConnectionAsync(page, width);
-        await Expect(page).ToHaveURLAsync(new Uri(origin, "/connections").AbsoluteUri);
+        // Arrange
+        await using var context = await OpenAsync(WithCustomLayout(style), width, path: null, isolated: true);
+        var page = context.Pages.Single();
 
-        var navigation = page.GetByRole(AriaRole.Navigation, new() { Name = "Dashboard navigation", IncludeHidden = true });
-        var connections = navigation.GetByRole(AriaRole.Link, new() { Name = "Connections", Exact = true, IncludeHidden = true });
-        var pages = navigation.GetByRole(AriaRole.Link, new() { Name = "Pages", Exact = true, IncludeHidden = true });
-        await Expect(navigation.GetByRole(AriaRole.Link, new() { Name = "Manage", Exact = true, IncludeHidden = true })).ToHaveCountAsync(0);
-        await Expect(navigation.GetByRole(AriaRole.Link, new() { Name = "Appearance", IncludeHidden = true })).ToHaveCountAsync(0);
-        await Expect(connections).ToHaveAttributeAsync("aria-current", "true");
-        Assert.True(await page.EvaluateAsync<int>("document.documentElement.scrollWidth") <= width);
-        await OpenNavigationAsync(page, phone);
-        if (phone)
-            Assert.True((await connections.BoundingBoxAsync())?.Height >= 44);
-        await connections.FocusAsync();
-        await page.Keyboard.PressAsync("Tab");
-        await Expect(pages).ToBeFocusedAsync();
-        await page.Keyboard.PressAsync("Enter");
-        await Expect(page).ToHaveURLAsync(new Uri(origin, "/pages").AbsoluteUri);
-        await Expect(page.GetByRole(AriaRole.Link, new() { Name = "New page", Exact = true })).ToBeVisibleAsync();
-        await Expect(pages).ToHaveAttributeAsync("aria-current", "true");
-        await OpenNavigationAsync(page, phone);
-        await connections.FocusAsync();
-        await page.Keyboard.PressAsync("Enter");
-        await Expect(page).ToHaveURLAsync(new Uri(origin, "/connections").AbsoluteUri);
-        await Expect(connections).ToHaveAttributeAsync("aria-current", "true");
+        // Act
+        await page.GotoAsync(Url(path));
 
-        var follow = page.Locator("main").GetByRole(AriaRole.Link, new() { Name = "Follow a news feed" });
-        await follow.PressAsync("Enter");
-        await Expect(page).ToHaveURLAsync(new Uri(origin, "/connections/news/add").AbsoluteUri);
-        await Expect(page.GetByLabel("Feed URL", new() { Exact = true })).ToBeVisibleAsync();
-        if (phone)
-            await Expect(page.Locator(".pane-layout__detail:popover-open .pane-layout__sheet-title")).ToBeFocusedAsync();
-        Assert.True(await page.EvaluateAsync<int>("document.documentElement.scrollWidth") <= width);
-        await page.GoBackAsync();
-        await Expect(page).ToHaveURLAsync(new Uri(origin, "/connections").AbsoluteUri);
-        await Expect(page.Locator(".pane-layout__detail:popover-open")).ToHaveCountAsync(0);
-        await Expect(follow).ToBeVisibleAsync();
-        await page.GoForwardAsync();
-        await Expect(page.GetByLabel("Feed URL", new() { Exact = true })).ToBeVisibleAsync();
-        await CloseConnectionAsync(page, width);
-        await Expect(page).ToHaveURLAsync(new Uri(origin, "/connections").AbsoluteUri);
+        // Assert
+        await Expect(page.GetByRole(AriaRole.Heading, new() { Name = title }).First).ToBeVisibleAsync();
     }
+
+    [BrowserTheory]
+    [InlineData(1280)]
+    public async Task ThePrerenderedDashboardStaysVisibleWhileTheCircuitOpensItsUser(int width)
+    {
+        // Arrange
+        var fixture = new Fixture();
+        fixture.CircuitOpening.Clear();
+        await using var context = await OpenAsync(fixture, width, path: null);
+        var page = context.Pages.Single();
+        var circuitStarted = page.WaitForWebSocketAsync();
+
+        // Act
+        await page.GotoAsync(Url("/"));
+        await circuitStarted;
+        await page.WaitForTimeoutAsync(1000);
+
+        // Assert
+        // While the circuit's user is still opening, the interactive root holds its first render over the prerendered page.
+        await Expect(GetStarted(page)).ToBeVisibleAsync();
+        await Expect(page.Locator(".user-loading")).ToHaveCountAsync(0);
+        await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToHaveCountAsync(0);
+    }
+
+    [BrowserTheory]
+    [InlineData(1280)]
+    public async Task TheDashboardBecomesInteractiveOnceTheCircuitsUserOpens(int width)
+    {
+        // Arrange
+        var fixture = new Fixture();
+        fixture.CircuitOpening.Clear();
+        await using var context = await OpenAsync(fixture, width, path: null);
+        var page = context.Pages.Single();
+        var circuitStarted = page.WaitForWebSocketAsync();
+        await page.GotoAsync(Url("/"));
+        await circuitStarted;
+
+        // Act
+        fixture.CircuitOpening.Release();
+        await page.WaitForDashboardNavigationReadyAsync();
+
+        // Assert
+        await Expect(GetStarted(page)).ToBeVisibleAsync();
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(DesignsAndSkiPaths))]
+    public async Task SkiOnlyOwnersGetTodayWithoutTheNewspaper(int width, string style, string path)
+    {
+        // Arrange
+        await using var context = await OpenAsync(SkiOnly(style), width, path: null, isolated: true);
+        var page = context.Pages.Single();
+
+        // Act
+        await GoToAsync(page, path);
+
+        // Assert
+        await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
+        await Expect(TodayPane(page)).ToHaveCountAsync(1);
+        await Expect(NewspaperPane(page)).ToHaveCountAsync(0);
+        await Expect(PaperLink(page)).ToHaveCountAsync(0);
+        await Expect(SkiConditions(page)).ToContainTextAsync(Resort.Name);
+        await AssertNoGapsAsync(page, width);
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(Designs))]
+    public async Task RemovingTheOnlyResortRemovesTodayAndSkiConditions(int width, string style)
+    {
+        // Arrange
+        var fixture = SkiOnly(style);
+        await using var context = await OpenAsync(fixture, width, "/", isolated: true);
+        var page = context.Pages.Single();
+
+        // Act
+        fixture.ChangeSkiResort(saved: false);
+
+        // Assert
+        await Expect(TodayPane(page)).ToHaveCountAsync(0);
+        await Expect(SkiConditions(page)).ToHaveCountAsync(0);
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(Designs))]
+    public async Task SavingAResortAgainBringsTodayBackWithoutTheNewspaper(int width, string style)
+    {
+        // Arrange
+        var fixture = SkiOnly(style);
+        await using var context = await OpenAsync(fixture, width, "/", isolated: true);
+        var page = context.Pages.Single();
+        fixture.ChangeSkiResort(saved: false);
+        await TodayPane(page).WaitForAsync(new() { State = WaitForSelectorState.Detached });
+
+        // Act
+        fixture.ChangeSkiResort(saved: true);
+
+        // Assert
+        await Expect(TodayPane(page)).ToHaveCountAsync(1);
+        await Expect(NewspaperPane(page)).ToHaveCountAsync(0);
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(Designs))]
+    public async Task AWeatherPlaceBesideAResortAddsTheNewspaper(int width, string style)
+    {
+        // Arrange
+        var fixture = SkiOnly(style);
+        await using var context = await OpenAsync(fixture, width, "/", isolated: true);
+        var page = context.Pages.Single();
+
+        // Act
+        fixture.ChangePlaces([Place]);
+
+        // Assert
+        await Expect(NewspaperPane(page)).ToHaveCountAsync(1);
+        await Expect(PaperLink(page)).ToBeVisibleAsync();
+    }
+
+    [BrowserTheory]
+    [MemberData(nameof(Designs))]
+    public async Task RemovingTheResortKeepsTodayAndTheNewspaperWhileAWeatherPlaceRemains(int width, string style)
+    {
+        // Arrange
+        var fixture = SkiOnly(style);
+        await using var context = await OpenAsync(fixture, width, "/", isolated: true);
+        var page = context.Pages.Single();
+        fixture.ChangePlaces([Place]);
+        await NewspaperPane(page).WaitForAsync(new() { State = WaitForSelectorState.Attached });
+
+        // Act
+        fixture.ChangeSkiResort(saved: false);
+
+        // Assert
+        await Expect(SkiConditions(page)).ToHaveCountAsync(0);
+        await Expect(TodayPane(page)).ToHaveCountAsync(1);
+        await Expect(NewspaperPane(page)).ToHaveCountAsync(1);
+    }
+
+    private static TheoryData<int, string, string> Cross(TheoryData<int, string> designs, params string[] values)
+    {
+        var data = new TheoryData<int, string, string>();
+        foreach (var row in designs)
+        {
+            foreach (var value in values)
+                data.Add((int)row[0], (string)row[1], value);
+        }
+        return data;
+    }
+
+    private static FakeDesignStyles DesignsFor(string style)
+    {
+        var designs = new FakeDesignStyles();
+        designs.Save(Guid.Parse(FixtureAuthentication.Owner), style);
+        return designs;
+    }
+
+    private static Fixture SavedSources(string style)
+    {
+        var list = new NewsOpmlListView(Guid.NewGuid(), "https://news.example.test/list.opml", "Fixture list", null, null);
+        var traffic = Substitute.For<ITrafficSettingsInputs>();
+        traffic.ReadAsync(Arg.Any<CancellationToken>()).Returns(new TrafficSettingsData(
+            [new("offline", "Fixture catalog", false)],
+            [new(1, "offline", "7", "Fixture camera", false) { SourceName = "Fixture catalog" }]));
+        return new Fixture
+        {
+            Designs = DesignsFor(style),
+            Accounts = { Accounts = [Account] },
+            Places = [Place],
+            Feeds = [Feed with { OpmlListId = list.Id, IsPaused = true }],
+            OpmlLists = [list],
+            Traffic = traffic,
+        };
+    }
+
+    private static Fixture AssistantNeedingAttention() =>
+        new() { ShowProviderSettings = true, AssistantPreviouslyEnabled = true, DailyEditionEnabled = true };
+
+    private static Fixture WithSources(string sources, string style)
+    {
+        var fixture = new Fixture { Designs = DesignsFor(style) };
+        if (sources is "weather" or "all")
+            fixture.Places = [Place];
+        if (sources is "mail" or "all")
+        {
+            fixture.Accounts.Accounts = [Account];
+            fixture.Inbox = new([Mailbox], new(PaneInboxGroup.NeedsYou, 0, []));
+        }
+        if (sources is "all")
+        {
+            fixture.Feeds = [Feed];
+            fixture.Calendars = [new("fixture", "Fixture account", new CalendarSnapshot(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(8),
+                [new ProviderCalendar("work", "Work", [new("Review", null, "Review", DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddMinutes(5),
+                    null, null, "busy", "accepted", false)])]), [], DateTimeOffset.UtcNow)];
+        }
+        return fixture;
+    }
+
+    private static Fixture WithCustomLayout(string style)
+    {
+        var fixture = WithSources("all", style);
+        fixture.Layout = new([new PageRow([
+            new PageColumn(["today-needs-you"]), new PageColumn(["today-now-next", "today-agenda"]), new PageColumn(["weather-today"]),
+        ])]);
+        return fixture;
+    }
+
+    private static Fixture SkiOnly(string style) => new() { Designs = DesignsFor(style), ShowSki = true, SkiResortSaved = true };
+
+    /// <summary>
+    /// Opens a browser context on the host app for <paramref name="fixture"/>'s configuration, as the fixture owner. An
+    /// isolated context blocks service workers and requests to other origins.
+    /// </summary>
+    private async Task<IBrowserContext> OpenAsync(Fixture fixture, int width, string? path, bool isolated = false)
+    {
+        var origin = await host.UseAsync(fixture);
+        var context = await chromium.NewContextAsync(new()
+        {
+            ViewportSize = new() { Width = width, Height = 850 },
+            ServiceWorkers = isolated ? ServiceWorkerPolicy.Block : ServiceWorkerPolicy.Allow,
+        });
+        await context.ServeSubresourcesAsync(origin);
+        var page = await context.NewPageAsync();
+        if (isolated)
+        {
+            await page.RouteAsync("**/*", route => new Uri(route.Request.Url).Authority == origin.Authority
+                ? route.FallbackAsync() : route.AbortAsync());
+        }
+        if (path is not null)
+            await GoToAsync(page, path);
+        return context;
+    }
+
+    private async Task GoToAsync(IPage page, string path)
+    {
+        await page.GotoAsync(Url(path));
+        await page.WaitForDashboardNavigationReadyAsync();
+    }
+
+    private Task OpenConnectionAsync(IPage page, string group) => GoToAsync(page, "/connections/" + group);
+
+    private string Url(string path) => new Uri(host.Origin, path).AbsoluteUri;
+
+    private static Task<bool> IsFocusedAsync(ILocator locator) =>
+        locator.EvaluateAsync<bool>("element => element === document.activeElement");
+
+    private static ILocator GetStarted(IPage page) => page.GetByRole(AriaRole.Heading, new() { Name = "Get started", Level = 2 });
+
+    private static ILocator AssistantService(IPage page) =>
+        page.GetByRole(AriaRole.Region, new() { Name = "AI and assistance", Exact = true })
+            .GetByRole(AriaRole.Link, new() { Name = "Fixture assistant Off" });
+
+    private static ILocator AssistantAttention(IPage page) =>
+        page.Locator(".connections-attention").GetByRole(AriaRole.Link, new() { Name = "Fixture assistant", Exact = false });
+
+    private static ILocator Navigation(IPage page) =>
+        page.GetByRole(AriaRole.Navigation, new() { Name = "Dashboard navigation", IncludeHidden = true });
+
+    private static ILocator NavigationLink(IPage page, string name) =>
+        Navigation(page).GetByRole(AriaRole.Link, new() { Name = name, Exact = true, IncludeHidden = true });
+
+    private static ILocator FollowANewsFeed(IPage page) => page.Locator("main").GetByRole(AriaRole.Link, new() { Name = "Follow a news feed" });
+
+    private static ILocator TodayPane(IPage page) => page.Locator("#pane-list a[href='./p/today']");
+
+    private static ILocator NewspaperPane(IPage page) => page.Locator("#pane-list a[href='./p/newspaper'], #pane-list a[href='./newspaper']");
+
+    private static ILocator PaperLink(IPage page) =>
+        page.GetByRole(AriaRole.Link, new() { Name = "Open The Today Paper", IncludeHidden = true });
+
+    private static ILocator SkiConditions(IPage page) => page.GetByRole(AriaRole.Region, new() { Name = "Ski conditions" });
 
     private static async Task OpenNavigationAsync(IPage page, bool phone)
     {
@@ -476,12 +1167,6 @@ public sealed class TodaySetupBrowserTests
     private static async Task AssertConfiguredAsync(IPage page, int width, bool expectAgenda)
     {
         await Expect(page.Locator("#today-setup-heading")).ToHaveCountAsync(0);
-        var entry = page.Locator(".today-add-sources");
-        await entry.Locator("summary").FocusAsync();
-        await page.Keyboard.PressAsync("Enter");
-        await Expect(entry.GetByRole(AriaRole.Link, new() { Name = "Connect an account" })).ToBeVisibleAsync();
-        await page.Keyboard.PressAsync("Tab");
-        await Expect(entry.GetByRole(AriaRole.Link, new() { Name = "Connect an account" })).ToBeFocusedAsync();
         await Expect(page.Locator("a[href='today/paper']")).ToHaveCountAsync(1);
         await Expect(page.Locator("#today-now-next-heading")).ToHaveCountAsync(expectAgenda ? 1 : 0);
         await Expect(page.Locator("#today-agenda-heading")).ToHaveCountAsync(expectAgenda ? 1 : 0);
@@ -503,102 +1188,39 @@ public sealed class TodaySetupBrowserTests
             """));
     }
 
-    [BrowserTheory]
-    [InlineData(1280)]
-    public async Task ThePrerenderedDashboardStaysVisibleWhileTheCircuitOpensItsUser(int width)
+    internal sealed record Shape(bool ShowSki, bool Traffic, bool ProviderSettings);
+
+    /// <summary>
+    /// Serves the dashboard for the class, starting one app for each service composition the tests use the first time a
+    /// test needs it. Each test then chooses the sources the fixture owner has; xUnit runs a class's tests one at a time, so
+    /// they don't share that state concurrently.
+    /// </summary>
+    public sealed class Host : IAsyncLifetime
     {
-        // Arrange
-        var fixture = new Fixture();
-        fixture.CircuitOpening.Clear();
-        await using var app = await StartAsync(fixture);
-        using var playwright = await Playwright.CreateAsync();
-        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
-        var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 850 } });
-        var origin = new Uri(app.Urls.Single());
-        await page.Context.ServeSubresourcesAsync(origin);
-        var circuitStarted = page.WaitForWebSocketAsync();
+        private readonly Dictionary<Shape, WebApplication> _apps = [];
 
-        // Act
-        await page.GotoAsync(new Uri(origin, "/").AbsoluteUri);
-        await circuitStarted;
+        internal Fixture Current { get; private set; } = new();
+        internal Uri Origin { get; private set; } = null!;
 
-        // Assert
-        var heading = page.GetByRole(AriaRole.Heading, new() { Name = "Get started", Level = 2 });
-        await Expect(heading).ToBeVisibleAsync();
-
-        // While the circuit's user is still opening, the interactive root holds its first render over the prerendered page.
-        await page.WaitForTimeoutAsync(1000);
-        await Expect(heading).ToBeVisibleAsync();
-        await Expect(page.Locator(".user-loading")).ToHaveCountAsync(0);
-        await Expect(page.Locator(".dashboard-shell.navigation-ready")).ToHaveCountAsync(0);
-
-        fixture.CircuitOpening.Release();
-        await page.WaitForDashboardNavigationReadyAsync();
-        await Expect(heading).ToBeVisibleAsync();
-    }
-
-    [BrowserTheory]
-    [InlineData(390, "material")]
-    [InlineData(1280, "material")]
-    [InlineData(390, "fluent")]
-    [InlineData(1280, "fluent")]
-    [InlineData(390, "cupertino")]
-    [InlineData(1280, "cupertino")]
-    public async Task SkiOnlyOwnersGetTodayWithoutNewspaper(int width, string style)
-    {
-        // Arrange
-        var designs = new FakeDesignStyles();
-        designs.Save(Guid.Parse(FixtureAuthentication.Owner), style);
-        var fixture = new Fixture { Designs = designs, ShowSki = true, SkiResortSaved = true };
-        await using var app = await StartAsync(fixture);
-        using var playwright = await Playwright.CreateAsync();
-        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
-        var page = await browser.NewPageAsync(new()
+        internal async Task<Uri> UseAsync(Fixture fixture)
         {
-            ViewportSize = new() { Width = width, Height = 850 },
-            ServiceWorkers = ServiceWorkerPolicy.Block
-        });
-        var origin = new Uri(app.Urls.Single());
-        await page.Context.ServeSubresourcesAsync(origin);
-        await page.RouteAsync("**/*", route => new Uri(route.Request.Url).Authority == origin.Authority
-            ? route.FallbackAsync() : route.AbortAsync());
-        var today = page.Locator("#pane-list a[href='./p/today']");
-        var newspaper = page.Locator("#pane-list a[href='./p/newspaper'], #pane-list a[href='./newspaper']");
-        var paper = page.GetByRole(AriaRole.Link, new() { Name = "Open The Today Paper", IncludeHidden = true });
-        var ski = page.GetByRole(AriaRole.Region, new() { Name = "Ski conditions" });
-
-        foreach (var path in new[] { "/", "/p/today", "/today" })
-        {
-            await page.GotoAsync(new Uri(origin, path).AbsoluteUri);
-            await page.WaitForDashboardNavigationReadyAsync();
-            await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
-            await Expect(today).ToHaveCountAsync(1);
-            await Expect(newspaper).ToHaveCountAsync(0);
-            await Expect(paper).ToHaveCountAsync(0);
-            await Expect(ski).ToContainTextAsync(Resort.Name);
-            await AssertNoGapsAsync(page, width);
+            Current = fixture;
+            var shape = new Shape(fixture.ShowSki, fixture.Traffic is not null, fixture.ShowProviderSettings);
+            if (!_apps.TryGetValue(shape, out var app))
+                _apps[shape] = app = await StartAsync(this, shape);
+            return Origin = new Uri(app.Urls.Single());
         }
 
-        // Act
-        fixture.ChangeSkiResort(saved: false);
+        public Task InitializeAsync() => Task.CompletedTask;
 
-        // Assert
-        await Expect(today).ToHaveCountAsync(0);
-        await Expect(ski).ToHaveCountAsync(0);
-
-        fixture.ChangeSkiResort(saved: true);
-        await Expect(today).ToHaveCountAsync(1);
-        await Expect(newspaper).ToHaveCountAsync(0);
-        fixture.ChangePlaces([Place]);
-        await Expect(newspaper).ToHaveCountAsync(1);
-        await Expect(paper).ToBeVisibleAsync();
-        fixture.ChangeSkiResort(saved: false);
-        await Expect(ski).ToHaveCountAsync(0);
-        await Expect(today).ToHaveCountAsync(1);
-        await Expect(newspaper).ToHaveCountAsync(1);
+        public async Task DisposeAsync()
+        {
+            foreach (var app in _apps.Values)
+                await app.DisposeAsync();
+        }
     }
 
-    private static async Task<WebApplication> StartAsync(Fixture fixture)
+    private static async Task<WebApplication> StartAsync(Host host, Shape shape)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -619,38 +1241,38 @@ public sealed class TodaySetupBrowserTests
             .AddSettingsSection<NewsSourcesSection>().AddPaneView<PagesPaneView>()
             .AddScoped<ConnectionGroups>().AddSingleton<IConnectionGroup, AccountConnectionGroup>()
             .AddSingleton<IConnectionGroup, WeatherConnections>().AddSingleton<IConnectionGroup, NewsConnections>();
-        if (fixture.ShowSki)
+        if (shape.ShowSki)
         {
             builder.TayOs.AddMountains();
             builder.Services.AddSingleton(Substitute.For<IDatabaseProvider>());
             builder.Services.AddPaneView<NewspaperPaneView>().AddPaneView<SkiPaneView>().AddSettingsSection<SkiResortsSection>();
         }
-        if (fixture.Traffic is not null)
+        if (shape.Traffic)
             builder.Services.AddSettingsSection<TrafficCamerasSection>().AddSingleton<IConnectionGroup, TrafficConnections>();
-        if (fixture.ShowProviderSettings)
+        if (shape.ProviderSettings)
         {
             var schedule = Substitute.For<ITodayPaperSchedule>();
-            schedule.ReadAsync(Arg.Any<ITayOsUser>(), Arg.Any<CancellationToken>()).Returns(
-                new TodayPaperScheduleSettings(fixture.DailyEditionEnabled, new TimeOnly(8, 0), "UTC", null, null));
+            schedule.ReadAsync(Arg.Any<ITayOsUser>(), Arg.Any<CancellationToken>()).Returns(_ =>
+                new TodayPaperScheduleSettings(host.Current.DailyEditionEnabled, new TimeOnly(8, 0), "UTC", null, null));
             builder.Services.AddSingleton(schedule).AddTodayPaneInputs().AddAgentsPaneInputs();
         }
         var calendars = Substitute.For<ICalendarPaneSource>();
-        calendars.ReadAsync(Arg.Any<CancellationToken>()).Returns(_ => fixture.Calendars);
+        calendars.ReadAsync(Arg.Any<CancellationToken>()).Returns(_ => host.Current.Calendars);
         var inbox = Substitute.For<ITodayPaneInbox>();
-        inbox.GetTodayAsync(Arg.Any<CancellationToken>()).Returns(_ => fixture.Inbox);
+        inbox.GetTodayAsync(Arg.Any<CancellationToken>()).Returns(_ => host.Current.Inbox);
         var weather = Substitute.For<IWeatherPaneInputs>();
-        weather.ListAsync(Arg.Any<CancellationToken>()).Returns(_ => (IReadOnlyList<SavedWeatherPlace>)fixture.Places);
+        weather.ListAsync(Arg.Any<CancellationToken>()).Returns(_ => (IReadOnlyList<SavedWeatherPlace>)host.Current.Places);
         weather.ReadLatestAsync(Arg.Any<WeatherLocation>(), Arg.Any<CancellationToken>()).Returns(PlaceReadings.None);
         weather.ReadWeatherAsync(Arg.Any<WeatherLocation>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromException<WeatherReport>(new WeatherUnavailableException()));
         weather.ReadAlertsAsync(Arg.Any<WeatherLocation>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromException<AlertReport>(new AlertsUnavailableException()));
         var weatherSettings = Substitute.For<IWeatherSettingsInputs>();
-        weatherSettings.ListAsync(Arg.Any<CancellationToken>()).Returns(_ => (IReadOnlyList<SavedWeatherPlace>)fixture.Places);
+        weatherSettings.ListAsync(Arg.Any<CancellationToken>()).Returns(_ => (IReadOnlyList<SavedWeatherPlace>)host.Current.Places);
         var subscriptions = Substitute.For<INewsSubscriptionStore>();
-        subscriptions.ListAsync(Arg.Any<CancellationToken>()).Returns(_ => (IReadOnlyList<NewsSubscriptionView>)fixture.Feeds);
-        subscriptions.HasSourcesAsync(Arg.Any<CancellationToken>()).Returns(_ => fixture.Feeds.Length > 0);
-        subscriptions.ListOpmlAsync(Arg.Any<CancellationToken>()).Returns(fixture.OpmlLists);
+        subscriptions.ListAsync(Arg.Any<CancellationToken>()).Returns(_ => (IReadOnlyList<NewsSubscriptionView>)host.Current.Feeds);
+        subscriptions.HasSourcesAsync(Arg.Any<CancellationToken>()).Returns(_ => host.Current.Feeds.Length > 0);
+        subscriptions.ListOpmlAsync(Arg.Any<CancellationToken>()).Returns(_ => host.Current.OpmlLists);
         subscriptions.ReadDigestAsync(Arg.Any<CancellationToken>()).Returns([]);
         var news = Substitute.For<IUserNews>();
         news.Subscriptions.Returns(subscriptions);
@@ -665,20 +1287,20 @@ public sealed class TodaySetupBrowserTests
         var logs = Substitute.For<IJobLogReader>();
         builder.Services.AddFixtureUsers(() =>
         {
-            var user = fixture.CreateUser();
+            var user = host.Current.CreateUser();
             user.Features.Set(calendars);
             user.Features.Set(inbox);
             user.Features.Set(weather);
             user.Features.Set(weatherSettings);
-            user.Features.Set<IAccountsPaneSource>(fixture.Accounts);
+            user.Features.Set<IAccountsPaneSource>(host.Current.Accounts);
             user.Features.Set(news);
-            if (fixture.Traffic is { } traffic)
+            if (host.Current.Traffic is { } traffic)
                 user.Features.Set(traffic);
             user.Features.Set(digest);
             user.Features.Set(jobs);
             user.Features.Set(logs);
             return user;
-        }, () => fixture.CircuitOpening.Task);
+        }, () => host.Current.CircuitOpening.Task);
         builder.Services.AddSingleton(changes)
             .AddSingleton(new AccountPaneProviders(new Dictionary<string, AccountProvider> { ["fixture"] = Provider }))
             .AddSingleton(new TodayPaneFeatures(Mail: true, Calendar: true))
@@ -704,7 +1326,7 @@ public sealed class TodaySetupBrowserTests
         }
     }
 
-    private sealed class Fixture
+    internal sealed class Fixture
     {
         private static readonly IntegrationProvider Samples = new("fixture-samples", "Fixture samples")
         {
@@ -888,13 +1510,13 @@ public sealed class TodaySetupBrowserTests
         }
     }
 
-    private sealed class FixtureWeatherSource : ITodaySourceRequirement
+    internal sealed class FixtureWeatherSource : ITodaySourceRequirement
     {
         public async Task<bool> HasSourceAsync(ITayOsUser user, CancellationToken ct) =>
             (await user.WeatherPlaces.ListAsync(ct)).Count > 0;
     }
 
-    private sealed class Gate
+    internal sealed class Gate
     {
         private TaskCompletionSource _open = Opened();
 
@@ -910,7 +1532,7 @@ public sealed class TodaySetupBrowserTests
         }
     }
 
-    private sealed class FixtureAccounts : IAccountsPaneSource
+    internal sealed class FixtureAccounts : IAccountsPaneSource
     {
         public AccountProvider[] Providers { get; set; } = [];
         public PaneAccount[] Accounts { get; set; } = [];
@@ -918,7 +1540,7 @@ public sealed class TodaySetupBrowserTests
         public Task<PaneAccount[]> ListAsync(CancellationToken ct) => Task.FromResult(Accounts);
     }
 
-    private sealed class FixtureAuthentication(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
+    internal sealed class FixtureAuthentication(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
         : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
     {
         public static readonly string Owner = Guid.NewGuid().ToString("D");
