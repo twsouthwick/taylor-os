@@ -24,6 +24,7 @@ public sealed class TodayPaperCurationTests
     [Fact]
     public async Task SavedSourcesUseTheDeviceDayAndVersionMatchedSummariesEvenWhenNewsIsUnavailable()
     {
+        // Arrange
         var calendar = Substitute.For<ICalendarAgenda>();
         calendar.ReadAsync(default).Returns(
             [new("office", "Office", new(Now.AddDays(-2), Now.AddDays(2),
@@ -52,8 +53,10 @@ public sealed class TodayPaperCurationTests
         host.TayOs.AddCalendar().AddMail().AddNews();
         await using var services = BuildSourceServices(host, out var user, jobs: jobs);
 
+        // Act
         var edition = await ReadAsync(services, user);
 
+        // Assert
         Assert.Equal(["agenda", "mail", "news"], edition.Sections.Select(section => section.Descriptor.Id));
         var agenda = edition.Sections[0].Content;
         var inboxSection = edition.Sections[1].Content;
@@ -67,25 +70,38 @@ public sealed class TodayPaperCurationTests
     }
 
     [Fact]
+    public async Task AnEditionWithNoContributorsIsEmpty()
+    {
+        // Arrange
+        await using var none = new ServiceCollection().BuildServiceProvider();
+
+        // Act
+        var empty = await ReadAsync(none);
+
+        // Assert
+        Assert.Empty(empty.Sections);
+        Assert.Empty(empty.Masthead);
+        Assert.Null(empty.Lead);
+    }
+
+    [Fact]
     public async Task OnlyRegisteredSectionsAreIncludedAndCalendarAccessGapsComeFromTheHost()
     {
+        // Arrange
         var calendar = Substitute.For<ICalendarAgenda>();
         calendar.ReadAsync(default).Returns([]);
         var gaps = Substitute.For<IConnectedAccountAccessGaps>();
         gaps.ReadMissingAsync(CalendarAccountAccess.Read, default)
             .Returns([new ConnectedAccountAccessGap("mail-only", "Mail only", CalendarAccountAccess.Read)]);
-        await using var none = new ServiceCollection().BuildServiceProvider();
         var host = Host.CreateApplicationBuilder();
         host.Services.AddSingleton(calendar).AddSingleton(gaps);
         host.TayOs.AddCalendar();
         await using var calendarOnly = BuildSourceServices(host, out var user);
 
-        var empty = await ReadAsync(none);
+        // Act
         var agenda = await ReadAsync(calendarOnly, user);
 
-        Assert.Empty(empty.Sections);
-        Assert.Empty(empty.Masthead);
-        Assert.Null(empty.Lead);
+        // Assert
         var section = Assert.Single(agenda.Sections);
         Assert.Equal("agenda", section.Descriptor.Id);
         Assert.Equal(new PaperSourceNotice(PaperSourceState.Missing, "Calendar access is missing for Mail only."),
@@ -95,6 +111,7 @@ public sealed class TodayPaperCurationTests
     [Fact]
     public async Task RegisteredMastheadContributionsUseTheOwnerAndDeviceDayWithoutBecomingStories()
     {
+        // Arrange
         var user = UserWith(new FeatureCollection());
         var contributor = Substitute.For<ITodayPaperMastheadContributor>();
         contributor.ReadAsync(Arg.Is<PaperReadContext>(context => context.User == user && context.Date == new DateOnly(2026, 12, 21)), default)
@@ -102,8 +119,10 @@ public sealed class TodayPaperCurationTests
         var quiet = Substitute.For<ITodayPaperMastheadContributor>();
         await using var services = new ServiceCollection().AddSingleton(quiet).AddSingleton(contributor).BuildServiceProvider();
 
+        // Act
         var edition = await ReadAsync(services, user);
 
+        // Assert
         Assert.Equal(Masthead, Assert.Single(edition.Masthead));
         Assert.Empty(edition.Sections);
         Assert.Null(edition.Lead);
@@ -112,16 +131,21 @@ public sealed class TodayPaperCurationTests
     [Fact]
     public void CurationOrdersPicksByPriorityAndKeepsOnlyKnownReferences()
     {
+        // Arrange
         using var services = CandidateServices();
         var candidates = Candidates(services);
 
-        var selection = TodayPaperCurationJobHandler.Validate("""
+        var reply = """
             {"lead":"m1","layout":"deskEdition","standfirst":"Proofs are due before the 9 AM handoff.",
              "standfirstIds":["m1","e1"],
              "stories":[{"id":"n1","priority":3,"fullText":false},{"id":"m1","priority":1,"fullText":true},
                         {"id":"e1","priority":2,"fullText":false}]}
-            """, candidates);
+            """;
 
+        // Act
+        var selection = TodayPaperCurationJobHandler.Validate(reply, candidates);
+
+        // Assert
         Assert.Equal(["m1", "e1", "n1"], selection.Stories.Select(pick => pick.Id));
         Assert.Equal(PaperLayout.DeskEdition, selection.Layout);
         Assert.Equal("m1", selection.Lead);
@@ -141,16 +165,21 @@ public sealed class TodayPaperCurationTests
     [InlineData("""<p>Proofs</p>""")]
     public void CurationRejectsInvalidUnknownAndForeignReferences(string reply)
     {
+        // Arrange
         using var services = CandidateServices();
         var candidates = Candidates(services);
 
+        // Act
         var failure = Assert.Throws<JobFailedException>(() => TodayPaperCurationJobHandler.Validate(reply, candidates));
+
+        // Assert
         Assert.Equal("invalid_ai_output", failure.ErrorCode);
     }
 
     [Fact]
     public async Task CurationLoadsOnlyCurrentNominatedMessagesAndSavesARebuildableSnapshot()
     {
+        // Arrange
         var edition = CurationEdition(out var proofs, out var invoice) with { Masthead = [Masthead] };
         var curation = new CurationHost(edition, """
             {"lead":"m1","layout":"frontPage","standfirst":"Proofs are due before the handoff.","standfirstIds":["m1"],
@@ -163,8 +192,10 @@ public sealed class TodayPaperCurationTests
                 return new ConversationMessage("proofs", Now, "sam@example.com", "Review the proofs", "Line one\n<b>Line two</b>\n");
             });
 
+        // Act
         var outcome = await curation.RunAsync();
 
+        // Assert
         var json = System.Text.Json.JsonSerializer.Serialize(outcome.Result);
         var curated = TodayPaperSnapshot.ReadEdition(JsonSerializer.Deserialize<JobResult>(json))!;
         Assert.Equal(Pacific.Id, curated.Zone.Id);
@@ -190,6 +221,7 @@ public sealed class TodayPaperCurationTests
     [Fact]
     public void ACurrentSnapshotRequiresMastheadContentEvenWhenEmpty()
     {
+        // Arrange
         using var snapshot = System.Text.Json.JsonDocument.Parse("""
             {
               "PreparedAt": "2026-12-21T16:00:00Z", "ZoneId": "America/Los_Angeles", "Sections": []
@@ -200,12 +232,14 @@ public sealed class TodayPaperCurationTests
             Sections = new() { [TodayPaperSnapshot.SectionName] = snapshot.RootElement },
         };
 
+        // Act & Assert
         Assert.Throws<JsonException>(() => TodayPaperSnapshot.ReadEdition(result));
     }
 
     [Fact]
-    public async Task CurationLabelsProviderFailuresAndFailsVisiblyOnInvalidModelOutput()
+    public async Task CurationLabelsProviderFailures()
     {
+        // Arrange
         var edition = CurationEdition(out var proofs, out _);
         var curation = new CurationHost(edition, """
             {"lead":"m1","layout":"frontPage","standfirst":"Proofs are due.","standfirstIds":["m1"],
@@ -214,27 +248,43 @@ public sealed class TodayPaperCurationTests
         curation.Bodies.ReadBodyAsync(default!, default!, default).ReturnsForAnyArgs<ConversationMessage>(
             _ => throw new AccountProviderException(AccountProviderFailure.Incomplete));
 
+        // Act
         var outcome = await curation.RunAsync();
+
+        // Assert
         var story = Assert.IsType<PaperCorrespondence>(Assert.Single(
             TodayPaperSnapshot.ReadEdition(outcome.Result)!.Sections.Single(section => section.Descriptor.Id == "mail").Content.Items));
         Assert.Equal(new PaperFullText(PaperFullTextState.Unavailable, "The mail provider couldn't return the full message."), story.FullText);
+    }
 
+    [Fact]
+    public async Task CurationFailsVisiblyOnInvalidModelOutput()
+    {
+        // Arrange
+        var edition = CurationEdition(out var proofs, out _);
         var invalid = new CurationHost(edition, """{"lead":"x","layout":"frontPage","standfirst":"","standfirstIds":[],"stories":[]}""", [proofs]);
+
+        // Act
         var failure = await Assert.ThrowsAsync<JobFailedException>(invalid.RunAsync);
+
+        // Assert
         Assert.Equal("invalid_ai_output", failure.ErrorCode);
     }
 
     [Fact]
     public async Task CurationSendsNothingWhenMailboxAccessIsRevokedBeforeDispatch()
     {
+        // Arrange
         var edition = CurationEdition(out var proofs, out _);
         var curation = new CurationHost(edition, "{}", current: [proofs]);
         var readable = await curation.Inbox.ReadNeedsYouAsync(default);
         curation.Inbox.ReadNeedsYouAsync(Arg.Any<CancellationToken>()).Returns(readable,
             readable with { Mailboxes = [readable.Mailboxes[0] with { CanReadMail = false }] });
 
+        // Act
         var failure = await Assert.ThrowsAsync<JobFailedException>(curation.RunAsync);
 
+        // Assert
         Assert.Equal("today_paper_access_changed", failure.ErrorCode);
         Assert.Empty(curation.Chat.Sent);
     }
@@ -242,11 +292,14 @@ public sealed class TodayPaperCurationTests
     [Fact]
     public async Task CurationFailsWhenTheMailModuleIsntInstalledForMailCandidates()
     {
+        // Arrange
         var edition = CurationEdition(out _, out _);
         var curation = new CurationHost(edition, "{}", current: [], mail: false);
 
+        // Act
         var failure = await Assert.ThrowsAsync<JobFailedException>(curation.RunAsync);
 
+        // Assert
         Assert.Equal("today_paper_access_changed", failure.ErrorCode);
         Assert.Empty(curation.Chat.Sent);
     }
@@ -254,6 +307,7 @@ public sealed class TodayPaperCurationTests
     [Fact]
     public async Task CurationRechecksRetainedStoriesEvenWhenTheirSectionSentNoCandidates()
     {
+        // Arrange
         var baseline = CurationEdition(out var proofs, out _);
         var retained = new PaperArticle("Unnominated story", "This text is kept only in the edition.");
         var descriptor = new PaperSectionDescriptor("retained-test", "Retained", 40, KeepAll: true);
@@ -267,8 +321,10 @@ public sealed class TodayPaperCurationTests
              "stories":[{"id":"m1","priority":1,"fullText":false}]}
             """, [proofs], extra: owner);
 
+        // Act
         var failure = await Assert.ThrowsAsync<JobFailedException>(curation.RunAsync);
 
+        // Assert
         Assert.Equal("today_paper_access_changed", failure.ErrorCode);
         Assert.DoesNotContain(retained.Text, Assert.Single(curation.Chat.Sent).Prompt);
         await owner.Received(1).HasAccessAsync(
@@ -332,7 +388,7 @@ public sealed class TodayPaperCurationTests
         var shown = TaskSnapshot(TaskSourceStatus.Fresh, ("Shown task", new DateDue(new(2026, 12, 21)), false));
         await using var services = TaskServices([hidden, shown], out var user);
         var edition = await ReadAsync(services, user);
-        var owner = Assert.Single(services.GetServices<ITodayPaperContributor>());
+        var owner = services.GetServices<ITodayPaperContributor>().Single();
         var curation = new CurationHost(edition, "", [], extra: owner,
             grants: user.Features.GetRequiredFeature<IUserAccountGrants>(), accounts: SourceAccounts);
 
@@ -399,25 +455,15 @@ public sealed class TodayPaperCurationTests
     }
 
     [Fact]
-    public async Task TaskTitlesAndAttributionAreSavedButNeverSentToCopilot()
+    public async Task TheTaskSectionShowsAtMostFourDueItemsWithAttribution()
     {
-        var tasks = TaskSnapshot(TaskSourceStatus.Fresh,
-            ("Private overdue", new DateDue(new(2026, 12, 20)), false),
-            ("Private timed today", new TimedDue(Now), false),
-            ("Private date only", new DateDue(new(2026, 12, 21)), false),
-            ("Private fourth", new DateDue(new(2026, 12, 21)), false),
-            ("Private omitted", new DateDue(new(2026, 12, 21)), false),
-            ("Private future date", new DateDue(new(2026, 12, 22)), false),
-            ("Private future time", new TimedDue(Now.AddHours(8)), false),
-            ("Private completed", new DateDue(new(2026, 12, 20)), true),
-            ("Private no date", null, false));
-        var unavailable = TaskSnapshot(TaskSourceStatus.Unavailable) with
-        {
-            Source = tasks.Source with { AccountAlias = "unavailable" },
-        };
-        await using var services = TaskServices([tasks, unavailable], out var user);
+        // Arrange
+        await using var services = TaskServices(DueTaskSnapshots(), out var user);
+
+        // Act
         var edition = await ReadAsync(services, user);
-        var owner = Assert.Single(services.GetServices<ITodayPaperContributor>());
+
+        // Assert
         var taskSection = Assert.Single(edition.Sections).Content;
         Assert.Equal(1, taskSection.MoreCount);
         Assert.Equal(PaperSourceState.Failed, Assert.Single(taskSection.Notices).State);
@@ -426,15 +472,27 @@ public sealed class TodayPaperCurationTests
         Assert.All(taskSection.Items.Cast<PaperArticle>(), article => Assert.Contains("Private account · Private list", article.Text));
         Assert.StartsWith("Overdue", ((PaperArticle)taskSection.Items[0]).Text);
         Assert.StartsWith("Due today", ((PaperArticle)taskSection.Items[1]).Text);
+    }
 
+    [Fact]
+    public async Task TaskTitlesAndAttributionAreSavedButNeverSentToCopilot()
+    {
+        // Arrange
+        await using var services = TaskServices(DueTaskSnapshots(), out var user);
+        var edition = await ReadAsync(services, user);
+        var owner = services.GetServices<ITodayPaperContributor>().Single();
+        var taskSection = edition.Sections.Single().Content;
         var baseline = CurationEdition(out var proofs, out _);
         var grants = user.Features.GetRequiredFeature<IUserAccountGrants>();
         var curation = new CurationHost(baseline with { Sections = [..baseline.Sections, ..edition.Sections] }, """
             {"lead":"m1","layout":"frontPage","standfirst":"Proofs are due.","standfirstIds":["m1"],
              "stories":[{"id":"m1","priority":1,"fullText":false}]}
             """, [proofs], extra: owner, grants: grants);
+
+        // Act
         var result = await curation.RunAsync();
 
+        // Assert
         var dispatch = Assert.Single(curation.Chat.Sent);
         Assert.DoesNotContain("Private", dispatch.Prompt, StringComparison.Ordinal);
         Assert.DoesNotContain("Private", dispatch.Options.Instructions!, StringComparison.Ordinal);
@@ -443,53 +501,99 @@ public sealed class TodayPaperCurationTests
         Assert.Equal(taskSection.Items, savedTasks.Items);
         Assert.Equal(taskSection.Notices, savedTasks.Notices);
         Assert.Equal(1, savedTasks.MoreCount);
+    }
 
+    [Fact]
+    public async Task ATasksOnlyEditionIsSavedWithoutDispatchingToCopilot()
+    {
+        // Arrange
+        await using var services = TaskServices(DueTaskSnapshots(), out var user);
+        var edition = await ReadAsync(services, user);
+        var owner = services.GetServices<ITodayPaperContributor>().Single();
+        var grants = user.Features.GetRequiredFeature<IUserAccountGrants>();
         var tasksOnly = new CurationHost(edition, "", [], extra: owner, grants: grants);
-        var local = TodayPaperSnapshot.ReadEdition((await tasksOnly.RunAsync()).Result)!;
-        Assert.Null(local.Curation);
-        Assert.Equal(taskSection.Items, Assert.Single(local.Sections).Content.Items);
-        Assert.Empty(tasksOnly.Chat.Sent);
 
-        grants.ReadRevisionAsync<ITaskReadFeature>(tasks.Source.AccountAlias, default).Returns((Guid?)null);
+        // Act
+        var outcome = await tasksOnly.RunAsync();
+
+        // Assert
+        var local = TodayPaperSnapshot.ReadEdition(outcome.Result)!;
+        Assert.Null(local.Curation);
+        Assert.Equal(edition.Sections.Single().Content.Items, Assert.Single(local.Sections).Content.Items);
+        Assert.Empty(tasksOnly.Chat.Sent);
+    }
+
+    [Fact]
+    public async Task CurationFailsWhenTaskAccessIsRevokedAfterReadingTheEdition()
+    {
+        // Arrange
+        var sources = DueTaskSnapshots();
+        await using var services = TaskServices(sources, out var user);
+        var edition = await ReadAsync(services, user);
+        var owner = services.GetServices<ITodayPaperContributor>().Single();
+        var grants = user.Features.GetRequiredFeature<IUserAccountGrants>();
+        var tasksOnly = new CurationHost(edition, "", [], extra: owner, grants: grants);
+        grants.ReadRevisionAsync<ITaskReadFeature>(sources[0].Source.AccountAlias, default).Returns((Guid?)null);
+
+        // Act
         var failure = await Assert.ThrowsAsync<JobFailedException>(tasksOnly.RunAsync);
+
+        // Assert
         Assert.Equal("today_paper_access_changed", failure.ErrorCode);
         Assert.Empty(tasksOnly.Chat.Sent);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task PaperDoesNotArchiveNonArchiveableTaskTitlesOrCounts(bool includeRealTasks)
+    [Fact]
+    public async Task PaperDoesNotArchiveNonArchiveableTaskTitlesOrCounts()
     {
-        TaskDue overdue = new DateDue(new(2026, 12, 20));
-        var sample = TaskSnapshot("sample-account", TaskSourceStatus.Fresh,
-            ("Sample 1", overdue, false),
-            ("Sample 2", overdue, false),
-            ("Sample 3", overdue, false),
-            ("Sample 4", overdue, false),
-            ("Sample 5", overdue, false)) with { CanArchive = false };
+        // Arrange
         var real = TaskSnapshot(TaskSourceStatus.Fresh,
             ("Real task due today", new DateDue(new(2026, 12, 21)), false));
-        await using var services = TaskServices(includeRealTasks ? [sample, real] : [sample], out var user);
+        await using var services = TaskServices([NonArchiveableTasks(), real], out var user);
         var edition = await ReadAsync(services, user);
-        var owner = Assert.Single(services.GetServices<ITodayPaperContributor>());
+        var owner = services.GetServices<ITodayPaperContributor>().Single();
         var curation = new CurationHost(edition, "", [], extra: owner);
 
-        if (includeRealTasks)
-        {
-            var saved = TodayPaperSnapshot.ReadEdition((await curation.RunAsync()).Result)!;
-            var tasks = Assert.Single(saved.Sections).Content;
-            Assert.Equal(0, tasks.MoreCount);
-            Assert.Equal("Real task due today", Assert.IsType<PaperArticle>(Assert.Single(tasks.Items)).Title);
-        }
-        else
-        {
-            var tasks = Assert.Single(edition.Sections).Content;
-            Assert.Equal(0, tasks.MoreCount);
-            Assert.Empty(tasks.Items);
-            var failure = await Assert.ThrowsAsync<JobFailedException>(curation.RunAsync);
-            Assert.Equal("today_paper_empty", failure.ErrorCode);
-        }
+        // Act
+        var outcome = await curation.RunAsync();
+
+        // Assert
+        var saved = TodayPaperSnapshot.ReadEdition(outcome.Result)!;
+        var tasks = Assert.Single(saved.Sections).Content;
+        Assert.Equal(0, tasks.MoreCount);
+        Assert.Equal("Real task due today", Assert.IsType<PaperArticle>(Assert.Single(tasks.Items)).Title);
+        Assert.Empty(curation.Chat.Sent);
+    }
+
+    [Fact]
+    public async Task NonArchiveableTasksLeaveTheTaskSectionEmpty()
+    {
+        // Arrange
+        await using var services = TaskServices([NonArchiveableTasks()], out var user);
+
+        // Act
+        var edition = await ReadAsync(services, user);
+
+        // Assert
+        var tasks = Assert.Single(edition.Sections).Content;
+        Assert.Equal(0, tasks.MoreCount);
+        Assert.Empty(tasks.Items);
+    }
+
+    [Fact]
+    public async Task AnEditionWithOnlyNonArchiveableTasksCannotBeCurated()
+    {
+        // Arrange
+        await using var services = TaskServices([NonArchiveableTasks()], out var user);
+        var edition = await ReadAsync(services, user);
+        var owner = services.GetServices<ITodayPaperContributor>().Single();
+        var curation = new CurationHost(edition, "", [], extra: owner);
+
+        // Act
+        var failure = await Assert.ThrowsAsync<JobFailedException>(curation.RunAsync);
+
+        // Assert
+        Assert.Equal("today_paper_empty", failure.ErrorCode);
         Assert.Empty(curation.Chat.Sent);
     }
 
@@ -503,8 +607,14 @@ public sealed class TodayPaperCurationTests
     public async Task TaskSectionDistinguishesUnavailableAccessFromASuccessfulEmptySnapshot(
         TaskSourceStatus? status, PaperSourceState? expected)
     {
+        // Arrange
         await using var services = TaskServices(status is { } value ? [TaskSnapshot(value)] : [], out var user);
-        var section = Assert.Single((await ReadAsync(services, user)).Sections).Content;
+
+        // Act
+        var edition = await ReadAsync(services, user);
+
+        // Assert
+        var section = Assert.Single(edition.Sections).Content;
         Assert.Empty(section.Items);
         if (expected is { } state)
             Assert.Equal(state, Assert.Single(section.Notices).State);
@@ -515,15 +625,41 @@ public sealed class TodayPaperCurationTests
     [Fact]
     public async Task EmptySavedTasksWarnWhenAnotherAccountLacksTasksAccess()
     {
+        // Arrange
         var gaps = Substitute.For<IConnectedAccountAccessGaps>();
         gaps.ReadMissingAsync(TasksAccountAccess.Read, default)
             .Returns([new("ungranted", "Mail only", TasksAccountAccess.Read)]);
         await using var services = TaskServices([TaskSnapshot(TaskSourceStatus.Fresh)], out var user, gaps);
-        var section = Assert.Single((await ReadAsync(services, user)).Sections).Content;
 
+        // Act
+        var edition = await ReadAsync(services, user);
+
+        // Assert
+        var section = Assert.Single(edition.Sections).Content;
         Assert.Empty(section.Items);
         Assert.Equal(PaperSourceState.Missing, Assert.Single(section.Notices).State);
     }
+
+    private static TaskSourceSnapshot[] DueTaskSnapshots()
+    {
+        var tasks = TaskSnapshot(TaskSourceStatus.Fresh,
+            ("Private overdue", new DateDue(new(2026, 12, 20)), false),
+            ("Private timed today", new TimedDue(Now), false),
+            ("Private date only", new DateDue(new(2026, 12, 21)), false),
+            ("Private fourth", new DateDue(new(2026, 12, 21)), false),
+            ("Private omitted", new DateDue(new(2026, 12, 21)), false),
+            ("Private future date", new DateDue(new(2026, 12, 22)), false),
+            ("Private future time", new TimedDue(Now.AddHours(8)), false),
+            ("Private completed", new DateDue(new(2026, 12, 20)), true),
+            ("Private no date", null, false));
+        var unavailable = TaskSnapshot("unavailable", TaskSourceStatus.Unavailable);
+        return [tasks, unavailable];
+    }
+
+    private static TaskSourceSnapshot NonArchiveableTasks() =>
+        TaskSnapshot("sample-account", TaskSourceStatus.Fresh, Enumerable.Range(1, 5)
+            .Select(index => (Title: $"Sample {index}", Due: (TaskDue?)new DateDue(new(2026, 12, 20)), Completed: false))
+            .ToArray()) with { CanArchive = false };
 
     private static TaskSourceSnapshot TaskSnapshot(TaskSourceStatus status,
         params (string Title, TaskDue? Due, bool Completed)[] items) =>
