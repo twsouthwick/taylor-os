@@ -23,12 +23,14 @@ public sealed class OwnerSessionsTests
         var tab = Connection("tab");
         sessions.Connect(sessionId, tab);
         sessions.RegisterCircuit("circuit", owner, sessionId, tab.ConnectionId);
+        var ownedBeforeSignOut = sessions.OwnsCircuit("circuit", owner, sessionId);
         var otherSession = await sessions.StoreAsync(Ticket(owner));
 
         // Act
         await sessions.RemoveAsync(sessionId);
 
         // Assert
+        Assert.True(ownedBeforeSignOut);
         tab.Received(1).Abort();
         Assert.Null(await sessions.RetrieveAsync(sessionId));
         Assert.False(sessions.OwnsCircuit("circuit", owner, sessionId));
@@ -147,20 +149,27 @@ public sealed class OwnerSessionsTests
         var sessions = LimitedSessions(clock);
         var owner = Guid.NewGuid();
         var sessionId = await sessions.StoreAsync(Ticket(owner));
-        sessions.RegisterCircuit("detached", owner, sessionId, "connection-1");
-        sessions.RegisterCircuit("resumed", owner, sessionId, "connection-2");
-        sessions.Disconnect(sessionId, "connection-1", "detached");
-        sessions.Disconnect(sessionId, "connection-2", "resumed");
-        sessions.AttachCircuit("resumed", "connection-new");
+        for (var i = 0; i < 3; i++)
+        {
+            sessions.RegisterCircuit($"circuit-{i}", owner, sessionId, $"connection-{i}");
+        }
+        for (var i = 0; i < 3; i++)
+        {
+            clock.Advance(TimeSpan.FromSeconds(1));
+            sessions.Disconnect(sessionId, $"connection-{i}", $"circuit-{i}");
+        }
+        sessions.AttachCircuit("circuit-2", "connection-new");
+        var ownedBeforeExpiry = sessions.OwnsCircuit("circuit-1", owner, sessionId);
         clock.Advance(TimeSpan.FromMinutes(10));
 
         // Act
-        var ownsDetached = sessions.OwnsCircuit("detached", owner, sessionId);
+        var ownsDetached = sessions.OwnsCircuit("circuit-1", owner, sessionId);
 
         // Assert
+        Assert.True(ownedBeforeExpiry);
         Assert.False(ownsDetached);
-        Assert.True(sessions.OwnsCircuit("resumed", owner, sessionId));
-        Assert.False(sessions.OwnsCircuit("resumed", Guid.NewGuid(), sessionId));
+        Assert.True(sessions.OwnsCircuit("circuit-2", owner, sessionId));
+        Assert.False(sessions.OwnsCircuit("circuit-2", Guid.NewGuid(), sessionId));
         Assert.Equal(1, sessions.CircuitCount);
     }
 

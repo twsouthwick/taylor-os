@@ -110,17 +110,17 @@ public sealed class TodayPaperSchedulerTests(PostgresFixture postgres)
         await using var paused = await users.OpenUserAsync(await CreateOwnerAsync(factory, "paused"));
         await using var later = await users.OpenUserAsync(await CreateOwnerAsync(factory, "later"));
         await CreateOwnerAsync(factory, "unscheduled");
-        await schedule.SaveAsync(reader, true, Six, Pacific.Id, default);
         await schedule.SaveAsync(otherReader, true, Six, Pacific.Id, default);
         await schedule.SaveAsync(paused, true, Six, Pacific.Id, default);
         await schedule.SaveAsync(paused, false, Six, Pacific.Id, default);
         await schedule.SaveAsync(later, true, new(7, 0), Pacific.Id, default);
-        clock.Advance(TimeSpan.FromMinutes(90));
 
         // Act
-        await Task.WhenAll(Scheduler(services).RunOnceAsync(default), Scheduler(services).RunOnceAsync(default));
+        var (firstDue, jobsBeforeDue) = await RunBeforeAndAfterDueAsync();
 
         // Assert
+        Assert.Equal(new DateTimeOffset(2026, 3, 7, 14, 0, 0, TimeSpan.Zero), firstDue);
+        Assert.Equal(0, jobsBeforeDue);
         await using var db = await factory.CreateDbContextAsync();
         var jobs = await db.Jobs.IgnoreQueryFilters().ToListAsync();
         Assert.Equal(new[] { reader.Id, otherReader.Id }.Order(), jobs.Select(job => job.OwnerId).Order());
@@ -134,6 +134,17 @@ public sealed class TodayPaperSchedulerTests(PostgresFixture postgres)
         var advanced = await schedule.ReadAsync(reader, default);
         Assert.Equal(EditionDate, advanced?.LastEditionDate);
         Assert.Equal(new DateTimeOffset(2026, 3, 8, 13, 0, 0, TimeSpan.Zero), advanced?.NextDueUtc);
+
+        async Task<(DateTimeOffset? FirstDue, int JobsBeforeDue)> RunBeforeAndAfterDueAsync()
+        {
+            var saved = await schedule.SaveAsync(reader, true, Six, Pacific.Id, default);
+            await Scheduler(services).RunOnceAsync(default);
+            await using var before = await factory.CreateDbContextAsync();
+            var jobsBeforeDue = await before.Jobs.IgnoreQueryFilters().CountAsync();
+            clock.Advance(TimeSpan.FromMinutes(90));
+            await Task.WhenAll(Scheduler(services).RunOnceAsync(default), Scheduler(services).RunOnceAsync(default));
+            return (saved.NextDueUtc, jobsBeforeDue);
+        }
     }
 
     [PostgresFact]
@@ -204,7 +215,7 @@ public sealed class TodayPaperSchedulerTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
-    public async Task DailyAdmissionRejectsARequestAfterTheOwnerPausesTheSchedule()
+    public async Task PausingTheScheduleRejectsDailyCurationButStillAllowsManualCuration()
     {
         // Arrange
         await using var database = await postgres.CreateEmptyAsync();
@@ -220,13 +231,24 @@ public sealed class TodayPaperSchedulerTests(PostgresFixture postgres)
         var curations = services.GetRequiredService<ITodayPaperCurations>();
 
         // Act
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            curations.QueueDailyAsync(user, Pacific, EditionDate, default));
+        var (failure, jobsBeforeManual) = await TryDailyThenQueueManualAsync();
 
         // Assert
-        Assert.Contains("paused or changed", error.Message);
-        await using var db = new OwnerContexts(factory).CreateDbContext(owner);
-        Assert.Empty(await db.Jobs.ToListAsync());
+        Assert.Contains("paused or changed", Assert.IsType<InvalidOperationException>(failure).Message);
+        Assert.Equal(0, jobsBeforeManual);
+        await using var db = await factory.CreateDbContextAsync();
+        var manual = await db.Jobs.IgnoreQueryFilters().SingleAsync();
+        Assert.Equal((owner, TodayPaperJobKinds.CurateTodayPaper), (manual.OwnerId, manual.Kind));
+
+        async Task<(Exception? Failure, int JobsBeforeManual)> TryDailyThenQueueManualAsync()
+        {
+            await Scheduler(services).RunOnceAsync(default);
+            var failure = await Record.ExceptionAsync(() => curations.QueueDailyAsync(user, Pacific, EditionDate, default));
+            await using var before = await factory.CreateDbContextAsync();
+            var jobsBeforeManual = await before.Jobs.IgnoreQueryFilters().CountAsync();
+            await curations.QueueAsync(user, Pacific, default);
+            return (failure, jobsBeforeManual);
+        }
     }
 
     private static async Task<ServiceProvider> CreateServicesAsync(PostgresTestDatabase database, FakeTimeProvider clock)
