@@ -3,6 +3,8 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using TayOs.Accounts;
+using TayOs.Calendar;
+using TayOs.Home;
 using TayOs.Services;
 using TayOs.Tasks;
 using TayOs.Testing.Fakes;
@@ -205,13 +207,35 @@ public sealed class HomeAssistantTaskReaderTests
         Assert.Null(account.Features.Get<ITaskWriteFeature>());
     }
 
+    [Theory]
+    [InlineData(true, CalendarAccountAccess.ReadId)]
+    [InlineData(true, HomeAccountAccess.ReadId)]
+    [InlineData(false, TasksAccountAccess.ReadId)]
+    public async Task WithTheHostSocketTheTaskReaderStillNeedsTheTasksGrantAndThisProvidersAccount(bool ownRow, string area)
+    {
+        // Arrange
+        await using var host = CreateHost();
+        var fake = new FakeServer();
+        var socket = new FakeRegistry("todo.shopping");
+
+        // Act
+        var account = await BindAsync(host, fake, socket, new(area), ownRow);
+
+        // Assert
+        Assert.Null(account.Features.Get<ITaskReadFeature>());
+        Assert.Null(account.Features.Get<ITaskWriteFeature>());
+        Assert.Empty(socket.Opened);
+        Assert.Empty(fake.Requests);
+    }
+
     private static ProviderAccountTestHost CreateHost() => new(tayOs => tayOs.AddHomeAssistant());
 
-    private static async Task<IConnectedAccount> BindAsync(ProviderAccountTestHost host, FakeServer fake, FakeRegistry? socket)
+    private static async Task<IConnectedAccount> BindAsync(ProviderAccountTestHost host, FakeServer fake, FakeRegistry? socket,
+        ConnectedAccountAccess? access = null, bool ownRow = true)
     {
         var credential = new ServerAccountCredential(new Uri(Server), "Bearer synthetic-token");
         return await host.BindCredentialAsync(ProviderId, new("instance", "Home Assistant"), credential, fake.Client(credential),
-            TasksAccountAccess.Read, socket: socket);
+            access ?? TasksAccountAccess.Read, matchingProvider: ownRow, socket: socket);
     }
 
     /// <summary>A scripted Home Assistant WebSocket that answers the login and one registry command.</summary>
