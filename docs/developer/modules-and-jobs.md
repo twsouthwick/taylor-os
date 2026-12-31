@@ -329,7 +329,8 @@ An account whose provider declares nothing is `AccountDataUse.Unrestricted`.
   edition drops sensitive stories, `Never` stories and stories whose account no longer resolves, and stamps
   `ExpiresAt` from the account's maximum cache age. Enrichment can mark a story sensitive but can't clear the mark. The
   curation expires with the earliest-expiring story Copilot saw. Readers of the saved edition hide expired stories and
-  show an expired curation's edition as uncurated.
+  show an expired curation's edition as uncurated. `/today/paper` and the Today edition block keep one `TimeProvider`
+  timer for the edition's `NextExpiresAt`, reread when it fires and dispose it with the component.
 
 ### Image results
 

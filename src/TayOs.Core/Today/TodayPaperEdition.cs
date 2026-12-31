@@ -14,6 +14,11 @@ public sealed record TodayPaperEdition(DateTimeOffset PreparedAt, TimeZoneInfo Z
 
     public IReadOnlyList<PaperMastheadContent> Masthead { get; init; } = [];
 
+    /// <summary>When the next saved story or the curation expires, or null when nothing in the edition expires.</summary>
+    [JsonIgnore]
+    public DateTimeOffset? NextExpiresAt => Sections.SelectMany(section => section.Content.Items).Append(Lead)
+        .Select(story => story?.ExpiresAt).Append(Curation?.ExpiresAt).Min();
+
     public static TodayPaperEdition FromSections(DateTimeOffset preparedAt, TimeZoneInfo zone, string? zoneNotice,
         IReadOnlyList<PaperEditionSection> sections, PaperStory? lead) =>
         new(preparedAt, zone, zoneNotice, sections, lead);
