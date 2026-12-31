@@ -7,6 +7,8 @@ using TayOs.Home;
 using TayOs.Provider.Google;
 using TayOs.Provider.Ibi511;
 using TayOs.Provider.Ics;
+using TayOs.Provider.Immich;
+using TayOs.Photos;
 using TayOs.Models;
 using TayOs.Provider.Rss;
 using TayOs.Provider.Microsoft;
@@ -45,6 +47,7 @@ internal static class DashboardHost
             .AddMicrosoft()
             .AddGoogle()
             .AddIcs()
+            .AddImmich()
             .AddCalDav()
             .AddHomeAssistant()
             .AddRss()
@@ -59,7 +62,7 @@ internal static class DashboardHost
             .AddTripCheck()
             .AddTestProvider();
 
-        builder.TayOs.AddNews().AddCalendar().AddMail().AddWeather().AddTraffic().AddMountains().AddTasks().AddToday().AddAgents().AddHome();
+        builder.TayOs.AddNews().AddCalendar().AddMail().AddWeather().AddTraffic().AddMountains().AddTasks().AddToday().AddAgents().AddHome().AddPhotos();
 
         var app = builder.Build();
         app.UseDashboard();

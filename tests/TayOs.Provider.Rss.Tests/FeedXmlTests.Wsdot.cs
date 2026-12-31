@@ -12,18 +12,39 @@ public sealed partial class FeedXmlTests
     [Fact]
     public void AddRssRegistersWsdotOnceAlongsideOtherHelpers()
     {
+        // Arrange
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
         builder.TayOs.AddFeedSourceHelper<AnotherSourceHelper>().AddRss().AddRss();
         using var services = builder.Services.BuildServiceProvider();
         using var scope = services.CreateScope();
 
+        // Act
         var helpers = scope.ServiceProvider.GetServices<IFeedSourceHelper>().ToArray();
+
+        // Assert
         var wsdot = Assert.Single(helpers, helper => helper.Id == "wsdot-news");
         Assert.Equal("WSDOT news", wsdot.Title);
         Assert.Contains("WSDOT", wsdot.Prompt);
         Assert.Equal("https://wsdot.wa.gov/", wsdot.Placeholder);
-        Assert.Same(wsdot, Assert.Single(helpers.InDisplayOrder(), helper => helper.Id == "wsdot-news"));
-        Assert.IsType<AnotherSourceHelper>(helpers.InDisplayOrder()[0]);
+    }
+
+    [Fact]
+    public void WsdotAppearsInDisplayOrderAfterAnEarlierHelper()
+    {
+        // Arrange
+        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
+        builder.TayOs.AddFeedSourceHelper<AnotherSourceHelper>().AddRss().AddRss();
+        using var services = builder.Services.BuildServiceProvider();
+        using var scope = services.CreateScope();
+        var helpers = scope.ServiceProvider.GetServices<IFeedSourceHelper>().ToArray();
+        var wsdot = Assert.Single(helpers, helper => helper.Id == "wsdot-news");
+
+        // Act
+        var ordered = helpers.InDisplayOrder();
+
+        // Assert
+        Assert.Same(wsdot, Assert.Single(ordered, helper => helper.Id == "wsdot-news"));
+        Assert.IsType<AnotherSourceHelper>(ordered[0]);
     }
 
     [Theory]
@@ -33,11 +54,17 @@ public sealed partial class FeedXmlTests
     [InlineData("  HTTPS://WSDOT.WA.GOV  ")]
     public async Task WsdotFindsTheOfficialFeedWithoutReadingPages(string input)
     {
-        var resolution = await ResolveWsdotAsync(input);
+        // Arrange
+        var pages = new NoWsdotPages();
 
+        // Act
+        var resolution = await ResolveWsdotAsync(input, pages);
+
+        // Assert
         Assert.Null(resolution.Failure);
         Assert.Equal(new FeedSourceCandidate(new Uri("https://wsdot.wa.gov/rss.xml"), "WSDOT news"),
             Assert.Single(resolution.Candidates));
+        Assert.Equal(0, pages.Reads);
     }
 
     [Theory]
@@ -48,15 +75,23 @@ public sealed partial class FeedXmlTests
     [InlineData("http://wsdot.wa.gov/")]
     public async Task WsdotRejectsUnrelatedInputWithACorrectionWithoutReadingPages(string input)
     {
-        var resolution = await ResolveWsdotAsync(input);
+        // Arrange
+        var pages = new NoWsdotPages();
 
+        // Act
+        var resolution = await ResolveWsdotAsync(input, pages);
+
+        // Assert
         Assert.Empty(resolution.Candidates);
         Assert.Contains("Type WSDOT or paste https://wsdot.wa.gov/", resolution.Failure);
+        Assert.Equal(0, pages.Reads);
     }
 
     [Fact]
     public async Task OrdinaryRssIngestionKeepsTheWsdotPressReleaseLink()
     {
+        // Arrange
+        var feedUrl = new Uri("https://wsdot.wa.gov/rss.xml");
         const string article = "https://wsdot.wa.gov/about/news/2026/weekend-bridge-maintenance-planned";
         var fixture = $"""
             <rss version="2.0">
@@ -74,29 +109,24 @@ public sealed partial class FeedXmlTests
               </channel>
             </rss>
             """;
-        var candidate = Assert.Single((await ResolveWsdotAsync("WSDOT")).Candidates);
-
+        // Act
         var result = await ReadAsync<IFeedEntriesFeature, FeedRead<FeedItem, FeedMetadata>>(
-            FeedSourceKind.Feed, Xml(fixture), null, feature => feature.ReadAsync(default), candidate.Url);
+            FeedSourceKind.Feed, Xml(fixture), null, feature => feature.ReadAsync(default), feedUrl);
 
+        // Assert
         var item = Assert.Single(result.Entries!);
         Assert.Equal("Weekend bridge maintenance planned", item.Title);
         Assert.Equal(article, item.Url);
     }
 
-    private static async Task<FeedSourceResolution> ResolveWsdotAsync(string input)
+    private static async Task<FeedSourceResolution> ResolveWsdotAsync(string input, NoWsdotPages pages)
     {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
         builder.TayOs.AddRss();
         using var services = builder.Services.BuildServiceProvider();
         using var scope = services.CreateScope();
         var helper = Assert.Single(scope.ServiceProvider.GetServices<IFeedSourceHelper>(), helper => helper.Id == "wsdot-news");
-        var pages = new NoWsdotPages();
-
-        var result = await helper.ResolveAsync(input, pages, default);
-
-        Assert.Equal(0, pages.Reads);
-        return result;
+        return await helper.ResolveAsync(input, pages, default);
     }
 
     private sealed class NoWsdotPages : IFeedSourcePageReader

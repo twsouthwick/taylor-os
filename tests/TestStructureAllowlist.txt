@@ -88,11 +88,6 @@ TayOs.Panes.Tests/Weather/WeatherTodayCardTests.cs
 TayOs.Panes.Tests/Workstreams/JobComponentTests.cs
 TayOs.Panes.Tests/Workstreams/JobLogStateTests.cs
 TayOs.Panes.Tests/Workstreams/TasksTabTests.cs
-TayOs.Provider.Rss.Tests/FeedXmlTests.Rss.cs
-TayOs.Provider.Rss.Tests/FeedXmlTests.Wsdot.cs
-TayOs.Provider.Rss.Tests/FeedXmlTests.YouTube.cs
-TayOs.Provider.Rss.Tests/FeedXmlTests.cs
-TayOs.Provider.Rss.Tests/SiteSourceHelperTests.cs
 TayOs.Today.Tests/TodayPaperCurationTests.cs
 TayOs.Today.Tests/TodayPaperScheduleTests.cs
 TayOs.Traffic.Tests/DriveBCCameraTests.cs

@@ -12,11 +12,16 @@ public sealed class SiteSourceHelperTests
     [Fact]
     public void AddRssRegistersTheSiteHelpersInDisplayOrder()
     {
-        var ids = Helpers().Select(helper => helper.Id).ToArray();
+        // Arrange
 
+        // Act
+        var helpers = Helpers();
+
+        // Assert
+        var ids = helpers.Select(helper => helper.Id);
         Assert.Equal(["hacker-news", "github", "mastodon", "bluesky"],
             ids.Where(id => id is "hacker-news" or "github" or "mastodon" or "bluesky"));
-        Assert.All(Helpers(), helper =>
+        Assert.All(helpers, helper =>
         {
             Assert.False(string.IsNullOrWhiteSpace(helper.Title));
             Assert.False(string.IsNullOrWhiteSpace(helper.Prompt));
@@ -29,9 +34,19 @@ public sealed class SiteSourceHelperTests
     [InlineData("news.ycombinator.com")]
     [InlineData("https://news.ycombinator.com/")]
     [InlineData("https://news.ycombinator.com/news?p=2")]
-    public async Task HackerNewsMapsTheFrontPageToItsFeed(string input) =>
+    public async Task HackerNewsMapsTheFrontPageToItsFeed(string input)
+    {
+        // Arrange
+        var helper = Helper("hacker-news");
+        var pages = new NoPages();
+
+        // Act
+        var resolution = await helper.ResolveAsync(input, pages, default);
+
+        // Assert
         Assert.Equal([new(new Uri("https://news.ycombinator.com/rss"), "Hacker News front page")],
-            await ResolveAsync("hacker-news", input));
+            AssertResolvedWithoutReadingPages(resolution, pages));
+    }
 
     [Theory]
     [InlineData("dotnet/runtime", "dotnet", "runtime")]
@@ -42,15 +57,21 @@ public sealed class SiteSourceHelperTests
     [InlineData("https://www.github.com/a-b/x.y_z", "a-b", "x.y_z")]
     public async Task GitHubMapsARepositoryToItsReleaseTagAndCommitFeeds(string input, string owner, string repo)
     {
-        var candidates = await ResolveAsync("github", input);
-
+        // Arrange
+        var helper = Helper("github");
+        var pages = new NoPages();
         var root = $"https://github.com/{owner}/{repo}";
+
+        // Act
+        var resolution = await helper.ResolveAsync(input, pages, default);
+
+        // Assert
         Assert.Equal(
         [
             new(new Uri($"{root}/releases.atom"), $"{owner}/{repo} releases"),
             new(new Uri($"{root}/tags.atom"), $"{owner}/{repo} tags"),
             new(new Uri($"{root}/commits.atom"), $"{owner}/{repo} commits on the default branch"),
-        ], candidates);
+        ], AssertResolvedWithoutReadingPages(resolution, pages));
     }
 
     [Theory]
@@ -60,9 +81,19 @@ public sealed class SiteSourceHelperTests
     [InlineData("https://hachyderm.io/@bob/112233", "bob", "hachyderm.io")]
     [InlineData("https://mastodon.social/users/carol", "carol", "mastodon.social")]
     [InlineData("https://mastodon.social/@dave@fosstodon.org", "dave", "fosstodon.org")]
-    public async Task MastodonMapsAProfileToItsHomeServerFeed(string input, string user, string server) =>
+    public async Task MastodonMapsAProfileToItsHomeServerFeed(string input, string user, string server)
+    {
+        // Arrange
+        var helper = Helper("mastodon");
+        var pages = new NoPages();
+
+        // Act
+        var resolution = await helper.ResolveAsync(input, pages, default);
+
+        // Assert
         Assert.Equal([new(new Uri($"https://{server}/@{user}.rss"), $"@{user}@{server} on Mastodon")],
-            await ResolveAsync("mastodon", input));
+            AssertResolvedWithoutReadingPages(resolution, pages));
+    }
 
     [Theory]
     [InlineData("alice.bsky.social", "alice.bsky.social", "@alice.bsky.social")]
@@ -72,9 +103,19 @@ public sealed class SiteSourceHelperTests
     [InlineData("https://bsky.app/profile/alice.bsky.social/post/3abc", "alice.bsky.social", "@alice.bsky.social")]
     [InlineData("https://bsky.app/profile/did:plc:abcdefghijklmnopqrstuvwx", "did:plc:abcdefghijklmnopqrstuvwx", "did:plc:abcdefghijklmnopqrstuvwx")]
     [InlineData("did:web:example.com", "did:web:example.com", "did:web:example.com")]
-    public async Task BlueskyMapsAProfileToItsFeed(string input, string actor, string name) =>
+    public async Task BlueskyMapsAProfileToItsFeed(string input, string actor, string name)
+    {
+        // Arrange
+        var helper = Helper("bluesky");
+        var pages = new NoPages();
+
+        // Act
+        var resolution = await helper.ResolveAsync(input, pages, default);
+
+        // Assert
         Assert.Equal([new(new Uri($"https://bsky.app/profile/{actor}/rss"), $"{name} on Bluesky")],
-            await ResolveAsync("bluesky", input));
+            AssertResolvedWithoutReadingPages(resolution, pages));
+    }
 
     [Theory]
     [InlineData("hacker-news", "https://news.ycombinator.com/newest", "only for its front page")]
@@ -112,19 +153,21 @@ public sealed class SiteSourceHelperTests
     [InlineData("mastodon", "@alice@server.1example", "server name isn't valid")]
     public async Task InvalidInputGetsASpecificMessageAndNoCandidates(string helperId, string input, string message)
     {
+        // Arrange
+        var helper = Helper(helperId);
         var pages = new NoPages();
 
-        var resolution = await Helper(helperId).ResolveAsync(input, pages, default);
+        // Act
+        var resolution = await helper.ResolveAsync(input, pages, default);
 
+        // Assert
         Assert.Empty(resolution.Candidates);
         Assert.Contains(message, resolution.Failure, StringComparison.Ordinal);
         Assert.Equal(0, pages.Reads);
     }
 
-    private static async Task<IReadOnlyList<FeedSourceCandidate>> ResolveAsync(string helperId, string input)
+    private static IReadOnlyList<FeedSourceCandidate> AssertResolvedWithoutReadingPages(FeedSourceResolution resolution, NoPages pages)
     {
-        var pages = new NoPages();
-        var resolution = await Helper(helperId).ResolveAsync(input, pages, default);
         Assert.Null(resolution.Failure);
         Assert.Equal(0, pages.Reads);
         Assert.All(resolution.Candidates, candidate => Assert.Equal(Uri.UriSchemeHttps, candidate.Url.Scheme));
