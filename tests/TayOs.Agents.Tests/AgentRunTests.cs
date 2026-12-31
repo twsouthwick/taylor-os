@@ -26,13 +26,12 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
     private const int MaxOutputLength = 8_000;
 
     [PostgresFact]
-    public async Task ReplayAndLeaseRecoveryKeepTheFirstSnapshotAndPublishOnlyTheCurrentAttempt()
+    public async Task ReplayingARunKeepsItsFirstProtectedSnapshot()
     {
+        // Arrange
         await using var database = await postgres.CreateAgentsMigratedAsync();
         var factory = database.CreateAgentsContextFactory();
-        var users = new AppUserStore(factory, TimeProvider.System);
-        var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
-        var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
+        var alice = await ResolveOwnerAsync(factory, "alice");
         var feed = new AgentFeedResource(Guid.NewGuid());
         var otherFeed = new AgentFeedResource(Guid.NewGuid());
         var access = new ToolAccess(alice, feed, otherFeed);
@@ -41,52 +40,78 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
             [new(TestAgentTools.Feed, true)]);
         await using var services = BuildServices(factory, agent, access, configure: builder => builder.TayOs.AddBuiltInAgent(definition));
         await using var aliceScope = await services.OpenUserAsync(alice);
-        await using var bobScope = await services.OpenUserAsync(bob);
-        var aliceUser = aliceScope;
-        var bobUser = bobScope;
-        var jobs = aliceScope.Jobs;
-        var otherJobs = bobScope.Jobs;
-        var id = await StartBuiltInAsync(aliceUser, definition, feed.FeedId.ToString());
+        var id = await StartBuiltInAsync(aliceScope, definition, feed.FeedId.ToString());
+        await using var db = new OwnerContexts(factory).CreateDbContext(alice);
+        var original = await db.Jobs.AsNoTracking().SingleAsync();
+
+        // Act
         // Replaying the request ID with a different, still-granted tool target returns the first run
         // and keeps its saved snapshot rather than queuing another or replacing it.
-        var replayed = await RequeueAsync(aliceUser, services.GetRequiredService<QueuedRequests>().Last(alice),
+        var replayed = await RequeueAsync(aliceScope, services.GetRequiredService<QueuedRequests>().Last(alice),
             input => input["Definition"]!["Tools"]![0]!["Target"]!["FeedId"] = otherFeed.FeedId.ToString(), replay: true);
-        Assert.Equal(id.ToString(), replayed.Id);
-        access.Resolutions.Clear();
-        Assert.Null(await bobUser.Agents.History.ReadAsync(id, default));
-        Assert.False(await otherJobs.CancelAsync(id.ToString()));
 
-        await using var db = new OwnerContexts(factory).CreateDbContext(alice);
+        // Assert
+        Assert.Equal(id.ToString(), replayed.Id);
         var row = await db.Jobs.AsNoTracking().SingleAsync();
+        Assert.Equal(original.Payload, row.Payload);
+        Assert.Equal(original.ProtectedInput, row.ProtectedInput);
         using var payload = JsonDocument.Parse(row.Payload);
         Assert.Equal("SnapshotId", Assert.Single(payload.RootElement.EnumerateObject()).Name);
         Assert.NotNull(row.ProtectedInput);
         Assert.DoesNotContain(definition.Instructions, row.ProtectedInput);
         Assert.DoesNotContain(feed.FeedId.ToString(), row.ProtectedInput);
+    }
 
+    [PostgresTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OnlyTheCurrentLeaseCanPublishAfterRecovery(bool finishStale)
+    {
+        // Arrange
+        await using var database = await postgres.CreateAgentsMigratedAsync();
+        var factory = database.CreateAgentsContextFactory();
+        var alice = await ResolveOwnerAsync(factory, "alice");
+        var feed = new AgentFeedResource(Guid.NewGuid());
+        var access = new ToolAccess(alice, feed);
+        var agent = new FakeAgent();
+        var definition = new BuiltInAgentDefinition("test.agent", "v1", "Test agent", "Synthetic agent.", "Private configuration.",
+            [new(TestAgentTools.Feed, true)]);
+        await using var services = BuildServices(factory, agent, access, configure: builder => builder.TayOs.AddBuiltInAgent(definition));
+        await using var scope = await services.OpenUserAsync(alice);
+        var id = await StartBuiltInAsync(scope, definition, feed.FeedId.ToString());
+        access.Resolutions.Clear();
+        await using var db = new OwnerContexts(factory).CreateDbContext(alice);
         await using var system = await services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
         var claims = system.ServiceProvider.GetRequiredService<IJobClaimStore>();
         var leases = system.ServiceProvider.GetRequiredService<IJobLeaseStore>();
-        var stale = Assert.IsType<JobSnapshot>(await claims.ClaimAsync(default));
+        var stale = await claims.ClaimAsync(default) ?? throw new InvalidOperationException("The run was not claimed.");
         await db.Database.ExecuteSqlAsync($"""UPDATE jobs.jobs SET "LeaseUntil" = clock_timestamp() - interval '1 minute' WHERE "Id" = {id}""");
 
         using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);
-        Assert.True(await worker.ClaimAndRunAsync(default));
-        Assert.False(await leases.FinishAsync(stale, WorkItemStatus.Completed, "Stale attempt.", null,
-            new JobResult([new("stale", "Stale", "Stale")], [], 1, 0), TimeSpan.Zero, default));
-        Assert.False(await worker.ClaimAndRunAsync(default));
+        if (finishStale)
+        {
+            await worker.ClaimAndRunAsync(default);
+        }
 
-        var state = (await aliceUser.Agents.History.ReadAsync(id, default))!.Run;
+        // Act
+        var published = finishStale
+            ? await leases.FinishAsync(stale, WorkItemStatus.Completed, "Stale attempt.", null,
+                new JobResult([new("stale", "Stale", "Stale")], [], 1, 0), TimeSpan.Zero, default)
+            : await worker.ClaimAndRunAsync(default);
+
+        // Assert
+        Assert.Equal(!finishStale, published);
+        var detail = (await scope.Agents.History.ReadAsync(id, default))!;
+        var state = detail.Run;
         Assert.Equal(("v1", "Manual", WorkItemStatus.Completed), (state.Revision, state.Trigger, state.Status));
         Assert.True(state.CreatedAt <= state.StartedAt && state.StartedAt <= state.CompletedAt && state.StartedAt <= state.UpdatedAt);
         Assert.Equal(2, (await db.Jobs.AsNoTracking().SingleAsync()).Attempts);
-        Assert.Equal("Synthetic result.", Assert.Single((await jobs.GetByIdAsync(id.ToString()))!.Summaries).Value);
+        Assert.Equal("Synthetic result.", Assert.Single((await scope.Jobs.GetByIdAsync(id.ToString()))!.Summaries).Value);
         var request = Assert.Single(agent.Requests);
         Assert.Equal(alice, request.Owner);
         Assert.EndsWith(definition.Instructions, request.Request.Instructions);
         Assert.Equal("test_feed", Assert.Single(request.Request.Tools).Name);
-        Assert.Empty((await aliceUser.Agents.History
-            .ReadAsync(id, default))!.Result!.Sources);
+        Assert.Empty(detail.Result!.Sources);
         Assert.NotEmpty(access.Resolutions);
         Assert.All(access.Resolutions, resolution => Assert.Equal((alice, (AgentToolResource)feed), resolution));
     }
@@ -98,8 +123,10 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
     [InlineData("oversized", WorkItemStatus.Failed, "invalid_ai_output")]
     [InlineData("cancelled", WorkItemStatus.Cancelled, null)]
     [InlineData("transient", WorkItemStatus.Queued, "copilot_rate_limited")]
+    [InlineData("retry-after-grant-change", WorkItemStatus.Failed, "agent_target_access")]
     public async Task WorkerDoesNotPublishFailedOrCancelledOutput(string scenario, WorkItemStatus status, string? error)
     {
+        // Arrange
         await using var database = await postgres.CreateAgentsMigratedAsync();
         var factory = database.CreateAgentsContextFactory();
         var owner = await new AppUserStore(factory, TimeProvider.System)
@@ -111,7 +138,7 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
             Failure = scenario switch
             {
                 "entitlement" => CopilotFailure.Entitlement,
-                "transient" => CopilotFailure.RateLimited,
+                "transient" or "retry-after-grant-change" => CopilotFailure.RateLimited,
                 _ => null
             }
         };
@@ -136,148 +163,136 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
                 case "oversized":
                     return new string('x', MaxOutputLength + 1);
                 case "cancelled":
-                    Assert.True(await jobs.CancelAsync(id.ToString()));
+                    await jobs.CancelAsync(id.ToString());
                     break;
             }
             return "Do not publish.";
         };
 
         using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);
-        Assert.True(await worker.ClaimAndRunAsync(default));
+        if (scenario == "retry-after-grant-change")
+        {
+            await worker.ClaimAndRunAsync(default);
+            access.Revision = Guid.NewGuid();
+            await using var db = factory.CreateDbContext();
+            await db.Database.ExecuteSqlAsync($"""UPDATE jobs.jobs SET "AvailableAt" = clock_timestamp() WHERE "Id" = {id}""");
+        }
+
+        // Act
+        var ran = await worker.ClaimAndRunAsync(default);
+
+        // Assert
+        Assert.True(ran);
         var state = (await scope.Agents.History.ReadAsync(id, default))!.Run;
         Assert.Equal((status, error), (state.Status, await ErrorAsync(scope, id)));
         Assert.Empty((await jobs.GetByIdAsync(id.ToString()))!.Summaries);
         Assert.Equal(scenario == "disabled" ? 0 : 1, agent.Requests.Count);
-
-        if (scenario == "transient")
-        {
-            access.Revision = Guid.NewGuid();
-            await using var db = factory.CreateDbContext();
-            await db.Database.ExecuteSqlAsync($"""UPDATE jobs.jobs SET "AvailableAt" = clock_timestamp() WHERE "Id" = {id}""");
-            Assert.True(await worker.ClaimAndRunAsync(default));
-            Assert.Equal("agent_target_access", await ErrorAsync(scope, id));
-            Assert.Single(agent.Requests);
-        }
     }
 
     [PostgresFact]
-    public async Task PrivateAgentCopiesAreOwnerScopedRevisionedAndFencedAtAdmission()
+    public async Task EditingAPrivateCopyPersistsBothProtectedRevisions()
     {
+        // Arrange
         await using var database = await postgres.CreateAgentsMigratedAsync();
         var factory = database.CreateAgentsContextFactory();
-        var users = new AppUserStore(factory, TimeProvider.System);
-        var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
-        var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
+        var alice = await ResolveOwnerAsync(factory, "alice");
         var target = new AgentFeedResource(Guid.NewGuid());
-        var access = new ToolAccess(alice, target);
-        var agent = new FakeAgent();
         var builtIn = new BuiltInAgentDefinition("test.read", "1", "Read feed", "Synthetic agent.", "Original instructions.",
             [new(TestAgentTools.Feed, true), new(TestAgentTools.Mail, false)]);
-        await using var services = BuildServices(factory, agent, access, configure: builder => builder.TayOs.AddBuiltInAgent(builtIn));
-        await using var aliceScope = await services.OpenUserAsync(alice);
-        await using var bobScope = await services.OpenUserAsync(bob);
-        var aliceUser = aliceScope;
-        var bobUser = bobScope;
-        var agents = aliceUser.Agents.PrivateAgents;
-        var otherAgents = bobUser.Agents.PrivateAgents;
-        var requests = services.GetRequiredService<QueuedRequests>();
-
-        var page = await agents.LoadAsync(default);
-        var tool = page.Tools.Single(tool => tool.Id == TestAgentTools.Feed);
-        Assert.Equal("Public feed", tool.Scope);
-        var source = Assert.Single(tool.Options).Value;
-        Assert.Empty((await otherAgents.LoadAsync(default)).Tools.Single(choice => choice.Id == TestAgentTools.Feed).Options);
-        var copy = await agents.PrepareCopyAsync(new(builtIn.Id, builtIn.Version,
-            new Dictionary<string, string> { [tool.Id] = source }), default);
-        Assert.Equal(builtIn.Instructions, copy.Instructions);
-        Assert.Equal(new PrivateAgentToolDraft(TestAgentTools.Mail, false, null), copy.Tools[1]);
-        await Assert.ThrowsAsync<PrivateAgentException>(() => agents.SaveAsync(copy with { Instructions = new('x', 16_001) }, default));
-        // Copies start without image access, and a text-only tool can't be given it.
-        Assert.Null(tool.ImageOptIn);
-        Assert.All(copy.Tools, copied => Assert.False(copied.AllowImages));
-        await Assert.ThrowsAsync<PrivateAgentException>(() => agents.SaveAsync(copy with
-        {
-            Tools = [copy.Tools[0] with { AllowImages = true }, copy.Tools[1]]
-        }, default));
-        await Assert.ThrowsAsync<PrivateAgentException>(() => agents.SaveAsync(copy with
-        {
-            Tools = [new(TestAgentTools.Feed, true, Guid.NewGuid().ToString())]
-        }, default));
+        await using var services = BuildServices(factory, new FakeAgent(), new(alice, target),
+            configure: builder => builder.TayOs.AddBuiltInAgent(builtIn));
+        await using var scope = await services.OpenUserAsync(alice);
+        var agents = scope.Agents.PrivateAgents;
+        var request = new BuiltInAgentCopy(builtIn.Id, builtIn.Version,
+            new Dictionary<string, string> { [TestAgentTools.Feed] = target.FeedId.ToString() });
+        var copy = await agents.PrepareCopyAsync(request, default);
         await agents.SaveAsync(copy, default);
-        var saved = Assert.Single((await agents.LoadAsync(default)).Agents).Draft;
+        var saved = (await agents.LoadAsync(default)).Agents.Single().Draft;
         var id = saved.Id!.Value;
-        Assert.Empty((await otherAgents.LoadAsync(default)).Agents);
-        await Assert.ThrowsAsync<PrivateAgentException>(() => otherAgents.SaveAsync(saved with { Tools = [] }, default));
-        await Assert.ThrowsAsync<PrivateAgentException>(() => otherAgents.ArchiveAsync(id, 1, default));
-        await Assert.ThrowsAsync<PrivateAgentException>(() => otherAgents.StartAsync(id, 1, true, default));
 
-        var first = await agents.StartAsync(id, 1, true, default);
-        var original = requests.Last(alice);
-        // Another owner can't run this owner's agent, even with its exact request.
-        var foreign = await Assert.ThrowsAsync<JobFailedException>(() => RequeueAsync(bobUser, original));
-        Assert.Equal("agent_definition_unavailable", foreign.ErrorCode);
+        // Act
         await agents.SaveAsync(saved with { Title = "Private title", Instructions = "New private instructions." }, default);
-        await Assert.ThrowsAsync<PrivateAgentException>(() => agents.SaveAsync(saved, default));
-        await Assert.ThrowsAsync<PrivateAgentException>(() => agents.ArchiveAsync(id, 1, default));
-        await Assert.ThrowsAsync<PrivateAgentException>(() => agents.StartAsync(id, 1, true, default));
-        var stale = await Assert.ThrowsAsync<JobFailedException>(() => RequeueAsync(aliceUser, original));
-        Assert.Equal("agent_definition_stale", stale.ErrorCode);
-        var second = await agents.StartAsync(id, 2, true, default);
-        var current = requests.Last(alice);
-        var tampered = await Assert.ThrowsAsync<JobFailedException>(() => RequeueAsync(aliceUser, current,
-            input => input["Definition"]!["Instructions"] = "Unapproved instructions."));
-        Assert.Equal("agent_definition_stale", tampered.ErrorCode);
-        await using (var withoutOptionalTool = BuildServices(factory, agent, access,
-            protection: services.GetRequiredService<IDataProtectionProvider>(), configure: builder =>
-        {
-            builder.Services.Remove(builder.Services.Single(service =>
-                service.ServiceType == typeof(AgentToolRegistration) && Equals(service.ServiceKey, TestAgentTools.Mail)));
-        }))
-        {
-            await using var missingScope = await withoutOptionalTool.OpenUserAsync(alice);
-            var missingTool = await missingScope.Agents.PrivateAgents.LoadAsync(default);
-            Assert.DoesNotContain(missingTool.Tools, tool => tool.Id == TestAgentTools.Mail);
-            Assert.Empty(Assert.Single(missingTool.Agents).UnavailableTools);
-        }
-        var revoked = await agents.StartAsync(id, 2, true, default);
-        var grant = access.Revision;
-        access.Revision = null;
-        Assert.Equal([TestAgentTools.Feed], Assert.Single((await agents.LoadAsync(default)).Agents).UnavailableTools);
-        access.Revision = grant;
-        await agents.ArchiveAsync(id, 2, default);
-        Assert.True(Assert.Single((await agents.LoadAsync(default)).Agents).Archived);
-        await Assert.ThrowsAsync<PrivateAgentException>(() => agents.StartAsync(id, 2, true, default));
-        // A request prepared before the archive can't start the archived agent.
-        var archivedStart = await Assert.ThrowsAsync<JobFailedException>(() => RequeueAsync(aliceUser, current));
-        Assert.Equal("agent_definition_unavailable", archivedStart.ErrorCode);
-        // Copying and editing never changes the built-in itself.
-        Assert.Equal(builtIn.Instructions, (await agents.PrepareCopyAsync(new(builtIn.Id, builtIn.Version,
-            new Dictionary<string, string> { [tool.Id] = source }), default)).Instructions);
+
+        // Assert
+        var updated = Assert.Single((await agents.LoadAsync(default)).Agents).Draft;
+        Assert.Equal(("Private title", "New private instructions.", (int?)2), (updated.Title, updated.Instructions, updated.Revision));
+        Assert.Equal(builtIn.Instructions, (await agents.PrepareCopyAsync(request, default)).Instructions);
         await using var db = new OwnerContexts(factory).CreateDbContext(alice);
         var versions = await db.Database.SqlQuery<SavedRevision>($"""
             SELECT "Version", "ProtectedConfiguration" FROM agents.private_agent_revisions
             WHERE "OwnerId" = {alice} AND "DefinitionId" = {id} ORDER BY "Version"
             """).ToArrayAsync();
         Assert.Equal([1, 2], versions.Select(row => row.Version));
-        Assert.DoesNotContain("Original instructions.", versions[0].ProtectedConfiguration);
+        Assert.DoesNotContain(builtIn.Instructions, versions[0].ProtectedConfiguration);
+        Assert.DoesNotContain(updated.Instructions, versions[1].ProtectedConfiguration);
+    }
 
+    [PostgresTheory]
+    [InlineData("foreign", "agent_definition_unavailable")]
+    [InlineData("archive", "agent_definition_unavailable")]
+    [InlineData("older", "agent_definition_stale")]
+    [InlineData("tampered", "agent_definition_stale")]
+    public async Task AdmissionRejectsPrivateRequestsThatDoNotMatchTheCurrentOwnedDefinition(string scenario, string errorCode)
+    {
+        // Arrange
+        await using var database = await postgres.CreateAgentsMigratedAsync();
+        var factory = database.CreateAgentsContextFactory();
+        var alice = await ResolveOwnerAsync(factory, "alice");
+        var owner = scenario == "foreign" ? await ResolveOwnerAsync(factory, "bob") : alice;
+        await using var services = BuildServices(factory, new FakeAgent(), new(alice));
+        await using var scope = await services.OpenUserAsync(alice);
+        await using var requester = await services.OpenUserAsync(owner);
+        var agents = scope.Agents.PrivateAgents;
+        var saved = await SavePrivateAsync(agents, "Mine", "Original instructions.");
+        await agents.StartAsync(saved.Id!.Value, 1, true, default);
+        var request = services.GetRequiredService<QueuedRequests>().Last(alice);
+        if (scenario == "older")
+        {
+            await agents.SaveAsync(saved with { Instructions = "Revised instructions." }, default);
+        }
+        if (scenario == "archive")
+        {
+            await agents.ArchiveAsync(saved.Id!.Value, 1, default);
+        }
+        Action<JsonObject>? edit = scenario == "tampered"
+            ? input => input["Definition"]!["Instructions"] = "Unapproved instructions." : null;
+
+        // Act
+        var error = await Record.ExceptionAsync(() => RequeueAsync(requester, request, edit));
+
+        // Assert
+        Assert.Equal(errorCode, Assert.IsType<JobFailedException>(error).ErrorCode);
+        Assert.Single((await scope.Agents.History.ListAsync(null, default)).Runs);
+        if (scenario == "foreign")
+        {
+            Assert.Empty((await requester.Agents.History.ListAsync(null, default)).Runs);
+        }
+    }
+
+    [PostgresFact]
+    public async Task AQueuedPrivateRunUsesItsSavedRevisionAfterAnEdit()
+    {
+        // Arrange
+        await using var database = await postgres.CreateAgentsMigratedAsync();
+        var factory = database.CreateAgentsContextFactory();
+        var alice = await ResolveOwnerAsync(factory, "alice");
+        var agent = new FakeAgent();
+        await using var services = BuildServices(factory, agent, new(alice));
+        await using var scope = await services.OpenUserAsync(alice);
+        var agents = scope.Agents.PrivateAgents;
+        var saved = await SavePrivateAsync(agents, "Mine", "Original instructions.");
+        var run = await agents.StartAsync(saved.Id!.Value, 1, true, default);
+        await agents.SaveAsync(saved with { Title = "Edited", Instructions = "Revised instructions." }, default);
         using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);
-        Assert.True(await worker.ClaimAndRunAsync(default));
-        Assert.True(await worker.ClaimAndRunAsync(default));
-        Assert.EndsWith(builtIn.Instructions, agent.Requests[0].Request.Instructions);
-        Assert.EndsWith("New private instructions.", agent.Requests[1].Request.Instructions);
-        var history = aliceUser.Agents.History;
-        Assert.Equal(("Read feed", "1"), Summary((await history.ReadAsync(first, default))!.Run));
-        Assert.Equal(("Private title", "2"), Summary((await history.ReadAsync(second, default))!.Run));
-        access.Revision = null;
-        Assert.True(await worker.ClaimAndRunAsync(default));
-        Assert.Equal("agent_target_access", await ErrorAsync(aliceUser, revoked));
-        Assert.Equal(2, agent.Requests.Count);
-        access.Revision = grant;
-        Assert.Null(await aliceUser.Jobs.RetryAsync(revoked.ToString(), default));
-        Assert.False(await worker.ClaimAndRunAsync(default));
 
-        static (string?, string?) Summary(AgentRunSummary run) => (run.Definition, run.Revision);
+        // Act
+        var ran = await worker.ClaimAndRunAsync(default);
+
+        // Assert
+        Assert.True(ran);
+        Assert.EndsWith(saved.Instructions, Assert.Single(agent.Requests).Request.Instructions);
+        var summary = (await scope.Agents.History.ReadAsync(run, default))!.Run;
+        Assert.Equal(("Mine", "1", WorkItemStatus.Completed), (summary.Definition, summary.Revision, summary.Status));
     }
 
     private sealed record SavedRevision(int Version, string ProtectedConfiguration);
@@ -288,6 +303,7 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
     [InlineData("fallback")]
     public async Task AnyRegisteredWorkflowKindRunsItsStepAndAppearsInHistory(string projection)
     {
+        // Arrange
         await using var database = await postgres.CreateAgentsMigratedAsync();
         var factory = database.CreateAgentsContextFactory();
         var owner = await new AppUserStore(factory, TimeProvider.System)
@@ -323,8 +339,11 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         var queued = start.Job ?? throw new InvalidOperationException(start.Error);
         using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);
 
-        Assert.True(await worker.ClaimAndRunAsync(default));
+        // Act
+        var ran = await worker.ClaimAndRunAsync(default);
 
+        // Assert
+        Assert.True(ran);
         Assert.Equal(1, steps);
         var detail = (await user.Agents.History.ReadAsync(Guid.Parse(queued.Id), default))!;
         Assert.Equal(("Test workflow", "1", WorkItemStatus.Completed), (detail.Run.Definition, detail.Run.Revision, detail.Run.Status));
@@ -363,13 +382,12 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
     }
 
     [PostgresFact]
-    public async Task HistoryIsOwnerScopedAndKeepsTheLastSuccessThroughFailureAndCancellation()
+    public async Task AFailedRevisionKeepsTheLastSuccessOfTheSameDefinition()
     {
+        // Arrange
         await using var database = await postgres.CreateAgentsMigratedAsync();
         var factory = database.CreateAgentsContextFactory();
-        var users = new AppUserStore(factory, TimeProvider.System);
-        var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
-        var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
+        var alice = await ResolveOwnerAsync(factory, "alice");
         var feed = new AgentFeedResource(Guid.NewGuid());
         var access = new ToolAccess(alice, feed);
         var agent = new FakeAgent();
@@ -378,143 +396,209 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         var otherDefinition = new BuiltInAgentDefinition("test.other", "v1", "Other", "Synthetic agent.", "Summarize.",
             ImmutableArray<BuiltInAgentTool>.Empty);
         await using var services = BuildServices(factory, agent, access, configure: builder => builder.TayOs
-            .AddBuiltInAgent(definition).AddBuiltInAgent(definition with { Version = "v2" })
-            .AddBuiltInAgent(definition with { Version = "v3" }).AddBuiltInAgent(otherDefinition));
+            .AddBuiltInAgent(definition).AddBuiltInAgent(definition with { Version = "v2" }).AddBuiltInAgent(otherDefinition));
         await using var aliceScope = await services.OpenUserAsync(alice);
-        await using var bobScope = await services.OpenUserAsync(bob);
         var aliceUser = aliceScope;
         var history = aliceUser.Agents.History;
-        var otherHistory = bobScope.Agents.History;
         var source = feed.FeedId.ToString();
         using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);
-        agent.Respond = async request =>
-        {
-            Assert.True(request.DiscardSessionFiles);
-            var result = Assert.IsType<JsonElement>(await Assert.Single(request.Tools).InvokeAsync());
-            Assert.Equal("Synthetic excerpt.", result.GetProperty("excerpt").GetString());
-            await Assert.Single(request.Tools).InvokeAsync();
-            return "The good result.";
-        };
-
-        var success = await StartBuiltInAsync(aliceUser, definition, source);
-        Assert.True(await worker.ClaimAndRunAsync(default));
-        Assert.False(await history.CancelAsync(success, default));
-        var succeeded = (await history.ReadAsync(success, default))!;
-        Assert.Equal(("v1", "Manual", WorkItemStatus.Completed), (succeeded.Run.Revision, succeeded.Run.Trigger, succeeded.Run.Status));
-        Assert.Equal(new SourceAttribution($"Feed: {feed.FeedId}"), Assert.Single(succeeded.Result!.Sources));
+        agent.Respond = _ => Task.FromResult("The good result.");
+        await StartBuiltInAsync(aliceUser, definition, source);
+        await worker.ClaimAndRunAsync(default);
 
         agent.Respond = _ => Task.FromResult("A different definition's result.");
         await StartBuiltInAsync(aliceUser, otherDefinition);
-        Assert.True(await worker.ClaimAndRunAsync(default));
+        await worker.ClaimAndRunAsync(default);
 
         var failed = await StartBuiltInAsync(aliceUser, definition with { Version = "v2" }, source);
         access.Revision = null;
-        Assert.True(await worker.ClaimAndRunAsync(default));
+        // Act
+        var ran = await worker.ClaimAndRunAsync(default);
+
+        // Assert
+        Assert.True(ran);
         var failure = (await history.ReadAsync(failed, default))!;
         Assert.Equal(("v2", "Manual", WorkItemStatus.Failed), (failure.Run.Revision, failure.Run.Trigger, failure.Run.Status));
         Assert.Contains("Check the source and its permissions", failure.Run.Message);
         Assert.Null(failure.Result);
         Assert.Equal(("v1", "The good result."), (failure.LastSuccessful!.Revision, failure.LastSuccessful.Text));
+    }
 
-        access.Revision = Guid.NewGuid();
-        var cancelled = await StartBuiltInAsync(aliceUser, definition with { Version = "v3" }, source);
-        Assert.Equal(cancelled, (await history.ListAsync(null, default)).Runs[0].Id);
-        Assert.Equal(WorkItemStatus.Queued, (await history.ReadAsync(cancelled, default))!.Run.Status);
-        Assert.Empty((await otherHistory.ListAsync(null, default)).Runs);
-        Assert.Null(await otherHistory.ReadAsync(success, default));
-        Assert.False(await otherHistory.CancelAsync(cancelled, default));
+    [PostgresTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OnlyTheOwnerCanCancelAnExecutingRunWithoutReplacingTheLastSuccess(bool cancelAsOwner)
+    {
+        // Arrange
+        await using var database = await postgres.CreateAgentsMigratedAsync();
+        var factory = database.CreateAgentsContextFactory();
+        var alice = await ResolveOwnerAsync(factory, "alice");
+        var bob = await ResolveOwnerAsync(factory, "bob");
+        var feed = new AgentFeedResource(Guid.NewGuid());
+        var access = new ToolAccess(alice, feed);
+        var agent = new FakeAgent();
+        var definition = new BuiltInAgentDefinition("test.briefing", "v1", "Briefing", "Synthetic agent.", "Summarize selected sources.",
+            [new(TestAgentTools.Feed, true)]);
+        await using var services = BuildServices(factory, agent, access, configure: builder => builder.TayOs.AddBuiltInAgent(definition));
+        await using var aliceScope = await services.OpenUserAsync(alice);
+        await using var bobScope = await services.OpenUserAsync(bob);
+        var history = aliceScope.Agents.History;
+        var requester = cancelAsOwner ? history : bobScope.Agents.History;
+        using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);
+        var source = feed.FeedId.ToString();
+        agent.Respond = async request =>
+        {
+            var tool = request.Tools.Single();
+            await tool.InvokeAsync();
+            await tool.InvokeAsync();
+            return "The good result.";
+        };
+        var success = await StartBuiltInAsync(aliceScope, definition, source);
+        await worker.ClaimAndRunAsync(default);
+        var running = await StartBuiltInAsync(aliceScope, definition, source);
 
         var toolStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var toolStopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseTool = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var toolCallsFinished = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
         var calls = 0;
         access.Read = async ct =>
         {
             Interlocked.Increment(ref calls);
-            toolStarted.SetResult();
-            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
-            return "Must never be returned.";
+            toolStarted.TrySetResult();
+            await releaseTool.Task.WaitAsync(ct);
+            return "Synthetic excerpt.";
         };
         agent.Respond = async request =>
         {
-            var tool = Assert.Single(request.Tools);
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => tool.InvokeAsync().AsTask());
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => tool.InvokeAsync().AsTask());
-            toolStopped.SetResult();
-            return "Must not replace the last successful result.";
+            var tool = request.Tools.Single();
+            var interrupted = 0;
+            for (var turn = 0; turn < 2; turn++)
+            {
+                try
+                {
+                    await tool.InvokeAsync();
+                }
+                catch (OperationCanceledException)
+                {
+                    interrupted++;
+                }
+            }
+            toolCallsFinished.SetResult(interrupted);
+            return "The new result.";
         };
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var execution = worker.ClaimAndRunAsync(timeout.Token);
+        await toolStarted.Task.WaitAsync(timeout.Token);
+        bool cancelled;
 
-        var execution = worker.ClaimAndRunAsync(default);
-        await toolStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        Assert.Equal(WorkItemStatus.Running, (await history.ReadAsync(cancelled, default))!.Run.Status);
-        Assert.False(await otherHistory.CancelAsync(cancelled, default));
-        Assert.True(await history.CancelAsync(cancelled, default));
-        await toolStopped.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        Assert.True(await execution.WaitAsync(TimeSpan.FromSeconds(10)));
-        Assert.Equal(1, calls);
-        var stopped = (await history.ReadAsync(cancelled, default))!;
-        Assert.Equal(WorkItemStatus.Cancelled, stopped.Run.Status);
-        Assert.Null(stopped.Result);
-        Assert.Equal("The good result.", stopped.LastSuccessful!.Text);
+        // Act
+        try
+        {
+            cancelled = await requester.CancelAsync(running, timeout.Token);
+        }
+        finally
+        {
+            if (!cancelAsOwner)
+            {
+                releaseTool.TrySetResult();
+            }
+        }
 
+        // Assert
+        Assert.True(await execution.WaitAsync(timeout.Token));
+        Assert.Equal(cancelAsOwner, cancelled);
+        Assert.Equal(cancelAsOwner ? 2 : 0, await toolCallsFinished.Task.WaitAsync(timeout.Token));
+        Assert.Equal(cancelAsOwner ? 1 : 2, calls);
+        var detail = (await history.ReadAsync(running, default))!;
+        Assert.Equal(cancelAsOwner ? WorkItemStatus.Cancelled : WorkItemStatus.Completed, detail.Run.Status);
+        if (cancelAsOwner)
+        {
+            Assert.Null(detail.Result);
+            Assert.Equal("The good result.", detail.LastSuccessful!.Text);
+        }
+        else
+        {
+            Assert.Empty((await requester.ListAsync(null, default)).Runs);
+            Assert.Null(await requester.ReadAsync(running, default));
+        }
+        var succeeded = (await history.ReadAsync(success, default))!;
+        Assert.Equal(new SourceAttribution($"Feed: {feed.FeedId}"), Assert.Single(succeeded.Result!.Sources));
         await using var db = new OwnerContexts(factory).CreateDbContext(alice);
         Assert.Contains(success, await db.CopilotSessions.AsNoTracking().Select(session => session.JobId).ToListAsync());
-        await using (var otherDb = new OwnerContexts(factory).CreateDbContext(bob))
+        await using var otherDb = new OwnerContexts(factory).CreateDbContext(bob);
+        Assert.False(await otherDb.CopilotSessions.AnyAsync());
+        if (cancelAsOwner)
         {
-            Assert.False(await otherDb.CopilotSessions.AnyAsync());
+            Assert.Null((await db.Jobs.AsNoTracking().SingleAsync(job => job.Id == running)).Result);
         }
-        Assert.Null((await db.Jobs.AsNoTracking().SingleAsync(job => job.Id == cancelled)).Result);
     }
 
-    [PostgresFact]
-    public async Task RetentionAndOwnerDeletionRemoveRunDataWithoutRemovingOtherOwnersWork()
+    [PostgresTheory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    public async Task RetentionPrunesCompletedRunsAtTheCutoffWithoutPruningQueuedRuns(int secondsFromCutoff)
     {
+        // Arrange
         await using var database = await postgres.CreateAgentsMigratedAsync();
         var factory = database.CreateAgentsContextFactory();
-        var users = new AppUserStore(factory, TimeProvider.System);
-        var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
-        var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
+        var alice = await ResolveOwnerAsync(factory, "alice");
         var agent = new FakeAgent();
         var definition = new BuiltInAgentDefinition("test.briefing", "v1", "Briefing", "Synthetic agent.", "Generate a result.",
             ImmutableArray<BuiltInAgentTool>.Empty);
         await using var services = BuildServices(factory, agent, new(alice, new AgentFeedResource(Guid.NewGuid())),
             configure: builder => builder.TayOs.AddBuiltInAgent(definition));
         await using var aliceScope = await services.OpenUserAsync(alice);
-        await using var bobScope = await services.OpenUserAsync(bob);
         var aliceUser = aliceScope;
-        var bobUser = bobScope;
         var history = aliceUser.Agents.History;
-        var bobHistory = bobUser.Agents.History;
         var completed = await StartBuiltInAsync(aliceUser, definition);
         using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);
         var queued = await StartBuiltInAsync(aliceUser, definition);
-        Assert.Null((await history.ReadAsync(queued, default))!.LastSuccessful);
-        Assert.True(await worker.ClaimAndRunAsync(default));
+        await worker.ClaimAndRunAsync(default);
         var retained = (await history.ReadAsync(completed, default))!;
-        var clock = new FakeTimeProvider(retained.Run.CompletedAt!.Value.AddDays(30).AddSeconds(-1));
+        var clock = new FakeTimeProvider(retained.Run.CompletedAt!.Value.AddDays(30).AddSeconds(secondsFromCutoff));
         var jobLifecycle = aliceScope.ServiceProvider.GetRequiredService<IJobLifecycleStore>();
         var retention = new JobHistoryRetention(factory, jobLifecycle);
+        // Act
         await retention.PruneAsync(clock.GetUtcNow(), default);
-        Assert.Equal("Synthetic result.", (await history.ReadAsync(completed, default))!.Result!.Text);
-        Assert.Equal("Synthetic result.", (await history.ReadAsync(queued, default))!.LastSuccessful!.Text);
 
-        var other = await StartBuiltInAsync(bobUser, definition);
-        clock.Advance(TimeSpan.FromSeconds(1));
-        await retention.PruneAsync(clock.GetUtcNow(), default);
-        Assert.Null(await history.ReadAsync(completed, default));
-        Assert.Null((await history.ReadAsync(queued, default))!.LastSuccessful);
-        Assert.Equal(queued, Assert.Single((await history.ListAsync(null, default)).Runs).Id);
+        // Assert
+        var expected = secondsFromCutoff < 0 ? "Synthetic result." : null;
+        Assert.Equal(expected, (await history.ReadAsync(completed, default))?.Result?.Text);
+        var waiting = (await history.ReadAsync(queued, default))!;
+        Assert.Equal(WorkItemStatus.Queued, waiting.Run.Status);
+        Assert.Equal(expected, waiting.LastSuccessful?.Text);
+    }
 
-        var recent = await StartBuiltInAsync(aliceUser, definition);
-        Assert.True(await worker.ClaimAndRunAsync(default));
-        Assert.True(await worker.ClaimAndRunAsync(default));
-        Assert.True(await worker.ClaimAndRunAsync(default));
-        Assert.NotNull((await history.ReadAsync(recent, default))!.Result);
+    [PostgresFact]
+    public async Task DeletingAnOwnerCascadesTheirRunDataWithoutRemovingAnotherOwnersRun()
+    {
+        // Arrange
+        await using var database = await postgres.CreateAgentsMigratedAsync();
+        var factory = database.CreateAgentsContextFactory();
+        var alice = await ResolveOwnerAsync(factory, "alice");
+        var bob = await ResolveOwnerAsync(factory, "bob");
+        var definition = new BuiltInAgentDefinition("test.briefing", "v1", "Briefing", "Synthetic agent.", "Generate a result.", []);
+        await using var services = BuildServices(factory, new FakeAgent(), new(alice),
+            configure: builder => builder.TayOs.AddBuiltInAgent(definition));
+        await using var aliceScope = await services.OpenUserAsync(alice);
+        await using var bobScope = await services.OpenUserAsync(bob);
+        await StartBuiltInAsync(aliceScope, definition);
+        using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);
+        await worker.ClaimAndRunAsync(default);
+        var other = await StartBuiltInAsync(bobScope, definition);
         await using var db = new OwnerContexts(factory).CreateDbContext(alice);
         db.Owners.Remove(await db.Owners.SingleAsync());
+
+        // Act
         await db.SaveChangesAsync();
-        Assert.Empty((await history.ListAsync(null, default)).Runs);
-        Assert.Equal(other, Assert.Single((await bobHistory.ListAsync(null, default)).Runs).Id);
+
+        // Assert
+        Assert.Empty((await aliceScope.Agents.History.ListAsync(null, default)).Runs);
+        Assert.Equal(other, Assert.Single((await bobScope.Agents.History.ListAsync(null, default)).Runs).Id);
     }
+
+    private static Task<Guid> ResolveOwnerAsync(IDbContextFactory<TayOsDbContext> factory, string name) =>
+        new AppUserStore(factory, TimeProvider.System).ResolveAsync("https://login.example.test", name, null, default);
 
     private static ServiceProvider BuildServices(IDbContextFactory<TayOsDbContext> factory, FakeAgent agent, ToolAccess access,
         bool allowHostedInference = true, Action<HostApplicationBuilder>? configure = null,

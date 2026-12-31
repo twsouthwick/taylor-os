@@ -2,6 +2,7 @@ using TayOs.Models;
 using TayOs.Services;
 using TayOs.Services.Agents;
 using TayOs.Testing.Fakes;
+using TayOs.Testing.Plugin;
 using Xunit;
 
 namespace TayOs.Tests.Unit;
@@ -9,6 +10,57 @@ namespace TayOs.Tests.Unit;
 [Trait("Category", "Unit")]
 public sealed class PrivateAgentTests
 {
+    [Fact]
+    public async Task CopyingABuiltInPreservesItsInstructionsAndToolChoicesWithoutGrantingImages()
+    {
+        // Arrange
+        var owner = Guid.NewGuid();
+        var feed = new AgentFeedResource(Guid.NewGuid());
+        var builtIn = AgentUnitHost.Agent with { Tools = [new(TestAgentTools.Feed, true), new(TestAgentTools.Mail, false)] };
+        var test = new AgentUnitHost { BuiltIns = [builtIn], Sources = new TestSources(owner, feed) };
+        await using var host = test.Build();
+        await using var user = await host.OpenUserAsync(owner);
+        var agents = user.Agents.PrivateAgents;
+        var tool = (await agents.LoadAsync(default)).Tools.Single(choice => choice.Id == TestAgentTools.Feed);
+        var source = tool.Options.Single().Value;
+
+        // Act
+        var copy = await agents.PrepareCopyAsync(new(builtIn.Id, builtIn.Version,
+            new Dictionary<string, string> { [tool.Id] = source }), default);
+
+        // Assert
+        Assert.Equal("Public feed", tool.Scope);
+        Assert.Null(tool.ImageOptIn);
+        Assert.Equal(builtIn.Instructions, copy.Instructions);
+        Assert.Equal([new(TestAgentTools.Feed, true, source), new(TestAgentTools.Mail, false, null)], copy.Tools);
+        Assert.All(copy.Tools, copied => Assert.False(copied.AllowImages));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task APrivateDraftWithOversizedInstructionsOrAnUnavailableSourceIsNotSaved(bool oversized)
+    {
+        // Arrange
+        var owner = Guid.NewGuid();
+        var feed = new AgentFeedResource(Guid.NewGuid());
+        var test = new AgentUnitHost { Sources = new TestSources(owner, feed) };
+        await using var host = test.Build();
+        await using var user = await host.OpenUserAsync(owner);
+        var draft = Draft("Mine") with
+        {
+            Instructions = oversized ? new('x', 16_001) : "Read the feed.",
+            Tools = [new(TestAgentTools.Feed, true, (oversized ? feed.FeedId : Guid.NewGuid()).ToString())]
+        };
+
+        // Act
+        var error = await Record.ExceptionAsync(() => user.Agents.PrivateAgents.SaveAsync(draft, default));
+
+        // Assert
+        Assert.IsType<PrivateAgentException>(error);
+        Assert.Empty((await user.Agents.PrivateAgents.LoadAsync(default)).Agents);
+    }
+
     [Fact]
     public async Task SavingANewPrivateAgentListsItAtItsFirstRevisionAndPublishesTheChange()
     {
