@@ -125,17 +125,18 @@ public sealed class AccountImageCacheTests
         var held = Enumerable.Range(0, AccountImageCache.MaxConcurrentPerAccount)
             .Select(i => cache.GetAsync(Owner, "photos", Revision, new($"held-{i}"), Hold, default)).ToArray();
         var queued = cache.GetAsync(Owner, "photos", Revision, new("queued"), Hold, default);
-        var otherAccount = cache.GetAsync(Owner, "other", Revision, new("free"), _ => Content(Jpeg()), default);
+        var free = await cache.GetAsync(Owner, "other", Revision, new("free"), _ => Content(Jpeg()), default);
+        // The queued fetch may get a released slot while the deadline cancels, so count before it.
+        var startedBeforeDeadline = Volatile.Read(ref started);
 
         // Act
-        var free = await otherAccount;
         clock.Advance(AccountImageCache.Timeout);
         var result = await queued;
 
         // Assert
         Assert.Equal(AccountImageOutcome.Found, free.Outcome);
         Assert.Equal(AccountImageOutcome.Busy, result.Outcome);
-        Assert.Equal(AccountImageCache.MaxConcurrentPerAccount, started);
+        Assert.Equal(AccountImageCache.MaxConcurrentPerAccount, startedBeforeDeadline);
         release.SetResult();
         await Task.WhenAll(held);
     }
