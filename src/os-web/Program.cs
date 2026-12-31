@@ -1,12 +1,17 @@
 using TayOs.Agents;
 using TayOs.Components;
 using TayOs.Data;
+using TayOs.Media;
 using TayOs.Provider.CalDav;
+using TayOs.Provider.GitHub;
 using TayOs.Provider.HomeAssistant;
 using TayOs.Home;
 using TayOs.Provider.Google;
 using TayOs.Provider.Ibi511;
 using TayOs.Provider.Ics;
+using TayOs.Provider.Immich;
+using TayOs.Photos;
+using TayOs.Provider.Jellyfin;
 using TayOs.Models;
 using TayOs.Provider.Rss;
 using TayOs.Provider.Microsoft;
@@ -44,9 +49,12 @@ internal static class DashboardHost
             .AddPostgres()
             .AddMicrosoft()
             .AddGoogle()
+            .AddGitHub()
             .AddIcs()
+            .AddImmich()
             .AddCalDav()
             .AddHomeAssistant()
+            .AddJellyfin()
             .AddRss()
             .AddOpenMeteo()
             .AddNoaa()
@@ -59,7 +67,7 @@ internal static class DashboardHost
             .AddTripCheck()
             .AddTestProvider();
 
-        builder.TayOs.AddNews().AddCalendar().AddMail().AddWeather().AddTraffic().AddMountains().AddTasks().AddToday().AddAgents().AddHome();
+        builder.TayOs.AddNews().AddCalendar().AddMail().AddWeather().AddTraffic().AddMountains().AddTasks().AddToday().AddAgents().AddHome().AddPhotos().AddMedia();
 
         var app = builder.Build();
         app.UseDashboard();

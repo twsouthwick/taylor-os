@@ -21,10 +21,14 @@ public sealed partial class FeedXmlTests
     [InlineData("https://www.youtube.com/watch?v=abcDEF12345&list=PLtaylorOS-demo_playlist01&index=2", PlaylistFeed + "PLtaylorOS-demo_playlist01", "YouTube playlist")]
     public async Task ChannelIdsAndPlaylistsMapToTheirFeedWithoutARequest(string input, string feed, string label)
     {
+        // Arrange
+        var helper = YouTube();
         var pages = new FixturePages(_ => throw new InvalidOperationException("Nothing is read."));
 
-        var resolution = await YouTube().ResolveAsync(input, pages, default);
+        // Act
+        var resolution = await helper.ResolveAsync(input, pages, default);
 
+        // Assert
         Assert.Null(resolution.Failure);
         Assert.Equal(new FeedSourceCandidate(new Uri(feed), label), Assert.Single(resolution.Candidates));
         Assert.Empty(pages.Requests);
@@ -42,32 +46,55 @@ public sealed partial class FeedXmlTests
     public async Task HandlesAndCustomUrlsAreResolvedFromOneChannelPageRead(string input, string page, string fixture,
         string channelId, string label)
     {
-        var pages = new FixturePages(url => new(url, "text/html", Fixture(fixture)));
+        // Arrange
+        var helper = YouTube();
+        var html = Fixture(fixture);
+        var pages = new FixturePages(url => new(url, "text/html", html));
 
-        var resolution = await YouTube().ResolveAsync(input, pages, default);
+        // Act
+        var resolution = await helper.ResolveAsync(input, pages, default);
 
+        // Assert
         Assert.Null(resolution.Failure);
         Assert.Equal(new FeedSourceCandidate(new Uri(ChannelFeed + channelId), label), Assert.Single(resolution.Candidates));
         Assert.Equal([new Uri(page)], pages.Requests);
     }
 
-    [Fact]
-    public async Task AHandleWhoseChannelIdIsntFoundAsksForTheChannelLink()
+    [Theory]
+    [InlineData("consent-page.html", "https://www.youtube.com/@TaylorOSDemo")]
+    [InlineData("channel-page.html", "https://consent.example/")]
+    public async Task AHandleWhoseChannelIdIsntFoundAsksForTheChannelLink(string fixture, string responseUrl)
     {
-        var consent = await YouTube().ResolveAsync("@TaylorOSDemo",
-            new FixturePages(url => new(url, "text/html", Fixture("consent-page.html"))), default);
-        var redirected = await YouTube().ResolveAsync("@TaylorOSDemo",
-            new FixturePages(_ => new(new Uri("https://consent.example/"), "text/html", Fixture("channel-page.html"))), default);
-        var missing = await YouTube().ResolveAsync("@TaylorOSDemo",
-            new FixturePages(_ => throw new FeedInputException("The feed server returned HTTP 404.")), default);
+        // Arrange
+        var helper = YouTube();
+        var response = new FeedSourcePage(new Uri(responseUrl), "text/html", Fixture(fixture));
+        var pages = new FixturePages(_ => response);
 
-        foreach (var resolution in new[] { consent, redirected, missing })
-        {
-            Assert.Empty(resolution.Candidates);
-            Assert.Contains("https://www.youtube.com/channel/UC… link", resolution.Failure);
-        }
-        Assert.StartsWith("The channel ID couldn't be found", consent.Failure);
-        Assert.StartsWith("The channel page couldn't be read: The feed server returned HTTP 404.", missing.Failure);
+        // Act
+        var resolution = await helper.ResolveAsync("@TaylorOSDemo", pages, default);
+
+        // Assert
+        Assert.Empty(resolution.Candidates);
+        Assert.StartsWith("The channel ID couldn't be found", resolution.Failure);
+        Assert.Contains("https://www.youtube.com/channel/UC… link", resolution.Failure);
+    }
+
+    [Theory]
+    [InlineData("The feed server returned HTTP 404.")]
+    [InlineData("The feed response exceeds 1 MiB.")]
+    public async Task AnUnreadableChannelPageReportsTheErrorAndAsksForTheChannelLink(string message)
+    {
+        // Arrange
+        var helper = YouTube();
+        var pages = new FixturePages(_ => throw new FeedInputException(message));
+
+        // Act
+        var resolution = await helper.ResolveAsync("@TaylorOSDemo", pages, default);
+
+        // Assert
+        Assert.Empty(resolution.Candidates);
+        Assert.StartsWith($"The channel page couldn't be read: {message}", resolution.Failure);
+        Assert.Contains("https://www.youtube.com/channel/UC… link", resolution.Failure);
     }
 
     [Theory]
@@ -77,9 +104,14 @@ public sealed partial class FeedXmlTests
     [InlineData("""<script>var d = {"metadata":{"channelMetadataRenderer":{"avatar":{"thumbnails":[{"url":"}"}]},"externalId":"UCtaylorOSdemo1234567890"}}};</script>""")]
     public async Task ChannelIdsAreReadRegardlessOfAttributeOrder(string tag)
     {
-        var resolution = await YouTube().ResolveAsync("@TaylorOSDemo",
-            new FixturePages(url => new(url, "text/html", $"<html><head>{tag}</head></html>")), default);
+        // Arrange
+        var helper = YouTube();
+        var pages = new FixturePages(url => new(url, "text/html", $"<html><head>{tag}</head></html>"));
 
+        // Act
+        var resolution = await helper.ResolveAsync("@TaylorOSDemo", pages, default);
+
+        // Assert
         Assert.Equal(new Uri(ChannelFeed + "UCtaylorOSdemo1234567890"), Assert.Single(resolution.Candidates).Url);
     }
 
@@ -89,9 +121,14 @@ public sealed partial class FeedXmlTests
     [InlineData("""<meta itemprop="author" content="UCotherchannel0000000000">""")]
     public async Task IdsOutsideThePagesOwnChannelDataAreIgnored(string tag)
     {
-        var resolution = await YouTube().ResolveAsync("@TaylorOSDemo",
-            new FixturePages(url => new(url, "text/html", $"<html><head>{tag}</head></html>")), default);
+        // Arrange
+        var helper = YouTube();
+        var pages = new FixturePages(url => new(url, "text/html", $"<html><head>{tag}</head></html>"));
 
+        // Act
+        var resolution = await helper.ResolveAsync("@TaylorOSDemo", pages, default);
+
+        // Assert
         Assert.Empty(resolution.Candidates);
         Assert.StartsWith("The channel ID couldn't be found", resolution.Failure);
     }
@@ -99,16 +136,17 @@ public sealed partial class FeedXmlTests
     [Fact]
     public async Task AnOversizedChannelPageIsNotSearched()
     {
+        // Arrange
+        var helper = YouTube();
         var oversized = new string(' ', 1024 * 1024) + Fixture("channel-page.html");
-        var tooLarge = await YouTube().ResolveAsync("@TaylorOSDemo",
-            new FixturePages(url => new(url, "text/html", oversized)), default);
-        var refused = await YouTube().ResolveAsync("@TaylorOSDemo",
-            new FixturePages(_ => throw new FeedInputException("The feed response exceeds 1 MiB.")), default);
+        var pages = new FixturePages(url => new(url, "text/html", oversized));
 
-        Assert.Empty(tooLarge.Candidates);
-        Assert.StartsWith("The channel ID couldn't be found", tooLarge.Failure);
-        Assert.Empty(refused.Candidates);
-        Assert.StartsWith("The channel page couldn't be read: The feed response exceeds 1 MiB.", refused.Failure);
+        // Act
+        var resolution = await helper.ResolveAsync("@TaylorOSDemo", pages, default);
+
+        // Assert
+        Assert.Empty(resolution.Candidates);
+        Assert.StartsWith("The channel ID couldn't be found", resolution.Failure);
     }
 
     [Theory]
@@ -124,10 +162,14 @@ public sealed partial class FeedXmlTests
     [InlineData("https://www.youtube.com/@a")]
     public async Task OtherHostsAndLinksThatArentAChannelOrPlaylistAreRefusedWithoutARequest(string input)
     {
+        // Arrange
+        var helper = YouTube();
         var pages = new FixturePages(_ => throw new InvalidOperationException("Nothing is read."));
 
-        var resolution = await YouTube().ResolveAsync(input, pages, default);
+        // Act
+        var resolution = await helper.ResolveAsync(input, pages, default);
 
+        // Assert
         Assert.Empty(resolution.Candidates);
         Assert.False(string.IsNullOrWhiteSpace(resolution.Failure));
         Assert.Empty(pages.Requests);
@@ -136,8 +178,13 @@ public sealed partial class FeedXmlTests
     [Fact]
     public async Task AYouTubeFeedIsReadAsAnOrdinaryAtomFeed()
     {
-        var feed = await ReadFeedAsync(Fixture("videos.xml"));
+        // Arrange
+        var xml = Fixture("videos.xml");
 
+        // Act
+        var feed = await ReadFeedAsync(xml);
+
+        // Assert
         Assert.Equal(new FeedMetadata("Taylor OS Demo", "https://www.youtube.com/channel/UCtaylorOSdemo1234567890"), feed.Metadata);
         var item = Assert.Single(feed.Entries!);
         Assert.Equal("Following feeds in Taylor OS", item.Title);
@@ -145,21 +192,24 @@ public sealed partial class FeedXmlTests
         Assert.Equal(DateTimeOffset.Parse("2026-12-20T15:00:00Z"), item.PublishedAtUtc);
     }
 
-    [Fact]
-    public async Task AddRssExemptsOnlyYouTubeFeedAddressesFromRobots()
+    [Theory]
+    [InlineData(ChannelFeed + "UCtaylorOSdemo1234567890", true)]
+    [InlineData(PlaylistFeed + "PLtaylorOS-demo_playlist01", true)]
+    [InlineData("https://www.youtube.com/@handle", false)]
+    public void AddRssExemptsOnlyYouTubeFeedAddressesFromRobots(string address, bool expected)
     {
+        // Arrange
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
         builder.TayOs.AddRss();
         using var services = builder.Services.BuildServiceProvider();
-        var exemptions = services.GetServices<FeedRobotsExemption>().ToArray();
-        var pages = new FixturePages(_ => throw new InvalidOperationException("Nothing is read."));
+        var exemptions = services.GetServices<FeedRobotsExemption>();
+        var url = new Uri(address);
 
-        foreach (var input in new[] { "https://www.youtube.com/channel/UCtaylorOSdemo1234567890", "https://www.youtube.com/playlist?list=PLtaylorOS-demo_playlist01" })
-        {
-            var candidate = Assert.Single((await YouTube().ResolveAsync(input, pages, default)).Candidates);
-            Assert.Contains(exemptions, exemption => exemption.Matches(candidate.Url));
-        }
-        Assert.DoesNotContain(exemptions, exemption => exemption.Matches(new Uri("https://www.youtube.com/@handle")));
+        // Act
+        var exempt = exemptions.Any(exemption => exemption.Matches(url));
+
+        // Assert
+        Assert.Equal(expected, exempt);
     }
 
     private static IFeedSourceHelper YouTube()

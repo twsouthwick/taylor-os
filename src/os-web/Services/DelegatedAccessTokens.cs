@@ -54,11 +54,12 @@ internal sealed class AccountBindingClients(ConnectedAccountSettings settings, I
     internal const string HttpClientName = "TaylorOS.InboxSync";
 
     public HttpClient CreateCredentialClient(Guid owner, AccountGrant grant, ServerAccountCredential credential,
-        ICredentialAccountTokenSource? source, Func<CancellationToken, Task> rejected, bool needsUpdate,
+        ICredentialAccountProvider? provider, Func<CancellationToken, Task> rejected, bool needsUpdate,
         Func<CancellationToken, Task> checkConnection)
     {
-        if (source is null)
-            return credentials.Create(credential, rejected, needsUpdate, checkConnection);
+        var header = provider?.CredentialHeader;
+        if (provider is not ICredentialAccountTokenSource source)
+            return credentials.Create(credential, rejected, needsUpdate, checkConnection, header: header);
 
         var key = new CredentialAccessTokens.Key(owner, grant.Provider, grant.ConnectionId, grant.Revision);
         return credentials.Create(credential, token =>
@@ -66,7 +67,7 @@ internal sealed class AccountBindingClients(ConnectedAccountSettings settings, I
             credentialTokens.Remove(key);
             return rejected(token);
         }, needsUpdate, checkConnection, token => credentialTokens.GetAsync(key, source, credential, checkConnection, token),
-            generation => credentialTokens.Remove(key, generation));
+            generation => credentialTokens.Remove(key, generation), header);
     }
 
     public (HttpClient Client, IAccessTokenSource Tokens, bool IsCurrentClient) CreateDelegatedClient(

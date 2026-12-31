@@ -21,8 +21,8 @@ Every project under `src/` has one layer, listed in [`Directory.Build.targets`](
 |---|---|---|
 | Host | `os-web` | Anything below. It's the only production consumer of modules and providers, and the only direct project reference to `TayOs.Data.Postgres`. |
 | Platform services | `TayOs.Jobs`, `TayOs.AI`, `TayOs.Data`, `TayOs.Data.Postgres` | Core, `TayOs.Plugins`, their allowlisted packages and the .NET and ASP.NET Core shared frameworks. The PostgreSQL provider also references `TayOs.Data`. |
-| Modules | `TayOs.Mail`, `TayOs.Calendar`, `TayOs.News`, `TayOs.Agents`, `TayOs.Tasks`, `TayOs.Weather`, `TayOs.Traffic`, `TayOs.Mountains`, `TayOs.Today` | Core, `TayOs.Plugins`, their allowlisted packages and the .NET shared framework. |
-| Providers | `TayOs.Provider.CalDav`, `TayOs.Provider.Google`, `TayOs.Provider.Ibi511`, `TayOs.Provider.Ics`, `TayOs.Provider.Microsoft`, `TayOs.Provider.Rss`, `TayOs.Provider.OpenMeteo`, `TayOs.Provider.Noaa`, `TayOs.Provider.Nrcs`, `TayOs.Provider.Wsdot` | The same as modules. |
+| Modules | `TayOs.Mail`, `TayOs.Calendar`, `TayOs.News`, `TayOs.Agents`, `TayOs.Tasks`, `TayOs.Weather`, `TayOs.Traffic`, `TayOs.Mountains`, `TayOs.Photos`, `TayOs.Today` | Core, `TayOs.Plugins`, their allowlisted packages and the .NET shared framework. |
+| Providers | `TayOs.Provider.CalDav`, `TayOs.Provider.GitHub`, `TayOs.Provider.Google`, `TayOs.Provider.Ibi511`, `TayOs.Provider.Ics`, `TayOs.Provider.Immich`, `TayOs.Provider.Microsoft`, `TayOs.Provider.Rss`, `TayOs.Provider.OpenMeteo`, `TayOs.Provider.Noaa`, `TayOs.Provider.Nrcs`, `TayOs.Provider.Wsdot` | The same as modules. |
 | Shared | `TayOs.Core`, `TayOs.Plugins`, `TayOs.Panes`, `TayOs.ServiceDefaults`, `TayOs.AppHost` | What their own project checks allow. None references the layers above. |
 
 A module never references another module or a provider, and a provider never references its module:
@@ -119,7 +119,7 @@ Don't add lines for new code; add an extension point that the owning module regi
 
 ### Application workflows
 
-`os-web` composes the platform services (`TayOs.Data`, `TayOs.Data.Postgres`, `TayOs.Jobs`, `TayOs.AI`), `TayOs.Panes`, the providers and the modules (`TayOs.Mail`, `TayOs.Calendar`, `TayOs.News`, `TayOs.Tasks`, `TayOs.Weather`, `TayOs.Traffic`, `TayOs.Mountains`, `TayOs.Today`, `TayOs.Agents`).
+`os-web` composes the platform services (`TayOs.Data`, `TayOs.Data.Postgres`, `TayOs.Jobs`, `TayOs.AI`), `TayOs.Panes`, the providers and the modules (`TayOs.Mail`, `TayOs.Calendar`, `TayOs.News`, `TayOs.Tasks`, `TayOs.Weather`, `TayOs.Traffic`, `TayOs.Mountains`, `TayOs.Photos`, `TayOs.Today`, `TayOs.Agents`).
 Implementations point inward to `TayOs.Core` and `TayOs.Plugins`, with the PostgreSQL provider also pointing to `TayOs.Data`.
 The Aspire AppHost owns runtime resources and supplies their configuration to `os-web`.
 
