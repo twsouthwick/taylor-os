@@ -91,8 +91,9 @@ To connect Home Assistant, sign in to Home Assistant as a dedicated non-admin us
 profile's **Security** tab, find **Long-lived access tokens**, select **Create token**, and copy
 the token. In Taylor OS, go to **Connections → Connect an account → Home Assistant**, enter the
 server's base URL and the token, and select the read access you want to grant. Nothing is selected
-for you. Each household member connects separately. This setup verifies and saves the connection;
-reading calendars, tasks, and home status is not available yet.
+for you. Each household member connects separately. With calendar read access, the Home Assistant
+calendars you choose in Accounts appear in Calendar and Today as a read-only source. A server without
+calendars shows none found. Reading to-do lists and home status is not available yet.
 
 Use public HTTPS, or an operator-allowed LAN address (for example `http://homeassistant.local:8123`)
 with [private credential accounts](deploy/OPERATIONS.md#private-credential-accounts) enabled. Review
@@ -113,6 +114,14 @@ Use public HTTPS, or an operator-allowed LAN address (for example `http://immich
 [private credential accounts](deploy/OPERATIONS.md#private-credential-accounts) enabled. Review and
 confirm the LAN address when asked; prefer HTTPS so the key isn't sent in clear text. If Immich
 rejects the key, create a new one with the same permissions and select **Update credentials**.
+
+Connect your own Jellyfin user in **Connections → Connect an account → Jellyfin** with your server's
+base URL, username and password, then choose **Read media**. For a LAN-only server, the Taylor OS
+operator must [allow private credential connections](deploy/OPERATIONS.md#private-credential-accounts),
+and you'll confirm the destination before Taylor OS sends your password. Taylor OS saves the user
+token, not the password. Jellyfin tokens are unscoped, so a non-administrator account is recommended;
+connecting an administrator requires a separate confirmation. Use **Check connection** to verify
+the saved token and **Update credentials** to sign in again if it was rejected.
 
 Taylor OS starts with **Sage** (warm white and soft green). Use the theme picker in Settings to
 choose **System** (follows your device), **Paper** (light blue and white), **Midnight** (dark navy), or
