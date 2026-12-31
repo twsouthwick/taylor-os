@@ -65,15 +65,25 @@ public sealed class KeyedFeatureCollectionTests
         // Arrange
         var features = CreateFeatures();
         var snapshot = new ReadOnlyFeatureCollection(features);
-        features.RemoveKeyed<string>("a");
 
         // Act
-        var added = features.TryAddKeyed("a", "new first");
+        var (removed, removedAgain, afterRemoving, added) = RemoveAndReadd();
 
         // Assert
+        Assert.True(removed);
+        Assert.False(removedAgain);
+        Assert.Null(afterRemoving);
         Assert.True(added);
         Assert.Equal(["second", "new first"], features.GetAll<string>());
         Assert.Equal(["first", "second"], snapshot.GetAll<string>());
+
+        (bool Removed, bool RemovedAgain, string? AfterRemoving, bool Added) RemoveAndReadd()
+        {
+            var removed = features.RemoveKeyed<string>("a");
+            var removedAgain = features.RemoveKeyed<string>("a");
+            var afterRemoving = features.GetKeyed<string>("a");
+            return (removed, removedAgain, afterRemoving, features.TryAddKeyed("a", "new first"));
+        }
     }
 
     [Theory]

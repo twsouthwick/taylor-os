@@ -203,6 +203,25 @@ public sealed class SnotelSnowDepthTests
     }
 
     [Fact]
+    public async Task ASecondOwnerCanBindADifferentResortUsingTheCachedStationList()
+    {
+        // Arrange
+        await using var test = new Test();
+        var snoqualmie = Resort(47.745, -121.089, 1500);
+
+        // Act
+        var (first, second) = await BindForBothOwnersAsync();
+
+        // Assert
+        Assert.NotNull(first);
+        Assert.NotNull(second);
+        Assert.Equal(1, test.Http.StationRequests);
+
+        async Task<(ISnowDepthFeature? First, ISnowDepthFeature? Second)> BindForBothOwnersAsync() =>
+            (await test.BindAsync(Crystal(1341), new TestUser()), await test.BindAsync(snoqualmie, new TestUser()));
+    }
+
+    [Fact]
     public async Task AFailedStationListRefreshKeepsTheLastGoodCopy()
     {
         // Arrange

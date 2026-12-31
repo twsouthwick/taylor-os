@@ -33,18 +33,17 @@ public sealed class CopilotSessionRecordingTests
         // Arrange
         await using var test = new Harness();
         var job = test.Job();
-        using var attempt = test.Journal.Begin(job.OwnerId, job.Id, job.Attempts);
         var tool = AIFunctionFactory.Create((string sender) => $"3 messages from {sender}", "count_messages");
-        var agent = await test.Agents.CreateAsync(job.OwnerId,
-            new AgentRequest("synthetic-agent", "Be brief.") { Tools = [tool] }, default);
-        var session = await agent.CreateSessionAsync();
+        var request = new AgentRequest("synthetic-agent", "Be brief.") { Tools = [tool] };
 
         // Act
-        var reply = await agent.RunAsync($"Count mail. Authorization: Bearer {Secret}", session);
+        var (text, openDuringAttempt, activeAfterAttempt) = await RunWithinAttemptAsync();
 
         // Assert
-        Assert.Equal("Done counting.", reply.Text);
-        Assert.Equal(1, test.OpenUsers);
+        Assert.Equal("Done counting.", text);
+        Assert.Equal(1, openDuringAttempt);
+        Assert.Equal(0, test.OpenUsers);
+        Assert.False(activeAfterAttempt);
         var started = Assert.Single(test.Store.Sessions);
         Assert.Equal((job.OwnerId, job.Id, job.Attempts, "synthetic-agent", "synthetic-model"),
             (started.OwnerId, started.JobId, started.Attempt, started.Agent, started.Model));
@@ -58,6 +57,20 @@ public sealed class CopilotSessionRecordingTests
         Assert.Equal("news@example.test", (string?)test.Store.Events[1].Payload["arguments"]!["sender"]);
         Assert.Equal("3 messages from news@example.test", (string?)test.Store.Events[2].Payload["result"]);
         Assert.DoesNotContain(Secret, string.Join('\n', test.Store.Events.Select(e => e.Payload.ToJsonString())), StringComparison.Ordinal);
+
+        async Task<(string Text, int OpenUsers, bool ActiveAfterAttempt)> RunWithinAttemptAsync()
+        {
+            string text;
+            int openUsers;
+            using (test.Journal.Begin(job.OwnerId, job.Id, job.Attempts))
+            {
+                var agent = await test.Agents.CreateAsync(job.OwnerId, request, default);
+                var session = await agent.CreateSessionAsync();
+                var reply = await agent.RunAsync($"Count mail. Authorization: Bearer {Secret}", session);
+                (text, openUsers) = (reply.Text, test.OpenUsers);
+            }
+            return (text, openUsers, CopilotSessionJournal.Active is not null);
+        }
     }
 
     [Fact]

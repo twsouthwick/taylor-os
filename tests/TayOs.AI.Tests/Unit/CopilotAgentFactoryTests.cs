@@ -65,12 +65,13 @@ public sealed class CopilotAgentFactoryTests
         await using var factory = Factory(token: "synthetic-token");
         var tool = Microsoft.Extensions.AI.AIFunctionFactory.Create(() => "ok", "list_group");
         var options = factory.CreateSessionOptions(Request with { Tools = exposeTool ? [tool] : [] }, state);
-        Assert.False(state.ToolAttempted);
 
         // Act
+        var attemptedBefore = state.ToolAttempted;
         var result = await options.Hooks!.Handlers!.OnPreToolUse!(new PreToolUseHookInput { ToolName = toolName }, null!);
 
         // Assert
+        Assert.False(attemptedBefore);
         Assert.Equal(decision, result!.PermissionDecision);
         Assert.Equal(decision == "deny", state.ToolAttempted);
     }

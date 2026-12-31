@@ -59,12 +59,14 @@ public sealed class TayOsUserBoundaryTests
         Assert.False(user.Disposed);
     }
 
-    [Fact]
-    public async Task DisposingTheCircuitDisposesItsUser()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DisposingTheCircuitDisposesItsUser(bool prerendered)
     {
         // Arrange
         var users = new PendingUsers();
-        await using var ui = CreateContext(users);
+        await using var ui = CreateContext(users, prerendered);
         var boundary = Render(ui);
         var user = users.Complete();
         boundary.WaitForElement("output");

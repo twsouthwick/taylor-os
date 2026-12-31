@@ -362,10 +362,13 @@ public sealed class TayOsUserFeaturesTests
         var before = user.Account("a")!;
         var kept = user.Account("b");
 
-        var renewed = revisionChanges
-            ? edited with { Revision = Guid.NewGuid(), DisplayName = "Updated", Access = CalendarAccountAccess.Read }
-            : edited;
+        var renewed = edited with { Revision = Guid.NewGuid(), DisplayName = "Updated", Access = CalendarAccountAccess.Read };
         store.LoadAllAsync(Arg.Any<CancellationToken>()).Returns(new[] { renewed, unchanged, overridden });
+        if (!revisionChanges)
+        {
+            publisher.Publish(owner, ChangeTopic.Account("a"));
+            before = (await user.ReadAccountAsync("a", default))!;
+        }
         publisher.Publish(owner, ChangeTopic.Account("a"));
         var (editedTokenChanged, keptTokenChanged) = (before.ChangeToken.HasChanged, kept!.ChangeToken.HasChanged);
 
