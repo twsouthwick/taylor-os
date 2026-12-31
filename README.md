@@ -114,6 +114,14 @@ Use public HTTPS, or an operator-allowed LAN address (for example `http://immich
 confirm the LAN address when asked; prefer HTTPS so the key isn't sent in clear text. If Immich
 rejects the key, create a new one with the same permissions and select **Update credentials**.
 
+Connect your own Jellyfin user in **Connections → Connect an account → Jellyfin** with your server's
+base URL, username and password, then choose **Read media**. For a LAN-only server, the Taylor OS
+operator must [allow private credential connections](deploy/OPERATIONS.md#private-credential-accounts),
+and you'll confirm the destination before Taylor OS sends your password. Taylor OS saves the user
+token, not the password. Jellyfin tokens are unscoped, so a non-administrator account is recommended;
+connecting an administrator requires a separate confirmation. Use **Check connection** to verify
+the saved token and **Update credentials** to sign in again if it was rejected.
+
 Taylor OS starts with **Sage** (warm white and soft green). Use the theme picker in Settings to
 choose **System** (follows your device), **Paper** (light blue and white), **Midnight** (dark navy), or
 **Violet** (warm cream and taupe with dusty mauve accents).
