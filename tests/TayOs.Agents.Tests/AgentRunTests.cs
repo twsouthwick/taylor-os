@@ -269,32 +269,6 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         }
     }
 
-    [PostgresFact]
-    public async Task AQueuedPrivateRunUsesItsSavedRevisionAfterAnEdit()
-    {
-        // Arrange
-        await using var database = await postgres.CreateAgentsMigratedAsync();
-        var factory = database.CreateAgentsContextFactory();
-        var alice = await ResolveOwnerAsync(factory, "alice");
-        var agent = new FakeAgent();
-        await using var services = BuildServices(factory, agent, new(alice));
-        await using var scope = await services.OpenUserAsync(alice);
-        var agents = scope.Agents.PrivateAgents;
-        var saved = await SavePrivateAsync(agents, "Mine", "Original instructions.");
-        var run = await agents.StartAsync(saved.Id!.Value, 1, true, default);
-        await agents.SaveAsync(saved with { Title = "Edited", Instructions = "Revised instructions." }, default);
-        using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);
-
-        // Act
-        var ran = await worker.ClaimAndRunAsync(default);
-
-        // Assert
-        Assert.True(ran);
-        Assert.EndsWith(saved.Instructions, Assert.Single(agent.Requests).Request.Instructions);
-        var summary = (await scope.Agents.History.ReadAsync(run, default))!.Run;
-        Assert.Equal(("Mine", "1", WorkItemStatus.Completed), (summary.Definition, summary.Revision, summary.Status));
-    }
-
     private sealed record SavedRevision(int Version, string ProtectedConfiguration);
 
     [PostgresTheory]
@@ -379,49 +353,6 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
     {
         public Task<JobOutcome> RunAsync(JsonElement payload, JobContext context, CancellationToken ct) =>
             runs.RunAsync(workflow, payload.GetGuid(), context, step, ct);
-    }
-
-    [PostgresFact]
-    public async Task AFailedRevisionKeepsTheLastSuccessOfTheSameDefinition()
-    {
-        // Arrange
-        await using var database = await postgres.CreateAgentsMigratedAsync();
-        var factory = database.CreateAgentsContextFactory();
-        var alice = await ResolveOwnerAsync(factory, "alice");
-        var feed = new AgentFeedResource(Guid.NewGuid());
-        var access = new ToolAccess(alice, feed);
-        var agent = new FakeAgent();
-        var definition = new BuiltInAgentDefinition("test.briefing", "v1", "Briefing", "Synthetic agent.", "Summarize selected sources.",
-            [new(TestAgentTools.Feed, true)]);
-        var otherDefinition = new BuiltInAgentDefinition("test.other", "v1", "Other", "Synthetic agent.", "Summarize.",
-            ImmutableArray<BuiltInAgentTool>.Empty);
-        await using var services = BuildServices(factory, agent, access, configure: builder => builder.TayOs
-            .AddBuiltInAgent(definition).AddBuiltInAgent(definition with { Version = "v2" }).AddBuiltInAgent(otherDefinition));
-        await using var aliceScope = await services.OpenUserAsync(alice);
-        var aliceUser = aliceScope;
-        var history = aliceUser.Agents.History;
-        var source = feed.FeedId.ToString();
-        using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);
-        agent.Respond = _ => Task.FromResult("The good result.");
-        await StartBuiltInAsync(aliceUser, definition, source);
-        await worker.ClaimAndRunAsync(default);
-
-        agent.Respond = _ => Task.FromResult("A different definition's result.");
-        await StartBuiltInAsync(aliceUser, otherDefinition);
-        await worker.ClaimAndRunAsync(default);
-
-        var failed = await StartBuiltInAsync(aliceUser, definition with { Version = "v2" }, source);
-        access.Revision = null;
-        // Act
-        var ran = await worker.ClaimAndRunAsync(default);
-
-        // Assert
-        Assert.True(ran);
-        var failure = (await history.ReadAsync(failed, default))!;
-        Assert.Equal(("v2", "Manual", WorkItemStatus.Failed), (failure.Run.Revision, failure.Run.Trigger, failure.Run.Status));
-        Assert.Contains("Check the source and its permissions", failure.Run.Message);
-        Assert.Null(failure.Result);
-        Assert.Equal(("v1", "The good result."), (failure.LastSuccessful!.Revision, failure.LastSuccessful.Text));
     }
 
     [PostgresTheory]
@@ -562,11 +493,18 @@ public sealed partial class AgentRunTests(PostgresFixture postgres)
         await retention.PruneAsync(clock.GetUtcNow(), default);
 
         // Assert
-        var expected = secondsFromCutoff < 0 ? "Synthetic result." : null;
-        Assert.Equal(expected, (await history.ReadAsync(completed, default))?.Result?.Text);
+        var completedRun = await history.ReadAsync(completed, default);
+        if (secondsFromCutoff < 0)
+        {
+            Assert.Equal("Synthetic result.", Assert.IsType<AgentRunDetail>(completedRun).Result!.Text);
+        }
+        else
+        {
+            Assert.Null(completedRun);
+        }
         var waiting = (await history.ReadAsync(queued, default))!;
         Assert.Equal(WorkItemStatus.Queued, waiting.Run.Status);
-        Assert.Equal(expected, waiting.LastSuccessful?.Text);
+        Assert.Equal(secondsFromCutoff < 0 ? "Synthetic result." : null, waiting.LastSuccessful?.Text);
     }
 
     [PostgresFact]

@@ -68,6 +68,27 @@ public sealed class AgentScheduleDispatchTests
     }
 
     [Fact]
+    public async Task RemovingAScheduleKeepsItsDispatchedRun()
+    {
+        // Arrange
+        var test = new AgentUnitHost();
+        await using var host = test.Build();
+        var (user, jobs) = await OpenAsync(test, host);
+        var schedule = await EnableAsync(user, AgentUnitHost.AgentKey);
+        test.Time.Advance(TimeSpan.FromMinutes(1));
+        await host.Services.GetRequiredService<IScheduledWork>().RunOnceAsync(default);
+        var run = jobs.Queued.Single();
+        var schedules = user.Agents.Schedules;
+
+        // Act
+        await schedules.RemoveAsync(schedule.Draft.Id!.Value, schedule.Draft.Revision!.Value, default);
+
+        // Assert
+        Assert.Empty((await schedules.LoadAsync(default)).Schedules);
+        Assert.Equal(run, Assert.Single((await user.Agents.History.ListAsync(null, default)).Runs).Id);
+    }
+
+    [Fact]
     public async Task ADueScheduleQueuesOneScheduledRunOfItsAgent()
     {
         // Arrange

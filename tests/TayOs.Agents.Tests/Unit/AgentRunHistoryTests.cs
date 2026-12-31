@@ -33,24 +33,27 @@ public sealed class AgentRunHistoryTests
     public async Task AFailedRunShowsTheLastSuccessfulResultOfTheSameAgent()
     {
         // Arrange
-        var test = new AgentUnitHost();
+        var later = Agent with { Version = "2" };
+        var other = Agent with { Id = "test.other", Title = "Other agent" };
+        var test = new AgentUnitHost { BuiltIns = [Agent, later, other] };
         await using var host = test.Build();
         var (user, jobs) = await test.OpenAsync(host,
-            new ScriptedChatClient("The good result.", new InvalidOperationException("Synthetic outage.")));
-        await jobs.RunAsync(await StartAsync(user));
-        var failed = await StartAsync(user);
-        await jobs.RunAsync(failed);
+            new ScriptedChatClient("The good result.", "Another agent's result.", new InvalidOperationException("Synthetic outage.")));
+        await RunAsync(test, jobs, await StartAsync(user));
+        await RunAsync(test, jobs, await StartAsync(user, other));
+        var failed = await StartAsync(user, later);
+        await RunAsync(test, jobs, failed);
 
         // Act
         var detail = await user.Agents.History.ReadAsync(failed, default);
 
         // Assert
         Assert.NotNull(detail);
-        Assert.Equal(WorkItemStatus.Failed, detail.Run.Status);
+        Assert.Equal(("2", "Manual", WorkItemStatus.Failed), (detail.Run.Revision, detail.Run.Trigger, detail.Run.Status));
         Assert.Contains("Copilot couldn't complete this job.", detail.Run.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("Synthetic outage", detail.Run.Message, StringComparison.Ordinal);
         Assert.Null(detail.Result);
-        Assert.Equal("The good result.", detail.LastSuccessful!.Text);
+        Assert.Equal((Agent.Version, "The good result."), (detail.LastSuccessful!.Revision, detail.LastSuccessful.Text));
     }
 
     [Fact]

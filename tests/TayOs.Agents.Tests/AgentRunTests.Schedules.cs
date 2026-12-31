@@ -142,28 +142,6 @@ public sealed partial class AgentRunTests
         Assert.Null(bobScope.Features.Get<OwnerAgentWork>());
     }
 
-    [PostgresFact]
-    public async Task RemovingAScheduleKeepsItsDispatchedRun()
-    {
-        // Arrange
-        await using var database = await postgres.CreateAgentsMigratedAsync();
-        var fixture = await ScheduledAgentAsync(database.CreateAgentsContextFactory());
-        await using var services = fixture.CreateHost();
-        await using var scope = await services.OpenUserAsync(fixture.Owner);
-        await fixture.SaveAsync(scope);
-        fixture.Clock.Advance(TimeSpan.FromMinutes(5));
-        await Scheduler(services).RunOnceAsync(default);
-        var schedules = scope.Agents.Schedules;
-        var schedule = (await schedules.LoadAsync(default)).Schedules.Single();
-
-        // Act
-        await schedules.RemoveAsync(schedule.Draft.Id!.Value, schedule.Draft.Revision!.Value, default);
-
-        // Assert
-        Assert.Empty((await schedules.LoadAsync(default)).Schedules);
-        Assert.Equal(schedule.LastRunId, Assert.Single((await scope.Agents.History.ListAsync(null, default)).Runs).Id);
-    }
-
     [PostgresTheory]
     [InlineData(true)]
     [InlineData(false)]
@@ -221,26 +199,6 @@ public sealed partial class AgentRunTests
         Assert.Equal(failed, schedule.LastRunId);
         Assert.Contains("previous scheduled run was still active", schedule.Error);
         Assert.Equal(new[] { Guid.Parse(retry.Id), failed }, (await scope.Agents.History.ListAsync(null, default)).Runs.Select(run => run.Id));
-    }
-
-    [PostgresFact]
-    public async Task ArchivingAPrivateAgentPausesItsEnabledSchedule()
-    {
-        // Arrange
-        await using var database = await postgres.CreateAgentsMigratedAsync();
-        var fixture = await ScheduledAgentAsync(database.CreateAgentsContextFactory());
-        await using var services = fixture.CreateHost();
-        await using var scope = await services.OpenUserAsync(fixture.Owner);
-        var agent = await SaveScheduledPrivateAgentAsync(scope);
-
-        // Act
-        await scope.Agents.PrivateAgents.ArchiveAsync(agent.Id!.Value, agent.Revision!.Value, default);
-
-        // Assert
-        var paused = Assert.Single((await scope.Agents.Schedules.LoadAsync(default)).Schedules);
-        Assert.False(paused.Enabled);
-        Assert.Equal("Paused because the agent was archived.", paused.Error);
-        Assert.Equal("Mine (archived)", paused.AgentTitle);
     }
 
     [PostgresFact]

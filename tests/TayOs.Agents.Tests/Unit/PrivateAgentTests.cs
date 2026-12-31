@@ -62,6 +62,90 @@ public sealed class PrivateAgentTests
     }
 
     [Fact]
+    public async Task RemovingAnUnselectedOptionalToolDoesNotMarkThePrivateAgentUnavailable()
+    {
+        // Arrange
+        var owner = Guid.NewGuid();
+        var feed = new AgentFeedResource(Guid.NewGuid());
+        var sources = new TestSources(owner, feed);
+        var original = new AgentUnitHost { Sources = sources };
+        await using var originalHost = original.Build();
+        await using var user = await originalHost.OpenUserAsync(owner);
+        await user.Agents.PrivateAgents.SaveAsync(Draft("Mine") with
+        {
+            Tools = [PrivateAgentRuns.Tool(TestAgentTools.Feed, feed), new(TestAgentTools.Mail, false, null)]
+        }, default);
+        var withoutMail = new AgentUnitHost
+        {
+            Sources = sources,
+            PrivateAgents = original.PrivateAgents,
+            Protection = original.Protection,
+            ConfigureAgents = builder =>
+            {
+                var services = builder.Builder.Services;
+                services.Remove(services.Single(service =>
+                    service.ServiceType == typeof(AgentToolRegistration) && Equals(service.ServiceKey, TestAgentTools.Mail)));
+            }
+        };
+        await using var restartedHost = withoutMail.Build();
+        await using var reopened = await restartedHost.OpenUserAsync(owner);
+
+        // Act
+        var page = await reopened.Agents.PrivateAgents.LoadAsync(default);
+
+        // Assert
+        Assert.DoesNotContain(page.Tools, tool => tool.Id == TestAgentTools.Mail);
+        Assert.Empty(Assert.Single(page.Agents).UnavailableTools);
+    }
+
+    [Fact]
+    public async Task RevokingASelectedSourceMarksItsToolUnavailable()
+    {
+        // Arrange
+        var owner = Guid.NewGuid();
+        var feed = new AgentFeedResource(Guid.NewGuid());
+        var sources = new TestSources(owner, feed);
+        await using var host = new AgentUnitHost { Sources = sources }.Build();
+        await using var user = await host.OpenUserAsync(owner);
+        var agents = user.Agents.PrivateAgents;
+        await agents.SaveAsync(Draft("Mine") with { Tools = [PrivateAgentRuns.Tool(TestAgentTools.Feed, feed)] }, default);
+        sources.Revision = null;
+
+        // Act
+        var page = await agents.LoadAsync(default);
+
+        // Assert
+        Assert.Equal([TestAgentTools.Feed], Assert.Single(page.Agents).UnavailableTools);
+    }
+
+    [Fact]
+    public async Task AQueuedPrivateRunUsesItsSavedRevisionAfterAnEdit()
+    {
+        // Arrange
+        var test = new AgentUnitHost();
+        string? instructions = null;
+        using var chat = new FakeChatClient((_, options, _) =>
+        {
+            instructions = options!.Instructions;
+            return Task.FromResult(FakeChatClient.Reply("Saved revision result."));
+        });
+        await using var host = test.Build();
+        var (user, jobs) = await test.OpenAsync(host, chat);
+        var saved = await PrivateAgentRuns.SaveAsync(user, "Mine", []);
+        var run = await PrivateAgentRuns.StartAsync(test, host, user, jobs, saved);
+        await user.Agents.PrivateAgents.SaveAsync(saved with { Title = "Edited", Instructions = "Revised instructions." }, default);
+
+        // Act
+        var outcome = await jobs.RunAsync(run);
+
+        // Assert
+        Assert.Equal(WorkItemStatus.Completed, outcome.Status);
+        Assert.EndsWith(saved.Instructions, instructions);
+        var summary = (await user.Agents.History.ReadAsync(run, default))!.Run;
+        Assert.Equal(("Mine", "1"), (summary.Definition, summary.Revision));
+    }
+
+    [Fact]
     public async Task SavingANewPrivateAgentListsItAtItsFirstRevisionAndPublishesTheChange()
     {
         // Arrange
@@ -182,6 +266,7 @@ public sealed class PrivateAgentTests
         var row = Assert.Single(schedules.Rows).Row;
         Assert.Equal((false, schedule.Revision + 1, (DateTimeOffset?)null), (row.Enabled, row.Revision, row.NextDueUtc));
         Assert.Equal(("agent_definition_unavailable", "Paused because the agent was archived."), (row.LastErrorCode, row.LastError));
+        Assert.Equal("Mine (archived)", Assert.Single((await user.Agents.Schedules.LoadAsync(default)).Schedules).AgentTitle);
         Assert.Contains((user.Id, ChangeTopic.AgentSchedules), host.Changes.Published);
     }
 
