@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using TayOs.Accounts;
+using TayOs.Images;
 using TayOs.Media;
 using TayOs.Services;
 
@@ -120,8 +121,12 @@ internal sealed class JellyfinAccountLink : IFeatureProvider<IAccountFeatureCont
 {
     public ValueTask AddFeaturesAsync(IAccountFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {
-        if (context.ProviderRow<JellyfinAccountRow>() is not null)
+        if (context.ProviderRow<JellyfinAccountRow>() is { } row)
+        {
             context.Bind<ICredentialConnectionCheck>(() => new JellyfinConnectionCheck(context.Http));
+            context.Bind<IMediaLibraryReader>(() => JellyfinMediaReader.For(context.Http, row.ProviderAccountId));
+            context.Bind<IAccountImageFeature>(() => new JellyfinImageFeature(context.Http));
+        }
         return next();
     }
 }

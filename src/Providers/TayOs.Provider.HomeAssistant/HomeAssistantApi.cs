@@ -36,7 +36,15 @@ internal static partial class HomeAssistantApi
     internal static Task<JsonDocument> GetJsonAsync(HttpClient client, string path, CancellationToken ct) =>
         SendJsonAsync(client, new HttpRequestMessage(HttpMethod.Get, path), ct);
 
-    internal static async Task<JsonDocument> SendJsonAsync(HttpClient client, HttpRequestMessage request, CancellationToken ct)
+    /// <summary>Like <see cref="GetJsonAsync"/>, but returns null when the server answers 404.</summary>
+    internal static Task<JsonDocument?> GetJsonOrMissingAsync(HttpClient client, string path, CancellationToken ct) =>
+        SendJsonAsync(client, new HttpRequestMessage(HttpMethod.Get, path), missingIsNull: true, ct);
+
+    internal static async Task<JsonDocument> SendJsonAsync(HttpClient client, HttpRequestMessage request, CancellationToken ct) =>
+        (await SendJsonAsync(client, request, missingIsNull: false, ct))!;
+
+    private static async Task<JsonDocument?> SendJsonAsync(HttpClient client, HttpRequestMessage request, bool missingIsNull,
+        CancellationToken ct)
     {
         using (request)
         {
@@ -49,6 +57,8 @@ internal static partial class HomeAssistantApi
                     throw new AccountProviderException(AccountProviderFailure.Throttled);
                 if ((int)response.StatusCode >= 500)
                     throw new AccountProviderException(AccountProviderFailure.Transient);
+                if (missingIsNull && response.StatusCode == HttpStatusCode.NotFound)
+                    return null;
                 if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > MaxResponseBytes)
                     throw Incomplete();
 

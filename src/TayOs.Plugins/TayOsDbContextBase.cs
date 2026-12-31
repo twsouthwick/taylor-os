@@ -32,6 +32,10 @@ public abstract class TayOsDbContextBase : DbContext
     public virtual Task LockOwnerAsync(CancellationToken ct) =>
         throw new NotSupportedException("This database context does not provide owner locks.");
 
+    /// <summary>Serializes refreshes for the current owner's connection until the active transaction ends.</summary>
+    public virtual Task LockTokenRefreshAsync(string connectionId, CancellationToken ct) =>
+        throw new NotSupportedException("This database context does not provide token refresh locks.");
+
     /// <summary>Provider-specific operations that fence job attempts and use the database clock.</summary>
     public virtual IJobDatabaseOperations JobOperations =>
         throw new NotSupportedException("This database context does not provide job operations.");

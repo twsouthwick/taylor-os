@@ -9,6 +9,7 @@ namespace TayOs.Home;
 public static class HomeModule
 {
     internal static readonly TimeSpan RefreshInterval = TimeSpan.FromMinutes(5);
+    internal const string ScheduledTitle = "Scheduled Home refresh";
 
     extension(ITayOsBuilder tayOs)
     {
@@ -28,7 +29,7 @@ public static class HomeModule
                 .AddJob<DashboardJobPayload, HomeRefresh>(HomeJobKinds.Refresh, replaySafe: true,
                     coalescing: JobCoalescing.SameKindAndConnection, connection: JobConnection.Required,
                     createPayload: _ => new("Home", "Refresh home devices", null), recordCopilotSessions: false)
-                .AddAccountSync<IHomeStateReader>(HomeJobKinds.Refresh, RefreshInterval, "Home", "Scheduled Home refresh")
+                .AddAccountSync<IHomeStateReader>(HomeJobKinds.Refresh, RefreshInterval, "Home", ScheduledTitle)
                 .AddFeatureProvider<IUserFeatureContext, HomeUserLink>();
             var services = tayOs.Builder.Services;
             services.TryAddSingleton<Func<ITayOsUser, IHomeEntityStore>>(provider =>

@@ -463,7 +463,7 @@ internal static class TestAccountResolver
         var http = Substitute.For<IHttpClientFactory>();
         http.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient());
         var clients = new AccountBindingClients(settings, Substitute.For<IDelegatedTokenRefresher>(), http,
-            built.GetRequiredService<CredentialAccountHttp>(), TimeProvider.System, NullLogger<ConnectedAccountResolver>.Instance,
+            built.GetRequiredService<CredentialAccountHttp>(), TimeProvider.System,
             built.GetRequiredService<CredentialAccessTokens>());
         var binder = new ConnectedAccountResolver(built.GetServices<AccountProviderDefinition>(),
             built.GetRequiredService<ConnectedAccountScopes>(), clients, built,
