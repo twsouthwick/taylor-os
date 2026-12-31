@@ -25,9 +25,10 @@ public static class GitHubExtensions
             return tayOs.AddDbModelPlugin<GitHubAccountModel>()
                 .AddAccountProvider<GitHubAccountProvider, GitHubAccountRow>(GitHubAccountProvider.ProviderKind,
                     GitHubAccountProvider.ReadConfiguration, "GitHub activity and notifications.", [typeof(GitHubApi)])
+                // Owners choose each area, so an opt-in area such as Private repositories isn't preselected.
                 .AddCredentialAccountProvider<GitHubPatAccountProvider, GitHubPatAccountRow>(GitHubPatAccountProvider.ProviderKind,
                     GitHubPatAccountProvider.Fields, "GitHub activity and notifications with a classic personal access token.",
-                    [typeof(GitHubApi)])
+                    [typeof(GitHubApi)], requireExplicitAccessSelection: true)
                 .AddAccountAccessArea(GitHubAccountProvider.Activity)
                 // The Notifications module takes over this definition, with the same ID, once it exists.
                 .AddAccountAccessArea(GitHubAccountProvider.Notifications)
