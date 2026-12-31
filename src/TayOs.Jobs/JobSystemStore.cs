@@ -59,13 +59,16 @@ internal sealed partial class JobSystemStore(ISystemDbContextFactory contexts, I
         return snapshot;
     }
 
-    public async Task<IReadOnlyList<AccountSyncDue>> ListDueAsync(JobKind kind, DateTimeOffset dueBefore, CancellationToken ct)
+    public async Task<IReadOnlyList<AccountSyncDue>> ListDueAsync(JobKind kind, DateTimeOffset dueBefore, DateTimeOffset now,
+        CancellationToken ct)
     {
         await using var db = await contexts.CreateDbContextAsync(ct);
         // This cross-owner read only identifies scheduling candidates; each job is queued and runs owner-scoped, and the
         // queue rechecks the connection under the owner's lock.
         var jobs = db.Jobs.IgnoreQueryFilters();
+        var paused = AccountSyncStore.Paused(db, now).IgnoreQueryFilters();
         var due = await db.Set<AccountConnection>().IgnoreQueryFilters().AsNoTracking()
+            .Where(a => !paused.Any(state => state.OwnerId == a.OwnerId && state.ConnectionAlias == a.Alias))
             .Where(a => !jobs.Any(j => j.OwnerId == a.OwnerId && j.ConnectionAlias == a.Alias && j.Kind == kind
                 && (j.Status == WorkItemStatus.Queued || j.Status == WorkItemStatus.Running || j.CreatedAt > dueBefore)))
             .Where(a => jobs.Where(j => j.OwnerId == a.OwnerId && j.ConnectionAlias == a.Alias && j.Kind == kind)
@@ -76,12 +79,12 @@ internal sealed partial class JobSystemStore(ISystemDbContextFactory contexts, I
 }
 
 /// <summary>Lists due accounts in a system scope, so only owner IDs and aliases cross scopes.</summary>
-internal sealed class AccountSyncDueConnections(IOwnerScopeFactory scopes) : IAccountSyncDueConnections
+internal sealed class AccountSyncDueConnections(IOwnerScopeFactory scopes, TimeProvider time) : IAccountSyncDueConnections
 {
     public async Task<IReadOnlyList<AccountSyncDue>> ListAsync(JobKind kind, DateTimeOffset dueBefore, CancellationToken ct)
     {
         await using var scope = await scopes.CreateSystemScopeAsync();
-        return await scope.ServiceProvider.GetRequiredService<JobSystemStore>().ListDueAsync(kind, dueBefore, ct);
+        return await scope.ServiceProvider.GetRequiredService<JobSystemStore>().ListDueAsync(kind, dueBefore, time.GetUtcNow(), ct);
     }
 }
 
