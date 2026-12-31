@@ -1,3 +1,4 @@
+using System.Text.Json;
 // From the Microsoft.Extensions.Features package, not the ASP.NET Core framework.
 using Microsoft.AspNetCore.Http.Features;
 using TayOs.Services;
@@ -86,7 +87,7 @@ public sealed record AccountGrant
 /// <summary>
 /// The OAuth data one configured provider gives the host: its client, its standard OAuth 2.0 and OpenID Connect endpoints,
 /// the scopes the connect flow itself needs and any extra authorization parameters. The host runs the code exchange with
-/// PKCE, the user info read and token refresh with it; providers never run OAuth themselves.
+/// PKCE, the profile read and token refresh with it; providers never run OAuth themselves.
 /// </summary>
 public sealed record AccountProviderRegistration(
     AccountProviderKind Kind, string ClientId, string ClientSecret,
@@ -96,8 +97,29 @@ public sealed record AccountProviderRegistration(
     public string? PermissionsUrl { get; init; }
     public string? PersonalPermissionsUrl { get; init; }
 
+    /// <summary>Overrides the OpenID Connect user info read. When set, <see cref="UserInfoEndpoint"/> is ignored.</summary>
+    public OAuthAccountProfile? Profile { get; init; }
+
+    /// <summary>Separates scopes reported in the token response, not scopes sent in the authorization request.</summary>
+    public char GrantedScopeDelimiter { get; init; } = ' ';
+
     // Never print the client secret.
     public override string ToString() => $"{nameof(AccountProviderRegistration)} {{ {Kind} }}";
+}
+
+/// <summary>A provider-owned parser for the token response and, optionally, a separate JSON profile response.</summary>
+/// <param name="Read">Returns a stable ID and display name, or null for an invalid profile. The first argument is
+/// sensitive token JSON and the second is the endpoint response (null if no endpoint is configured).
+/// Do not retain, log or include either JSON value in errors or in the returned profile.</param>
+public sealed record OAuthAccountProfile(Func<JsonElement, JsonElement?, ProviderAccount?> Read)
+{
+    /// <summary>The absolute HTTPS endpoint the host reads with the access token, or null for a token-only profile.</summary>
+    public Uri? Endpoint { get; init; }
+
+    /// <summary>Extra headers for the profile endpoint only. Authentication and routing are controlled by the host.</summary>
+    public IReadOnlyDictionary<string, string> Headers { get; init; } = new Dictionary<string, string>();
+
+    public override string ToString() => nameof(OAuthAccountProfile);
 }
 
 /// <summary>

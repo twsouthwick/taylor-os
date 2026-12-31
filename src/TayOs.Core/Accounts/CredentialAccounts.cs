@@ -54,10 +54,23 @@ public abstract record CredentialVerification
 /// <summary>Safe Settings marker for a private credential connection that uses unencrypted HTTP.</summary>
 public sealed record AccountCredentialUsesHttp;
 
+/// <summary>An opt-in, owner-initiated check using the saved account's authenticated client.</summary>
+public interface ICredentialConnectionCheck
+{
+    Task<bool> CheckAsync(CancellationToken ct);
+}
+
 public interface ICredentialAccountProvider : IAccountProvider
 {
     /// <summary>Use key-specific Settings labels, including for keys with no expiry.</summary>
     bool UsesKey => this is ICredentialAccountExchange or ICredentialAccountTokenSource;
+
+    /// <summary>
+    /// The request header that carries the credential's <see cref="ServerAccountCredential.Authorization"/> value.
+    /// Null sends it as the standard Authorization header. A custom header's value must be a single header token,
+    /// and reserved, hop-by-hop, proxy and forwarding header names are refused.
+    /// </summary>
+    string? CredentialHeader => null;
 
     /// <summary>Validates and normalizes submitted values. Return null for invalid input; never include it in errors.</summary>
     ServerAccountCredential? Validate(IReadOnlyDictionary<string, string> fields);

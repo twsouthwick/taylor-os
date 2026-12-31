@@ -65,6 +65,33 @@ public sealed class AccountsComponentTests
         Assert.True(chooser.Find("input[name='access.mail.read'][value='mail.read']").HasAttribute("checked"));
     }
 
+    [Theory]
+    [InlineData(true, true, false, false)]
+    [InlineData(true, true, true, false)]
+    [InlineData(false, true, false, true)]
+    [InlineData(true, false, false, true)]
+    public async Task ExplicitCredentialAccessStartsEmptyOnlyOnNewConnections(bool requireExplicitSelection, bool addingAccount,
+        bool hasSetupIntent, bool hasInitialSelection)
+    {
+        // Arrange
+        await using var context = CreateContext();
+        var provider = AccountsTabTests.Outlook with { CredentialFields = [], RequireExplicitAccessSelection = requireExplicitSelection };
+        var initial = MailAccountAccess.Read;
+        var setup = hasSetupIntent ? new AccountSetupContext("mail", new(initial, "Read mail.", "Open Mail"), null, null) : null;
+
+        // Act
+        var chooser = context.Render<AccountAccessChooser>(parameters => parameters
+            .Add(form => form.Provider, provider)
+            .Add(form => form.Action, "/fake/connect")
+            .Add(form => form.Initial, initial)
+            .Add(form => form.AddingAccount, addingAccount)
+            .Add(form => form.Setup, setup));
+
+        // Assert
+        Assert.Equal(hasInitialSelection, chooser.Find("input[value='mail.read']").HasAttribute("checked"));
+        Assert.Equal(!hasInitialSelection, chooser.Find("button").HasAttribute("disabled"));
+    }
+
     [Fact]
     public async Task AccessChooserNamesTasksScopesInTheTechnicalDetails()
     {
@@ -141,6 +168,31 @@ public sealed class AccountsComponentTests
         await remove.ClickAsync(new());
         Assert.Contains("Disconnect Work mail", card.Find("[role=status]").TextContent);
         AccountsTabTests.AssertPost(card, "/fake/remove/work", "Confirm removal");
+    }
+
+    [Theory]
+    [InlineData(null, false, false)]
+    [InlineData("/fake/check/work", false, true)]
+    [InlineData("/fake/check/work", true, false)]
+    public async Task OnlyAHealthyOptedInConnectionCanBeChecked(string? action, bool needsUpdate, bool canCheck)
+    {
+        // Arrange
+        await using var context = CreateContext();
+        var account = new PaneAccount("work", "Calendar", "Server", "/fake/reconnect/work", "/fake/remove/work",
+            CalendarAccountAccess.Read, AccountsTabTests.Outlook with { CredentialFields = [] })
+        {
+            CheckConnectionAction = action,
+            NeedsReconnect = needsUpdate
+        };
+
+        // Act
+        var card = RenderCard(context, account);
+
+        // Assert
+        if (canCheck)
+            AccountsTabTests.AssertPost(card, action!, "Check connection");
+        else
+            Assert.DoesNotContain("Check connection", card.Markup);
     }
 
     [Theory]

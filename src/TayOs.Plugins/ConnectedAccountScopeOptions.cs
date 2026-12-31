@@ -3,7 +3,10 @@ using TayOs.Accounts;
 namespace TayOs.Plugins;
 
 public sealed record ConnectedAccountScopeRequest(
-    string Provider, string Access, IReadOnlyList<string> Scopes, IReadOnlyList<Type> Features, bool IncludesWriteAccess);
+    string Provider, string Access, IReadOnlyList<string> Scopes, IReadOnlyList<Type> Features, bool IncludesWriteAccess)
+{
+    public bool GrantOnly { get; init; }
+}
 
 public sealed class ConnectedAccountScopeOptions
 {
@@ -50,16 +53,17 @@ public sealed class ConnectedAccountScopeOptions
         AddRequest(provider, access, scopes, features, includesWriteAccess);
     }
 
-    internal void AddCredentialAccess(string provider, string access, IReadOnlyList<Type> features, bool includesWriteAccess) =>
-        AddRequest(provider, access, [], features, includesWriteAccess);
+    internal void AddCredentialAccess(string provider, string access, IReadOnlyList<Type> features, bool includesWriteAccess,
+        bool grantOnly = false) =>
+        AddRequest(provider, access, [], features, includesWriteAccess, grantOnly);
 
     private void AddRequest(string provider, string access, IReadOnlyList<string> scopes, IReadOnlyList<Type> features,
-        bool includesWriteAccess)
+        bool includesWriteAccess, bool grantOnly = false)
     {
         if (!AccountAccessDefinition.IsValidId(access) || features.Count == 0)
         {
             throw new ArgumentException("Register one access area with at least one feature.", nameof(access));
         }
-        _requests.Add(new(provider, access, [.. scopes], [.. features], includesWriteAccess));
+        _requests.Add(new(provider, access, [.. scopes], [.. features], includesWriteAccess) { GrantOnly = grantOnly });
     }
 }
