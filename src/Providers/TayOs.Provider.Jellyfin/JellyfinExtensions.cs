@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using TayOs.Accounts;
 using TayOs.Data;
+using TayOs.Images;
 using TayOs.Media;
 using TayOs.Plugins;
 
@@ -15,8 +16,8 @@ public static class JellyfinExtensions
                 .AddCredentialAccountProvider<JellyfinAccountProvider, JellyfinAccountRow>(
                     JellyfinAccountProvider.ProviderKind, JellyfinAccountProvider.Fields,
                     description: "Connect your Jellyfin user with read-only access in Taylor OS.", capabilities: [])
-                .AddCredentialGrantArea(JellyfinAccountProvider.ProviderKind.Id, MediaAccountAccess.ReadId,
-                    typeof(ICredentialConnectionCheck))
+                .AddCredentialAccountAccess(JellyfinAccountProvider.ProviderKind.Id, MediaAccountAccess.ReadId,
+                    typeof(ICredentialConnectionCheck), typeof(IMediaLibraryReader), typeof(IAccountImageFeature))
                 .AddFeatureProvider<IAccountFeatureContext, JellyfinAccountLink>();
     }
 }

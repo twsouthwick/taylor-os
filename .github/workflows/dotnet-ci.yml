@@ -105,7 +105,7 @@ jobs:
         run: |
           dotnet tool restore
           dotnet ef migrations has-pending-model-changes --project src/TayOs.Data.Postgres --startup-project src/TayOs.Data.Postgres --context TayOsDbContext --configuration Release --no-build
-          for plugin in Agents Ai CalDav Calendar GitHub Google Home HomeAssistant Ics Immich Jellyfin Jobs Mail Microsoft Mountains News Rss Tasks Today Traffic Weather; do
+          for plugin in Agents Ai CalDav Calendar GitHub Google Home HomeAssistant Ics Immich Jellyfin Jobs Mail Microsoft Mountains News Photos Rss Tasks Today Traffic Weather; do
             dotnet ef migrations has-pending-model-changes --project src/TayOs.Data.Postgres --startup-project src/os-web \
               --context "${plugin}MigrationsDbContext" --configuration Release --no-build
           done

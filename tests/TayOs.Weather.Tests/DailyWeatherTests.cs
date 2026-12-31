@@ -20,32 +20,69 @@ public sealed class DailyWeatherTests
     [Fact]
     public async Task TheDefaultPlacesForecastForTheDateIsInTheOwnersUnit()
     {
+        // Arrange
         var places = new FakePlaces([new(Seattle with { Id = 2, City = "Tacoma" }, null, false), new(Seattle, "Home", true)],
             TemperatureUnit.Fahrenheit);
         var forecast = new FakeForecast(new(Retrieved, null, new(TimeZoneInfo.Utc, [],
             [new(Day.AddDays(-1), 1, 0, 0, null, null, null, null), new(Day, 10, 5, 40, null, null, null, null)])));
+        var daily = await DailyAsync(places, forecast);
 
-        var weather = await (await DailyAsync(places, forecast)).ReadAsync(Day, default);
+        // Act
+        var weather = await daily.ReadAsync(Day, default);
 
+        // Assert
         Assert.Equal(new DailyWeather("Home", Day, 50, 41, 40, true, Retrieved), weather);
         Assert.Equal((Seattle.Latitude, Seattle.Longitude), forecast.Requested);
     }
 
     [Fact]
-    public async Task NoDefaultPlaceReadsNothingAndAMissingOrFailingForecastIsUnavailable()
+    public async Task NoDefaultPlaceReadsNothingWithoutRequestingAForecast()
     {
+        // Arrange
         var undecided = new FakePlaces([new(Seattle, null, false)]);
-        var saved = new FakePlaces([new(Seattle, null, true)]);
         var failing = new FakeForecast(null);
+        var daily = await DailyAsync(undecided, failing);
 
-        Assert.Null(await (await DailyAsync(undecided, failing)).ReadAsync(Day, default));
+        // Act
+        var weather = await daily.ReadAsync(Day, default);
+
+        // Assert
+        Assert.Null(weather);
         Assert.Null(failing.Requested);
-        await Assert.ThrowsAsync<DailyWeatherUnavailableException>(async () => await (await DailyAsync(saved, null)).ReadAsync(Day, default));
-        var failure = await Assert.ThrowsAsync<DailyWeatherUnavailableException>(async () =>
-            await (await DailyAsync(saved, failing)).ReadAsync(Day, default));
+    }
+
+    [Fact]
+    public async Task ADefaultPlaceWithoutAForecastIsUnavailable()
+    {
+        // Arrange
+        var daily = await DailyAsync(new FakePlaces([new(Seattle, null, true)]), null);
+
+        // Act & Assert
+        await Assert.ThrowsAsync<DailyWeatherUnavailableException>(async () => await daily.ReadAsync(Day, default));
+    }
+
+    [Fact]
+    public async Task AFailingForecastIsUnavailableWithTheForecastFailureAsItsCause()
+    {
+        // Arrange
+        var daily = await DailyAsync(new FakePlaces([new(Seattle, null, true)]), new FakeForecast(null));
+
+        // Act
+        var failure = await Assert.ThrowsAsync<DailyWeatherUnavailableException>(async () => await daily.ReadAsync(Day, default));
+
+        // Assert
         Assert.IsType<WeatherUnavailableException>(failure.InnerException);
+    }
+
+    [Fact]
+    public async Task AForecastWithoutTheDateIsUnavailable()
+    {
+        // Arrange
         var past = new FakeForecast(new(Retrieved, null, new(TimeZoneInfo.Utc, [], [new(Day.AddDays(-1), 1, 0, 0, null, null, null, null)])));
-        await Assert.ThrowsAsync<DailyWeatherUnavailableException>(async () => await (await DailyAsync(saved, past)).ReadAsync(Day, default));
+        var daily = await DailyAsync(new FakePlaces([new(Seattle, null, true)]), past);
+
+        // Act & Assert
+        await Assert.ThrowsAsync<DailyWeatherUnavailableException>(async () => await daily.ReadAsync(Day, default));
     }
 
     private static async Task<IDailyWeather> DailyAsync(IWeatherPlaces places, FakeForecast? forecast)
@@ -58,6 +95,7 @@ public sealed class DailyWeatherTests
     public async Task RegisteredMastheadUsesTheDeviceDateAndSuppliesTheDisplayText(
         bool isDefault, bool available, string? text, string? notice)
     {
+        // Arrange
         var places = new FakePlaces([new(Seattle, "Home", isDefault)], TemperatureUnit.Fahrenheit);
         var forecast = new FakeForecast(available
             ? new(Retrieved, null, new(TimeZoneInfo.Utc, [], [new(Day, 12.4, 5, 40, null, null, null, null)]))
@@ -67,8 +105,10 @@ public sealed class DailyWeatherTests
         var context = new PaperReadContext(new(2026, 12, 22, 1, 30, 0, TimeSpan.Zero),
             TimeZoneInfo.FindSystemTimeZoneById("America/Los_Angeles")) { User = user };
 
+        // Act
         var content = await user.Services.GetRequiredService<ITodayPaperMastheadContributor>().ReadAsync(context, default);
 
+        // Assert
         Assert.Equal(text, content?.Text);
         Assert.Equal(notice, content?.Notice);
         if (!isDefault)

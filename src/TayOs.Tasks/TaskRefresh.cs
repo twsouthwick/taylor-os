@@ -53,8 +53,13 @@ internal sealed class TaskRefresh(TimeProvider clock, IOwnerChangePublisher chan
         {
             // Provider exceptions can contain private response data. Do not attach them to job failures.
             context.Log.LogWarning("Tasks refresh failed ({FailureType}).", ex.GetType().Name);
+            var message = "Tasks could not be refreshed. The last good snapshot was kept.";
+            if (ex is AccountProviderException { Detail: { } detail } &&
+                (await store.ReadSourceAsync(alias, source.Revision, ct))?.Lists
+                    .FirstOrDefault(list => list.List.Key.ListId == detail.SourceId) is { } stored)
+                message += " " + detail.Describe(stored.List.Name);
             await RecordAsync(null);
-            throw new JobFailedException("tasks_unavailable", "Tasks could not be refreshed. The last good snapshot was kept.");
+            throw new JobFailedException("tasks_unavailable", message);
         }
 
         await RecordAsync(lists);

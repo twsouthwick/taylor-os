@@ -1,0 +1,31 @@
+.media-today {
+    display: grid;
+    gap: 0.45rem;
+    min-width: 0;
+    padding: 0.9rem 1rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+}
+
+.media-today h3 { margin: 0; font-size: 1rem; }
+.media-today p { margin: 0; }
+.media-today [data-state] { color: var(--text-muted); }
+
+.media-today__notices {
+    display: grid;
+    gap: 0.4rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: 0.85rem;
+}
+
+.media-today__items {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(6rem, 1fr));
+    gap: 0.6rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}

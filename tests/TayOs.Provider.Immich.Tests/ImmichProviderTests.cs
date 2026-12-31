@@ -241,6 +241,7 @@ public sealed class ImmichProviderTests
         Assert.Equal(PhotosAccountAccess.Read, account.Access);
         Assert.Null(account.Features.Get<IPhotosReadFeature>());
         Assert.Equal(matchingProvider, account.Features.Get<IAccountImageFeature>() is not null);
+        Assert.Equal(matchingProvider, account.Features.Get<IPhotoMemoriesFeature>() is not null);
         Assert.Empty(fake.Requests);
     }
 
@@ -308,6 +309,103 @@ public sealed class ImmichProviderTests
             Assert.Null(failure);
         else
             Assert.Equal(expected, Assert.IsType<AccountProviderException>(failure).Failure);
+    }
+
+    [Fact]
+    public async Task MemoriesReadOnlyOnThisDayPhotosThatImmichShowsWithoutPeopleOrPlaces()
+    {
+        // Arrange
+        await using var host = CreateHost();
+        var fake = new FakeServer { Respond = _ => Json(MemoriesJson) };
+        var memories = (await BindAsync(host, fake)).Features.Get<IPhotoMemoriesFeature>()!;
+
+        // Act
+        var result = await memories.ReadOnThisDayAsync(new DateOnly(2026, 12, 30), default);
+
+        // Assert
+        Assert.Equal(["/immich/api/memories?for=2026-12-30&type=on_this_day&isTrashed=false"], fake.Urls);
+        Assert.Equal([Key], fake.Keys);
+        Assert.Collection(result,
+            memory =>
+            {
+                Assert.Equal(2024, memory.Year);
+                Assert.Equal([new MemoryPhoto(Asset, "1QcSHQRnh493V4dIh4eXh1h4kJUI")], memory.Photos);
+            },
+            memory =>
+            {
+                Assert.Equal(2019, memory.Year);
+                Assert.Equal([new MemoryPhoto(ArchivedAsset)], memory.Photos);
+            });
+        var text = string.Join(" ", result.SelectMany(memory => memory.Photos).Select(photo => photo.ToString()));
+        Assert.DoesNotContain("Alex", text);
+        Assert.DoesNotContain("Seattle", text);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, AccountProviderFailure.ReconnectRequired)]
+    [InlineData(HttpStatusCode.Forbidden, AccountProviderFailure.ReconnectRequired)]
+    [InlineData(HttpStatusCode.TooManyRequests, AccountProviderFailure.Throttled)]
+    [InlineData(HttpStatusCode.BadGateway, AccountProviderFailure.Transient)]
+    [InlineData(HttpStatusCode.NotFound, AccountProviderFailure.Transient)]
+    public async Task MemoryFailuresMapToProviderFailures(HttpStatusCode status, AccountProviderFailure expected)
+    {
+        // Arrange
+        await using var host = CreateHost();
+        var memories = (await BindAsync(host, new FakeServer { Respond = _ => new(status) })).Features.Get<IPhotoMemoriesFeature>()!;
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => memories.ReadOnThisDayAsync(new DateOnly(2026, 12, 30), default));
+
+        // Assert
+        Assert.Equal(expected, Assert.IsType<AccountProviderException>(failure).Failure);
+    }
+
+    [Theory]
+    [InlineData(Server, Asset, $"https://photos.example.test/immich/photos/{Asset}")]
+    [InlineData("http://immich.local:2283", Asset, null)]
+    [InlineData(Server, "../server/version", null)]
+    public async Task WebLinksOpenAnAssetOnlyOnAnHttpsServer(string server, string key, string? expected)
+    {
+        // Arrange
+        await using var host = CreateHost();
+        var fake = new FakeServer();
+        var memories = (await BindAsync(host, fake, server)).Features.Get<IPhotoMemoriesFeature>()!;
+
+        // Act
+        var link = memories.WebLink(key);
+
+        // Assert
+        Assert.Equal(expected, link?.AbsoluteUri);
+        Assert.Empty(fake.Requests);
+    }
+
+    private const string ArchivedAsset = "0b5f7a90-6f0c-4f5b-8f1e-2c3d4e5f6a7b";
+
+    // Synthetic memories: one shown photo with people and places, plus locked, hidden, trashed and malformed photos and a
+    // birthday memory that names a person.
+    private const string MemoriesJson = $$$"""
+        [
+          {"id":"m1","type":"on_this_day","isTrashed":false,"data":{"year":2024},"assets":[
+            {"id":"{{{Asset}}}","visibility":"timeline","isTrashed":false,"thumbhash":"1QcSHQRnh493V4dIh4eXh1h4kJUI",
+             "people":[{"name":"Alex"}],"exifInfo":{"city":"Seattle","latitude":47.6}},
+            {"id":"11111111-1111-4111-8111-111111111111","visibility":"locked","isTrashed":false},
+            {"id":"22222222-2222-4222-8222-222222222222","visibility":"hidden","isTrashed":false},
+            {"id":"33333333-3333-4333-8333-333333333333","visibility":"timeline","isTrashed":true},
+            {"id":"not-a-uuid","visibility":"timeline","isTrashed":false}]},
+          {"id":"m2","type":"birthday","isTrashed":false,"data":{"year":2023,"personName":"Alex"},"assets":[
+            {"id":"44444444-4444-4444-8444-444444444444","visibility":"timeline","isTrashed":false}]},
+          {"id":"m3","type":"on_this_day","isTrashed":true,"data":{"year":2022},"assets":[
+            {"id":"55555555-5555-4555-8555-555555555555","visibility":"timeline","isTrashed":false}]},
+          {"id":"m4","type":"on_this_day","isTrashed":false,"data":{"year":2019},"assets":[
+            {"id":"{{{ArchivedAsset}}}","visibility":"archive","isTrashed":false,"thumbhash":"not a placeholder!"}]}
+        ]
+        """;
+
+    private static async Task<IConnectedAccount> BindAsync(ProviderAccountTestHost host, FakeServer fake, string server = Server)
+    {
+        var credential = new ServerAccountCredential(new Uri(server + "/"), Key);
+        var client = fake.Client(credential, "x-api-key");
+        return await host.BindCredentialAsync(ProviderId, new("instance", "Immich"), credential, client, PhotosAccountAccess.Read);
     }
 
     private const string Asset = "6f1c2f0e-2b7d-4b8e-9a3c-1d2e3f4a5b6c";
