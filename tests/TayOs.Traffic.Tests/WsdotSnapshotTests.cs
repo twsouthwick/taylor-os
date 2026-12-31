@@ -25,15 +25,18 @@ public sealed class WsdotSnapshotTests
     private static readonly byte[] Png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00];
 
     [Fact]
-    public async Task ReadsOnlySavedCamerasTheCatalogListsAndServesTheValidatedBytes()
+    public async Task AListedSavedCameraServesValidatedBytesWithWsdotCredit()
     {
+        // Arrange
         var images = new FakeImages();
         images.Respond(_ => Image(Jpeg, lastModified: Start.AddMinutes(-1), etag: "\"a\""));
         var (reader, cache, _) = Create(images);
-        var user = new TestUser("8205", "4242");
+        var user = new TestUser("8205");
 
+        // Act
         var snapshot = await reader.ReadAsync(user, "8205", default);
 
+        // Assert
         Assert.Equal(TrafficSnapshotState.Available, snapshot.State);
         Assert.Equal(Start.AddMinutes(-1), snapshot.CapturedAt);
         Assert.StartsWith("/traffic/cameras/images/", snapshot.ImageUrl);
@@ -46,45 +49,89 @@ public sealed class WsdotSnapshotTests
         Assert.Equal("Camera image provided by WSDOT", reader.Credit.Text);
         Assert.Equal("https://wsdot.com/travel/real-time/traffic-cameras.aspx", reader.Credit.Link.AbsoluteUri);
 
-        // Delisted or unknown IDs, and cameras the owner didn't save, are never fetched.
-        Assert.Equal(TrafficSnapshot.NotListed, await reader.ReadAsync(user, "4242", default));
-        Assert.Equal(TrafficSnapshot.Unavailable, await reader.ReadAsync(user, "9000", default));
-        await Assert.ThrowsAsync<ProviderDisabledException>(() => reader.ReadAsync(new TestUser(enabled: false, "8205"), "8205", default));
-        Assert.Single(images.Requests);
         Assert.Null(cache.Read(Guid.NewGuid()));
     }
 
     [Fact]
-    public async Task NearbyReadsServeListedCamerasTheOwnerHasntSavedButStillOnlyFromTheCatalogsImageHost()
+    public async Task NearbyReadsServeListedCamerasTheOwnerHasNotSaved()
     {
+        // Arrange
         var images = new FakeImages();
         images.Respond(_ => Image(Jpeg, lastModified: Start.AddMinutes(-1)));
         var (reader, _, _) = Create(images);
         var user = new TestUser();
 
-        Assert.Equal(TrafficSnapshot.Unavailable, await reader.ReadAsync(user, "8205", default));
-        Assert.Empty(images.Requests);
-
+        // Act
         var snapshot = await reader.ReadListedAsync(user, "8205", default);
 
+        // Assert
         Assert.Equal(TrafficSnapshotState.Available, snapshot.State);
         Assert.StartsWith("/traffic/cameras/images/", snapshot.ImageUrl);
-        Assert.Equal(TrafficSnapshot.NotListed, await reader.ReadListedAsync(user, "4242", default));
-        Assert.Equal(TrafficSnapshot.NotListed, await reader.ReadListedAsync(user, "9911", default));
-        await Assert.ThrowsAsync<ProviderDisabledException>(() => reader.ReadListedAsync(new TestUser(enabled: false), "8205", default));
         Assert.Equal([SummitImage], images.Requests.Select(request => request.Uri));
     }
 
-    [Fact]
-    public async Task OtherHostsAndPlainHttpAreNeverFetched()
+    [Theory]
+    [InlineData("8205")]
+    [InlineData("9000")]
+    public async Task SavedReadsDoNotFetchCamerasTheOwnerHasNotSaved(string id)
     {
+        // Arrange
         var images = new FakeImages();
         var (reader, _, _) = Create(images);
-        var user = new TestUser("9909", "9910", "9911", "9912");
+        var user = new TestUser();
 
-        foreach (var id in new[] { "9909", "9910", "9911", "9912" })
-            Assert.Equal(TrafficSnapshot.NotListed, await reader.ReadAsync(user, id, default));
+        // Act
+        var snapshot = await reader.ReadAsync(user, id, default);
 
+        // Assert
+        Assert.Equal(TrafficSnapshot.Unavailable, snapshot);
+        Assert.Empty(images.Requests);
+    }
+
+    [Theory]
+    [InlineData(false, "4242")]
+    [InlineData(false, "9909")]
+    [InlineData(false, "9910")]
+    [InlineData(false, "9911")]
+    [InlineData(false, "9912")]
+    [InlineData(true, "4242")]
+    [InlineData(true, "9911")]
+    public async Task UnlistedCamerasAreNeverFetched(bool nearby, string id)
+    {
+        // Arrange
+        var images = new FakeImages();
+        var (reader, _, _) = Create(images);
+        var user = nearby ? new TestUser() : new TestUser(id);
+        Func<Task<TrafficSnapshot>> read = nearby
+            ? () => reader.ReadListedAsync(user, id, default)
+            : () => reader.ReadAsync(user, id, default);
+
+        // Act
+        var snapshot = await read();
+
+        // Assert
+        Assert.Equal(TrafficSnapshot.NotListed, snapshot);
+        Assert.Empty(images.Requests);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ADisabledProviderRejectsSnapshotReadsWithoutFetchingAnImage(bool nearby)
+    {
+        // Arrange
+        var images = new FakeImages();
+        var (reader, _, _) = Create(images);
+        var user = new TestUser(enabled: false, "8205");
+        Func<Task> read = nearby
+            ? () => reader.ReadListedAsync(user, "8205", default)
+            : () => reader.ReadAsync(user, "8205", default);
+
+        // Act
+        var error = await Record.ExceptionAsync(read);
+
+        // Assert
+        Assert.IsType<ProviderDisabledException>(error);
         Assert.Empty(images.Requests);
     }
 
@@ -93,100 +140,184 @@ public sealed class WsdotSnapshotTests
     [InlineData("https://10.1.2.3/sc/x.jpg")]
     public async Task TheSnapshotTransportRefusesPrivateAddresses(string url)
     {
+        // Arrange
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
         builder.TayOs.AddTraffic().AddWsdot();
         await using var services = builder.Services.AddLogging().BuildServiceProvider();
         var client = services.GetRequiredService<IHttpClientFactory>().CreateClient("wsdot-snapshots");
 
-        var error = await Assert.ThrowsAsync<HttpRequestException>(() => client.GetAsync(url));
+        // Act
+        var error = await Record.ExceptionAsync(() => client.GetAsync(url));
 
-        Assert.IsType<DestinationBlockedException>(error.InnerException);
+        // Assert
+        Assert.IsType<DestinationBlockedException>(Assert.IsType<HttpRequestException>(error).InnerException);
     }
-
-    public static TheoryData<HttpStatusCode, string?, byte[]> RejectedResponses => new()
-    {
-        { HttpStatusCode.Found, null, [] },
-        { HttpStatusCode.NotFound, "image/jpeg", Jpeg },
-        { HttpStatusCode.OK, "text/html", Encoding.UTF8.GetBytes("<html></html>") },
-        { HttpStatusCode.OK, "image/svg+xml", Encoding.UTF8.GetBytes("<svg xmlns=\"http://www.w3.org/2000/svg\"/>") },
-        { HttpStatusCode.OK, "image/jpeg", Encoding.UTF8.GetBytes("not really a jpeg") },
-        { HttpStatusCode.OK, "image/jpeg", [.. Jpeg, .. new byte[2 * 1024 * 1024]] },
-    };
 
     [Theory]
-    [MemberData(nameof(RejectedResponses))]
-    public async Task RejectedResponsesAreUnavailableAndRememberedForAMinute(HttpStatusCode status, string? type, byte[] body)
+    [InlineData("redirect")]
+    [InlineData("not-found")]
+    [InlineData("html")]
+    [InlineData("svg")]
+    [InlineData("invalid-jpeg")]
+    [InlineData("oversized")]
+    public async Task RejectedResponsesAreUnavailable(string reason)
     {
-        var clock = new FakeTimeProvider(Start);
-        var images = new FakeImages();
-        images.Respond(_ =>
-        {
-            var response = new HttpResponseMessage(status) { Content = new ByteArrayContent(body) };
-            if (type is not null)
-                response.Content.Headers.ContentType = new(type);
-            if (status == HttpStatusCode.Found)
-                response.Headers.Location = new("https://images.wsdot.wa.gov/elsewhere.jpg");
-            return response;
-        });
-        var (reader, _, _) = Create(images, clock);
-        var user = new TestUser("8205");
+        // Arrange
+        var images = RejectedImages(reason);
+        var (reader, _, _) = Create(images);
 
-        Assert.Equal(TrafficSnapshot.Unavailable, await reader.ReadAsync(user, "8205", default));
-        clock.Advance(TimeSpan.FromSeconds(59));
-        Assert.Equal(TrafficSnapshot.Unavailable, await reader.ReadAsync(user, "8205", default));
-        Assert.Single(images.Requests);
+        // Act
+        var snapshot = await reader.ReadAsync(new TestUser("8205"), "8205", default);
 
-        images.Respond(_ => Image(Jpeg));
-        clock.Advance(TimeSpan.FromSeconds(1));
-        Assert.Equal(TrafficSnapshotState.Available, (await reader.ReadAsync(user, "8205", default)).State);
-        Assert.Equal([SummitImage, SummitImage], images.Requests.Select(request => request.Uri));
+        // Assert
+        Assert.Equal(TrafficSnapshot.Unavailable, snapshot);
+        Assert.Equal([SummitImage], images.Requests.Select(request => request.Uri));
     }
 
-    [Fact]
-    public async Task AStalledDownloadIsUnavailableAfterTenSeconds()
+    public static TheoryData<string, int, bool> RejectedResponseReuse
     {
+        get
+        {
+            var cases = new TheoryData<string, int, bool>();
+            foreach (var reason in new[] { "redirect", "not-found", "html", "svg", "invalid-jpeg", "oversized" })
+            {
+                cases.Add(reason, 59, false);
+                cases.Add(reason, 60, true);
+            }
+            return cases;
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(RejectedResponseReuse))]
+    public async Task ARejectedResponseIsReusedUntilOneMinuteHasElapsed(string reason, int seconds, bool refreshes)
+    {
+        // Arrange
+        var clock = new FakeTimeProvider(Start);
+        var images = RejectedImages(reason);
+        var (reader, _, _) = Create(images, clock);
+        var user = new TestUser("8205");
+        await reader.ReadAsync(user, "8205", default);
+        images.Respond(_ => Image(Jpeg));
+        clock.Advance(TimeSpan.FromSeconds(seconds));
+
+        // Act
+        var snapshot = await reader.ReadAsync(user, "8205", default);
+
+        // Assert
+        if (refreshes)
+            Assert.Equal(TrafficSnapshotState.Available, snapshot.State);
+        else
+            Assert.Equal(TrafficSnapshot.Unavailable, snapshot);
+        Assert.Equal(refreshes ? [SummitImage, SummitImage] : new[] { SummitImage },
+            images.Requests.Select(request => request.Uri));
+    }
+
+    [Theory]
+    [InlineData(9, false)]
+    [InlineData(10, true)]
+    public async Task AStalledDownloadIsUnavailableAtTheTenSecondDeadline(int seconds, bool timedOut)
+    {
+        // Arrange
         var clock = new FakeTimeProvider(Start);
         var images = new FakeImages { Stall = true };
         var (reader, _, _) = Create(images, clock);
 
         var read = reader.ReadAsync(new TestUser("8205"), "8205", default);
-        await images.Stalled.Task;
-        clock.Advance(TimeSpan.FromSeconds(9));
-        Assert.False(read.IsCompleted);
-        clock.Advance(TimeSpan.FromSeconds(1));
+        await images.Stalled.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
-        Assert.Equal(TrafficSnapshot.Unavailable, await read.WaitAsync(TimeSpan.FromSeconds(10)));
+        // Act
+        clock.Advance(TimeSpan.FromSeconds(seconds));
+
+        // Assert
+        try
+        {
+            if (timedOut)
+                Assert.Equal(TrafficSnapshot.Unavailable, await read.WaitAsync(TimeSpan.FromSeconds(10)));
+            else
+                Assert.False(read.IsCompleted);
+        }
+        finally
+        {
+            if (!timedOut)
+            {
+                clock.Advance(TimeSpan.FromSeconds(1));
+                await read.WaitAsync(TimeSpan.FromSeconds(10));
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task ARecentSnapshotIsReusedBeforeAndAfterRevalidation(int revalidations)
+    {
+        // Arrange
+        var clock = new FakeTimeProvider(Start);
+        var images = CacheableImages();
+        var (reader, _, _) = Create(images, clock);
+        var user = new TestUser("8205");
+        var first = await reader.ReadAsync(user, "8205", default);
+        if (revalidations == 1)
+        {
+            images.Respond(_ => new HttpResponseMessage(HttpStatusCode.NotModified));
+            clock.Advance(TimeSpan.FromMinutes(1));
+            await reader.ReadAsync(user, "8205", default);
+        }
+
+        clock.Advance(TimeSpan.FromSeconds(59));
+
+        // Act
+        var reused = await reader.ReadAsync(user, "8205", default);
+
+        // Assert
+        Assert.Equal(first, reused);
+        Assert.Equal(revalidations + 1, images.Requests.Count);
     }
 
     [Fact]
-    public async Task SnapshotsAreReusedForAMinuteThenRevalidated()
+    public async Task AnUnchangedSnapshotIsRevalidatedWithBothValidators()
     {
+        // Arrange
         var clock = new FakeTimeProvider(Start);
-        var images = new FakeImages();
-        images.Respond(_ => Image(Jpeg, lastModified: Start.AddMinutes(-1), etag: "\"a\""));
-        var (reader, cache, _) = Create(images, clock);
+        var images = CacheableImages();
+        var (reader, _, _) = Create(images, clock);
         var user = new TestUser("8205");
         var first = await reader.ReadAsync(user, "8205", default);
-
-        clock.Advance(TimeSpan.FromSeconds(59));
-        Assert.Equal(first, await reader.ReadAsync(user, "8205", default));
-        Assert.Single(images.Requests);
-
         images.Respond(_ => new HttpResponseMessage(HttpStatusCode.NotModified));
-        clock.Advance(TimeSpan.FromSeconds(1));
-        Assert.Equal(first, await reader.ReadAsync(user, "8205", default));
+        clock.Advance(TimeSpan.FromMinutes(1));
+
+        // Act
+        var revalidated = await reader.ReadAsync(user, "8205", default);
+
+        // Assert
+        Assert.Equal(first, revalidated);
+        Assert.Equal(2, images.Requests.Count);
         var revalidation = images.Requests[1];
         Assert.Equal("\"a\"", Assert.Single(revalidation.IfNoneMatch).Tag);
         Assert.Equal(Start.AddMinutes(-1), revalidation.IfModifiedSince);
 
-        clock.Advance(TimeSpan.FromSeconds(59));
-        Assert.Equal(first, await reader.ReadAsync(user, "8205", default));
-        Assert.Equal(2, images.Requests.Count);
+    }
 
+    [Fact]
+    public async Task AChangedSnapshotIsMirroredWithoutRemovingThePreviouslyRenderedImage()
+    {
+        // Arrange
+        var clock = new FakeTimeProvider(Start);
+        var images = CacheableImages();
+        var (reader, cache, _) = Create(images, clock);
+        var user = new TestUser("8205");
+        var first = await reader.ReadAsync(user, "8205", default);
+        images.Respond(_ => new HttpResponseMessage(HttpStatusCode.NotModified));
+        clock.Advance(TimeSpan.FromMinutes(1));
+        await reader.ReadAsync(user, "8205", default);
         images.Respond(_ => Image(Png, lastModified: Start.AddMinutes(1), etag: "\"b\""));
-        clock.Advance(TimeSpan.FromSeconds(1));
+        clock.Advance(TimeSpan.FromMinutes(1));
+
+        // Act
         var changed = await reader.ReadAsync(user, "8205", default);
 
+        // Assert
         Assert.Equal(TrafficSnapshotState.Available, changed.State);
         Assert.NotEqual(first.ImageUrl, changed.ImageUrl);
         Assert.Equal(Start.AddMinutes(1), changed.CapturedAt);
@@ -196,27 +327,35 @@ public sealed class WsdotSnapshotTests
         Assert.Equal(Jpeg, cache.Read(Key(first))!.Bytes.ToArray());
     }
 
-    [Fact]
-    public async Task AShorterMaxAgeWins()
+    [Theory]
+    [InlineData("max-age=20", 19, 1)]
+    [InlineData("max-age=20", 20, 2)]
+    [InlineData("max-age=3600", 60, 2)]
+    public async Task MaxAgeCanShortenTheOneMinuteDefaultButCannotRaiseIt(string cacheControl, int seconds, int requests)
     {
+        // Arrange
         var clock = new FakeTimeProvider(Start);
         var images = new FakeImages();
-        images.Respond(_ => Image(Jpeg, cacheControl: "max-age=20"));
+        images.Respond(_ => Image(Jpeg, cacheControl: cacheControl));
         var (reader, _, _) = Create(images, clock);
         var user = new TestUser("8205");
 
         await reader.ReadAsync(user, "8205", default);
-        clock.Advance(TimeSpan.FromSeconds(19));
+        clock.Advance(TimeSpan.FromSeconds(seconds));
+
+        // Act
         await reader.ReadAsync(user, "8205", default);
-        Assert.Single(images.Requests);
-        clock.Advance(TimeSpan.FromSeconds(1));
-        await reader.ReadAsync(user, "8205", default);
-        Assert.Equal(2, images.Requests.Count);
+
+        // Assert
+        Assert.Equal(requests, images.Requests.Count);
     }
 
-    [Fact]
-    public async Task AHeaderless304KeepsTheShorterMaxAge()
+    [Theory]
+    [InlineData(19, 2)]
+    [InlineData(20, 3)]
+    public async Task AHeaderless304KeepsTheShorterMaxAge(int seconds, int requests)
     {
+        // Arrange
         var clock = new FakeTimeProvider(Start);
         var images = new FakeImages();
         images.Respond(_ => Image(Jpeg, etag: "\"a\"", cacheControl: "max-age=20"));
@@ -227,17 +366,19 @@ public sealed class WsdotSnapshotTests
         images.Respond(_ => new HttpResponseMessage(HttpStatusCode.NotModified));
         clock.Advance(TimeSpan.FromSeconds(20));
         await reader.ReadAsync(user, "8205", default);
-        clock.Advance(TimeSpan.FromSeconds(19));
+        clock.Advance(TimeSpan.FromSeconds(seconds));
+
+        // Act
         await reader.ReadAsync(user, "8205", default);
-        Assert.Equal(2, images.Requests.Count);
-        clock.Advance(TimeSpan.FromSeconds(1));
-        await reader.ReadAsync(user, "8205", default);
-        Assert.Equal(3, images.Requests.Count);
+
+        // Assert
+        Assert.Equal(requests, images.Requests.Count);
     }
 
     [Fact]
     public async Task TheResponsesAgeShortensItsReuse()
     {
+        // Arrange
         var clock = new FakeTimeProvider(Start);
         var images = new FakeImages();
         images.Respond(_ =>
@@ -251,14 +392,18 @@ public sealed class WsdotSnapshotTests
 
         await reader.ReadAsync(user, "8205", default);
         clock.Advance(TimeSpan.FromSeconds(1));
+
+        // Act
         await reader.ReadAsync(user, "8205", default);
 
+        // Assert
         Assert.Equal(2, images.Requests.Count);
     }
 
     [Fact]
     public async Task AnExpiresAlreadyPastIsRevalidatedEveryTime()
     {
+        // Arrange
         var clock = new FakeTimeProvider(Start);
         var images = new FakeImages();
         images.Respond(_ =>
@@ -272,14 +417,18 @@ public sealed class WsdotSnapshotTests
         var user = new TestUser("8205");
 
         await reader.ReadAsync(user, "8205", default);
+
+        // Act
         await reader.ReadAsync(user, "8205", default);
 
+        // Assert
         Assert.Equal(2, images.Requests.Count);
     }
 
     [Fact]
-    public async Task RevalidationAndReplacementRenewHowLongTheBytesStayReadable()
+    public async Task RevalidationKeepsTheOriginalBytesReadableBeyondTheirInitialLifetime()
     {
+        // Arrange
         var clock = new FakeTimeProvider(Start);
         var images = new FakeImages();
         images.Respond(_ => Image(Jpeg, etag: "\"a\""));
@@ -291,62 +440,116 @@ public sealed class WsdotSnapshotTests
         for (var minute = 1; minute <= 20; minute++)
         {
             clock.Advance(TimeSpan.FromMinutes(1));
-            Assert.Equal(first, await reader.ReadAsync(user, "8205", default));
+            await reader.ReadAsync(user, "8205", default);
         }
-        Assert.NotNull(cache.Read(Key(first)));
 
+        // Act
+        var image = cache.Read(Key(first));
+
+        // Assert
+        Assert.NotNull(image);
+        Assert.Equal(Jpeg, image.Bytes.ToArray());
+    }
+
+    [Theory]
+    [InlineData(899, true)]
+    [InlineData(900, false)]
+    public async Task ReplacedBytesRemainReadableForFifteenMinutesAfterReplacement(int seconds, bool readable)
+    {
+        // Arrange
+        var clock = new FakeTimeProvider(Start);
+        var images = CacheableImages();
+        var (reader, cache, _) = Create(images, clock);
+        var user = new TestUser("8205");
+        var first = await reader.ReadAsync(user, "8205", default);
+        images.Respond(_ => new HttpResponseMessage(HttpStatusCode.NotModified));
+        for (var minute = 1; minute <= 20; minute++)
+        {
+            clock.Advance(TimeSpan.FromMinutes(1));
+            await reader.ReadAsync(user, "8205", default);
+        }
         images.Respond(_ => Image(Png, etag: "\"b\""));
         clock.Advance(TimeSpan.FromMinutes(1));
-        var changed = await reader.ReadAsync(user, "8205", default);
-        clock.Advance(TimeSpan.FromMinutes(15) - TimeSpan.FromSeconds(1));
-        Assert.NotNull(cache.Read(Key(first)));
-        clock.Advance(TimeSpan.FromSeconds(1));
-        Assert.Null(cache.Read(Key(first)));
-        Assert.NotEqual(first, changed);
+        await reader.ReadAsync(user, "8205", default);
+        clock.Advance(TimeSpan.FromSeconds(seconds));
+
+        // Act
+        var image = cache.Read(Key(first));
+
+        // Assert
+        Assert.Equal(readable, image is not null);
     }
 
-    [Fact]
-    public async Task ALongerMaxAgeIsCappedAtAMinute()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task NoCacheAlwaysRevalidatesEvenAfterAHeaderless304(int revalidations)
     {
-        var clock = new FakeTimeProvider(Start);
-        var images = new FakeImages();
-        images.Respond(_ => Image(Jpeg, cacheControl: "max-age=3600"));
-        var (reader, _, _) = Create(images, clock);
-        var user = new TestUser("8205");
-
-        await reader.ReadAsync(user, "8205", default);
-        clock.Advance(TimeSpan.FromSeconds(60));
-        await reader.ReadAsync(user, "8205", default);
-
-        Assert.Equal(2, images.Requests.Count);
-    }
-
-    [Fact]
-    public async Task NoCacheAlwaysRevalidates()
-    {
+        // Arrange
         var images = new FakeImages();
         images.Respond(_ => Image(Jpeg, etag: "\"a\"", cacheControl: "no-cache"));
         var (reader, _, _) = Create(images);
         var user = new TestUser("8205");
 
         var first = await reader.ReadAsync(user, "8205", default);
-        // A 304 without cache headers keeps the no-cache policy of the response it validated.
         images.Respond(_ => new HttpResponseMessage(HttpStatusCode.NotModified));
+        if (revalidations == 1)
+            await reader.ReadAsync(user, "8205", default);
 
-        Assert.Equal(first, await reader.ReadAsync(user, "8205", default));
-        Assert.Equal(first, await reader.ReadAsync(user, "8205", default));
-        Assert.Equal(3, images.Requests.Count);
-        Assert.All(images.Requests.Skip(1), request => Assert.Equal("\"a\"", Assert.Single(request.IfNoneMatch).Tag));
+        // Act
+        var snapshot = await reader.ReadAsync(user, "8205", default);
+
+        // Assert
+        Assert.Equal(first, snapshot);
+        Assert.Equal(revalidations + 2, images.Requests.Count);
+        Assert.Equal("\"a\"", Assert.Single(images.Requests[^1].IfNoneMatch).Tag);
     }
 
     [Fact]
-    public async Task NoStoreIsShownAsUnavailableAndNotStored()
+    public async Task AResponseMarkedNoStoreIsUnavailable()
     {
+        // Arrange
         var images = new FakeImages();
         images.Respond(_ => Image(Jpeg, cacheControl: "no-store"));
         var (reader, _, _) = Create(images);
 
-        Assert.Equal(TrafficSnapshot.Unavailable, await reader.ReadAsync(new TestUser("8205"), "8205", default));
+        // Act
+        var snapshot = await reader.ReadAsync(new TestUser("8205"), "8205", default);
+
+        // Assert
+        Assert.Equal(TrafficSnapshot.Unavailable, snapshot);
+    }
+
+    private static FakeImages RejectedImages(string reason)
+    {
+        (HttpStatusCode status, string? type, byte[] body) = reason switch
+        {
+            "redirect" => (HttpStatusCode.Found, null, []),
+            "not-found" => (HttpStatusCode.NotFound, "image/jpeg", Jpeg),
+            "html" => (HttpStatusCode.OK, "text/html", Encoding.UTF8.GetBytes("<html></html>")),
+            "svg" => (HttpStatusCode.OK, "image/svg+xml", Encoding.UTF8.GetBytes("<svg xmlns=\"http://www.w3.org/2000/svg\"/>")),
+            "invalid-jpeg" => (HttpStatusCode.OK, "image/jpeg", Encoding.UTF8.GetBytes("not really a jpeg")),
+            "oversized" => (HttpStatusCode.OK, "image/jpeg", [.. Jpeg, .. new byte[2 * 1024 * 1024]]),
+            _ => throw new ArgumentOutOfRangeException(nameof(reason)),
+        };
+        var images = new FakeImages();
+        images.Respond(_ =>
+        {
+            var response = new HttpResponseMessage(status) { Content = new ByteArrayContent(body) };
+            if (type is not null)
+                response.Content.Headers.ContentType = new(type);
+            if (status == HttpStatusCode.Found)
+                response.Headers.Location = new("https://images.wsdot.wa.gov/elsewhere.jpg");
+            return response;
+        });
+        return images;
+    }
+
+    private static FakeImages CacheableImages()
+    {
+        var images = new FakeImages();
+        images.Respond(_ => Image(Jpeg, lastModified: Start.AddMinutes(-1), etag: "\"a\""));
+        return images;
     }
 
     private static Guid Key(TrafficSnapshot snapshot) => Guid.Parse(snapshot.ImageUrl!.Split('/')[^1]);
