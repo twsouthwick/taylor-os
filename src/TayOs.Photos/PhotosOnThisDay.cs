@@ -20,6 +20,8 @@ internal sealed class PhotosUserLink : IFeatureProvider<IUserFeatureContext>
             ?? services.GetRequiredService<Func<ITayOsUser, IPhotoMemoryStore>>()(user);
         user.Features.Set(new UserPhotos(store));
         user.Features.Set<IUserPhotoLibrary>(new UserPhotoLibrary(user, store, services.GetService<ISharedCache>()));
+        user.SetAccountAgentToolScope<IPhotoLibraryFeature>("Photos", "Photos account",
+            "Connect a Photos account with read access and allow its use in selected agents.");
         return next();
     }
 }

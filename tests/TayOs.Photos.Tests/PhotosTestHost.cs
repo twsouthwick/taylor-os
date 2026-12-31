@@ -64,6 +64,7 @@ internal sealed class PhotosTestHost : IAsyncDisposable
     internal sealed class Owner(TayOsTestHost.OpenedUser user, InMemoryAccountGrants grants, InMemoryPhotoMemoryStore store, PhotosTestHost host)
     {
         public ITayOsUser User => user;
+        public IServiceProvider Services => user.Services;
         public InMemoryPhotoMemoryStore Store => store;
 
         public void Connect(string alias)

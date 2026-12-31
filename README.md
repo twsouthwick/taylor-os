@@ -149,6 +149,11 @@ saved to the database; **Refresh** reads them again. Locked, hidden and trashed 
 and there are no people, map or location views. On a plain-HTTP server, previews show but don't link
 to Immich.
 
+When you select a Photos account as an agent source, the model can read up to ten album or
+already-synced memory summaries at a time. It receives only short titles, dates when available,
+and counts, never images or links. Memory counts describe the saved sample, not the full library.
+Photos aren't added automatically to Daily Briefing.
+
 Use public HTTPS, or an operator-allowed LAN address (for example `http://immich.local:2283`) with
 [private credential accounts](deploy/OPERATIONS.md#private-credential-accounts) enabled. Review and
 confirm the LAN address when asked; prefer HTTPS so the key isn't sent in clear text. If Immich

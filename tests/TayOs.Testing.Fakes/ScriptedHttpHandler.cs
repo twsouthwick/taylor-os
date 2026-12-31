@@ -23,6 +23,24 @@ public sealed class ScriptedHttpHandler : HttpMessageHandler
 
     public IReadOnlyList<CapturedRequest> Requests => _requests.ToArray();
 
+    /// <summary>
+    /// A response that never arrives, so the request ends only when <paramref name="ct"/> is cancelled. The callback that
+    /// ends the wait sets <paramref name="cancelled"/> first, so the signal is set before the caller sees the request fail.
+    /// </summary>
+    public static async Task<HttpResponseMessage> UntilCancelledAsync(TaskCompletionSource cancelled, CancellationToken ct)
+    {
+        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using (ct.Register(() =>
+        {
+            cancelled.TrySetResult();
+            released.TrySetResult();
+        }))
+        {
+            await released.Task;
+        }
+        throw new OperationCanceledException(ct);
+    }
+
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
