@@ -23,9 +23,8 @@ public sealed class ModuleAgentReadToolTests
         var builder = Host.CreateEmptyApplicationBuilder(null);
         builder.TayOs.AddAgentTool<EchoHandler, AgentOwnerResource, EchoInput, EchoOutput>(
             id, "Echo a value", input => input.Value.Length > 0, output => output.Value.Length > 0);
-        var registration = Assert.IsAssignableFrom<AgentToolRegistration>(
-            Assert.Single(builder.Services, service => service.ServiceType == typeof(AgentToolRegistration)
-                && Equals(service.ServiceKey, id)).KeyedImplementationInstance);
+        var registration = (AgentToolRegistration)builder.Services.Single(service =>
+            service.ServiceType == typeof(AgentToolRegistration) && Equals(service.ServiceKey, id)).KeyedImplementationInstance!;
         var resolver = Substitute.For<IAgentToolHandlerResolver>();
         resolver.Resolve<EchoHandler, AgentOwnerResource, EchoInput, EchoOutput>().Returns(new EchoHandler());
         var user = TestUsers.Features(Guid.NewGuid());
@@ -75,17 +74,15 @@ public sealed class ModuleAgentReadToolTests
         builder.Services.AddSingleton(Substitute.For<IConnectedAccountState>());
         using var services = builder.Services.BuildServiceProvider();
         using var scope = services.CreateScope();
-        Assert.Null(scope.ServiceProvider.GetService<ITayOsUser>());
+        var ambientUser = scope.ServiceProvider.GetService<ITayOsUser>();
         await user.AddLinkedFeaturesAsync(scope.ServiceProvider);
         user.Features.Set(agenda);
         user.SetAccountAgentToolScope<ICalendarReadFeature>("Account agenda", "Agenda account", "Connect an agenda account.");
 
-        var mail = Assert.IsAssignableFrom<AgentToolScopeProvider<AgentAccountResource>>(
-            user.GetAgentToolScope(typeof(AgentAccountResource)));
-        var calendar = Assert.IsAssignableFrom<AgentToolScopeProvider<AgentCalendarResource>>(
-            user.GetAgentToolScope(typeof(AgentCalendarResource)));
-        var accountFeature = Assert.IsAssignableFrom<AgentToolScopeProvider<AgentAccountResource<ICalendarReadFeature>>>(
-            user.GetAgentToolScope(typeof(AgentAccountResource<ICalendarReadFeature>)));
+        var mail = (AgentToolScopeProvider<AgentAccountResource>)user.GetAgentToolScope(typeof(AgentAccountResource))!;
+        var calendar = (AgentToolScopeProvider<AgentCalendarResource>)user.GetAgentToolScope(typeof(AgentCalendarResource))!;
+        var accountFeature = (AgentToolScopeProvider<AgentAccountResource<ICalendarReadFeature>>)
+            user.GetAgentToolScope(typeof(AgentAccountResource<ICalendarReadFeature>))!;
         var calendarSource = new AgentCalendarResource("calendar", "primary");
 
         // Act
@@ -95,6 +92,7 @@ public sealed class ModuleAgentReadToolTests
             accountFeature.ResolveResourceAsync(user.Id, "calendar", default));
 
         // Assert
+        Assert.Null(ambientUser);
         Assert.Equal(new AgentToolResourceGrant<AgentToolResource>(new AgentAccountResource("inbox"), mailRevision), resolutions[0]);
         Assert.Equal(new AgentToolResourceGrant<AgentToolResource>(calendarSource, calendarRevision)
             { SelectionRevision = selectionRevision }, resolutions[1]);
@@ -105,24 +103,25 @@ public sealed class ModuleAgentReadToolTests
     [Fact]
     public async Task MailToolBoundsTheProviderReadAndTrimsEveryExcerpt()
     {
+        // Arrange
         var mail = Substitute.For<IMailContentSource>();
         var when = DateTimeOffset.Parse("2026-01-01T00:00:00Z");
         mail.ReadMessagesAsync("selected", 2, Arg.Any<CancellationToken>()).Returns(
             Enumerable.Range(1, 8).Select(i => new MailContent($"message-{i}", "sender", new('s', 200), new('x', 900))
                 { ReceivedAt = when }).ToArray());
-        var builder = Host.CreateEmptyApplicationBuilder(null);
-        builder.TayOs.AddMail();
-        var owner = Guid.NewGuid();
-        using var services = builder.Services.BuildServiceProvider();
+        using var services = MailToolServices();
         using var scope = services.CreateScope();
-        var user = TestUsers.Features(owner);
+        var user = TestUsers.Features(Guid.NewGuid());
         var reads = Substitute.For<IUserMail>();
         reads.Content.Returns(mail);
         user.Features.Set(reads);
         var tool = scope.ServiceProvider.GetRequiredKeyedService<AgentToolRegistration>("tayos.mail");
-        Assert.Equal(["limit"], tool.ArgumentSchema.GetProperty("properties").EnumerateObject().Select(property => property.Name));
+
+        // Act
         var result = await tool.ReadAsync(scope.ServiceProvider.GetRequiredService<IAgentToolHandlerResolver>(), user, new AgentAccountResource("selected"),
             JsonSerializer.SerializeToElement(new { limit = 2 }), default);
+
+        // Assert
         var items = result.GetProperty("untrustedSourceItems").EnumerateArray().ToArray();
         Assert.Equal(["message-1", "message-2"], items.Select(item => item.GetProperty("reference").GetString()));
         Assert.All(items, item =>
@@ -135,8 +134,31 @@ public sealed class ModuleAgentReadToolTests
     }
 
     [Fact]
+    public void MailToolArgumentsOfferOnlyALimit()
+    {
+        // Arrange
+        using var services = MailToolServices();
+        using var scope = services.CreateScope();
+        var tool = scope.ServiceProvider.GetRequiredKeyedService<AgentToolRegistration>("tayos.mail");
+
+        // Act
+        var arguments = tool.ArgumentSchema.GetProperty("properties").EnumerateObject().Select(property => property.Name).ToArray();
+
+        // Assert
+        Assert.Equal(["limit"], arguments);
+    }
+
+    private static ServiceProvider MailToolServices()
+    {
+        var builder = Host.CreateEmptyApplicationBuilder(null);
+        builder.TayOs.AddMail();
+        return builder.Services.BuildServiceProvider();
+    }
+
+    [Fact]
     public async Task CalendarToolKeepsShiftedAllDayEventsUntilTheirActualEnd()
     {
+        // Arrange
         var agenda = Substitute.For<ICalendarAgenda>();
         var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 21, 1, 0, 0, TimeSpan.Zero));
         var day = new DateOnly(2026, 12, 20);
@@ -155,47 +177,97 @@ public sealed class ModuleAgentReadToolTests
         var tool = scope.ServiceProvider.GetRequiredKeyedService<AgentToolRegistration>("tayos.calendar");
         var user = TestUsers.Features(Guid.NewGuid());
         user.Features.Set(agenda);
+
+        // Act
         var result = await tool.ReadAsync(scope.ServiceProvider.GetRequiredService<IAgentToolHandlerResolver>(), user, new AgentCalendarResource("account", "calendar"),
             JsonSerializer.SerializeToElement(new { }), default);
+
+        // Assert
         Assert.Equal("shifted", Assert.Single(result.GetProperty("untrustedSourceItems").EnumerateArray()).GetProperty("reference").GetString());
     }
+
+    private static readonly DateTimeOffset Morning = DateTimeOffset.Parse("2027-03-14T09:00:00Z");
+    private const string Zone = "America/Los_Angeles";
 
     [Fact]
     public async Task CalendarToolResolvesFloatingEventsBeforeFilteringAndOrdering()
     {
-        var morning = DateTimeOffset.Parse("2027-03-14T09:00:00Z");
-        var agenda = Substitute.For<ICalendarAgenda>();
-        agenda.ReadIncludedCalendarAsync("account", "calendar", Arg.Any<CancellationToken>()).Returns(new CalendarReadSelection(
-            new("calendar", "Selected", [
-                new("floating", null, "Local morning", morning, morning.AddHours(1), null, null, "busy", "", false)
-                    { IsFloating = true },
-                new("instant", null, "Fixed time", morning.AddHours(5), morning.AddHours(6), null, null, "busy", "", false)
-            ]), Guid.Empty));
-        var builder = Host.CreateEmptyApplicationBuilder(null);
-        builder.TayOs.AddCalendar();
-        builder.Services.AddSingleton<TimeProvider>(new FakeTimeProvider(morning.AddHours(3)));
-        using var services = builder.Services.BuildServiceProvider();
-        using var scope = services.CreateScope();
-        var tool = scope.ServiceProvider.GetRequiredKeyedService<AgentToolRegistration>("tayos.calendar");
-        var handlers = scope.ServiceProvider.GetRequiredService<IAgentToolHandlerResolver>();
-        var user = TestUsers.Features(Guid.NewGuid());
-        user.Features.Set(agenda);
-        var resource = new AgentCalendarResource("account", "calendar");
-        const string zone = "America/Los_Angeles";
+        // Arrange
+        using var calendar = new FloatingCalendar();
 
-        var result = await tool.ReadAsync(handlers, user, resource,
-            JsonSerializer.SerializeToElement(new { timeZoneId = zone }), default);
+        // Act
+        var result = await calendar.Tool.ReadAsync(calendar.Handlers, calendar.User, calendar.Resource,
+            JsonSerializer.SerializeToElement(new { timeZoneId = Zone }), default);
+
+        // Assert
         var items = result.GetProperty("untrustedSourceItems").EnumerateArray().ToArray();
         Assert.Equal(["instant", "floating"], items.Select(item => item.GetProperty("reference").GetString()));
-        Assert.Equal(morning.AddHours(7), items[1].GetProperty("timestamp").GetDateTimeOffset());
+        Assert.Equal(Morning.AddHours(7), items[1].GetProperty("timestamp").GetDateTimeOffset());
+    }
 
-        var briefing = await tool.ReadBriefingAsync(handlers, user, resource, default,
-            TimeZoneInfo.FindSystemTimeZoneById(zone));
-        Assert.Equal(morning.AddHours(7), briefing[1].Excerpt.Timestamp);
+    [Fact]
+    public async Task ACalendarBriefingResolvesFloatingEventsInTheGivenTimeZone()
+    {
+        // Arrange
+        using var calendar = new FloatingCalendar();
 
-        var withoutZone = await tool.ReadBriefingAsync(handlers, user, resource, default);
-        var floating = Assert.Single(withoutZone, item => item.Excerpt.Reference == "floating");
+        // Act
+        var briefing = await calendar.Tool.ReadBriefingAsync(calendar.Handlers, calendar.User, calendar.Resource, default,
+            TimeZoneInfo.FindSystemTimeZoneById(Zone));
+
+        // Assert
+        Assert.Equal(Morning.AddHours(7), briefing[1].Excerpt.Timestamp);
+    }
+
+    [Fact]
+    public async Task ACalendarBriefingWithoutATimeZoneShowsFloatingEventsAsLocalTime()
+    {
+        // Arrange
+        using var calendar = new FloatingCalendar();
+
+        // Act
+        var briefing = await calendar.Tool.ReadBriefingAsync(calendar.Handlers, calendar.User, calendar.Resource, default);
+
+        // Assert
+        var floating = Assert.Single(briefing, item => item.Excerpt.Reference == "floating");
         Assert.Null(floating.Excerpt.Timestamp);
         Assert.Equal("Local time (floating): 2027-03-14 09:00", floating.Excerpt.Excerpt);
+    }
+
+    private sealed class FloatingCalendar : IDisposable
+    {
+        private readonly ServiceProvider _services;
+        private readonly IServiceScope _scope;
+
+        public FloatingCalendar()
+        {
+            var agenda = Substitute.For<ICalendarAgenda>();
+            agenda.ReadIncludedCalendarAsync("account", "calendar", Arg.Any<CancellationToken>()).Returns(new CalendarReadSelection(
+                new("calendar", "Selected", [
+                    new("floating", null, "Local morning", Morning, Morning.AddHours(1), null, null, "busy", "", false)
+                        { IsFloating = true },
+                    new("instant", null, "Fixed time", Morning.AddHours(5), Morning.AddHours(6), null, null, "busy", "", false)
+                ]), Guid.Empty));
+            var builder = Host.CreateEmptyApplicationBuilder(null);
+            builder.TayOs.AddCalendar();
+            builder.Services.AddSingleton<TimeProvider>(new FakeTimeProvider(Morning.AddHours(3)));
+            _services = builder.Services.BuildServiceProvider();
+            _scope = _services.CreateScope();
+            Tool = _scope.ServiceProvider.GetRequiredKeyedService<AgentToolRegistration>("tayos.calendar");
+            Handlers = _scope.ServiceProvider.GetRequiredService<IAgentToolHandlerResolver>();
+            User = TestUsers.Features(Guid.NewGuid());
+            User.Features.Set(agenda);
+        }
+
+        public AgentToolRegistration Tool { get; }
+        public IAgentToolHandlerResolver Handlers { get; }
+        public ITayOsUser User { get; }
+        public AgentCalendarResource Resource { get; } = new("account", "calendar");
+
+        public void Dispose()
+        {
+            _scope.Dispose();
+            _services.Dispose();
+        }
     }
 }

@@ -48,26 +48,45 @@ public sealed class DatabaseRetentionTests
     }
 
     [Fact]
-    public async Task TheHostedLoopSweepsOnStartAndThenHourly()
+    public async Task TheHostedLoopSweepsOnStart()
+    {
+        // Arrange
+        var policy = new RecordingPolicy(() => new NpgsqlException("Synthetic outage.", new IOException("Connection reset.")));
+        await using var services = Services(policy);
+        var loop = services.GetServices<IHostedService>().Single();
+
+        // Act
+        await loop.StartAsync(default);
+        var started = await policy.Started.WaitAsync(Wait);
+        await loop.StopAsync(default);
+
+        // Assert
+        Assert.True(started);
+        Assert.Equal([Now], policy.Runs);
+    }
+
+    [Theory]
+    [InlineData(59, false)]
+    [InlineData(60, true)]
+    public async Task TheHostedLoopSweepsAgainOnlyAfterAnHourEvenAfterATransientFailure(int minutes, bool sweeps)
     {
         // Arrange
         var policy = new RecordingPolicy(() => new NpgsqlException("Synthetic outage.", new IOException("Connection reset.")));
         await using var services = Services(policy);
         var loop = services.GetServices<IHostedService>().Single();
         await loop.StartAsync(default);
-        Assert.True(await policy.Started.WaitAsync(Wait));
+        if (!await policy.Started.WaitAsync(Wait))
+            throw new TimeoutException("The first sweep did not start.");
 
         // Act
-        _time.Advance(TimeSpan.FromMinutes(59));
-        var early = await policy.Started.WaitAsync(TimeSpan.FromMilliseconds(100));
-        _time.Advance(TimeSpan.FromMinutes(1));
-        var hourly = await policy.Started.WaitAsync(Wait);
+        _time.Advance(TimeSpan.FromMinutes(minutes));
+        var swept = await policy.Started.WaitAsync(sweeps ? Wait : TimeSpan.FromMilliseconds(100));
         await loop.StopAsync(default);
 
         // Assert
-        Assert.False(early);
-        Assert.True(hourly);
-        Assert.Equal([Now, Now.AddHours(1)], policy.Runs);
+        DateTimeOffset[] expected = sweeps ? [Now, Now.AddMinutes(minutes)] : [Now];
+        Assert.Equal(sweeps, swept);
+        Assert.Equal(expected, policy.Runs);
     }
 
     private ServiceProvider Services(params RecordingPolicy[] policies)

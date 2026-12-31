@@ -14,6 +14,7 @@ public sealed class TextQuerySqlTests
     [InlineData(null)]
     public void LikeRetainsTheOriginalCaseAndEscapeSemantics(string? escape)
     {
+        // Arrange
         using var db = NewContext();
         const string escaped = @"%Off\%\_\\SALE%";
         string pattern = escaped;
@@ -25,7 +26,10 @@ public sealed class TextQuerySqlTests
             ? _text.WhereCaseInsensitiveLike(rows, pattern, null, m => m.Subject)
             : _text.WhereCaseInsensitiveLike(rows, pattern, escape, m => m.Sender, m => m.Subject);
 
+        // Act
         var sql = query.ToQueryString();
+
+        // Assert
         Assert.Equal(previous.ToQueryString(), sql);
         Assert.Contains(escaped, sql, StringComparison.Ordinal);
         Assert.Contains(escape is null ? "ESCAPE ''" : @"ESCAPE '\'", sql, StringComparison.Ordinal);
@@ -34,6 +38,7 @@ public sealed class TextQuerySqlTests
     [Fact]
     public void KeysetPagingKeepsTheBinaryCollationForFilteringAndOrdering()
     {
+        // Arrange
         using var db = NewContext();
         string cursor = "t:Z";
         var rows = db.Set<MailRow>();
@@ -42,7 +47,10 @@ public sealed class TextQuerySqlTests
         static IQueryable<string> Page(IQueryable<string> source, string after) =>
             source.Where(key => string.Compare(key, after) > 0).Distinct().OrderBy(key => key).Take(1);
 
+        // Act
         var sql = Page(keys, cursor).ToQueryString();
+
+        // Assert
         Assert.Equal(Page(previous, cursor).ToQueryString(), sql);
         Assert.Contains("SELECT DISTINCT", sql, StringComparison.Ordinal);
         Assert.Contains("COLLATE \"C\" >", sql, StringComparison.Ordinal);

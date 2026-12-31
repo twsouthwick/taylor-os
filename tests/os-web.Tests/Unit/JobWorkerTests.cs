@@ -160,50 +160,62 @@ public sealed class JobWorkerTests
         var seen = new List<string?>();
         var applied = new List<string>();
         await using var test = new Harness(job => job with { ConnectionAlias = "account" }, sync: sync,
-            run: async (_, context, services, ct) =>
-            {
-                var run = await context.OpenAccountSyncAsync(sync.Revision, ct);
-                seen.Add(run.Cursor);
-                var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
-                var response = seen.Count == 1 ? AccountSyncResult<string>.Updated("first snapshot", cursor, new(now))
-                    : AccountSyncResult<string>.NotModified();
-                if (response.Status == AccountSyncStatus.Updated)
-                {
-                    applied.Add(response.Data!);
-                    if (response.NextCursor is { } replacement)
-                        await run.AdvanceCursorAsync(replacement, ct);
-                    return new(Partial.WithSection("response", response), "Synced.");
-                }
-                return new(new([], [], 0, 0), "No changes.");
-            });
+            run: SyncOnceThenNotModified(sync, cursor, seen, applied));
         await sync.AddConnectionsAsync(test.Job.OwnerId, "account");
         await test.RunAsync();
         var before = await sync.ReadProtectedCursorAsync(test.Job.OwnerId);
-        var otherKind = test.Store.Add(test.Job with { Id = Guid.NewGuid(), Kind = SecondarySync });
-        var otherOwner = test.Store.Add(test.Job with { Id = Guid.NewGuid(), OwnerId = Guid.NewGuid() });
-        await sync.AddConnectionsAsync(otherOwner.OwnerId, "account");
         var next = test.Store.Add(test.Job with { Id = Guid.NewGuid() });
         test.Time.Advance(TimeSpan.FromHours(1));
 
         // Act
         await test.RunAsync();
-        await test.RunAsync();
-        await test.RunAsync();
 
         // Assert
-        Assert.Equal([null, null, null, cursor], seen);
+        Assert.Equal([null, cursor], seen);
         Assert.Equal(["first snapshot"], applied);
         Assert.NotNull(before);
         Assert.NotEqual(cursor, before);
         Assert.Equal(before, await sync.ReadProtectedCursorAsync(test.Job.OwnerId));
         Assert.Empty(test.Store.Final(next.Id)!.Result!.Summaries);
-        foreach (var job in new[] { test.Job, otherKind, otherOwner, next })
+        foreach (var job in new[] { test.Job, next })
         {
             var result = JsonSerializer.Serialize(test.Store.Final(job.Id));
             Assert.DoesNotContain(cursor, job.Payload);
             Assert.DoesNotContain(cursor, result);
             Assert.DoesNotContain(nameof(AccountSyncHints.NotBeforeUtc), result);
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ASyncCursorIsNotSharedWithAnotherSyncKindOrOwnerOrPublishedInTheirJobs(bool otherOwner)
+    {
+        // Arrange
+        const string cursor = "opaque-synthetic-cursor";
+        var sync = new SyncData();
+        var seen = new List<string?>();
+        var applied = new List<string>();
+        await using var test = new Harness(job => job with { ConnectionAlias = "account" }, sync: sync,
+            run: SyncOnceThenNotModified(sync, cursor, seen, applied));
+        await sync.AddConnectionsAsync(test.Job.OwnerId, "account");
+        await test.RunAsync();
+        var other = test.Store.Add(otherOwner
+            ? test.Job with { Id = Guid.NewGuid(), OwnerId = Guid.NewGuid() }
+            : test.Job with { Id = Guid.NewGuid(), Kind = SecondarySync });
+        if (otherOwner)
+            await sync.AddConnectionsAsync(other.OwnerId, "account");
+        test.Time.Advance(TimeSpan.FromHours(1));
+
+        // Act
+        await test.RunAsync();
+
+        // Assert
+        Assert.Equal([null, null], seen);
+        var result = JsonSerializer.Serialize(test.Store.Final(other.Id));
+        Assert.DoesNotContain(cursor, other.Payload);
+        Assert.DoesNotContain(cursor, result);
+        Assert.DoesNotContain(nameof(AccountSyncHints.NotBeforeUtc), result);
     }
 
     [Fact]
@@ -288,13 +300,15 @@ public sealed class JobWorkerTests
         test.Store.Add(test.Job with { Id = Guid.NewGuid(), OwnerId = bob });
         await test.RunAsync();
         await test.RunAsync();
-        Assert.NotNull(await sync.ReadProtectedCursorAsync(alice));
-        var bobsCursor = Assert.IsType<string>(await sync.ReadProtectedCursorAsync(bob));
+        var alicesCursor = await sync.ReadProtectedCursorAsync(alice);
+        var bobsCursor = await sync.ReadProtectedCursorAsync(bob);
 
         // Act
         await sync.ReconnectAsync(alice, "account");
 
         // Assert
+        Assert.NotNull(alicesCursor);
+        Assert.NotNull(bobsCursor);
         Assert.Null(await sync.ReadProtectedCursorAsync(alice));
         Assert.Equal(bobsCursor, await sync.ReadProtectedCursorAsync(bob));
         Assert.DoesNotContain(new(alice, "account"), await test.ListDueAsync(SecondarySync));
@@ -330,40 +344,74 @@ public sealed class JobWorkerTests
         Assert.Null(await sync.ReadProtectedCursorAsync(test.Job.OwnerId));
     }
 
-    [Fact]
-    public async Task ClaimBackoffDoublesCapsAndResetsAfterAHealthyClaim()
+    [Theory]
+    [InlineData(1, 10)]
+    [InlineData(2, 20)]
+    [InlineData(3, 30)]
+    public async Task ClaimBackoffDoublesFromThePollIntervalAndCapsAtThirtySeconds(int failures, int seconds)
     {
         // Arrange
         await using var test = new Harness(options: new() { PollInterval = TimeSpan.FromSeconds(10) }, enqueue: false);
         var outage = new NpgsqlException("Synthetic connection loss.", new IOException("Connection reset."));
         test.Store.FailClaims(new InvalidOperationException("Wrapped claim failure.", outage), outage, outage);
-        var waits = new List<bool>();
+        for (var failure = 1; failure < failures; failure++)
+            await WaitOutClaimBackoffAsync(test, 10 * failure);
+        var claim = test.RunAsync();
+        test.Signals.Worker.Pulse();
 
         // Act
-        waits.Add(await WaitsForBackoffAsync(10));
-        waits.Add(await WaitsForBackoffAsync(20));
-        waits.Add(await WaitsForBackoffAsync(30));
+        test.Time.Advance(TimeSpan.FromSeconds(seconds) - TimeSpan.FromMilliseconds(1));
+        var early = claim.IsCompleted;
+        test.Time.Advance(TimeSpan.FromMilliseconds(1));
+        var resumed = await claim.WaitAsync(Watchdog);
+
+        // Assert
+        Assert.False(early);
+        Assert.True(resumed);
+    }
+
+    [Fact]
+    public async Task AHealthyClaimResetsTheClaimBackoffToThePollInterval()
+    {
+        // Arrange
+        await using var test = new Harness(options: new() { PollInterval = TimeSpan.FromSeconds(10) }, enqueue: false);
+        var outage = new NpgsqlException("Synthetic connection loss.", new IOException("Connection reset."));
+        test.Store.FailClaims(outage, outage, outage);
+        await WaitOutClaimBackoffAsync(test, 10);
+        await WaitOutClaimBackoffAsync(test, 20);
+        await WaitOutClaimBackoffAsync(test, 30);
         var emptyClaim = await test.RunAsync();
         test.Store.FailClaims(outage);
-        waits.Add(await WaitsForBackoffAsync(10));
+        var claim = test.RunAsync();
+        test.Signals.Worker.Pulse();
+
+        // Act
+        test.Time.Advance(TimeSpan.FromSeconds(10) - TimeSpan.FromMilliseconds(1));
+        var early = claim.IsCompleted;
+        test.Time.Advance(TimeSpan.FromMilliseconds(1));
+        var resumed = await claim.WaitAsync(Watchdog);
+
+        // Assert
+        Assert.False(emptyClaim);
+        Assert.False(early);
+        Assert.True(resumed);
+    }
+
+    [Fact]
+    public async Task AJobQueuedAfterAClaimOutageIsClaimedAndCompleted()
+    {
+        // Arrange
+        await using var test = new Harness(options: new() { PollInterval = TimeSpan.FromSeconds(10) }, enqueue: false);
+        test.Store.FailClaims(new NpgsqlException("Synthetic connection loss.", new IOException("Connection reset.")));
+        await WaitOutClaimBackoffAsync(test, 10);
         test.Store.Add(test.Job);
+
+        // Act
         var claimed = await test.RunAsync();
 
         // Assert
-        Assert.Equal([true, true, true, true], waits);
-        Assert.False(emptyClaim);
         Assert.True(claimed);
         Assert.Equal(new Finished(WorkItemStatus.Completed, "Done.", null, Partial), test.Store.Final(test.Job.Id));
-
-        async Task<bool> WaitsForBackoffAsync(int seconds)
-        {
-            var claim = test.RunAsync();
-            test.Signals.Worker.Pulse();
-            test.Time.Advance(TimeSpan.FromSeconds(seconds) - TimeSpan.FromMilliseconds(1));
-            var early = claim.IsCompleted;
-            test.Time.Advance(TimeSpan.FromMilliseconds(1));
-            return !early && await claim.WaitAsync(Watchdog);
-        }
     }
 
     [Fact]
@@ -541,6 +589,33 @@ public sealed class JobWorkerTests
         Assert.Equal(new Finished(WorkItemStatus.Failed, "Job failed.", "handler_failed", null, RequireCancellation: true),
             test.Store.Final(test.Job.Id));
         Assert.Equal(2, test.Store.Renewals);
+    }
+
+    private static Func<DashboardJobPayload, JobContext, IServiceProvider, CancellationToken, Task<JobOutcome>>
+        SyncOnceThenNotModified(SyncData sync, string cursor, List<string?> seen, List<string> applied) =>
+        async (_, context, services, ct) =>
+        {
+            var run = await context.OpenAccountSyncAsync(sync.Revision, ct);
+            seen.Add(run.Cursor);
+            var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+            var response = seen.Count == 1 ? AccountSyncResult<string>.Updated("first snapshot", cursor, new(now))
+                : AccountSyncResult<string>.NotModified();
+            if (response.Status == AccountSyncStatus.Updated)
+            {
+                applied.Add(response.Data!);
+                if (response.NextCursor is { } replacement)
+                    await run.AdvanceCursorAsync(replacement, ct);
+                return new(Partial.WithSection("response", response), "Synced.");
+            }
+            return new(new([], [], 0, 0), "No changes.");
+        };
+
+    private static async Task WaitOutClaimBackoffAsync(Harness test, int seconds)
+    {
+        var claim = test.RunAsync();
+        test.Signals.Worker.Pulse();
+        test.Time.Advance(TimeSpan.FromSeconds(seconds));
+        await claim.WaitAsync(Watchdog);
     }
 
     private sealed record Checkpoint(int Step, int Progress, string Message, JobResult Result);

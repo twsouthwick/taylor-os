@@ -36,13 +36,29 @@ public sealed class TransientDatabaseFailureTests
 
     [Theory]
     [MemberData(nameof(TransientFailures))]
-    public void RecognizesTransientDatabaseFailuresEvenWhenWrapped(Exception exception) =>
-        Assert.True(Transient.IsTransient(exception));
+    public void RecognizesTransientDatabaseFailuresEvenWhenWrapped(Exception exception)
+    {
+        // Arrange
+
+        // Act
+        var transient = Transient.IsTransient(exception);
+
+        // Assert
+        Assert.True(transient);
+    }
 
     [Theory]
     [MemberData(nameof(PermanentFailures))]
-    public void DoesNotTreatDomainOrPermanentFailuresAsTransient(Exception exception) =>
-        Assert.False(Transient.IsTransient(exception));
+    public void DoesNotTreatDomainOrPermanentFailuresAsTransient(Exception exception)
+    {
+        // Arrange
+
+        // Act
+        var transient = Transient.IsTransient(exception);
+
+        // Assert
+        Assert.False(transient);
+    }
 
     [Theory]
     [InlineData(PostgresErrorCodes.ForeignKeyViolation, "FK_account", true)]
@@ -50,8 +66,14 @@ public sealed class TransientDatabaseFailureTests
     [InlineData(PostgresErrorCodes.UniqueViolation, "FK_account", false)]
     public void OnlyTheNamedForeignKeyViolationMatches(string code, string constraint, bool expected)
     {
+        // Arrange
         IForeignKeyViolationDetector detector = new PostgresForeignKeyViolationDetector();
         var postgres = new PostgresException("Rejected write.", "ERROR", "ERROR", code, constraintName: constraint);
-        Assert.Equal(expected, detector.IsForeignKeyViolation(new DbUpdateException("Save failed.", postgres), "FK_account"));
+
+        // Act
+        var matches = detector.IsForeignKeyViolation(new DbUpdateException("Save failed.", postgres), "FK_account");
+
+        // Assert
+        Assert.Equal(expected, matches);
     }
 }
