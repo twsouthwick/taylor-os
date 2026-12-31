@@ -15,35 +15,44 @@ public sealed class TodayCardContributorRegistrationTests
     [Fact]
     public void RegistersContributorsAsScopedServicesAndIgnoresDuplicateRegistrations()
     {
+        // Arrange
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
+
+        // Act
         builder.TayOs.AddTodayCardContributor<TestContributor>()
             .AddTodayCardContributor<TestContributor>()
             .AddCardActionHandler<TestActionHandler>()
             .AddCardActionHandler<TestActionHandler>();
-
-        var descriptor = Assert.Single(builder.Services, service => service.ServiceType == typeof(ITodayCardContributor));
-        Assert.Equal(ServiceLifetime.Scoped, descriptor.Lifetime);
-        var actionDescriptor = Assert.Single(builder.Services, service => service.ServiceType == typeof(ICardActionHandler));
-        Assert.Equal(ServiceLifetime.Scoped, actionDescriptor.Lifetime);
-
+        var descriptors = builder.Services.Where(service => service.ServiceType == typeof(ITodayCardContributor)).ToArray();
+        var actionDescriptors = builder.Services.Where(service => service.ServiceType == typeof(ICardActionHandler)).ToArray();
         using var host = builder.Build();
         using var scope = host.Services.CreateScope();
-        Assert.IsType<TestContributor>(scope.ServiceProvider.GetRequiredService<ITodayCardContributor>());
-        Assert.IsType<TestActionHandler>(scope.ServiceProvider.GetRequiredService<ICardActionHandler>());
+        var contributor = scope.ServiceProvider.GetRequiredService<ITodayCardContributor>();
+        var actionHandler = scope.ServiceProvider.GetRequiredService<ICardActionHandler>();
+
+        // Assert
+        Assert.Equal(ServiceLifetime.Scoped, Assert.Single(descriptors).Lifetime);
+        Assert.Equal(ServiceLifetime.Scoped, Assert.Single(actionDescriptors).Lifetime);
+        Assert.IsType<TestContributor>(contributor);
+        Assert.IsType<TestActionHandler>(actionHandler);
     }
 
     [Fact]
     public void RegistersPageBlocksAsScopedServicesAndIgnoresDuplicateRegistrations()
     {
+        // Arrange
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
+
+        // Act
         builder.TayOs.AddPageBlock<TestBlock>().AddPageBlock<TestBlock>();
-
-        var descriptor = Assert.Single(builder.Services, service => service.ServiceType == typeof(IPageBlock));
-        Assert.Equal(ServiceLifetime.Scoped, descriptor.Lifetime);
-
+        var descriptors = builder.Services.Where(service => service.ServiceType == typeof(IPageBlock)).ToArray();
         using var host = builder.Build();
         using var scope = host.Services.CreateScope();
-        Assert.IsType<TestBlock>(scope.ServiceProvider.GetRequiredService<IPageBlock>());
+        var block = scope.ServiceProvider.GetRequiredService<IPageBlock>();
+
+        // Assert
+        Assert.Equal(ServiceLifetime.Scoped, Assert.Single(descriptors).Lifetime);
+        Assert.IsType<TestBlock>(block);
     }
 
     private sealed class TestBlock : IPageBlock

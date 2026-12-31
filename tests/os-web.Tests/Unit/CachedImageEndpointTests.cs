@@ -20,23 +20,38 @@ public sealed class CachedImageEndpointTests
     private const string Prefix = "/test/provider/images";
     private static readonly byte[] Jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 0x00];
 
-    [Fact]
-    public async Task OnlyAnAuthenticatedOwnerCanReadAProvidersImages()
+    [Theory]
+    [InlineData(false, HttpStatusCode.Unauthorized)]
+    [InlineData(true, HttpStatusCode.Forbidden)]
+    public async Task OnlyAnAuthenticatedOwnerCanReadAProvidersImages(bool signedIn, HttpStatusCode expected)
     {
+        // Arrange
         var images = new Images();
         var key = images.Add(new(Jpeg, "image/jpeg"));
         await using var app = await StartAsync(images);
+        using var client = signedIn ? await SignInAsync(app, owner: false) : app.GetTestClient();
 
-        using var anonymous = app.GetTestClient();
-        using var anonymousResponse = await anonymous.GetAsync($"{Prefix}/{key:D}");
-        Assert.Equal(HttpStatusCode.Unauthorized, anonymousResponse.StatusCode);
-        using var nonOwner = await SignInAsync(app, owner: false);
-        using var nonOwnerResponse = await nonOwner.GetAsync($"{Prefix}/{key:D}");
-        Assert.Equal(HttpStatusCode.Forbidden, nonOwnerResponse.StatusCode);
+        // Act
+        using var response = await client.GetAsync($"{Prefix}/{key:D}");
+
+        // Assert
+        Assert.Equal(expected, response.StatusCode);
         Assert.Empty(images.Reads);
+    }
 
+    [Fact]
+    public async Task AnOwnerReadsAProvidersImageWithPrivateSandboxedHeaders()
+    {
+        // Arrange
+        var images = new Images();
+        var key = images.Add(new(Jpeg, "image/jpeg"));
+        await using var app = await StartAsync(images);
         using var client = await SignInAsync(app, owner: true);
+
+        // Act
         using var hit = await client.GetAsync($"{Prefix}/{key:D}");
+
+        // Assert
         Assert.Equal(HttpStatusCode.OK, hit.StatusCode);
         Assert.Equal("image/jpeg", hit.Content.Headers.ContentType?.MediaType);
         Assert.Equal(Jpeg, await hit.Content.ReadAsByteArrayAsync());
@@ -46,21 +61,31 @@ public sealed class CachedImageEndpointTests
         Assert.Equal("default-src 'none'; sandbox", Assert.Single(hit.Headers.GetValues("Content-Security-Policy")));
     }
 
-    [Fact]
-    public async Task UnknownKeysAndBytesThatDoNotSniffAsTheirTypeAreNotFound()
+    [Theory]
+    [InlineData("svg")]
+    [InlineData("mislabelled")]
+    [InlineData("unknown")]
+    public async Task UnknownKeysAndBytesThatDoNotSniffAsTheirTypeAreNotFound(string kind)
     {
+        // Arrange
         var images = new Images();
         var svg = images.Add(new("<svg/>"u8.ToArray(), "image/jpeg"));
         var mislabelled = images.Add(new(Jpeg, "image/png"));
+        var key = kind switch
+        {
+            "svg" => svg,
+            "mislabelled" => mislabelled,
+            _ => Guid.NewGuid(),
+        };
         await using var app = await StartAsync(images);
         using var client = await SignInAsync(app, owner: true);
 
-        foreach (var key in new[] { svg, mislabelled, Guid.NewGuid() })
-        {
-            using var response = await client.GetAsync($"{Prefix}/{key:D}");
-            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
-            Assert.True(response.Headers.CacheControl?.NoStore);
-        }
+        // Act
+        using var response = await client.GetAsync($"{Prefix}/{key:D}");
+
+        // Assert
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore);
     }
 
     [Theory]
@@ -72,13 +97,21 @@ public sealed class CachedImageEndpointTests
     [InlineData("/images/{key}")]
     public async Task InvalidPrefixesAreRejected(string prefix)
     {
-        await Assert.ThrowsAsync<InvalidOperationException>(() => StartAsync(new Images(prefix)));
+        // Arrange
+        var images = new Images(prefix);
+
+        // Act & Assert
+        await Assert.ThrowsAsync<InvalidOperationException>(() => StartAsync(images));
     }
 
     [Fact]
     public async Task DuplicatePrefixesAreRejected()
     {
-        await Assert.ThrowsAsync<InvalidOperationException>(() => StartAsync(new Images(), new Images()));
+        // Arrange
+        Images[] readers = [new(), new()];
+
+        // Act & Assert
+        await Assert.ThrowsAsync<InvalidOperationException>(() => StartAsync(readers));
     }
 
     private static async Task<WebApplication> StartAsync(params Images[] readers)

@@ -18,39 +18,59 @@ public sealed partial class ProviderBoundaryTests
     [Fact]
     public void NoRegisteredServiceTakesOrSuppliesTheUser()
     {
+        // Arrange
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
             ApplicationName = typeof(DashboardHost).Assembly.GetName().Name,
             EnvironmentName = "Development",
         });
         builder.Configuration["ConnectionStrings:taylordb"] = "Host=localhost;Database=unused";
+
+        // Act
         using var app = DashboardHost.Build(builder);
+        var violations = builder.Services.SelectMany(UserBoundRegistrations).Distinct().Order(StringComparer.Ordinal).ToArray();
 
-        var violations = builder.Services.SelectMany(UserBoundRegistrations).Distinct().Order(StringComparer.Ordinal);
-
+        // Assert
         Assert.Empty(violations);
     }
 
-    [Fact]
-    public void UserBoundRegistrationsAreFoundInConstructorsAndServiceTypes()
+    public static TheoryData<ServiceDescriptor, string[]> UserBoundDescriptors => new()
     {
-        Assert.Equal(["Scoped TayOs.Services.ITayOsUser"],
-            UserBoundRegistrations(ServiceDescriptor.Scoped<ITayOsUser>(_ => null!)));
-        Assert.Equal([$"{typeof(TakesUserData).FullName}(IUserData)"],
-            UserBoundRegistrations(ServiceDescriptor.Scoped<TakesUserData, TakesUserData>()));
-        Assert.Equal([$"{typeof(TakesLazyUser).FullName}(Func`1)"],
-            UserBoundRegistrations(ServiceDescriptor.KeyedSingleton<object, TakesLazyUser>("key")));
-        Assert.Equal([$"{typeof(TakesUserData).FullName}(IUserData)"],
-            UserBoundRegistrations(ServiceDescriptor.Scoped<TakesUserData>(sp => new(sp.GetRequiredService<IUserData>()))));
-        Assert.Equal([$"{typeof(TakesUserData).FullName}(IUserData)"],
-            UserBoundRegistrations(ServiceDescriptor.KeyedScoped<TakesUserData>("key", (sp, _) => new(sp.GetRequiredService<IUserData>()))));
-        Assert.Empty(UserBoundRegistrations(ServiceDescriptor.Singleton<TakesUsers, TakesUsers>()));
+        { ServiceDescriptor.Scoped<ITayOsUser>(_ => null!), ["Scoped TayOs.Services.ITayOsUser"] },
+        { ServiceDescriptor.Scoped<TakesUserData, TakesUserData>(), [$"{typeof(TakesUserData).FullName}(IUserData)"] },
+        { ServiceDescriptor.KeyedSingleton<object, TakesLazyUser>("key"), [$"{typeof(TakesLazyUser).FullName}(Func`1)"] },
+        { ServiceDescriptor.Scoped<TakesUserData>(sp => new(sp.GetRequiredService<IUserData>())), [$"{typeof(TakesUserData).FullName}(IUserData)"] },
+        {
+            ServiceDescriptor.KeyedScoped<TakesUserData>("key", (sp, _) => new(sp.GetRequiredService<IUserData>())),
+            [$"{typeof(TakesUserData).FullName}(IUserData)"]
+        },
+        { ServiceDescriptor.Singleton<TakesUsers, TakesUsers>(), [] },
+    };
+
+    [Theory]
+    [MemberData(nameof(UserBoundDescriptors))]
+    public void UserBoundRegistrationsAreFoundInConstructorsAndServiceTypes(ServiceDescriptor descriptor, string[] expected)
+    {
+        // Arrange
+
+        // Act
+        var found = UserBoundRegistrations(descriptor).ToArray();
+
+        // Assert
+        Assert.Equal(expected, found);
     }
 
     [Fact]
     public void NothingReadsTheAmbientHttpContext()
     {
-        Assert.Empty(ProductionAssemblies().Where(ReferencesHttpContextAccessor).Select(assembly => assembly.GetName().Name));
+        // Arrange
+        var assemblies = ProductionAssemblies().ToArray();
+
+        // Act
+        var readers = assemblies.Where(ReferencesHttpContextAccessor).Select(assembly => assembly.GetName().Name).ToArray();
+
+        // Assert
+        Assert.Empty(readers);
     }
 
     private static bool ReferencesHttpContextAccessor(System.Reflection.Assembly assembly)

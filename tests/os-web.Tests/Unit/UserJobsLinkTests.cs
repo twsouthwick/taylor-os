@@ -40,6 +40,7 @@ public sealed class UserJobsLinkTests
     [Fact]
     public async Task TheLinkGivesTheUserItsOwnJobsWithoutBuildingAdmissionPolicies()
     {
+        // Arrange
         var policies = 0;
         await using var services = new ServiceCollection()
             .AddSingleton<JobSignals>()
@@ -54,12 +55,14 @@ public sealed class UserJobsLinkTests
         var user = new User(Guid.NewGuid(), new FeatureCollection());
         var next = false;
 
+        // Act
         await new UserJobsLink().AddFeaturesAsync(new Context(user, services), () =>
         {
             next = true;
             return ValueTask.CompletedTask;
         }, default);
 
+        // Assert
         Assert.True(next);
         Assert.IsType<AgentOrchestrator>(user.Jobs);
         Assert.IsType<JobQueue>(user.JobQueue);

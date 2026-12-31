@@ -20,6 +20,7 @@ public sealed class CalendarHttpPolicyTests
     [InlineData(TestAccountProviders.GraphCalendarWriteClient, "PATCH", HttpStatusCode.ServiceUnavailable, 1)]
     public async Task OnlySafeCalendarReadsRetryTransientFailures(string name, string method, HttpStatusCode status, int attempts)
     {
+        // Arrange
         var calls = 0;
         var builder = WebApplication.CreateBuilder().UseSettings(new Dictionary<string, string?>
         {
@@ -44,8 +45,11 @@ public sealed class CalendarHttpPolicyTests
         using var provider = services.BuildServiceProvider(validateScopes: true);
         using var client = provider.GetRequiredService<IHttpClientFactory>().CreateClient(name);
         using var request = new HttpRequestMessage(new HttpMethod(method), "https://calendar.example.test/");
+
+        // Act
         using var response = await client.SendAsync(request);
 
+        // Assert
         Assert.Equal(attempts, calls);
         Assert.Equal(attempts == 1 ? status : HttpStatusCode.OK, response.StatusCode);
     }
