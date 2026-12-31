@@ -14,6 +14,8 @@ internal sealed class MediaUserLink : IFeatureProvider<IUserFeatureContext>
     {
         context.Host.Features.Set<IUserMedia>(new UserMedia(context.Host,
             context.Services.GetService<TimeProvider>() ?? TimeProvider.System));
+        context.Host.SetAccountAgentToolScope<IMediaLibraryReader>("Media", "Media account",
+            "Connect a media server with Read media access in Accounts.");
         return next();
     }
 }
@@ -97,18 +99,19 @@ internal sealed class UserMedia(ITayOsUser user, TimeProvider clock) : IUserMedi
         }
     }
 
-    private static MediaLibrary[] Clean(IReadOnlyList<MediaLibrary> libraries) =>
+    internal static MediaLibrary[] Clean(IReadOnlyList<MediaLibrary> libraries) =>
         [.. libraries.Where(library => MediaText.IsId(library.Id))
             .Select(library => library with { Name = MediaText.Clean(library.Name, MediaLimits.MaxTextLength) ?? "Library" })
             .DistinctBy(library => library.Id, StringComparer.Ordinal)
             .Take(MediaLimits.MaxLibraries)];
 
-    private static MediaItem[] Clean(IReadOnlyList<MediaItem> items, int limit) =>
+    internal static MediaItem[] Clean(IReadOnlyList<MediaItem> items, int limit) =>
         [.. items.Where(item => MediaText.IsId(item.Id) && item.OpenUrl is { IsAbsoluteUri: true, Scheme: "http" or "https" })
             .Select(item => item with
             {
                 Title = MediaText.Clean(item.Title, MediaLimits.MaxTextLength) ?? "Untitled",
                 Subtitle = MediaText.Clean(item.Subtitle, MediaLimits.MaxTextLength),
+                SeriesName = MediaText.Clean(item.SeriesName, MediaLimits.MaxTextLength),
                 Progress = item.Progress is { } progress && double.IsFinite(progress) && progress > 0
                     ? Math.Min(progress, 1) : null
             })
