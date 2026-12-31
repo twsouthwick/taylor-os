@@ -58,10 +58,10 @@ New to the repository? Start with the [developer quick start](../../DEVELOPER.md
   translation or filtering, locks or `SKIP LOCKED`, transactions or isolation, constraints or unique
   indexes, migrations, collation, `jsonb`, or vector SQL.
 
-`TestConventionTests` requires the section comments outside the checked-in
-[`TestStructureAllowlist.txt`](../TestStructureAllowlist.txt) and caps PostgreSQL test methods
-at 227 (a theory counts once). Don't add allowlist entries or raise the ceiling; remove legacy
-paths as they become compliant and lower the ceiling as PostgreSQL coverage moves to unit tests.
+`TestConventionTests` requires the section comments in every test method and caps PostgreSQL test
+methods at 227 (a theory counts once). The checked-in
+[`TestStructureAllowlist.txt`](../TestStructureAllowlist.txt) no longer lists any legacy paths. Don't
+add allowlist entries or raise the ceiling; lower the ceiling as PostgreSQL coverage moves to unit tests.
 
 ## Categories and filters
 

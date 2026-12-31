@@ -14,6 +14,7 @@ using TayOs.Components.Panes.Today;
 using TayOs.Models;
 using TayOs.Services;
 using TayOs.Today;
+using TayOs.Tests.Infrastructure;
 using UglyToad.PdfPig;
 using Xunit;
 using static TayOs.Tests.TodayPaperTests;
@@ -26,7 +27,7 @@ namespace TayOs.Tests;
 /// </summary>
 [Trait("Category", "Integration")]
 [Trait("Browser", "Chromium")]
-public sealed class TodayPaperPrintTests : IAsyncLifetime
+public sealed class TodayPaperPrintTests(ChromiumFixture chromium) : IClassFixture<ChromiumFixture>
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 22, 16, 0, 0, TimeSpan.Zero);
     private static readonly TimeZoneInfo Pacific = TimeZoneInfo.FindSystemTimeZoneById("America/Los_Angeles");
@@ -34,22 +35,54 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
     private const string OversizedEnd = "END-OF-THE-VERY-LONG-THREAD";
     private const string Forecast = "Home · High 54°F · Low 41°F · 40% chance of precipitation";
 
-    private IPlaywright? _playwright;
-    private IBrowser? _browser;
-
-    public async Task InitializeAsync()
+    [BrowserTheory]
+    [InlineData("sparse", PaperLayout.FrontPage)]
+    [InlineData("sparse", PaperLayout.DeskEdition)]
+    [InlineData("typical", PaperLayout.FrontPage)]
+    [InlineData("typical", PaperLayout.DeskEdition)]
+    [InlineData("busy", PaperLayout.FrontPage)]
+    [InlineData("busy", PaperLayout.DeskEdition)]
+    [InlineData("oversized", PaperLayout.FrontPage)]
+    [InlineData("oversized", PaperLayout.DeskEdition)]
+    public async Task EachSampleFitsTheSheetByDroppingAndShorteningOnlyWhatItMust(string sample, PaperLayout layout)
     {
-        if (BrowserTheoryAttribute.Executable is not { } executable)
-            return;
-        _playwright = await Playwright.CreateAsync();
-        _browser = await _playwright.Chromium.LaunchAsync(new() { ExecutablePath = executable, Headless = true });
-    }
+        // Arrange
+        var edition = Sample(sample, layout);
 
-    public async Task DisposeAsync()
-    {
-        if (_browser is not null)
-            await _browser.DisposeAsync();
-        _playwright?.Dispose();
+        // Act
+        await using var composed = await ComposeAsync(edition);
+
+        // Assert
+        var fit = composed.Fit;
+        Assert.Equal("fits", fit.State);
+        Assert.Null(fit.Reason);
+        Assert.Equal(0, await composed.Page.EvaluateAsync<int>(ClippedRequiredElements));
+        foreach (var id in fit.Dropped)
+            Assert.Matches("^(mail|news)-", id);
+        switch (sample)
+        {
+            case "sparse":
+                Assert.Empty(fit.Dropped);
+                Assert.Empty(fit.Summarized);
+                Assert.Empty(fit.Details);
+                break;
+            case "typical":
+                Assert.Empty(fit.Summarized);
+                Assert.Empty(fit.Details);
+                break;
+            case "busy":
+                // Optional stories go before any full message is shortened.
+                Assert.NotEmpty(fit.Dropped);
+                Assert.Empty(fit.Summarized);
+                // Calendar names and locations go from the latest event first.
+                var trimmed = fit.Details.Select(id => Assert.IsType<PaperAppointment>(PaperPrint.Find(edition, id)).Event.Start).ToArray();
+                Assert.Equal(trimmed.OrderDescending(), trimmed);
+                break;
+            case "oversized":
+                // Only the message that can't fit even alone is shortened; the other stays whole.
+                Assert.Equal(["mail-0"], fit.Summarized);
+                break;
+        }
     }
 
     [BrowserTheory]
@@ -63,14 +96,15 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
     [InlineData("oversized", PaperLayout.DeskEdition)]
     public async Task PrintsEachSampleOnExactlyOneLegalPageWithoutClippingRequiredContent(string sample, PaperLayout layout)
     {
+        // Arrange
         var edition = Sample(sample, layout);
-        var (page, fit) = await ComposeAsync(edition);
+        await using var composed = await ComposeAsync(edition);
+        var (page, fit) = (composed.Page, composed.Fit);
 
-        Assert.Equal("fits", fit.State);
-        Assert.Null(fit.Reason);
-        Assert.Equal(0, await page.EvaluateAsync<int>(ClippedRequiredElements));
-
+        // Act
         var pdf = await PrintAsync(page, $"{sample}-{layout}");
+
+        // Assert
         using var document = PdfDocument.Open(pdf);
         var sheet = Assert.Single(document.GetPages());
         Assert.Equal(612, sheet.Width, 0.5);
@@ -117,58 +151,40 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
         }
 
         foreach (var id in fit.Dropped)
-        {
-            Assert.Matches("^(mail|news)-", id);
             Assert.Empty(await PrintedAsync(page, sheet, $"[data-fit-id='{id}']"));
-        }
         var footer = Assert.Single(await PrintedAsync(page, sheet, ".print-footer"));
         Assert.Contains(Squash(fit.Dropped.Count + fit.Summarized.Count + fit.Details.Count == 0 ? "Complete edition" : "See the web edition"),
             footer, StringComparison.OrdinalIgnoreCase);
-
-        switch (sample)
-        {
-            case "sparse":
-                Assert.Empty(fit.Dropped);
-                Assert.Empty(fit.Summarized);
-                Assert.Empty(fit.Details);
-                break;
-            case "typical":
-                Assert.Empty(fit.Summarized);
-                Assert.Empty(fit.Details);
-                break;
-            case "busy":
-                // Optional stories go before any full message is shortened.
-                Assert.NotEmpty(fit.Dropped);
-                Assert.Empty(fit.Summarized);
-                // Calendar names and locations go from the latest event first.
-                var trimmed = fit.Details.Select(id => Assert.IsType<PaperAppointment>(PaperPrint.Find(edition, id)).Event.Start).ToArray();
-                Assert.Equal(trimmed.OrderDescending(), trimmed);
-                break;
-            case "oversized":
-                // Only the message that can't fit even alone is shortened; the other stays whole.
-                Assert.Equal(["mail-0"], fit.Summarized);
-                break;
-        }
     }
 
     [BrowserTheory]
     [InlineData(PaperLayout.FrontPage)]
     [InlineData(PaperLayout.DeskEdition)]
-    public async Task ExplainsWhyRequiredContentCannotFitAndPrintsNoPartialEdition(PaperLayout layout)
+    public async Task ExplainsWhyRequiredContentCannotFit(PaperLayout layout)
     {
-        var sample = Sample("busy", layout);
-        PaperEditionSection schedule = new(Schedule,
-            new(Enumerable.Range(0, 70).Select(i => Appointment($"Required meeting {i}", Now.AddMinutes(i * 5))).ToArray(), []));
-        var edition = sample with
-        {
-            Sections = sample.Sections.Select(section => section.Descriptor == Schedule ? schedule : section).ToArray(),
-        };
-        var (page, fit) = await ComposeAsync(edition);
+        // Arrange
+        var edition = Impossible(layout);
 
-        Assert.Equal("overflow", fit.State);
-        Assert.Contains("don't fit on one Legal sheet", fit.Reason);
+        // Act
+        await using var composed = await ComposeAsync(edition);
 
-        var pdf = await PrintAsync(page, $"impossible-{layout}");
+        // Assert
+        Assert.Equal("overflow", composed.Fit.State);
+        Assert.Contains("don't fit on one Legal sheet", composed.Fit.Reason);
+    }
+
+    [BrowserTheory]
+    [InlineData(PaperLayout.FrontPage)]
+    [InlineData(PaperLayout.DeskEdition)]
+    public async Task PrintsTheExplanationAndNoPartialEditionWhenRequiredContentCannotFit(PaperLayout layout)
+    {
+        // Arrange
+        await using var composed = await ComposeAsync(Impossible(layout));
+
+        // Act
+        var pdf = await PrintAsync(composed.Page, $"impossible-{layout}");
+
+        // Assert
         using var document = PdfDocument.Open(pdf);
         var sheet = Assert.Single(document.GetPages());
         var text = Squash(string.Concat(sheet.GetWords().Select(word => word.Text)));
@@ -184,7 +200,63 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
     [InlineData(1280, PaperLayout.FrontPage, "fluent")]
     [InlineData(375, PaperLayout.FrontPage, "cupertino")]
     [InlineData(1280, PaperLayout.DeskEdition, "cupertino")]
-    public async Task ShowsBoundedTaskSectionOnScreenAndOnOneLegalSheet(int width, PaperLayout layout, string design)
+    public async Task ShowsBoundedTaskSectionOnScreen(int width, PaperLayout layout, string design)
+    {
+        // Arrange
+        var edition = WithTasks(layout);
+
+        // Act
+        await using var composed = await ComposeAsync(edition, width, design);
+
+        // Assert
+        var page = composed.Page;
+        Assert.Equal(PaperPrintFit.Fits, composed.Fit.State);
+        Assert.Equal(0, await page.EvaluateAsync<int>(ClippedRequiredElements));
+        Assert.True(await page.EvaluateAsync<bool>("() => document.documentElement.scrollWidth <= innerWidth"));
+        Assert.True(await page.Locator(".paper-masthead").GetByText(Forecast, new() { Exact = true }).IsVisibleAsync());
+        Assert.True(await page.GetByRole(AriaRole.Heading, new() { Name = "Tasks", Exact = true }).IsVisibleAsync());
+        Assert.True(await page.Locator("article.paper").GetByText("Meeting 0: planning review", new() { Exact = true }).IsVisibleAsync());
+        Assert.True(await page.GetByText("3 more", new() { Exact = true }).First.IsVisibleAsync());
+        await page.ScreenshotAsync(new() { FullPage = true, Path = Path.Combine(Artifacts(), $"tasks-{design}-{width}-screen.png") });
+    }
+
+    [BrowserTheory]
+    [InlineData(375, PaperLayout.FrontPage, "material")]
+    [InlineData(1280, PaperLayout.DeskEdition, "material")]
+    [InlineData(375, PaperLayout.DeskEdition, "fluent")]
+    [InlineData(1280, PaperLayout.FrontPage, "fluent")]
+    [InlineData(375, PaperLayout.FrontPage, "cupertino")]
+    [InlineData(1280, PaperLayout.DeskEdition, "cupertino")]
+    public async Task PrintsBoundedTaskSectionOnOneLegalSheet(int width, PaperLayout layout, string design)
+    {
+        // Arrange
+        await using var composed = await ComposeAsync(WithTasks(layout), width, design);
+
+        // Act
+        var pdf = await PrintAsync(composed.Page, $"tasks-{design}-{width}");
+
+        // Assert
+        using var document = PdfDocument.Open(pdf);
+        var text = Squash(string.Concat(Assert.Single(document.GetPages()).GetWords().Select(word => word.Text)));
+        Assert.Contains(Squash(Forecast), text);
+        Assert.Contains(Squash("Return the library books"), text);
+        Assert.Contains(Squash("Studio · Print queue"), text);
+        Assert.Contains(Squash("3 more"), text);
+        Assert.Contains(Squash("Saved tasks are unavailable for some accounts."), text);
+    }
+
+    private static TodayPaperEdition Impossible(PaperLayout layout)
+    {
+        var sample = Sample("busy", layout);
+        PaperEditionSection schedule = new(Schedule,
+            new(Enumerable.Range(0, 70).Select(i => Appointment($"Required meeting {i}", Now.AddMinutes(i * 5))).ToArray(), []));
+        return sample with
+        {
+            Sections = sample.Sections.Select(section => section.Descriptor == Schedule ? schedule : section).ToArray(),
+        };
+    }
+
+    private static TodayPaperEdition WithTasks(PaperLayout layout)
     {
         var tasks = new PaperEditionSection(new("tasks", "Tasks", 40, KeepAll: true), new(
             [new PaperArticle("Return the library books", "Overdue (Dec 19) · Personal · Errands"),
@@ -193,43 +265,25 @@ public sealed class TodayPaperPrintTests : IAsyncLifetime
              new PaperArticle("Pick up supplies", "Due today · Personal · Errands")],
             [new(PaperSourceState.Failed, "Saved tasks are unavailable for some accounts.")]) { MoreCount = 3 });
         var sample = Sample("typical", layout);
-        var edition = sample with { Sections = [.. sample.Sections, tasks] };
-        var (page, fit) = await ComposeAsync(edition, width, design);
-        try
-        {
-            Assert.Equal(PaperPrintFit.Fits, fit.State);
-            Assert.Equal(0, await page.EvaluateAsync<int>(ClippedRequiredElements));
-            Assert.True(await page.EvaluateAsync<bool>("() => document.documentElement.scrollWidth <= innerWidth"));
-            Assert.True(await page.Locator(".paper-masthead").GetByText(Forecast, new() { Exact = true }).IsVisibleAsync());
-            Assert.True(await page.GetByRole(AriaRole.Heading, new() { Name = "Tasks", Exact = true }).IsVisibleAsync());
-            Assert.True(await page.Locator("article.paper").GetByText("Meeting 0: planning review", new() { Exact = true }).IsVisibleAsync());
-            Assert.True(await page.GetByText("3 more", new() { Exact = true }).First.IsVisibleAsync());
-            await page.ScreenshotAsync(new() { FullPage = true, Path = Path.Combine(Artifacts(), $"tasks-{design}-{width}-screen.png") });
-            var pdf = await PrintAsync(page, $"tasks-{design}-{width}");
-            using var document = PdfDocument.Open(pdf);
-            var text = Squash(string.Concat(Assert.Single(document.GetPages()).GetWords().Select(word => word.Text)));
-            Assert.Contains(Squash(Forecast), text);
-            Assert.Contains(Squash("Return the library books"), text);
-            Assert.Contains(Squash("Studio · Print queue"), text);
-            Assert.Contains(Squash("3 more"), text);
-            Assert.Contains(Squash("Saved tasks are unavailable for some accounts."), text);
-        }
-        finally
-        {
-            await page.CloseAsync();
-        }
+        return sample with { Sections = [.. sample.Sections, tasks] };
     }
 
-    private async Task<(IPage Page, PaperPrintFit Fit)> ComposeAsync(TodayPaperEdition edition, int width = 1280, string design = "fluent")
+    private async Task<Composed> ComposeAsync(TodayPaperEdition edition, int width = 1280, string design = "fluent")
     {
         var html = await RenderAsync(edition, design);
-        var page = await _browser!.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 1000 } });
+        var context = await chromium.NewContextAsync(new() { ViewportSize = new() { Width = width, Height = 1000 } });
+        var page = await context.NewPageAsync();
         await page.RouteAsync("**/*", route => new Uri(route.Request.Url).Host == "paper.test" ? Serve(route, html) : route.AbortAsync());
         await page.GotoAsync("https://paper.test/today/paper");
         var json = await page.EvaluateAsync<JsonElement>(
             "async () => (await import('/_content/TayOs.Panes/today-paper.js')).fit(document.querySelector('.paper-print'))");
         var fit = json.Deserialize<PaperPrintFit>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
-        return (page, fit);
+        return new(context, page, fit);
+    }
+
+    private sealed record Composed(IBrowserContext Context, IPage Page, PaperPrintFit Fit) : IAsyncDisposable
+    {
+        public ValueTask DisposeAsync() => Context.DisposeAsync();
     }
 
     private static async Task<byte[]> PrintAsync(IPage page, string name)
