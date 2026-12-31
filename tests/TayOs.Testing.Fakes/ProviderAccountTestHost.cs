@@ -64,10 +64,13 @@ public sealed class ProviderAccountTestHost : IAsyncDisposable
         return await ReadSavedAsync(user, providerId, saved, ct);
     }
 
-    /// <summary>Binds a new credential grant to a scripted, already authenticated client.</summary>
+    /// <summary>
+    /// Binds a new credential grant to a scripted, already authenticated client. Like the host, provider links see
+    /// <paramref name="socket"/> only while they run.
+    /// </summary>
     public async Task<IConnectedAccount> BindCredentialAsync(string providerId, ProviderAccount profile,
         ServerAccountCredential credential, HttpClient client, ConnectedAccountAccess access, bool matchingProvider = true,
-        CancellationToken ct = default)
+        ICredentialSocketConnector? socket = null, CancellationToken ct = default)
     {
         var user = await OpenUserAsync(ct);
         var saved = await user.CredentialAccountStore(providerId).SaveCredentialAsync(null, profile, credential, access, ct);
@@ -79,7 +82,15 @@ public sealed class ProviderAccountTestHost : IAsyncDisposable
         var account = new Account(grant, provider.Kind, features);
         var context = new CredentialContext(user.Services, account,
             matchingProvider ? grant : grant with { ProviderRow = new OtherCredentialRow() }, client);
-        await chain.AddFeaturesAsync(context, ct);
+        features.Set(socket);
+        try
+        {
+            await chain.AddFeaturesAsync(context, ct);
+        }
+        finally
+        {
+            features.Set<ICredentialSocketConnector>(null);
+        }
         return account;
     }
 
