@@ -189,7 +189,8 @@ public sealed class JellyfinProviderTests
                     new
                     {
                         Id = Episode, ServerId, Name = "Pilot", Type = "Episode", SeriesName = "Synthetic Show", SeriesId = Series,
-                        SeriesPrimaryImageTag = "tag", ParentIndexNumber = 1, IndexNumber = 2, UserData = new { PlayedPercentage = 42.5 }
+                        SeriesPrimaryImageTag = "tag", ParentIndexNumber = 1, IndexNumber = 2, UserData = new { PlayedPercentage = 42.5 },
+                        DateCreated = "2026-12-01T08:30:00.0000000Z"
                     },
                     new { Id = Movie, ServerId, Name = "Synthetic Movie", Type = "Movie", ProductionYear = 2024,
                         ImageTags = new Dictionary<string, string> { ["Primary"] = "tag" } },
@@ -203,7 +204,7 @@ public sealed class JellyfinProviderTests
         var items = await reader.ReadContinueWatchingAsync(12, default);
 
         // Assert
-        Assert.Equal([$"/jellyfin/UserItems/Resume?userId={Guid.Parse(UserId):N}&Limit=12&MediaTypes=Video&EnableUserData=true&EnableImageTypes=Primary&ImageTypeLimit=1"],
+        Assert.Equal([$"/jellyfin/UserItems/Resume?userId={Guid.Parse(UserId):N}&Limit=12&MediaTypes=Video&Fields=DateCreated,DateLastMediaAdded&EnableUserData=true&EnableImageTypes=Primary&ImageTypeLimit=1"],
             requests);
         Assert.Collection(items,
             episode =>
@@ -211,12 +212,15 @@ public sealed class JellyfinProviderTests
                 Assert.Equal((Guid.Parse(Episode).ToString("N"), "Pilot", MediaItemKind.Episode), (episode.Id, episode.Title, episode.Kind));
                 Assert.Equal("Synthetic Show · S1 · E2", episode.Subtitle);
                 Assert.Equal(0.425, episode.Progress);
+                Assert.Equal(("Synthetic Show", 1, 2), (episode.SeriesName, episode.SeasonNumber, episode.EpisodeNumber));
+                Assert.Equal(new DateTimeOffset(2026, 12, 1, 8, 30, 0, TimeSpan.Zero), episode.AddedAt);
                 Assert.Equal(Guid.Parse(Series).ToString("N"), episode.Poster?.Key);
                 Assert.Equal($"{Server}/web/#/details?id={Guid.Parse(Episode):N}&serverId={ServerId}", episode.OpenUrl.AbsoluteUri);
             },
             movie =>
             {
                 Assert.Equal(("2024", null), (movie.Subtitle, movie.Progress));
+                Assert.Equal((null, null, null), (movie.SeriesName, movie.SeasonNumber, movie.EpisodeNumber));
                 Assert.Equal(Guid.Parse(Movie).ToString("N"), movie.Poster?.Key);
             });
     }
@@ -250,8 +254,27 @@ public sealed class JellyfinProviderTests
         // Assert
         Assert.Equal(new MediaLibrary(Guid.Parse(Library).ToString("N"), "Movies"), Assert.Single(libraries));
         Assert.Empty(recent);
-        Assert.Equal($"/jellyfin/Items/Latest?userId={Guid.Parse(UserId):N}&ParentId={Guid.Parse(Library):N}&Limit=12&GroupItems=true&EnableUserData=true&EnableImageTypes=Primary&ImageTypeLimit=1",
+        Assert.Equal($"/jellyfin/Items/Latest?userId={Guid.Parse(UserId):N}&ParentId={Guid.Parse(Library):N}&Limit=12&GroupItems=true&Fields=DateCreated,DateLastMediaAdded&EnableUserData=true&EnableImageTypes=Primary&ImageTypeLimit=1",
             requests[1]);
+    }
+
+    [Fact]
+    public async Task AGroupedSeriesIsDatedByItsNewestEpisode()
+    {
+        // Arrange
+        await using var host = CreateHost();
+        using var client = Client(SavedToken(), (_, _) => Task.FromResult(Json(new object[]
+        {
+            new { Id = Series, Name = "Long-running show", Type = "Series", DateCreated = "2020-01-01T00:00:00Z",
+                DateLastMediaAdded = "2026-12-30T07:00:00Z" }
+        })));
+        var reader = (await BindAsync(host, client)).Features.GetRequiredFeature<IMediaLibraryReader>();
+
+        // Act
+        var item = Assert.Single(await reader.ReadRecentlyAddedAsync(Guid.Parse(Library).ToString("N"), 12, default));
+
+        // Assert
+        Assert.Equal(new DateTimeOffset(2026, 12, 30, 7, 0, 0, TimeSpan.Zero), item.AddedAt);
     }
 
     [Theory]
