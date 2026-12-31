@@ -18,6 +18,7 @@ public sealed class AdaptiveCardTests
     [Fact]
     public void BuiltAndParsedCardsRenderTogetherThroughAContributingPane()
     {
+        // Arrange
         using var ui = new BunitContext();
         var built = Card.Create().Text("**Daily** briefing", heading: true)
             .Facts(new Fact("Unread", "`12`")).Build();
@@ -28,8 +29,11 @@ public sealed class AdaptiveCardTests
                 ]}
             ]}
             """);
+
+        // Act
         var rendered = RenderPane(ui, built, parsed);
 
+        // Assert
         Assert.Equal(2, rendered.FindAll(".adaptive-card").Count);
         Assert.Equal("Daily", rendered.Find(".adaptive-card h3 strong").TextContent);
         Assert.Equal("Unread", rendered.Find(".card-facts dt").TextContent);
@@ -42,11 +46,15 @@ public sealed class AdaptiveCardTests
     [Fact]
     public void UnknownElementsShowPlainFallbackWithoutActivatingMarkup()
     {
+        // Arrange
         using var ui = new BunitContext();
         var fallback = Parse("""{"type":"Media","url":"https://example.com/tracker.png"}""");
         var text = Card.Create().Text("&lt;b&gt; [Link](https://example.com) ![Image](https://example.com)").Build();
+
+        // Act
         var rendered = RenderPane(ui, fallback, text);
 
+        // Assert
         Assert.Equal("**Unavailable**", rendered.Find(".adaptive-card--fallback").TextContent);
         Assert.Contains("&lt;b&gt;", rendered.Find(".card-text").TextContent);
         Assert.Empty(rendered.FindAll(".adaptive-card a, .adaptive-card img, .adaptive-card b, .adaptive-card strong"));
@@ -55,13 +63,17 @@ public sealed class AdaptiveCardTests
     [Fact]
     public void RenderingFailureShowsItsOwnFallbackAndLeavesBothNeighbors()
     {
+        // Arrange
         using var ui = new BunitContext();
         ui.ComponentFactories.Add(new ThrowingTextBlockFactory());
+
+        // Act
         var rendered = RenderPane(ui,
             Card.Create().Text("Before").Build(),
             Card.Create().Container(Card.Create().Text("Break")).Build("Use the plain result."),
             Card.Create().Text("After").Build());
 
+        // Assert
         Assert.Equal("Use the plain result.", rendered.Find("[data-state=card-error]").TextContent.Trim());
         Assert.Empty(rendered.FindAll("[data-state=control-error]"));
         Assert.Equal(["Before", "After"], rendered.FindAll(".card-text").Select(p => p.TextContent));
@@ -70,6 +82,7 @@ public sealed class AdaptiveCardTests
     [Fact]
     public void LinksAndRegisteredVerbsWorkEndToEndAndUnknownVerbsAreDisabled()
     {
+        // Arrange
         using var ui = new BunitContext();
         var owner = Guid.NewGuid();
         var handler = AddHandler(ui, owner);
@@ -81,13 +94,14 @@ public sealed class AdaptiveCardTests
             """);
         var rendered = RenderActionPane(ui, owner, card);
 
+        // Act
+        rendered.Find("button:contains('Archive')").Click();
+
+        // Assert
         var link = rendered.Find(".card-actions a");
         Assert.Equal(("https://example.com/item", "_blank", "noopener noreferrer"),
             (link.GetAttribute("href"), link.GetAttribute("target"), link.GetAttribute("rel")));
         Assert.True(rendered.Find("button:contains('Unknown')").HasAttribute("disabled"));
-
-        rendered.Find("button:contains('Archive')").Click();
-
         var request = Assert.Single(handler.Requests);
         Assert.Equal(("test.archive", "m-1", owner), (request.Verb, request.Data["id"], handler.Users.Single()));
         Assert.Equal("Archived m-1", rendered.Find(".card-action-status[role=status]").TextContent);
@@ -122,11 +136,15 @@ public sealed class AdaptiveCardTests
     [Fact]
     public void WithoutPaneActionsSubmitIsDisabledButLinksStillOpen()
     {
+        // Arrange
         using var ui = new BunitContext();
         var card = Card.Create().ActionSet(CardAction.OpenUrl("Open", new Uri("https://example.com")),
             CardAction.Submit("Archive", "test.archive")).Build();
+
+        // Act
         var rendered = RenderPane(ui, card);
 
+        // Assert
         Assert.Equal("https://example.com/", rendered.Find(".card-actions a").GetAttribute("href"));
         Assert.True(rendered.Find(".card-actions button").HasAttribute("disabled"));
     }
@@ -134,17 +152,20 @@ public sealed class AdaptiveCardTests
     [Fact]
     public async Task DisposingThePaneCancelsARunningAction()
     {
+        // Arrange
         using var ui = new BunitContext();
         var owner = Guid.NewGuid();
         var handler = AddHandler(ui, owner, wait: true);
         var rendered = RenderActionPane(ui, owner, Card.Create().ActionSet(CardAction.Submit("Archive", "test.archive")).Build());
-
         var click = rendered.Find(".card-actions button").ClickAsync(new());
         var token = await handler.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        Assert.True(rendered.Find(".card-actions button").HasAttribute("disabled"));
+        var disabledWhileRunning = rendered.Find(".card-actions button").HasAttribute("disabled");
 
+        // Act
         await ui.DisposeComponentsAsync();
 
+        // Assert
+        Assert.True(disabledWhileRunning);
         Assert.True(token.IsCancellationRequested);
         await click.WaitAsync(TimeSpan.FromSeconds(10));
     }
@@ -152,16 +173,19 @@ public sealed class AdaptiveCardTests
     [Fact]
     public void ACardShownToAPreviousOwnerCannotRunItsActions()
     {
+        // Arrange
         using var ui = new BunitContext();
         var owner = Guid.NewGuid();
         var handler = AddHandler(ui, owner);
         var rendered = RenderActionPane(ui, owner, Card.Create().ActionSet(CardAction.Submit("Archive", "test.archive")).Build(),
             keepFirstActions: true);
-
         rendered.Render(parameters => parameters.Add(pane => pane.Context,
             new PaneViewContext([], null, default, default, OwnerId: Guid.NewGuid())));
+
+        // Act
         rendered.Find(".card-actions button").Click();
 
+        // Assert
         Assert.Empty(handler.Requests);
         Assert.Equal("This action isn't available.", rendered.Find(".card-action-status--failed").TextContent);
     }
@@ -169,21 +193,28 @@ public sealed class AdaptiveCardTests
     [Fact]
     public void RemovingThePaneActionsDisablesTheRenderedCard()
     {
+        // Arrange
         using var ui = new BunitContext();
         var owner = Guid.NewGuid();
         AddHandler(ui, owner);
         var rendered = RenderActionPane(ui, owner, Card.Create().ActionSet(CardAction.Submit("Archive", "test.archive")).Build());
-        Assert.False(rendered.Find(".card-actions button").HasAttribute("disabled"));
+        var enabledBefore = !rendered.Find(".card-actions button").HasAttribute("disabled");
 
+        // Act
         rendered.Render(parameters => parameters.Add(pane => pane.WithoutActions, true));
 
+        // Assert
+        Assert.True(enabledBefore);
         Assert.True(rendered.Find(".card-actions button").HasAttribute("disabled"));
     }
 
     [Fact]
     public void ColumnsRenderWeightsAndTonesWithoutCardColors()
     {
+        // Arrange
         using var ui = new BunitContext();
+
+        // Act
         var rendered = RenderPane(ui, Parse("""
             {"type":"ColumnSet","columns":[
                 {"width":"auto","items":[{"type":"TextBlock","text":"Icon"}]},
@@ -191,6 +222,7 @@ public sealed class AdaptiveCardTests
                 {"items":[{"type":"Container","items":[{"type":"TextBlock","text":"Nested"}]}]}]}
             """));
 
+        // Assert
         var columns = rendered.FindAll(".card-columns-frame > .card-columns > .card-column");
         Assert.Equal(["Icon", "Body", "Nested"], columns.Select(c => c.TextContent.Trim()));
         Assert.Contains("card-column--auto", columns[0].ClassList);
@@ -204,10 +236,14 @@ public sealed class AdaptiveCardTests
     [Fact]
     public void FractionalColumnWeightsAreScaledToFillTheRow()
     {
+        // Arrange
         using var ui = new BunitContext();
+
+        // Act
         var rendered = RenderPane(ui, Card.Create().Columns(
             (Card.Create().Text("A"), ColumnWidth.Weighted(0.1)), (Card.Create().Text("B"), ColumnWidth.Weighted(0.3))).Build());
 
+        // Assert
         Assert.Equal(["--card-column-weight: 0.25", "--card-column-weight: 0.75"],
             rendered.FindAll(".card-column").Select(c => c.GetAttribute("style")));
     }
@@ -215,11 +251,15 @@ public sealed class AdaptiveCardTests
     [Fact]
     public void TablesRenderHeaderSemanticsAndPadShortRows()
     {
+        // Arrange
         using var ui = new BunitContext();
+
+        // Act
         var rendered = RenderPane(ui,
             Card.Create().Table(["Name", "Role"], ["Ada", "Engineer"], ["Grace"]).Build(),
             Parse("""{"type":"Table","firstRowAsHeader":false,"showGridLines":false,"rows":[{"cells":[{"items":[{"type":"TextBlock","text":"Only"}]}]}]}"""));
 
+        // Assert
         var scroll = rendered.FindAll(".card-table-scroll");
         Assert.Equal(("region", "0", "Table: Name, Role"),
             (scroll[0].GetAttribute("role"), scroll[0].GetAttribute("tabindex"), scroll[0].GetAttribute("aria-label")));
@@ -229,7 +269,6 @@ public sealed class AdaptiveCardTests
         Assert.Equal([["Ada", "Engineer"], ["Grace", ""]],
             scroll[0].QuerySelectorAll("tbody tr").Select(tr => tr.QuerySelectorAll("td").Select(td => td.TextContent.Trim()).ToArray()));
         Assert.Contains("card-table--lines", scroll[0].QuerySelector("table")!.ClassList);
-
         Assert.Null(scroll[1].QuerySelector("thead"));
         Assert.Equal("Only", scroll[1].QuerySelector("tbody td")!.TextContent.Trim());
         Assert.DoesNotContain("card-table--lines", scroll[1].QuerySelector("table")!.ClassList);
@@ -238,13 +277,17 @@ public sealed class AdaptiveCardTests
     [Fact]
     public void RichTextRendersRunStylesAndTheTextBlockMarkdownSubset()
     {
+        // Arrange
         using var ui = new BunitContext();
+
+        // Act
         var rendered = RenderPane(ui, Parse("""
             {"type":"RichTextBlock","inlines":["Plain *mark* & ",
                 {"type":"TextRun","text":"bold","weight":"bolder","underline":true,"color":"attention","highlight":true},
                 {"type":"TextRun","text":"**x**","fontType":"monospace","strikethrough":true,"isSubtle":true,"italic":true}]}
             """));
 
+        // Assert
         var paragraph = rendered.Find(".adaptive-card > p.card-text");
         Assert.Equal("Plain mark & bold**x**", paragraph.TextContent.Trim());
         Assert.Equal("mark", paragraph.QuerySelector(":scope > em")!.TextContent);
@@ -256,9 +299,13 @@ public sealed class AdaptiveCardTests
     [Fact]
     public void ImagesWithoutAnAllowingPolicyShowAltTextAndLoadNothing()
     {
+        // Arrange
         using var ui = new BunitContext();
+
+        // Act
         var rendered = RenderPane(ui, Parse("""{"type":"Image","url":"https://tracker.test/pixel.gif","altText":"Sales chart"}"""));
 
+        // Assert
         Assert.Empty(rendered.FindAll("img"));
         var alt = rendered.Find(".card-image-alt");
         Assert.Equal(("Sales chart", "blocked"), (alt.TextContent, alt.GetAttribute("data-state")));
@@ -266,18 +313,16 @@ public sealed class AdaptiveCardTests
     }
 
     [Fact]
-    public void ApprovedImagesLoadOnlyFromTheTaylorOsCacheAndFailuresFallBackToAltText()
+    public void ApprovedImagesLoadOnlyFromTheTaylorOsCache()
     {
+        // Arrange
         using var ui = new BunitContext();
-        var store = new FakeImageStore();
-        ui.Services.AddSingleton(new CardImagePolicy(["images.test", "other.test"], new Uri("https://proxy.test/img")));
-        ui.Services.AddSingleton<ICardImageStore>(store);
-        ui.AddCurrentUser(Guid.NewGuid());
-        var rendered = RenderPane(ui,
-            Card.Create().Image(new Uri("https://images.test/a.png"), "Allowed", ImageSize.Small)
-                .Image(new Uri("https://other.test/b.png"), "Proxied")
-                .Image(new Uri("https://images.test/missing.png"), "Missing").Build());
+        var store = AddApprovedImageStore(ui);
 
+        // Act
+        var rendered = RenderApprovedImages(ui);
+
+        // Assert
         Assert.Equal(["https://images.test/a.png", "https://other.test/b.png", "https://images.test/missing.png"],
             store.Requests.Select(uri => uri.AbsoluteUri));
         var images = rendered.FindAll("img.card-image");
@@ -289,13 +334,39 @@ public sealed class AdaptiveCardTests
         Assert.DoesNotContain("proxy.test", rendered.Markup);
         var missing = rendered.Find(".card-image-alt");
         Assert.Equal(("Missing", "failed"), (missing.TextContent, missing.GetAttribute("data-state")));
+    }
 
-        images[0].TriggerEvent("onerror", new Microsoft.AspNetCore.Components.Web.ErrorEventArgs());
+    [Fact]
+    public void ApprovedImagesLoadOnlyFromTheTaylorOsCacheAndFailuresFallBackToAltText()
+    {
+        // Arrange
+        using var ui = new BunitContext();
+        var store = AddApprovedImageStore(ui);
+        var rendered = RenderApprovedImages(ui);
 
+        // Act
+        rendered.Find("img.card-image").TriggerEvent("onerror", new Microsoft.AspNetCore.Components.Web.ErrorEventArgs());
+
+        // Assert
         Assert.Equal("Proxied", Assert.Single(rendered.FindAll("img")).GetAttribute("alt"));
         Assert.Equal(["Allowed", "Missing"], rendered.FindAll(".card-image-alt[data-state=failed]").Select(alt => alt.TextContent));
         Assert.Equal(4, store.Requests.Count);
     }
+
+    private static FakeImageStore AddApprovedImageStore(BunitContext ui)
+    {
+        var store = new FakeImageStore();
+        ui.Services.AddSingleton(new CardImagePolicy(["images.test", "other.test"], new Uri("https://proxy.test/img")));
+        ui.Services.AddSingleton<ICardImageStore>(store);
+        ui.AddCurrentUser(Guid.NewGuid());
+        return store;
+    }
+
+    private static IRenderedComponent<FakeCardPane> RenderApprovedImages(BunitContext ui) =>
+        RenderPane(ui,
+            Card.Create().Image(new Uri("https://images.test/a.png"), "Allowed", ImageSize.Small)
+                .Image(new Uri("https://other.test/b.png"), "Proxied")
+                .Image(new Uri("https://images.test/missing.png"), "Missing").Build());
 
     [Fact]
     public void ASavedAccountImageLoadsThroughTheOwnersHandleLinkAndAModelSlotShowsOnlyAltText()
@@ -311,7 +382,7 @@ public sealed class AdaptiveCardTests
         });
         var photo = new AccountImageReference("photos", new ImageRef("asset-1"), "A beach");
         var saved = CardWriter.Save(Card.Create().AccountImage(photo, ImageSize.Small).Build());
-        var savedCard = Assert.IsType<CardParseResult.Success>(CardParser.Parse(saved.Json, saved.Images)).Card;
+        var savedCard = ((CardParseResult.Success)CardParser.Parse(saved.Json, saved.Images)).Card;
         var modelCard = Parse("""{"type":"TayOs.AccountImage","slot":0,"altText":"Borrowed"}""");
 
         // Act
@@ -340,7 +411,7 @@ public sealed class AdaptiveCardTests
             return user;
         });
         var saved = CardWriter.Save(Card.Create().AccountImage(new("photos", new ImageRef("asset-1"), "A beach")).Build());
-        var rendered = RenderPane(ui, Assert.IsType<CardParseResult.Success>(CardParser.Parse(saved.Json, saved.Images)).Card);
+        var rendered = RenderPane(ui, ((CardParseResult.Success)CardParser.Parse(saved.Json, saved.Images)).Card);
 
         // Act
         rendered.Find("img.account-image").TriggerEvent("onerror", new Microsoft.AspNetCore.Components.Web.ErrorEventArgs());
@@ -389,32 +460,61 @@ public sealed class AdaptiveCardTests
     }
 
     [Fact]
+    public void AnExpiredLazyImageGetsOneFreshUrl()
+    {
+        // Arrange
+        using var ui = new BunitContext();
+        var store = AddLazyImageStore(ui);
+        var rendered = RenderPane(ui, Card.Create().Image(new Uri("https://images.test/fresh.png"), "Radar").Build());
+        var first = rendered.Find("img").GetAttribute("src");
+
+        // Act
+        rendered.Find("img").TriggerEvent("onerror", new Microsoft.AspNetCore.Components.Web.ErrorEventArgs());
+
+        // Assert
+        Assert.Equal("/cards/images/fresh-1", first);
+        Assert.Equal("/cards/images/fresh-2", rendered.Find("img").GetAttribute("src"));
+        Assert.Equal(2, store.Requests.Count);
+    }
+
+    [Fact]
     public void AnExpiredLazyImageGetsOneFreshUrlBeforeFallingBack()
     {
+        // Arrange
         using var ui = new BunitContext();
-        var store = new FakeImageStore();
-        ui.Services.AddSingleton(new CardImagePolicy(["images.test"]));
-        ui.Services.AddSingleton<ICardImageStore>(store);
-        ui.AddCurrentUser(Guid.NewGuid());
+        var store = AddLazyImageStore(ui);
         var rendered = RenderPane(ui, Card.Create().Image(new Uri("https://images.test/fresh.png"), "Radar").Build());
-
-        Assert.Equal("/cards/images/fresh-1", rendered.Find("img").GetAttribute("src"));
-        rendered.Find("img").TriggerEvent("onerror", new Microsoft.AspNetCore.Components.Web.ErrorEventArgs());
-        Assert.Equal("/cards/images/fresh-2", rendered.Find("img").GetAttribute("src"));
         rendered.Find("img").TriggerEvent("onerror", new Microsoft.AspNetCore.Components.Web.ErrorEventArgs());
 
+        // Act
+        rendered.Find("img").TriggerEvent("onerror", new Microsoft.AspNetCore.Components.Web.ErrorEventArgs());
+
+        // Assert
         Assert.Empty(rendered.FindAll("img"));
         Assert.Equal("failed", rendered.Find(".card-image-alt").GetAttribute("data-state"));
         Assert.Equal(2, store.Requests.Count);
     }
 
+    private static FakeImageStore AddLazyImageStore(BunitContext ui)
+    {
+        var store = new FakeImageStore();
+        ui.Services.AddSingleton(new CardImagePolicy(["images.test"]));
+        ui.Services.AddSingleton<ICardImageStore>(store);
+        ui.AddCurrentUser(Guid.NewGuid());
+        return store;
+    }
+
     [Fact]
     public void ImagesStayBlockedWithoutAnImageStore()
     {
+        // Arrange
         using var ui = new BunitContext();
         ui.Services.AddSingleton(new CardImagePolicy(["images.test"]));
+
+        // Act
         var rendered = RenderPane(ui, Card.Create().Image(new Uri("https://images.test/a.png"), "Allowed").Build());
 
+        // Assert
         Assert.Empty(rendered.FindAll("img"));
         Assert.Equal("blocked", rendered.Find(".card-image-alt").GetAttribute("data-state"));
     }

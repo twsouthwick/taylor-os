@@ -52,8 +52,12 @@ public sealed class PaneNamespaceBoundaryTests
     [Fact]
     public void PanesDoNotDependOnSiblingPaneNamespaces()
     {
+        // Arrange
+
+        // Act
         var violations = PaneNamespaceBoundary.FindViolations(PaneAssemblies, PaneRoot, Panes);
 
+        // Assert
         Assert.True(violations.Count == 0,
             "Panes may use shared TayOs.Components.Panes contracts and layout, Core and the framework, but not another pane's namespace:"
             + Environment.NewLine + string.Join(Environment.NewLine, violations));
@@ -62,12 +66,16 @@ public sealed class PaneNamespaceBoundaryTests
     [Fact]
     public void EveryScannedPaneLibraryContributesItsPaneNamespace()
     {
-        var panes = PaneAssemblies
-            .SelectMany(assembly => assembly.GetTypes())
+        // Arrange
+        var types = PaneAssemblies.SelectMany(assembly => assembly.GetTypes());
+
+        // Act
+        var panes = types
             .Select(type => PaneNamespaceBoundary.PaneOf(type, PaneRoot, Panes))
             .OfType<string>()
             .ToHashSet();
 
+        // Assert
         Assert.Superset(Panes.ToHashSet(StringComparer.Ordinal), panes);
     }
 
@@ -101,30 +109,46 @@ public sealed class PaneNamespaceBoundaryTests
     [InlineData("Workstreams", typeof(QueuePaneView), typeof(QueueTab))]
     public void ColocatedPanesAreScannedFromTheSharedPaneAssembly(string pane, Type descriptor, Type component)
     {
-        Assert.Same(typeof(IPaneView).Assembly, descriptor.Assembly);
-        Assert.Same(typeof(IPaneView).Assembly, component.Assembly);
-        Assert.Equal(pane, PaneNamespaceBoundary.PaneOf(component, PaneRoot, Panes));
+        // Arrange
+        var shared = typeof(IPaneView).Assembly;
+
+        // Act
+        var owner = PaneNamespaceBoundary.PaneOf(component, PaneRoot, Panes);
+
+        // Assert
+        Assert.Same(shared, descriptor.Assembly);
+        Assert.Same(shared, component.Assembly);
+        Assert.Equal(pane, owner);
     }
 
     [Fact]
     public void GeneratedRazorRenderCodeAndInjectedSharedInputsAreScanned()
     {
-        var dependencies = PaneNamespaceBoundary.DependenciesOf(typeof(MessageList)).ToArray();
+        // Arrange
+        Type[] scanned = [typeof(MessageList), typeof(TodayPagePane)];
 
-        Assert.Contains(dependencies, dependency =>
+        // Act
+        var dependencies = scanned.Select(type => PaneNamespaceBoundary.DependenciesOf(type).ToArray()).ToArray();
+
+        // Assert
+        Assert.Contains(dependencies[0], dependency =>
             dependency.Target == typeof(RenderTreeBuilder) && dependency.Via.EndsWith(".BuildRenderTree body", StringComparison.Ordinal));
-        Assert.Contains(PaneNamespaceBoundary.DependenciesOf(typeof(TodayPagePane)), dependency => dependency.Target == typeof(ICalendarPaneSource));
+        Assert.Contains(dependencies[1], dependency => dependency.Target == typeof(ICalendarPaneSource));
         Assert.Null(PaneNamespaceBoundary.PaneOf(typeof(ICalendarPaneSource), PaneRoot, Panes));
     }
 
     [Fact]
     public void ForbiddenSiblingEdgesAreReportedWithSourceAndTarget()
     {
+        // Arrange
         string?[] bodyOnlySources = [typeof(AlphaRendersBetaComponent).FullName, typeof(AlphaUsesBetaInLambda).FullName];
+
+        // Act
         var violations = PaneNamespaceBoundary.FindViolations([typeof(AlphaUsesBetaInLambda).Assembly], FixtureRoot, FixturePanes)
             .Where(violation => bodyOnlySources.Contains(violation.Source))
             .ToArray();
 
+        // Assert
         Assert.Equal(
             [
                 ("Alpha", typeof(AlphaRendersBetaComponent).FullName, "Beta", typeof(BetaComponent).FullName),
@@ -152,10 +176,14 @@ public sealed class PaneNamespaceBoundaryTests
     [InlineData(typeof(AlphaCatchesBetaException), typeof(BetaException), ".Run catch")]
     public void SiblingEdgesOutsideSignaturesAndIlTokensAreReported(Type source, Type target, string viaSuffix)
     {
+        // Arrange
+
+        // Act
         var violations = PaneNamespaceBoundary.FindViolations([source.Assembly], FixtureRoot, FixturePanes)
             .Where(violation => violation.Source == source.FullName)
             .ToArray();
 
+        // Assert
         var violation = Assert.Single(violations);
         Assert.Equal(("Alpha", "Beta", target.FullName), (violation.SourcePane, violation.TargetPane, violation.Target));
         Assert.EndsWith(viaSuffix, violation.Via, StringComparison.Ordinal);
@@ -164,9 +192,14 @@ public sealed class PaneNamespaceBoundaryTests
     [Fact]
     public void SharedLayoutSameAndFrameworkEdgesAreAllowed()
     {
+        // Arrange
         var alpha = PaneNamespaceBoundary.DependenciesOf(typeof(AlphaUsesSharedContracts)).ToArray();
         var beta = PaneNamespaceBoundary.DependenciesOf(typeof(BetaComponent)).ToArray();
 
+        // Act
+        var violations = PaneNamespaceBoundary.FindViolations([typeof(AlphaUsesSharedContracts).Assembly], FixtureRoot, FixturePanes);
+
+        // Assert
         Assert.Contains(alpha, dependency => dependency.Target == typeof(SharedFixtureContract));
         Assert.Contains(alpha, dependency => dependency.Target == typeof(AlphaHelper));
         Assert.Contains(alpha, dependency => dependency.Target == typeof(FixtureLayout));
@@ -174,7 +207,7 @@ public sealed class PaneNamespaceBoundaryTests
         Assert.Null(PaneNamespaceBoundary.PaneOf(typeof(FixtureLayout), FixtureRoot, FixturePanes));
         Assert.Null(PaneNamespaceBoundary.PaneOf(typeof(SharedFixtureContract), FixtureRoot, FixturePanes));
         Assert.DoesNotContain(
-            PaneNamespaceBoundary.FindViolations([typeof(AlphaUsesSharedContracts).Assembly], FixtureRoot, FixturePanes),
+            violations,
             violation => violation.Source == typeof(AlphaUsesSharedContracts).FullName || violation.SourcePane == "Beta");
     }
 }

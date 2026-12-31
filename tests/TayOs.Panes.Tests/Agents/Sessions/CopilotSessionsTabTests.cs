@@ -20,36 +20,67 @@ public sealed class CopilotSessionsTabTests
     private static readonly DateTimeOffset Now = new(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
 
     [Fact]
-    public async Task SessionsOnlyOwnerCanReachAllSectionsWithoutRunCapabilities()
+    public async Task SessionsOnlyOwnerStartsOnAnEmptyActivitySection()
     {
+        // Arrange
         await using var ui = CreateContext(new FakeSessions(), out _);
-        var tab = Render(ui);
-        var sections = tab.Find("[aria-label='Agents sections']");
 
-        Assert.Equal("Activity", sections.QuerySelector("[aria-current=page]")!.TextContent);
+        // Act
+        var tab = Render(ui);
+
+        // Assert
+        Assert.Equal("Activity", tab.Find("[aria-label='Agents sections'] [aria-current=page]").TextContent);
         Assert.Contains("No agent activity yet.", tab.Find("[data-state='no-activity']").TextContent);
         Assert.Equal(["Needs attention", "Live sessions"],
             tab.FindAll(".activity-tile__label").Select(label => label.TextContent));
         Assert.Empty(tab.FindAll(".activity-filter"));
-        sections.QuerySelectorAll("button")[1].Click();
-        Assert.Contains("Agent management isn't available.", tab.Find("[data-state='agents-view-unavailable']").TextContent);
-        sections.QuerySelectorAll("button")[2].Click();
-        Assert.Contains("Agent schedules aren't available.", tab.Find("[data-state='agents-view-unavailable']").TextContent);
-        sections.QuerySelectorAll("button")[0].Click();
+    }
+
+    [Theory]
+    [InlineData(1, "Agent management isn't available.")]
+    [InlineData(2, "Agent schedules aren't available.")]
+    public async Task SessionsOnlyOwnerCanReachAllSectionsWithoutRunCapabilities(int section, string message)
+    {
+        // Arrange
+        await using var ui = CreateContext(new FakeSessions(), out _);
+        var tab = Render(ui);
+
+        // Act
+        tab.FindAll("[aria-label='Agents sections'] button")[section].Click();
+
+        // Assert
+        Assert.Contains(message, tab.Find("[data-state='agents-view-unavailable']").TextContent);
+    }
+
+    [Fact]
+    public async Task SessionsOnlyOwnerCanReturnToActivity()
+    {
+        // Arrange
+        await using var ui = CreateContext(new FakeSessions(), out _);
+        var tab = Render(ui);
+        tab.FindAll("[aria-label='Agents sections'] button")[2].Click();
+
+        // Act
+        tab.FindAll("[aria-label='Agents sections'] button")[0].Click();
+
+        // Assert
         Assert.NotNull(tab.Find("[data-state='no-activity']"));
     }
 
     [Fact]
     public async Task ListsSessionsNewestFirstWithStatusWorkflowJobStartAndDuration()
     {
+        // Arrange
         var source = new FakeSessions();
         source.Add(Alice, Session("done", CopilotSessionState.Completed, Now.AddMinutes(-5), Now.AddMinutes(-3).AddSeconds(-4)));
         source.Add(Alice, Session("old", CopilotSessionState.Failed, Now.AddHours(-3), Now.AddHours(-1).AddMinutes(-58)));
         source.Add(Alice, Session("live", CopilotSessionState.Running, Now.AddMinutes(-30)));
         await using var ui = CreateContext(source, out _);
 
+        // Act
         var tab = Render(ui);
 
+        // Assert
         Assert.Equal(
             [("Session", "Summarize messages", "Completed", "Job done", "Dec 18, 11:55 UTC · 1m 56s"),
              ("Session", "Summarize messages", "Active", "Job live", "Dec 18, 11:30 UTC · 30m 00s"),
@@ -64,22 +95,43 @@ public sealed class CopilotSessionsTabTests
     }
 
     [Fact]
+    public async Task LiveSessionsTileFiltersTheList()
+    {
+        // Arrange
+        await using var ui = CreateContext(LiveAndFailedSessions(), out _);
+        var tab = Render(ui);
+
+        // Act
+        tab.Find("[data-tile=LiveSessions]").Click();
+
+        // Assert
+        Assert.Equal("true", tab.Find("[data-tile=LiveSessions]").GetAttribute("aria-pressed"));
+        Assert.Equal(["Job live"], tab.FindAll(".activity-row__context").Select(job => job.TextContent));
+    }
+
+    [Fact]
     public async Task LiveSessionsTileFiltersUntilCleared()
+    {
+        // Arrange
+        await using var ui = CreateContext(LiveAndFailedSessions(), out _);
+        var tab = Render(ui);
+        tab.Find("[data-tile=LiveSessions]").Click();
+
+        // Act
+        tab.Find(".activity-summary__clear").Click();
+
+        // Assert
+        Assert.Equal("false", tab.Find("[data-tile=LiveSessions]").GetAttribute("aria-pressed"));
+        Assert.Equal(2, tab.FindAll(".activity-row").Count);
+        Assert.Empty(tab.FindAll(".activity-summary__clear"));
+    }
+
+    private static FakeSessions LiveAndFailedSessions()
     {
         var source = new FakeSessions();
         source.Add(Alice, Session("live", CopilotSessionState.Running, Now.AddMinutes(-1)));
         source.Add(Alice, Session("failed", CopilotSessionState.Failed, Now.AddMinutes(-9), Now.AddMinutes(-8)));
-        await using var ui = CreateContext(source, out _);
-        var tab = Render(ui);
-
-        tab.Find("[data-tile=LiveSessions]").Click();
-        Assert.Equal("true", tab.Find("[data-tile=LiveSessions]").GetAttribute("aria-pressed"));
-        Assert.Equal(["Job live"], tab.FindAll(".activity-row__context").Select(job => job.TextContent));
-
-        tab.Find(".activity-summary__clear").Click();
-        Assert.Equal("false", tab.Find("[data-tile=LiveSessions]").GetAttribute("aria-pressed"));
-        Assert.Equal(2, tab.FindAll(".activity-row").Count);
-        Assert.Empty(tab.FindAll(".activity-summary__clear"));
+        return source;
     }
 
     [Fact]
@@ -185,6 +237,7 @@ public sealed class CopilotSessionsTabTests
     [Fact]
     public async Task PromptsAndRepliesShowTheirJsonInTheViewerAndKeepTheirTextReadable()
     {
+        // Arrange
         var source = new FakeSessions();
         var session = Session("done", CopilotSessionState.Completed, Now.AddMinutes(-2), Now);
         source.Add(Alice, session,
@@ -196,8 +249,10 @@ public sealed class CopilotSessionsTabTests
         await using var ui = CreateContext(source, out _);
         var tab = Render(ui);
 
+        // Act
         tab.Find(".activity-row").Click();
 
+        // Assert
         var events = tab.FindAll(".copilot-session-event");
         Assert.Empty(events[0].QuerySelectorAll("pre"));
         Assert.Equal("▾ Object (2 properties)", Normalize(events[0].QuerySelector(".tool-data__toggle")!.TextContent));
@@ -227,6 +282,7 @@ public sealed class CopilotSessionsTabTests
     [Fact]
     public async Task TruncatedRepliesHidePaddingLikeToolData()
     {
+        // Arrange
         var source = new FakeSessions();
         var session = Session("done", CopilotSessionState.Completed, Now.AddMinutes(-2), Now);
         var escapes = string.Concat(Enumerable.Repeat(@"\u034F\u200B", 60));
@@ -237,14 +293,17 @@ public sealed class CopilotSessionsTabTests
         await using var ui = CreateContext(source, out _);
         var tab = Render(ui);
 
+        // Act
         tab.Find(".activity-row").Click();
 
+        // Assert
         Assert.Equal(["Found:\n[\"Preview[TRUNCATED]", $"Literal {escapes} and padding"], tab.FindAll("pre").Select(text => text.TextContent));
     }
 
     [Fact]
     public async Task SerializedToolResultDecodesStringsAndRemovesInvisiblePaddingWithoutChangingPlainTextFallback()
     {
+        // Arrange
         var source = new FakeSessions();
         var session = Session("done", CopilotSessionState.Completed, Now.AddMinutes(-2), Now);
         // The source supplies the contents of a stored string as-is, including any embedded JSON escapes.
@@ -255,10 +314,12 @@ public sealed class CopilotSessionsTabTests
             Entry(2, CopilotSessionEntryKind.ToolCall, invalid, "search"));
         await using var ui = CreateContext(source, out _);
         var tab = Render(ui);
-
         tab.Find(".activity-row").Click();
+
+        // Act
         tab.FindAll(".tool-data__toggle").Single(toggle => toggle.TextContent.Contains("[0]")).Click();
 
+        // Assert
         Assert.Equal(["\"Café\"", "\"Preview\u06DD\"", invalid], tab.FindAll(".tool-data__value").Select(value => value.TextContent));
         Assert.DoesNotContain(@"\u034F", tab.Markup);
         Assert.DoesNotContain("\u034F", tab.Markup, StringComparison.Ordinal);
@@ -269,6 +330,7 @@ public sealed class CopilotSessionsTabTests
     [Fact]
     public async Task AToolResultThatIsAValidAdaptiveCardShowsAsGeneratedCardAndAnythingElseKeepsTheJsonTree()
     {
+        // Arrange
         var source = new FakeSessions();
         var session = Session("done", CopilotSessionState.Completed, Now.AddMinutes(-2), Now);
         var card = JobCards.Json("Three newsletters");
@@ -280,8 +342,10 @@ public sealed class CopilotSessionsTabTests
         await using var ui = CreateContext(source, out _);
         var tab = Render(ui);
 
+        // Act
         tab.Find(".activity-row").Click();
 
+        // Assert
         var events = tab.FindAll(".copilot-session-event");
         var generated = events[0].QuerySelector(".copilot-tool-data--card .copilot-output")!;
         Assert.Equal("Generated by Copilot", generated.GetAttribute("aria-label"));
@@ -301,6 +365,7 @@ public sealed class CopilotSessionsTabTests
     [Fact]
     public async Task TruncatedJsonHidesRepeatedEscapedPaddingButLeavesOrdinaryPlainTextAlone()
     {
+        // Arrange
         var source = new FakeSessions();
         var session = Session("done", CopilotSessionState.Completed, Now.AddMinutes(-2), Now);
         var escapes = string.Concat(Enumerable.Repeat(@"\u034F\u200B", 60));
@@ -311,8 +376,10 @@ public sealed class CopilotSessionsTabTests
         await using var ui = CreateContext(source, out _);
         var tab = Render(ui);
 
+        // Act
         tab.Find(".activity-row").Click();
 
+        // Assert
         Assert.Equal("[\"Preview[TRUNCATED]", tab.Find(".tool-data__value").TextContent);
         Assert.Equal(plain, tab.Find(".tool-data__long-value pre").TextContent);
     }
@@ -320,6 +387,7 @@ public sealed class CopilotSessionsTabTests
     [Fact]
     public async Task LongKeysCanBeReadInFullWithoutInterpretingMarkup()
     {
+        // Arrange
         var source = new FakeSessions();
         var session = Session("done", CopilotSessionState.Completed, Now.AddMinutes(-2), Now);
         var prefix = new string('a', 130);
@@ -328,8 +396,10 @@ public sealed class CopilotSessionsTabTests
         await using var ui = CreateContext(source, out _);
         var tab = Render(ui);
 
+        // Act
         tab.Find(".activity-row").Click();
 
+        // Assert
         var disclosures = tab.FindAll(".tool-data__key-disclosure");
         Assert.Equal(2, disclosures.Count);
         Assert.All(disclosures, disclosure => Assert.False(disclosure.HasAttribute("open")));
@@ -341,50 +411,106 @@ public sealed class CopilotSessionsTabTests
     [Fact]
     public async Task LargeToolArraysAndLongValuesStartCollapsed()
     {
-        var source = new FakeSessions();
-        var session = Session("done", CopilotSessionState.Completed, Now.AddMinutes(-2), Now);
-        var longValue = new string('a', 400);
-        var payload = $"[\"{longValue}\",{string.Join(",", Enumerable.Range(1, 30))}]";
-        source.Add(Alice, session, Entry(1, CopilotSessionEntryKind.ToolResult, payload, "search"));
-        await using var ui = CreateContext(source, out _);
-        ui.JSInterop.SetupVoid("Blazor._internal.domWrapper.focus", _ => true).SetVoidResult();
+        // Arrange
+        await using var ui = CreateContext(LargeToolArraySession(), out _);
         var tab = Render(ui);
 
+        // Act
         tab.Find(".activity-row").Click();
-        var array = tab.Find(".tool-data__toggle");
-        Assert.Equal("false", array.GetAttribute("aria-expanded"));
-        Assert.Empty(tab.FindAll(".tool-data__children"));
 
-        array.Click();
+        // Assert
+        Assert.Equal("false", tab.Find(".tool-data__toggle").GetAttribute("aria-expanded"));
+        Assert.Empty(tab.FindAll(".tool-data__children"));
+    }
+
+    [Fact]
+    public async Task ExpandingALargeToolArrayShowsItsFirstItemsWithLongValuesCollapsed()
+    {
+        // Arrange
+        await using var ui = CreateContext(LargeToolArraySession(), out _);
+        var tab = Render(ui);
+        tab.Find(".activity-row").Click();
+
+        // Act
+        tab.Find(".tool-data__toggle").Click();
+
+        // Assert
         Assert.Equal(24, tab.FindAll(".tool-data__value").Count);
         var longText = tab.Find(".tool-data__long-value");
         Assert.False(longText.HasAttribute("open"));
-        Assert.DoesNotContain(longValue, longText.QuerySelector("summary")!.TextContent);
-        Assert.Equal($"\"{longValue}\"", longText.QuerySelector("pre")!.TextContent);
+        Assert.DoesNotContain(LongToolValue, longText.QuerySelector("summary")!.TextContent);
+        Assert.Equal($"\"{LongToolValue}\"", longText.QuerySelector("pre")!.TextContent);
+    }
+
+    [Fact]
+    public async Task ShowingMoreOfALargeToolArrayListsTheRestAndFocusesTheFirstNewItem()
+    {
+        // Arrange
+        await using var ui = CreateContext(LargeToolArraySession(), out _);
+        ui.JSInterop.SetupVoid("Blazor._internal.domWrapper.focus", _ => true).SetVoidResult();
+        var tab = Render(ui);
+        tab.Find(".activity-row").Click();
+        tab.Find(".tool-data__toggle").Click();
+
+        // Act
         tab.FindAll(".tool-data__toggle").Single(toggle => toggle.TextContent.Contains("Show more")).Click();
+
+        // Assert
         Assert.Equal(30, tab.FindAll(".tool-data__value").Count);
         Assert.Equal("25", tab.Find(".tool-data__children > li[tabindex='-1'] .tool-data__value").TextContent);
         ui.JSInterop.VerifyInvoke("Blazor._internal.domWrapper.focus");
     }
 
-    [Fact]
-    public async Task DeepToolDataRendersOnlyExpandedLevels()
+    private static readonly string LongToolValue = new('a', 400);
+
+    private static FakeSessions LargeToolArraySession()
     {
         var source = new FakeSessions();
         var session = Session("done", CopilotSessionState.Completed, Now.AddMinutes(-2), Now);
-        var payload = new string('[', 80) + "42" + new string(']', 80);
+        var payload = $"[\"{LongToolValue}\",{string.Join(",", Enumerable.Range(1, 30))}]";
         source.Add(Alice, session, Entry(1, CopilotSessionEntryKind.ToolResult, payload, "search"));
-        await using var ui = CreateContext(source, out _);
+        return source;
+    }
+
+    [Fact]
+    public async Task DeepToolDataRendersOnlyExpandedLevels()
+    {
+        // Arrange
+        await using var ui = CreateContext(DeepToolDataSession(), out _);
         var tab = Render(ui);
 
+        // Act
         tab.Find(".activity-row").Click();
+
+        // Assert
         Assert.Equal(2, tab.FindAll(".tool-data__toggle").Count);
-        for (var i = 0; i < 79; i++)
+    }
+
+    [Fact]
+    public async Task ExpandingEveryLevelOfDeepToolDataReachesItsValue()
+    {
+        // Arrange
+        await using var ui = CreateContext(DeepToolDataSession(), out _);
+        var tab = Render(ui);
+        tab.Find(".activity-row").Click();
+        for (var i = 0; i < 78; i++)
         {
             tab.Find(".tool-data__toggle[aria-expanded=false]").Click();
         }
 
+        // Act
+        tab.Find(".tool-data__toggle[aria-expanded=false]").Click();
+
+        // Assert
         Assert.Equal("42", tab.Find(".tool-data__value").TextContent);
+    }
+
+    private static FakeSessions DeepToolDataSession()
+    {
+        var source = new FakeSessions();
+        var session = Session("done", CopilotSessionState.Completed, Now.AddMinutes(-2), Now);
+        source.Add(Alice, session, Entry(1, CopilotSessionEntryKind.ToolResult, new string('[', 80) + "42" + new string(']', 80), "search"));
+        return source;
     }
 
     [Fact]
@@ -414,7 +540,7 @@ public sealed class CopilotSessionsTabTests
         tab.Find(".activity-row").Click();
         source.Append(Alice, session.Id, Entry(2, CopilotSessionEntryKind.ToolCall, "{}", "list_messages"));
         clock.Advance(TimeSpan.FromSeconds(2));
-        tab.WaitForAssertion(() => Assert.Equal(2, tab.FindAll(".copilot-session-event").Count));
+        tab.WaitForState(() => tab.FindAll(".copilot-session-event").Count == 2);
         source.Append(Alice, session.Id, Entry(3, CopilotSessionEntryKind.AssistantMessage, "All done"));
         source.Finish(Alice, session.Id, CopilotSessionState.Completed, Now);
 
@@ -436,7 +562,7 @@ public sealed class CopilotSessionsTabTests
         tab.Find(".activity-row").Click();
         source.Finish(Alice, session.Id, CopilotSessionState.Completed, Now);
         clock.Advance(TimeSpan.FromSeconds(2));
-        tab.WaitForAssertion(() => Assert.Equal("Completed", tab.DetailHeader().QuerySelector(".status-chip")!.TextContent));
+        tab.WaitForState(() => tab.DetailHeader().QuerySelector(".status-chip")?.TextContent == "Completed");
         var reads = source.Reads;
 
         // Act
@@ -471,21 +597,41 @@ public sealed class CopilotSessionsTabTests
     [Fact]
     public async Task LongOutputIsPaged()
     {
+        // Arrange
+        await using var ui = CreateContext(LongOutputSession(), out _);
+        var tab = Render(ui);
+
+        // Act
+        tab.Find(".activity-row").Click();
+
+        // Assert
+        Assert.Equal(CopilotSessionDetail.PageSize, tab.FindAll(".copilot-session-event").Count);
+    }
+
+    [Fact]
+    public async Task ShowingMoreOutputListsTheRest()
+    {
+        // Arrange
+        await using var ui = CreateContext(LongOutputSession(), out _);
+        var tab = Render(ui);
+        tab.Find(".activity-row").Click();
+
+        // Act
+        tab.Find("button.copilot-session-more").Click();
+
+        // Assert
+        Assert.Equal(CopilotSessionDetail.PageSize + 5, tab.FindAll(".copilot-session-event").Count);
+        Assert.Equal($"line {CopilotSessionDetail.PageSize + 5}", tab.FindAll(".copilot-session-event pre")[^1].TextContent);
+        Assert.Empty(tab.FindAll("button.copilot-session-more"));
+    }
+
+    private static FakeSessions LongOutputSession()
+    {
         var source = new FakeSessions();
         var session = Session("long", CopilotSessionState.Completed, Now.AddMinutes(-2), Now);
         source.Add(Alice, session,
             [.. Enumerable.Range(1, CopilotSessionDetail.PageSize + 5).Select(i => Entry(i, CopilotSessionEntryKind.AssistantMessage, $"line {i}"))]);
-        await using var ui = CreateContext(source, out _);
-        var tab = Render(ui);
-        tab.Find(".activity-row").Click();
-
-        Assert.Equal(CopilotSessionDetail.PageSize, tab.FindAll(".copilot-session-event").Count);
-
-        tab.Find("button.copilot-session-more").Click();
-
-        Assert.Equal(CopilotSessionDetail.PageSize + 5, tab.FindAll(".copilot-session-event").Count);
-        Assert.Equal($"line {CopilotSessionDetail.PageSize + 5}", tab.FindAll(".copilot-session-event pre")[^1].TextContent);
-        Assert.Empty(tab.FindAll("button.copilot-session-more"));
+        return source;
     }
 
     [Fact]
@@ -591,68 +737,134 @@ public sealed class CopilotSessionsTabTests
     }
 
     [Fact]
-    public async Task RefreshesTheListWhenTheDashboardJobsChange()
+    public async Task RenderingWithoutJobChangesDoesNotRefreshTheList()
     {
+        // Arrange
         var source = new FakeSessions();
         await using var ui = CreateContext(source, out _);
         var tab = Render(ui);
-        Assert.Equal(1, source.Lists);
 
+        // Act
         tab.Render(parameters => parameters.Add(t => t.Context, new PaneViewContext([], null, default, default)));
+
+        // Assert
         Assert.Equal(1, source.Lists);
+    }
 
+    [Fact]
+    public async Task RefreshesTheListWhenTheDashboardJobsChange()
+    {
+        // Arrange
+        var source = new FakeSessions();
+        await using var ui = CreateContext(source, out _);
+        var tab = Render(ui);
         source.Add(Alice, Session("new", CopilotSessionState.Running, Now));
-        tab.Render(parameters => parameters.Add(t => t.Context, new PaneViewContext(
-            [new WorkItemProgress("job-new", "test", "Job new", WorkItemStatus.Running, 0, "", Now, [], [])], null, default, default)));
 
+        // Act
+        tab.Render(parameters => parameters.Add(t => t.Context, NewRunningJob()));
+
+        // Assert
         Assert.Equal(2, source.Lists);
         Assert.Single(tab.FindAll(".activity-row"));
+    }
 
+    [Fact]
+    public async Task AnUnchangedRunningJobDoesNotRefreshTheListOnRender()
+    {
+        // Arrange
+        var source = new FakeSessions();
+        await using var ui = CreateContext(source, out _);
+        var tab = Render(ui);
+        source.Add(Alice, Session("new", CopilotSessionState.Running, Now));
+        tab.Render(parameters => parameters.Add(t => t.Context, NewRunningJob()));
+
+        // Act
         // An unchanged running job doesn't refresh on render; its job watch does.
-        tab.Render(parameters => parameters.Add(t => t.Context, new PaneViewContext(
-            [new WorkItemProgress("job-new", "test", "Job new", WorkItemStatus.Running, 0, "", Now, [], [])], null, default, default)));
+        tab.Render(parameters => parameters.Add(t => t.Context, NewRunningJob()));
+
+        // Assert
         Assert.Equal(2, source.Lists);
     }
+
+    private static PaneViewContext NewRunningJob() =>
+        new([new WorkItemProgress("job-new", "test", "Job new", WorkItemStatus.Running, 0, "", Now, [], [])], null, default, default);
 
     [Fact]
     public async Task AnOlderListResponseDoesNotReplaceANewerOne()
     {
+        // Arrange
         var source = new FakeSessions();
         var session = Session("live", CopilotSessionState.Running, Now.AddMinutes(-1));
         source.Add(Alice, session);
         await using var ui = CreateContext(source, out _);
         var tab = Render(ui);
-
         var older = source.Gate(2);
         tab.Render(parameters => parameters.Add(t => t.Context, Jobs(WorkItemStatus.Running)));
         source.Finish(Alice, session.Id, CopilotSessionState.Completed, Now);
         tab.Render(parameters => parameters.Add(t => t.Context, Jobs(WorkItemStatus.Completed)));
-        Assert.Equal("Completed", tab.Find(".activity-row .status-chip").TextContent);
 
+        // Act
         older.SetResult();
 
+        // Assert
         tab.WaitForAssertion(() => Assert.Equal(3, source.Lists));
         Assert.Equal("Completed", tab.Find(".activity-row .status-chip").TextContent);
     }
 
     [Fact]
+    public async Task ADestinationSelectsItsSession()
+    {
+        // Arrange
+        var (source, first, _) = TwoSessions();
+        await using var ui = CreateContext(source, out _);
+
+        // Act
+        var host = ui.Render<CascadingValue<PaneNavigation>>(parameters => Host(parameters, Destination(first), new([], null, default, default)));
+
+        // Assert
+        Assert.Equal("First prompt", host.Find(".copilot-session-event pre").TextContent);
+    }
+
+    [Fact]
+    public async Task ANewDestinationSelectsItsSession()
+    {
+        // Arrange
+        var (source, first, second) = TwoSessions();
+        await using var ui = CreateContext(source, out _);
+        var host = ui.Render<CascadingValue<PaneNavigation>>(parameters => Host(parameters, Destination(first), new([], null, default, default)));
+
+        // Act
+        host.Render(parameters => Host(parameters, Destination(second), new([], null, default, default)));
+
+        // Assert
+        Assert.Equal("Second prompt", host.Find(".copilot-session-event pre").TextContent);
+    }
+
+    [Fact]
     public async Task ANewDestinationSelectsItsSessionWithoutOverridingLaterSelections()
+    {
+        // Arrange
+        var (source, first, second) = TwoSessions();
+        await using var ui = CreateContext(source, out _);
+        var host = ui.Render<CascadingValue<PaneNavigation>>(parameters => Host(parameters, Destination(first), new([], null, default, default)));
+        host.Render(parameters => Host(parameters, Destination(second), new([], null, default, default)));
+        host.FindAll(".activity-row").Single(row => row.TextContent.Contains("Job first")).Click();
+
+        // Act
+        host.Render(parameters => Host(parameters, Destination(second), Jobs(WorkItemStatus.Completed)));
+
+        // Assert
+        Assert.Equal("First prompt", host.Find(".copilot-session-event pre").TextContent);
+    }
+
+    private static (FakeSessions Source, CopilotSessionSummary First, CopilotSessionSummary Second) TwoSessions()
     {
         var source = new FakeSessions();
         var first = Session("first", CopilotSessionState.Completed, Now.AddMinutes(-9), Now.AddMinutes(-8));
         var second = Session("second", CopilotSessionState.Completed, Now.AddMinutes(-5), Now.AddMinutes(-4));
         source.Add(Alice, first, Entry(1, CopilotSessionEntryKind.UserMessage, "First prompt"));
         source.Add(Alice, second, Entry(1, CopilotSessionEntryKind.UserMessage, "Second prompt"));
-        await using var ui = CreateContext(source, out _);
-        var host = ui.Render<CascadingValue<PaneNavigation>>(parameters => Host(parameters, Destination(first), new([], null, default, default)));
-        Assert.Equal("First prompt", host.Find(".copilot-session-event pre").TextContent);
-
-        host.Render(parameters => Host(parameters, Destination(second), new([], null, default, default)));
-        Assert.Equal("Second prompt", host.Find(".copilot-session-event pre").TextContent);
-
-        host.FindAll(".activity-row").Single(row => row.TextContent.Contains("Job first")).Click();
-        host.Render(parameters => Host(parameters, Destination(second), Jobs(WorkItemStatus.Completed)));
-        Assert.Equal("First prompt", host.Find(".copilot-session-event pre").TextContent);
+        return (source, first, second);
     }
 
     [Fact]
@@ -742,27 +954,70 @@ public sealed class CopilotSessionsTabTests
         new(sequence, kind, Now, tool, text);
 
     [Fact]
-    public async Task JobChangesReloadSessionsOnlyWhileAJobIsRunning()
+    public async Task AJobChangeReloadsSessionsWhileAJobIsRunning()
     {
+        // Arrange
         var source = new FakeSessions();
         var changes = new FakeOwnerChanges(Alice);
         await using var ui = CreateContext(source, out _);
-        ui.Services.AddSingleton<IOwnerChanges>(changes);
-        ui.AddCurrentUser();
-        var running = new WorkItemProgress("job", "mail", "Classify", WorkItemStatus.Running, 10, "Running", Now, [], []);
-        var tab = ui.Render<AgentsTab>(parameters => parameters.Add(t => t.Context,
-            new PaneViewContext([running], null, default, default, OwnerId: Alice)));
-        tab.WaitForAssertion(() => Assert.Equal(1, source.Lists));
+        var tab = RenderWithChanges(ui, changes, RunningClassifyJob);
+        tab.WaitForState(() => source.Lists == 1);
 
+        // Act
         // A running job's session can start without a progress update, so a job change or poll reloads.
         await tab.InvokeAsync(() => changes.Publish(Alice, ChangeTopic.Jobs));
-        tab.WaitForAssertion(() => Assert.Equal(2, source.Lists));
 
+        // Assert
+        tab.WaitForAssertion(() => Assert.Equal(2, source.Lists));
+    }
+
+    [Fact]
+    public async Task AJobThatCompletesReloadsSessions()
+    {
+        // Arrange
+        var source = new FakeSessions();
+        var changes = new FakeOwnerChanges(Alice);
+        await using var ui = CreateContext(source, out _);
+        var tab = RenderWithChanges(ui, changes, RunningClassifyJob);
+        tab.WaitForState(() => source.Lists == 1);
+
+        // Act
         tab.Render(parameters => parameters.Add(t => t.Context, new PaneViewContext(
-            [running with { Status = WorkItemStatus.Completed }], null, default, default, OwnerId: Alice)));
-        tab.WaitForAssertion(() => Assert.Equal(3, source.Lists));
+            [RunningClassifyJob with { Status = WorkItemStatus.Completed }], null, default, default, OwnerId: Alice)));
+
+        // Assert
+        tab.WaitForAssertion(() => Assert.Equal(2, source.Lists));
+    }
+
+    [Fact]
+    public async Task JobChangesReloadSessionsOnlyWhileAJobIsRunning()
+    {
+        // Arrange
+        var source = new FakeSessions();
+        var changes = new FakeOwnerChanges(Alice);
+        await using var ui = CreateContext(source, out _);
+        var tab = RenderWithChanges(ui, changes, RunningClassifyJob);
+        tab.WaitForState(() => source.Lists == 1);
+        tab.Render(parameters => parameters.Add(t => t.Context, new PaneViewContext(
+            [RunningClassifyJob with { Status = WorkItemStatus.Completed }], null, default, default, OwnerId: Alice)));
+        tab.WaitForState(() => source.Lists == 2);
+
+        // Act
         await tab.InvokeAsync(() => changes.Publish(Alice, ChangeTopic.Jobs));
-        Assert.Equal(3, source.Lists);
+
+        // Assert
+        Assert.Equal(2, source.Lists);
+    }
+
+    private static readonly WorkItemProgress RunningClassifyJob =
+        new("job", "mail", "Classify", WorkItemStatus.Running, 10, "Running", Now, [], []);
+
+    private static IRenderedComponent<AgentsTab> RenderWithChanges(BunitContext ui, FakeOwnerChanges changes, WorkItemProgress job)
+    {
+        ui.Services.AddSingleton<IOwnerChanges>(changes);
+        ui.AddCurrentUser();
+        return ui.Render<AgentsTab>(parameters => parameters.Add(t => t.Context,
+            new PaneViewContext([job], null, default, default, OwnerId: Alice)));
     }
 
     private static BunitContext CreateContext(FakeSessions source, out FakeTimeProvider clock)

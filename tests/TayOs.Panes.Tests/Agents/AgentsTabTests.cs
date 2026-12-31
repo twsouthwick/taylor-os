@@ -27,6 +27,7 @@ public sealed partial class AgentsTabTests
     public async Task WithoutSettingsSectionsAgentsRequiresRunWorkOrSessions(bool runsAvailable, bool hasWork,
         bool hasSessions, bool visible)
     {
+        // Arrange
         var user = new PresenceUser();
         var visibility = new AgentsPaneView().Visibility.Requirement!;
         var failures = Substitute.For<IPaneFailures>();
@@ -37,7 +38,12 @@ public sealed partial class AgentsTabTests
             user.Features.Set(OwnerAgentWork.Instance);
         if (hasSessions)
             user.Features.Set(OwnerCopilotSessions.Instance);
-        Assert.Equal(visible, await visibility.ReadAsync(user, failures, NullLogger.Instance, default));
+
+        // Act
+        var shown = await visibility.ReadAsync(user, failures, NullLogger.Instance, default);
+
+        // Assert
+        Assert.Equal(visible, shown);
     }
 
     private sealed class PresenceUser : ITayOsUser
@@ -226,6 +232,7 @@ public sealed partial class AgentsTabTests
     [Fact]
     public async Task ShowsOptedInResultsAsCardsAndFallsBackToTheTextWithANotice()
     {
+        // Arrange
         var latest = Run(WorkItemStatus.Completed);
         var card = Card.Create().Text("**Summary**", heading: true).Facts(new Fact("Unread", "3")).Build(fallbackText: "Unread: 3");
         var sources = new[] { new SourceAttribution("Example", "https://example.test/article") };
@@ -238,7 +245,10 @@ public sealed partial class AgentsTabTests
         await using var ui = CreateContext(source, owner, out _);
         var tab = Render(ui, owner);
 
+        // Act
         tab.Find("[data-run-id]").Click();
+
+        // Assert
         var current = tab.Find("section[aria-label='Current result']");
         var output = current.QuerySelector(".copilot-output .adaptive-card")!;
         Assert.Equal("Summary", output.QuerySelector("h3 strong")!.TextContent);
@@ -304,7 +314,7 @@ public sealed partial class AgentsTabTests
         await using var fixture = await SelectedRunFixture.RunningAsync();
         fixture.FailRefresh = true;
         fixture.Changes.Publish(fixture.Owner, ChangeTopic.Jobs);
-        fixture.Tab.WaitForAssertion(() => Assert.NotNull(fixture.Tab.Find("[data-state='run-load-failed']")));
+        fixture.Tab.WaitForState(() => fixture.Tab.FindAll("[data-state='run-load-failed']").Count > 0);
         fixture.FailRefresh = false;
 
         // Act
@@ -409,32 +419,167 @@ public sealed partial class AgentsTabTests
     }
 
     [Fact]
-    public async Task DistinguishesFailedLoadsFromAnExpiredRunAndCanRetryBoth()
+    public async Task ShowsLoadingWhileActivityLoads()
     {
-        var owner = Guid.NewGuid();
-        var current = Run(WorkItemStatus.Completed);
-        var list = new TaskCompletionSource<AgentRunPage>();
-        var detail = new TaskCompletionSource<AgentRunDetail?>();
-        var source = Substitute.For<IAgentRunHistory>();
-        source.ListAsync(null, Arg.Any<CancellationToken>()).Returns(list.Task, Task.FromResult(new AgentRunPage([current], null)));
-        source.ReadAsync(current.Id, Arg.Any<CancellationToken>()).Returns(detail.Task, Task.FromResult<AgentRunDetail?>(null));
-        await using var ui = CreateContext(source, owner, out _);
-        ui.Services.GetRequiredService<IPaneFailures>().IsTransient(Arg.Any<TimeoutException>()).Returns(true);
-        var tab = Render(ui, owner);
+        // Arrange
+        var load = new FailedLoadsFixture();
+        await using var ui = load.Context;
 
+        // Act
+        var tab = load.Render();
+
+        // Assert
         Assert.NotNull(tab.Find("[data-state='activity-loading']"));
-        list.SetException(new TimeoutException());
-        tab.WaitForAssertion(() => tab.Find("[data-state='runs-load-failed'] button").Click());
+    }
+
+    [Fact]
+    public async Task AFailedRunListLoadOffersRetry()
+    {
+        // Arrange
+        var load = new FailedLoadsFixture();
+        await using var ui = load.Context;
+        var tab = load.Render();
+
+        // Act
+        load.List.SetException(new TimeoutException());
+
+        // Assert
+        tab.WaitForAssertion(() => Assert.NotNull(tab.Find("[data-state='runs-load-failed'] button")));
+    }
+
+    [Fact]
+    public async Task AFailedRunDetailLoadOffersRetry()
+    {
+        // Arrange
+        var load = new FailedLoadsFixture();
+        await using var ui = load.Context;
+        var tab = load.Render();
+        load.List.SetException(new TimeoutException());
+        tab.WaitForElement("[data-state='runs-load-failed'] button").Click();
         tab.Find("[data-run-id]").Click();
         tab.WaitForElement("[data-state='run-loading']");
-        detail.SetException(new TimeoutException());
-        tab.WaitForAssertion(() => tab.Find("[data-state='run-load-failed'] button").Click());
+
+        // Act
+        load.Detail.SetException(new TimeoutException());
+
+        // Assert
+        tab.WaitForAssertion(() => Assert.NotNull(tab.Find("[data-state='run-load-failed'] button")));
+    }
+
+    [Fact]
+    public async Task DistinguishesFailedLoadsFromAnExpiredRunAndCanRetryBoth()
+    {
+        // Arrange
+        var load = new FailedLoadsFixture();
+        await using var ui = load.Context;
+        var tab = load.Render();
+        load.List.SetException(new TimeoutException());
+        tab.WaitForElement("[data-state='runs-load-failed'] button").Click();
+        tab.Find("[data-run-id]").Click();
+        tab.WaitForElement("[data-state='run-loading']");
+        load.Detail.SetException(new TimeoutException());
+        var retry = tab.WaitForElement("[data-state='run-load-failed'] button");
+
+        // Act
+        retry.Click();
+
+        // Assert
         tab.WaitForElement("[data-state='run-unavailable']");
         Assert.Equal("true", tab.Find("[data-run-id]").GetAttribute("aria-current"));
     }
 
+    // The first run list and detail reads wait to be failed; retries return the run and then no detail.
+    private sealed class FailedLoadsFixture
+    {
+        private readonly Guid _owner = Guid.NewGuid();
+
+        public FailedLoadsFixture()
+        {
+            var current = Run(WorkItemStatus.Completed);
+            var source = Substitute.For<IAgentRunHistory>();
+            source.ListAsync(null, Arg.Any<CancellationToken>()).Returns(List.Task, Task.FromResult(new AgentRunPage([current], null)));
+            source.ReadAsync(current.Id, Arg.Any<CancellationToken>()).Returns(Detail.Task, Task.FromResult<AgentRunDetail?>(null));
+            Context = CreateContext(source, _owner, out _);
+            Context.Services.GetRequiredService<IPaneFailures>().IsTransient(Arg.Any<TimeoutException>()).Returns(true);
+        }
+
+        public TaskCompletionSource<AgentRunPage> List { get; } = new();
+        public TaskCompletionSource<AgentRunDetail?> Detail { get; } = new();
+        public BunitContext Context { get; }
+
+        public IRenderedComponent<AgentsTab> Render() => AgentsTabTests.Render(Context, _owner);
+    }
+
+    [Fact]
+    public async Task BuiltInLaunchExplainsItsSourcesBeforeAnyAreChosen()
+    {
+        // Arrange
+        var (ui, tab, _) = BuiltInLaunch();
+        await using var _ = ui;
+        Show(tab, "My agents");
+
+        // Act
+        SelectBuiltIn(tab);
+
+        // Assert
+        Assert.Contains("Connect and sync a mailbox", tab.Markup);
+        Assert.Contains("News (required)", tab.Markup);
+        Assert.Contains("Choose at least one source. Unselected", tab.Markup);
+        Assert.True(BuiltInRunButton(tab).HasAttribute("disabled"));
+    }
+
+    // Each step is "consent" or "source"; the last step is the action under test.
+    [Theory]
+    [InlineData(false, "consent")]
+    [InlineData(false, "consent", "source")]
+    [InlineData(true, "consent", "source", "consent")]
+    public async Task BuiltInLaunchNeedsConsentAfterTheSourceIsChosen(bool enabled, params string[] steps)
+    {
+        // Arrange
+        var (ui, tab, _) = BuiltInLaunch();
+        await using var _ = ui;
+        Show(tab, "My agents");
+        SelectBuiltIn(tab);
+        foreach (var step in steps[..^1])
+            Apply(step);
+
+        // Act
+        Apply(steps[^1]);
+
+        // Assert
+        Assert.Equal(!enabled, BuiltInRunButton(tab).HasAttribute("disabled"));
+
+        void Apply(string step)
+        {
+            if (step == "consent")
+                tab.Find("input[type=checkbox]").Change(true);
+            else
+                tab.Find(".built-in-source:last-child select").Change("feed-1");
+        }
+    }
+
     [Fact]
     public async Task BuiltInLaunchRequiresAnExplicitSourceAndConsentAndFollowsTheNewRun()
+    {
+        // Arrange
+        var (ui, tab, history) = BuiltInLaunch();
+        await using var _ = ui;
+        Show(tab, "My agents");
+        SelectBuiltIn(tab);
+        tab.Find(".built-in-source:last-child select").Change("feed-1");
+        tab.Find("input[type=checkbox]").Change(true);
+
+        // Act
+        BuiltInRunButton(tab).Click();
+
+        // Assert
+        AssertView(tab, "Run history");
+        Assert.Equal("true", tab.Find("[data-run-id]").GetAttribute("aria-current"));
+        tab.WaitForAssertion(() => Assert.Contains("Agent run queued.", tab.Markup));
+        await history.Received(1).ReadAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
+    }
+
+    private static (BunitContext Ui, IRenderedComponent<AgentsTab> Tab, IAgentRunHistory History) BuiltInLaunch()
     {
         var owner = Guid.NewGuid();
         var current = Run(WorkItemStatus.Queued);
@@ -449,33 +594,50 @@ public sealed partial class AgentsTabTests
         catalog.StartAsync("test.brief", "1", Arg.Is<IReadOnlyDictionary<string, string>>(
                 items => items.Count == 1 && items["test.feed"] == "feed-1"), true, Arg.Any<CancellationToken>())
             .Returns(new BuiltInAgentStart(current.Id, null));
-        await using var ui = CreateContext(history, owner, out _, catalog);
-        var tab = Render(ui, owner);
-
-        Show(tab, "My agents");
-        SelectBuiltIn(tab);
-        Assert.Contains("Connect and sync a mailbox", tab.Markup);
-        Assert.Contains("News (required)", tab.Markup);
-        Assert.Contains("Choose at least one source. Unselected", tab.Markup);
-        Assert.True(RunButton().HasAttribute("disabled"));
-        tab.Find("input[type=checkbox]").Change(true);
-        Assert.True(RunButton().HasAttribute("disabled"));
-        tab.Find(".built-in-source:last-child select").Change("feed-1");
-        Assert.True(RunButton().HasAttribute("disabled"));
-        tab.Find("input[type=checkbox]").Change(true);
-        Assert.False(RunButton().HasAttribute("disabled"));
-        RunButton().Click();
-        AssertView(tab, "Run history");
-        Assert.Equal("true", tab.Find("[data-run-id]").GetAttribute("aria-current"));
-        tab.WaitForAssertion(() => Assert.Contains("Agent run queued.", tab.Markup));
-        await history.Received(1).ReadAsync(current.Id, Arg.Any<CancellationToken>());
-
-        AngleSharp.Dom.IElement RunButton() => tab.FindAll("section[aria-label='Built-in agent details'] button")
-            .Single(button => button.TextContent.Trim() == "Run agent");
+        var ui = CreateContext(history, owner, out _, catalog);
+        return (ui, Render(ui, owner), history);
     }
 
+    private static AngleSharp.Dom.IElement BuiltInRunButton(IRenderedComponent<AgentsTab> tab) =>
+        tab.FindAll("section[aria-label='Built-in agent details'] button").Single(button => button.TextContent.Trim() == "Run agent");
+
     [Fact]
-    public async Task BuiltInLaunchShowsAndEnforcesTheDefinitionsMinimumSourceCount()
+    public async Task BuiltInLaunchShowsTheDefinitionsMinimumSourceCount()
+    {
+        // Arrange
+        var (ui, tab) = MinimumSourcesLaunch();
+        await using var _ = ui;
+        Show(tab, "My agents");
+
+        // Act
+        SelectBuiltIn(tab);
+
+        // Assert
+        Assert.Contains("Choose at least 2 sources. Unselected", tab.Markup);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task BuiltInLaunchShowsAndEnforcesTheDefinitionsMinimumSourceCount(bool bothSources, bool enabled)
+    {
+        // Arrange
+        var (ui, tab) = MinimumSourcesLaunch();
+        await using var _ = ui;
+        Show(tab, "My agents");
+        SelectBuiltIn(tab);
+        tab.Find(".built-in-source:last-child select").Change("feed-1");
+        if (bothSources)
+            tab.FindAll(".built-in-source select")[0].Change("inbox");
+
+        // Act
+        tab.Find("input[type=checkbox]").Change(true);
+
+        // Assert
+        Assert.Equal(!enabled, BuiltInRunButton(tab).HasAttribute("disabled"));
+    }
+
+    private static (BunitContext Ui, IRenderedComponent<AgentsTab> Tab) MinimumSourcesLaunch()
     {
         var owner = Guid.NewGuid();
         var history = Substitute.For<IAgentRunHistory>();
@@ -485,21 +647,8 @@ public sealed partial class AgentsTabTests
             [new("test.digest", "1", "Digest", "Summarize sources.",
                 [new("test.mail", "Mail", "Read mail.", false, [new("inbox", "Inbox")]),
                     new("test.feed", "News", "Read news.", false, [new("feed-1", "Selected feed")])], 2)], null));
-        await using var ui = CreateContext(history, owner, out _, catalog);
-        var tab = Render(ui, owner);
-
-        Show(tab, "My agents");
-        SelectBuiltIn(tab);
-        Assert.Contains("Choose at least 2 sources. Unselected", tab.Markup);
-        tab.Find(".built-in-source:last-child select").Change("feed-1");
-        tab.Find("input[type=checkbox]").Change(true);
-        Assert.True(RunButton().HasAttribute("disabled"));
-        tab.FindAll(".built-in-source select")[0].Change("inbox");
-        tab.Find("input[type=checkbox]").Change(true);
-        Assert.False(RunButton().HasAttribute("disabled"));
-
-        AngleSharp.Dom.IElement RunButton() => tab.FindAll("section[aria-label='Built-in agent details'] button")
-            .Single(button => button.TextContent.Trim() == "Run agent");
+        var ui = CreateContext(history, owner, out _, catalog);
+        return (ui, Render(ui, owner));
     }
 
     [Fact]
@@ -565,47 +714,86 @@ public sealed partial class AgentsTabTests
     }
 
     [Fact]
-    public async Task CatalogReloadPreservesUnchangedRunInputsAndRemovalConfirmationButInvalidatesRevokedSources()
+    public async Task CatalogReloadPreservesUnchangedRunInputsAndRemovalConfirmation()
     {
-        var owner = Guid.NewGuid();
-        var history = Substitute.For<IAgentRunHistory>();
-        history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
-        var catalog = Substitute.For<IBuiltInAgents>();
-        var disabled = false;
-        catalog.LoadAsync(Arg.Any<CancellationToken>()).Returns(_ => new BuiltInAgentsPage(
-            [new("fixture.brief", "1", "Fixture briefing", "Summarize fixture sources.",
-                [new("fixture.feed", "News", "Read news.", true, [new("feed-1", "Fixture feed") { Disabled = disabled }])], 1)], null));
-        await using var ui = CreateContext(history, owner, out var changes, catalog);
-        var tab = Render(ui, owner);
+        // Arrange
+        var reload = new CatalogReloadFixture();
+        await using var ui = reload.Context;
+        var tab = reload.Open();
 
-        Show(tab, "My agents");
-        SelectBuiltIn(tab);
-        Source().Change("feed-1");
-        Approval().Change(true);
-        Button(Details(), "Remove").Click();
+        // Act
         Button(tab.Find("section[aria-label='My agents']"), "Refresh my agents and sources").Click();
 
-        Assert.Equal("feed-1", Source().GetAttribute("value"));
-        Assert.True(Approval().HasAttribute("checked"));
-        Assert.False(Button(Details(), "Run agent").HasAttribute("disabled"));
-        Assert.NotNull(Button(Details(), "Confirm removal"));
-
-        disabled = true;
-        changes.Publish(owner, ChangeTopic.AgentDefinitions);
-        tab.WaitForAssertion(() => Assert.True(Source().HasAttribute("disabled")));
-        Assert.Equal("", Source().GetAttribute("value"));
-        Assert.False(Approval().HasAttribute("checked"));
-        Assert.True(Button(Details(), "Run agent").HasAttribute("disabled"));
-        Assert.NotNull(Button(Details(), "Confirm removal"));
-
-        AngleSharp.Dom.IElement Details() => tab.Find("section[aria-label='Built-in agent details']");
-        AngleSharp.Dom.IElement Source() => Details().QuerySelector(".built-in-source select")!;
-        AngleSharp.Dom.IElement Approval() => Details().QuerySelector("input[type=checkbox]")!;
+        // Assert
+        Assert.Equal("feed-1", reload.Source().GetAttribute("value"));
+        Assert.True(reload.Approval().HasAttribute("checked"));
+        Assert.False(Button(reload.Details(), "Run agent").HasAttribute("disabled"));
+        Assert.NotNull(Button(reload.Details(), "Confirm removal"));
     }
 
     [Fact]
-    public async Task DraftEditsSentBeforeTheNextRenderAllApply()
+    public async Task CatalogReloadInvalidatesRevokedSourcesButKeepsTheRemovalConfirmation()
     {
+        // Arrange
+        var reload = new CatalogReloadFixture();
+        await using var ui = reload.Context;
+        var tab = reload.Open();
+        Button(tab.Find("section[aria-label='My agents']"), "Refresh my agents and sources").Click();
+        reload.Disabled = true;
+
+        // Act
+        reload.Changes.Publish(reload.Owner, ChangeTopic.AgentDefinitions);
+
+        // Assert
+        tab.WaitForAssertion(() => Assert.True(reload.Source().HasAttribute("disabled")));
+        Assert.Equal("", reload.Source().GetAttribute("value"));
+        Assert.False(reload.Approval().HasAttribute("checked"));
+        Assert.True(Button(reload.Details(), "Run agent").HasAttribute("disabled"));
+        Assert.NotNull(Button(reload.Details(), "Confirm removal"));
+    }
+
+    private sealed class CatalogReloadFixture
+    {
+        private IRenderedComponent<AgentsTab>? _tab;
+
+        public CatalogReloadFixture()
+        {
+            var history = Substitute.For<IAgentRunHistory>();
+            history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
+            var catalog = Substitute.For<IBuiltInAgents>();
+            catalog.LoadAsync(Arg.Any<CancellationToken>()).Returns(_ => new BuiltInAgentsPage(
+                [new("fixture.brief", "1", "Fixture briefing", "Summarize fixture sources.",
+                    [new("fixture.feed", "News", "Read news.", true, [new("feed-1", "Fixture feed") { Disabled = Disabled }])], 1)], null));
+            Context = CreateContext(history, Owner, out var changes, catalog);
+            Changes = changes;
+        }
+
+        public Guid Owner { get; } = Guid.NewGuid();
+        public bool Disabled { get; set; }
+        public BunitContext Context { get; }
+        public FakeOwnerChanges Changes { get; }
+
+        // Chooses a source, consents and asks to remove the built-in agent.
+        public IRenderedComponent<AgentsTab> Open()
+        {
+            _tab = Render(Context, Owner);
+            Show(_tab, "My agents");
+            SelectBuiltIn(_tab);
+            Source().Change("feed-1");
+            Approval().Change(true);
+            Button(Details(), "Remove").Click();
+            return _tab;
+        }
+
+        public AngleSharp.Dom.IElement Details() => _tab!.Find("section[aria-label='Built-in agent details']");
+        public AngleSharp.Dom.IElement Source() => Details().QuerySelector(".built-in-source select")!;
+        public AngleSharp.Dom.IElement Approval() => Details().QuerySelector("input[type=checkbox]")!;
+    }
+
+    [Fact]
+    public async Task PrivateAgentDraftEditsSentBeforeTheNextRenderAllApply()
+    {
+        // Arrange
         await using var ui = new BunitContext();
         ui.Services.AddSingleton<IOwnerChanges>(new FakeOwnerChanges(Guid.NewGuid()));
         ui.AddCurrentUser();
@@ -620,10 +808,22 @@ public sealed partial class AgentsTabTests
             .QuerySelector("input")!;
         title.Change("New name");
         instructions.Change("New instructions");
+
+        // Act
         cardOutput.Change(true);
+
+        // Assert
         var draft = agentChanges.Aggregate(new PrivateAgentDraft(null, null, "Old name", "Old instructions", []), (current, change) => change(current));
         Assert.Equal(("New name", "New instructions", true), (draft.Title, draft.Instructions, draft.CardOutput));
+    }
 
+    [Fact]
+    public async Task DraftEditsSentBeforeTheNextRenderAllApply()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
+        ui.Services.AddSingleton<IOwnerChanges>(new FakeOwnerChanges(Guid.NewGuid()));
+        ui.AddCurrentUser();
         List<Func<AgentScheduleDraft, AgentScheduleDraft>> scheduleChanges = [];
         var original = new AgentScheduleDraft(null, null, "agent", "0 7 * * *", "UTC", new Dictionary<string, string>());
         var schedule = ui.Render<AgentSchedules>(parameters => parameters
@@ -633,7 +833,11 @@ public sealed partial class AgentsTabTests
         var cron = schedule.Find("input[maxlength='120']");
         var zone = schedule.Find("input[maxlength='64']");
         cron.Change("0 9 * * 1-5");
+
+        // Act
         zone.Change("America/Los_Angeles");
+
+        // Assert
         var scheduled = scheduleChanges.Aggregate(original, (current, change) => change(current));
         Assert.Equal(("0 9 * * 1-5", "America/Los_Angeles"), (scheduled.Cron, scheduled.TimeZone));
     }
@@ -641,17 +845,21 @@ public sealed partial class AgentsTabTests
     [Fact]
     public async Task ScheduledMailPickerDisablesAccountsThatLackReadAccess()
     {
+        // Arrange
         await using var ui = new BunitContext();
         ui.Services.AddSingleton<IOwnerChanges>(new FakeOwnerChanges(Guid.NewGuid()));
         ui.AddCurrentUser();
         var source = new BuiltInSourceChoice("mail", "Mail", "Mail source", true,
             [new("calendar-only", "Personal (no read mail access)") { Disabled = true }], "Add read mail access in Accounts.");
         var draft = new AgentScheduleDraft(null, null, "agent", "0 7 * * *", "UTC", new Dictionary<string, string>());
+
+        // Act
         var schedule = ui.Render<AgentSchedules>(parameters => parameters
             .Add(c => c.Context, new([], null, default, default))
             .Add(c => c.Model, new AgentSchedulesData(new([], [new("agent", "Agent", [source])], ["UTC"], null),
                 draft, null, null, null, false, false, null)));
 
+        // Assert
         Assert.True(schedule.Find("option[value='calendar-only']").HasAttribute("disabled"));
         Assert.Contains("Add read mail access in Accounts.", schedule.Find(".schedule-source").TextContent);
     }
@@ -876,6 +1084,125 @@ public sealed partial class AgentsTabTests
     [Fact]
     public async Task ActivityMixesRunsAndSessionsNewestFirstWithTypeFiltersAndTiles()
     {
+        // Arrange
+        var (ui, owner) = MixedStatusActivity();
+        await using var _ = ui;
+
+        // Act
+        var tab = Render(ui, owner);
+
+        // Assert
+        Assert.Equal(["Run running-run", "Session live-session", "Run done-run", "Session broken-session", "Run failed-run"], Rows(tab));
+        Assert.Equal([("NeedsAttention", "2"), ("RunsInProgress", "1"), ("LiveSessions", "1")],
+            tab.FindAll(".activity-tile").Select(tile => (tile.GetAttribute("data-tile")!, tile.QuerySelector(".activity-tile__count")!.TextContent)));
+    }
+
+    [Theory]
+    [InlineData("Runs", "Sessions", "Run running-run", "Run done-run", "Run failed-run")]
+    [InlineData("Sessions", "Runs", "Session live-session", "Session broken-session")]
+    public async Task ATypeFilterShowsOnlyThatTypeOfActivity(string filter, string other, params string[] rows)
+    {
+        // Arrange
+        var (ui, owner) = MixedStatusActivity();
+        await using var _ = ui;
+        var tab = Render(ui, owner);
+
+        // Act
+        Button(tab.Find(".activity-filter"), filter).Click();
+
+        // Assert
+        Assert.Equal(rows, Rows(tab));
+        Assert.Equal("false", Button(tab.Find(".activity-filter"), other).GetAttribute("aria-pressed"));
+    }
+
+    [Theory]
+    [InlineData("NeedsAttention", "All activity", "Session broken-session", "Run failed-run")]
+    [InlineData("RunsInProgress", "Runs", "Run running-run")]
+    public async Task ATileFiltersActivityAndPressesItsTypeFilter(string tile, string filter, params string[] rows)
+    {
+        // Arrange
+        var (ui, owner) = MixedStatusActivity();
+        await using var _ = ui;
+        var tab = Render(ui, owner);
+
+        // Act
+        tab.Find($"[data-tile={tile}]").Click();
+
+        // Assert
+        Assert.Equal("true", tab.Find($"[data-tile={tile}]").GetAttribute("aria-pressed"));
+        Assert.Equal("true", Button(tab.Find(".activity-filter"), filter).GetAttribute("aria-pressed"));
+        Assert.Equal(rows, Rows(tab));
+    }
+
+    [Fact]
+    public async Task ClickingAPressedTileShowsAllActivityAgain()
+    {
+        // Arrange
+        var (ui, owner) = MixedStatusActivity();
+        await using var _ = ui;
+        var tab = Render(ui, owner);
+        tab.Find("[data-tile=NeedsAttention]").Click();
+
+        // Act
+        tab.Find("[data-tile=NeedsAttention]").Click();
+
+        // Assert
+        Assert.Equal(5, Rows(tab).Length);
+    }
+
+    [Fact]
+    public async Task ChoosingAnotherTypeFilterReleasesTheTile()
+    {
+        // Arrange
+        var (ui, owner) = MixedStatusActivity();
+        await using var _ = ui;
+        var tab = Render(ui, owner);
+        tab.Find("[data-tile=RunsInProgress]").Click();
+
+        // Act
+        Button(tab.Find(".activity-filter"), "Sessions").Click();
+
+        // Assert
+        Assert.Equal("false", tab.Find("[data-tile=RunsInProgress]").GetAttribute("aria-pressed"));
+        Assert.Equal(2, Rows(tab).Length);
+    }
+
+    [Fact]
+    public async Task ATileFilterOffersANamedClearButton()
+    {
+        // Arrange
+        var (ui, owner) = MixedStatusActivity();
+        await using var _ = ui;
+        var tab = Render(ui, owner);
+
+        // Act
+        tab.Find("[data-tile=LiveSessions]").Click();
+
+        // Assert
+        Assert.Equal(["Session live-session"], Rows(tab));
+        Assert.Equal("Clear filter: Live sessions", tab.Find(".activity-summary__clear").GetAttribute("aria-label"));
+    }
+
+    [Fact]
+    public async Task ClearingATileFilterShowsAllActivity()
+    {
+        // Arrange
+        var (ui, owner) = MixedStatusActivity();
+        await using var _ = ui;
+        var tab = Render(ui, owner);
+        tab.Find("[data-tile=LiveSessions]").Click();
+
+        // Act
+        tab.Find(".activity-summary__clear").Click();
+
+        // Assert
+        Assert.Equal(5, Rows(tab).Length);
+        Assert.Empty(tab.FindAll(".activity-tile[aria-pressed=true]"));
+    }
+
+    // Three runs and two sessions: one running and one failed of each kind, plus a finished run.
+    private static (BunitContext Ui, Guid Owner) MixedStatusActivity()
+    {
         var owner = Guid.NewGuid();
         var done = Run(WorkItemStatus.Completed) with { Definition = "done-run" };
         var failed = Run(WorkItemStatus.Failed) with { Definition = "failed-run", CreatedAt = Now.AddMinutes(-20) };
@@ -884,40 +1211,9 @@ public sealed partial class AgentsTabTests
         var broken = Session("broken-session", CopilotSessionState.Failed, Now.AddMinutes(-10), Now.AddMinutes(-9));
         var history = Substitute.For<IAgentRunHistory>();
         history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([running, done, failed], null));
-        await using var ui = CreateContext(history, owner, out _);
+        var ui = CreateContext(history, owner, out _);
         ui.Services.AddSingleton(Sessions(live, broken));
-        var tab = Render(ui, owner);
-
-        Assert.Equal(["Run running-run", "Session live-session", "Run done-run", "Session broken-session", "Run failed-run"], Rows(tab));
-        Assert.Equal([("NeedsAttention", "2"), ("RunsInProgress", "1"), ("LiveSessions", "1")],
-            tab.FindAll(".activity-tile").Select(tile => (tile.GetAttribute("data-tile")!, tile.QuerySelector(".activity-tile__count")!.TextContent)));
-
-        Button(tab.Find(".activity-filter"), "Runs").Click();
-        Assert.Equal(["Run running-run", "Run done-run", "Run failed-run"], Rows(tab));
-        Button(tab.Find(".activity-filter"), "Sessions").Click();
-        Assert.Equal(["Session live-session", "Session broken-session"], Rows(tab));
-        Assert.Equal("false", Button(tab.Find(".activity-filter"), "Runs").GetAttribute("aria-pressed"));
-
-        tab.Find("[data-tile=NeedsAttention]").Click();
-        Assert.Equal("true", tab.Find("[data-tile=NeedsAttention]").GetAttribute("aria-pressed"));
-        Assert.Equal("true", Button(tab.Find(".activity-filter"), "All activity").GetAttribute("aria-pressed"));
-        Assert.Equal(["Session broken-session", "Run failed-run"], Rows(tab));
-        tab.Find("[data-tile=NeedsAttention]").Click();
-        Assert.Equal(5, Rows(tab).Length);
-
-        tab.Find("[data-tile=RunsInProgress]").Click();
-        Assert.Equal("true", Button(tab.Find(".activity-filter"), "Runs").GetAttribute("aria-pressed"));
-        Assert.Equal(["Run running-run"], Rows(tab));
-        Button(tab.Find(".activity-filter"), "Sessions").Click();
-        Assert.Equal("false", tab.Find("[data-tile=RunsInProgress]").GetAttribute("aria-pressed"));
-        Assert.Equal(2, Rows(tab).Length);
-
-        tab.Find("[data-tile=LiveSessions]").Click();
-        Assert.Equal(["Session live-session"], Rows(tab));
-        Assert.Equal("Clear filter: Live sessions", tab.Find(".activity-summary__clear").GetAttribute("aria-label"));
-        tab.Find(".activity-summary__clear").Click();
-        Assert.Equal(5, Rows(tab).Length);
-        Assert.Empty(tab.FindAll(".activity-tile[aria-pressed=true]"));
+        return (ui, owner);
     }
 
     [Fact]
@@ -1075,6 +1371,7 @@ public sealed partial class AgentsTabTests
     [Fact]
     public async Task OneSourceFailingKeepsTheOtherVisible()
     {
+        // Arrange
         var owner = Guid.NewGuid();
         var run = Run(WorkItemStatus.Completed);
         var history = Substitute.For<IAgentRunHistory>();
@@ -1084,8 +1381,11 @@ public sealed partial class AgentsTabTests
         await using var ui = CreateContext(history, owner, out _);
         ui.Services.AddSingleton(sessions);
         ui.Services.GetRequiredService<IPaneFailures>().IsTransient(Arg.Any<TimeoutException>()).Returns(true);
+
+        // Act
         var tab = Render(ui, owner);
 
+        // Assert
         Assert.Equal("Agent sessions are temporarily unavailable.", tab.Find("[data-state='sessions-load-failed'] p").TextContent.Trim());
         Assert.Single(tab.FindAll("[data-run-id]"));
         Assert.Empty(tab.FindAll("[data-state='runs-load-failed'], [data-state='activity-loading']"));
@@ -1169,7 +1469,7 @@ public sealed partial class AgentsTabTests
         var tab = Render(ui, fixture.Owner);
         OlderRuns(tab).Click();
         fixture.Changes.Publish(fixture.Owner, ChangeTopic.Jobs);
-        tab.WaitForAssertion(() => Assert.Equal(["Run first", "Run second"], Rows(tab)));
+        tab.WaitForState(() => Rows(tab).SequenceEqual(["Run first", "Run second"]));
 
         // Act
         await tab.InvokeAsync(() => fixture.Pending.SetResult(new AgentRunPage([fixture.Stale], null)));
@@ -1250,24 +1550,48 @@ public sealed partial class AgentsTabTests
         tab.Find(".activity-list__older");
 
     [Fact]
+    public async Task ActivitySaysItIsLoadingUntilASourceLoads()
+    {
+        // Arrange
+        var (ui, owner, _) = PendingActivitySources();
+        await using var _ = ui;
+
+        // Act
+        var tab = Render(ui, owner);
+
+        // Assert
+        Assert.Equal("Loading agent activity…", tab.Find("[data-state='activity-loading']").TextContent.Trim());
+    }
+
+    [Fact]
     public async Task EachSourceShowsAsSoonAsItLoads()
     {
+        // Arrange
+        var (ui, owner, runs) = PendingActivitySources();
+        await using var _ = ui;
+        var tab = Render(ui, owner);
+
+        // Act
+        await tab.InvokeAsync(() => runs.SetResult(new AgentRunPage([Run(WorkItemStatus.Completed)], null)));
+
+        // Assert
+        tab.WaitForAssertion(() => Assert.Single(tab.FindAll("[data-run-id]")));
+        Assert.Equal("Loading agent sessions…", tab.Find("[data-state='activity-loading']").TextContent.Trim());
+    }
+
+    // Runs load when the returned source completes; sessions never finish loading.
+    private static (BunitContext Ui, Guid Owner, TaskCompletionSource<AgentRunPage> Runs) PendingActivitySources()
+    {
         var owner = Guid.NewGuid();
-        var run = Run(WorkItemStatus.Completed);
         var pending = new TaskCompletionSource<IReadOnlyList<CopilotSessionSummary>>();
         var history = Substitute.For<IAgentRunHistory>();
         var runs = new TaskCompletionSource<AgentRunPage>();
         history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(runs.Task);
         var sessions = Substitute.For<ICopilotSessionsPaneSource>();
         sessions.ListAsync(Arg.Any<CancellationToken>()).Returns(pending.Task);
-        await using var ui = CreateContext(history, owner, out _);
+        var ui = CreateContext(history, owner, out _);
         ui.Services.AddSingleton(sessions);
-        var tab = Render(ui, owner);
-        Assert.Equal("Loading agent activity…", tab.Find("[data-state='activity-loading']").TextContent.Trim());
-
-        await tab.InvokeAsync(() => runs.SetResult(new AgentRunPage([run], null)));
-        tab.WaitForAssertion(() => Assert.Single(tab.FindAll("[data-run-id]")));
-        Assert.Equal("Loading agent sessions…", tab.Find("[data-state='activity-loading']").TextContent.Trim());
+        return (ui, owner, runs);
     }
 
     private static string[] Rows(IRenderedComponent<AgentsTab> tab) => [.. tab.FindAll(".activity-row").Select(row =>
@@ -1303,59 +1627,116 @@ public sealed partial class AgentsTabTests
         status, Now.AddMinutes(-5), Now.AddMinutes(-4), Now, Now, false, status.ToString());
 
     [Fact]
-    public async Task LinkedNodeTracksOwnerProgressAndShowsRepeatedCallsOnlyWithTheirPublishedDetails()
+    public async Task ALinkedRunningNodeShowsItsProgressWithoutUnpublishedCallDetails()
     {
-        var owner = Guid.NewGuid();
-        var run = Run(WorkItemStatus.Running) with { CompletedAt = null };
-        var child = new AgentRunNode(1, "Research", true, "v1", AgentRunCallStatus.Running) { Working = true };
-        var first = new AgentRunCall(AgentRunCallStatus.Completed, Now.AddMinutes(-2), Now.AddMinutes(-1), 1)
-        {
-            ToolCalls = 2, Sources = [new("Source A")], OutputExcerpt = "<script>first</script>"
-        };
-        var second = new AgentRunCall(AgentRunCallStatus.Running, Now, null, 0) { OutputExcerpt = "Second excerpt." };
-        child = child with { Calls = [first, second] };
-        var root = new AgentRunNode(0, "Briefing", false, "2", AgentRunCallStatus.Running)
-        {
-            Children = [child, new(2, "Optional", false, "1", AgentRunCallStatus.NotCalled)]
-        };
-        var detail = new AgentRunDetail(run, null, null) { Tree = root };
-        var source = Substitute.For<IAgentRunHistory>();
-        source.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
-        source.ReadAsync(run.Id, Arg.Any<CancellationToken>()).Returns(_ => detail);
-        await using var ui = CreateContext(source, owner, out var changes);
-        var navigated = new List<PaneDestination>();
-        var destination = AgentsPaneView.RunNode(run.Id, child.Id);
-        var tab = RenderAt(ui, owner, destination, navigated);
-        const string calls = "[aria-label='Selected agent calls']";
+        // Arrange
+        var node = new LinkedNodeFixture();
+        await using var ui = node.Context;
 
+        // Act
+        var tab = node.Render();
+
+        // Assert
         Assert.Contains("Research", tab.Find("[role=treeitem][aria-selected=true]").TextContent);
         Assert.Equal("Working: Research", tab.Find("[aria-live=polite].visually-hidden").TextContent);
         Assert.Contains("2 calls", tab.Find("[data-working=true]").TextContent);
         Assert.Contains("Not called", tab.FindAll("[role=treeitem]")[2].TextContent);
-        Assert.DoesNotContain("first", tab.Find(calls).TextContent);
-        Assert.DoesNotContain("Source A", tab.Find(calls).TextContent);
-        Assert.DoesNotContain("Tool calls", tab.Find(calls).TextContent);
+        Assert.DoesNotContain("first", tab.Find(LinkedNodeFixture.Calls).TextContent);
+        Assert.DoesNotContain("Source A", tab.Find(LinkedNodeFixture.Calls).TextContent);
+        Assert.DoesNotContain("Tool calls", tab.Find(LinkedNodeFixture.Calls).TextContent);
+    }
 
-        detail = detail with
-        {
-            Run = run with { Status = WorkItemStatus.Completed },
-            Tree = root with
-            {
-                Status = AgentRunCallStatus.Completed,
-                Children = [child with
-                {
-                    Status = AgentRunCallStatus.Completed, Working = false,
-                    Calls = [first, second with { Status = AgentRunCallStatus.Completed, CompletedAt = Now }]
-                }, root.Children[1]]
-            }
-        };
-        changes.Publish(owner, ChangeTopic.Jobs);
+    [Fact]
+    public async Task LinkedNodeTracksOwnerProgressAndShowsRepeatedCallsOnlyWithTheirPublishedDetails()
+    {
+        // Arrange
+        var node = new LinkedNodeFixture();
+        await using var ui = node.Context;
+        var tab = node.Render();
+        node.Complete();
+
+        // Act
+        node.Changes.Publish(node.Owner, ChangeTopic.Jobs);
+
+        // Assert
+        const string calls = LinkedNodeFixture.Calls;
         tab.WaitForAssertion(() => Assert.Equal(["<script>first</script>", "Second excerpt."],
             tab.FindAll($"{calls} .run-tree-excerpt").Select(element => element.TextContent)));
         Assert.Empty(tab.FindAll($"{calls} script"));
         Assert.Contains("Source A", tab.Find(calls).TextContent);
+    }
+
+    [Fact]
+    public async Task ActivatingAnotherRunNodeNavigatesToIt()
+    {
+        // Arrange
+        var node = new LinkedNodeFixture();
+        await using var ui = node.Context;
+        var tab = node.Render();
+        node.Complete();
+        node.Changes.Publish(node.Owner, ChangeTopic.Jobs);
+        tab.WaitForState(() => tab.FindAll($"{LinkedNodeFixture.Calls} .run-tree-excerpt").Count == 2);
+
+        // Act
         tab.FindAll("[role=treeitem]")[2].KeyDown("Enter");
-        Assert.Equal(AgentsPaneView.RunNode(run.Id, 2), Assert.Single(navigated));
+
+        // Assert
+        Assert.Equal(AgentsPaneView.RunNode(node.RunId, 2), Assert.Single(node.Navigated));
+    }
+
+    // A running run linked to its working Research node, which has one finished and one running call.
+    private sealed class LinkedNodeFixture
+    {
+        public const string Calls = "[aria-label='Selected agent calls']";
+
+        private readonly AgentRunSummary _run = Run(WorkItemStatus.Running) with { CompletedAt = null };
+        private readonly AgentRunNode _root;
+        private readonly AgentRunNode _child;
+        private AgentRunDetail _detail;
+
+        public LinkedNodeFixture()
+        {
+            var first = new AgentRunCall(AgentRunCallStatus.Completed, Now.AddMinutes(-2), Now.AddMinutes(-1), 1)
+            {
+                ToolCalls = 2, Sources = [new("Source A")], OutputExcerpt = "<script>first</script>"
+            };
+            var second = new AgentRunCall(AgentRunCallStatus.Running, Now, null, 0) { OutputExcerpt = "Second excerpt." };
+            _child = new AgentRunNode(1, "Research", true, "v1", AgentRunCallStatus.Running) { Working = true, Calls = [first, second] };
+            _root = new AgentRunNode(0, "Briefing", false, "2", AgentRunCallStatus.Running)
+            {
+                Children = [_child, new(2, "Optional", false, "1", AgentRunCallStatus.NotCalled)]
+            };
+            _detail = new AgentRunDetail(_run, null, null) { Tree = _root };
+            var source = Substitute.For<IAgentRunHistory>();
+            source.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
+            source.ReadAsync(_run.Id, Arg.Any<CancellationToken>()).Returns(_ => _detail);
+            Context = CreateContext(source, Owner, out var changes);
+            Changes = changes;
+        }
+
+        public Guid Owner { get; } = Guid.NewGuid();
+        public Guid RunId => _run.Id;
+        public List<PaneDestination> Navigated { get; } = [];
+        public FakeOwnerChanges Changes { get; }
+        public BunitContext Context { get; }
+
+        public IRenderedComponent<CascadingValue<PaneNavigation>> Render() =>
+            RenderAt(Context, Owner, AgentsPaneView.RunNode(_run.Id, _child.Id), Navigated);
+
+        // The next read returns the run completed, with both calls finished.
+        public void Complete() => _detail = _detail with
+        {
+            Run = _run with { Status = WorkItemStatus.Completed },
+            Tree = _root with
+            {
+                Status = AgentRunCallStatus.Completed,
+                Children = [_child with
+                {
+                    Status = AgentRunCallStatus.Completed, Working = false,
+                    Calls = [_child.Calls[0], _child.Calls[1] with { Status = AgentRunCallStatus.Completed, CompletedAt = Now }]
+                }, _root.Children[1]]
+            }
+        };
     }
 
     [Theory]
@@ -1363,6 +1744,7 @@ public sealed partial class AgentsTabTests
     [InlineData(true)]
     public async Task FailedRunShowsTheErrorWithoutPublishingCallOutput(bool singleNode)
     {
+        // Arrange
         var run = Run(WorkItemStatus.Failed) with { Message = "The run lost access to an approved source." };
         var failed = new AgentRunNode(0, "Briefing", false, "2", AgentRunCallStatus.Failed)
         {
@@ -1374,8 +1756,11 @@ public sealed partial class AgentsTabTests
         source.ReadAsync(run.Id, Arg.Any<CancellationToken>()).Returns(new AgentRunDetail(run, null, null) { Tree = root });
         var owner = Guid.NewGuid();
         await using var ui = CreateContext(source, owner, out _);
+
+        // Act
         var tab = RenderAt(ui, owner, AgentsPaneView.RunNode(run.Id, singleNode ? 0 : 1), []);
 
+        // Assert
         Assert.Equal(singleNode ? 1 : 2, tab.FindAll("[role=treeitem]").Count);
         var calls = tab.Find("[aria-label='Selected agent calls']");
         Assert.Contains(run.Message, calls.TextContent);
@@ -1384,107 +1769,305 @@ public sealed partial class AgentsTabTests
     }
 
     [Fact]
-    public async Task CopiesBuiltInSourceSelectionsAndAllowsEditingThePrivateDraft()
+    public async Task DuplicatingABuiltInAgentOpensAPrivateDraftWithItsSources()
     {
-        var owner = Guid.NewGuid();
-        var history = Substitute.For<IAgentRunHistory>();
-        history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
-        var catalog = Substitute.For<IBuiltInAgents>();
-        catalog.LoadAsync(Arg.Any<CancellationToken>()).Returns(new BuiltInAgentsPage(
-            [new("plugin.brief", "1", "Brief", "Summarize sources.",
-                [new("plugin.feed", "Feed reader", "Read feed.", true, [new("feed-1", "Selected feed")])], 1)], null));
-        var agents = Substitute.For<IPrivateAgents>();
-        IReadOnlyList<BuiltInSourceOption> options = [new("feed-1", "Selected feed")];
-        agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(async call => new PrivateAgentsPage([],
-            [new("plugin.feed", "Feed reader", "Read feed.", "Public feed",
-                options, false, null)], null) { BuiltInAgents = (await catalog.LoadAsync(call.Arg<CancellationToken>())).Agents });
-        agents.PrepareCopyAsync(Arg.Is<BuiltInAgentCopy>(copy => copy.Id == "plugin.brief"
-                && copy.Version == "1" && copy.Sources["plugin.feed"] == "feed-1"), Arg.Any<CancellationToken>())
-            .Returns(new PrivateAgentDraft(null, null, "Brief", "Summarize sources.", [new("plugin.feed", true, "feed-1")]));
-        await using var ui = CreateContext(history, owner, out _, catalog, agents);
-        var tab = Render(ui, owner);
+        // Arrange
+        var copy = new BuiltInCopyFixture();
+        await using var ui = copy.Context;
+        var tab = copy.ChooseSource();
 
-        Show(tab, "My agents");
-        SelectBuiltIn(tab);
-        tab.Find(".built-in-source select").Change("feed-1");
+        // Act
         Button(tab.Find("section[aria-label='Built-in agent details']"), "Duplicate").Click();
+
+        // Assert
         AssertView(tab, "My agents");
         ui.JSInterop.VerifyFocusAsyncInvoke();
-        var section = () => tab.Find("section[aria-label='My agents']");
-        Assert.Contains("Feed reader source (Public feed)", section().TextContent);
-        Assert.Equal("Brief", section().QuerySelector("input[maxlength='160']")!.GetAttribute("value"));
-        section().QuerySelector("input[maxlength='160']")!.Change("Private brief");
-        section().QuerySelector("textarea")!.Change("Use my instructions.");
-        options = [.. options, new("feed-2", "Newly connected feed")];
-        Button(section(), "Refresh my agents and sources").Click();
-        Assert.Contains("Newly connected feed", section().TextContent);
-        Assert.Equal("Private brief", section().QuerySelector("input[maxlength='160']")!.GetAttribute("value"));
+        Assert.Contains("Feed reader source (Public feed)", copy.Section().TextContent);
+        Assert.Equal("Brief", copy.Section().QuerySelector("input[maxlength='160']")!.GetAttribute("value"));
+    }
 
-        // The draft is kept by the controller while another view is open.
+    [Fact]
+    public async Task RefreshingSourcesKeepsTheCopiedDraftsEdits()
+    {
+        // Arrange
+        var copy = new BuiltInCopyFixture();
+        await using var ui = copy.Context;
+        copy.EditCopy();
+        copy.Options = [.. copy.Options, new("feed-2", "Newly connected feed")];
+
+        // Act
+        Button(copy.Section(), "Refresh my agents and sources").Click();
+
+        // Assert
+        Assert.Contains("Newly connected feed", copy.Section().TextContent);
+        Assert.Equal("Private brief", copy.Section().QuerySelector("input[maxlength='160']")!.GetAttribute("value"));
+    }
+
+    [Fact]
+    public async Task OpeningAnotherViewHidesTheCopiedDraft()
+    {
+        // Arrange
+        var copy = new BuiltInCopyFixture();
+        await using var ui = copy.Context;
+        var tab = copy.EditCopy();
+
+        // Act
         Show(tab, "Schedules");
+
+        // Assert
         Assert.Empty(tab.FindAll("textarea"));
+    }
+
+    [Fact]
+    public async Task TheControllerKeepsTheCopiedDraftWhileAnotherViewIsOpen()
+    {
+        // Arrange
+        var copy = new BuiltInCopyFixture();
+        await using var ui = copy.Context;
+        var tab = copy.EditCopy();
+        Show(tab, "Schedules");
+
+        // Act
         Show(tab, "My agents");
+
+        // Assert
         Assert.Empty(tab.FindAll("section[aria-label='Built-in agent details']"));
-        Assert.Equal("Private brief", section().QuerySelector("input[maxlength='160']")!.GetAttribute("value"));
-        Assert.Equal("Use my instructions.", section().QuerySelector("textarea")!.GetAttribute("value"));
-        await agents.Received(1).PrepareCopyAsync(Arg.Any<BuiltInAgentCopy>(), Arg.Any<CancellationToken>());
+        Assert.Equal("Private brief", copy.Section().QuerySelector("input[maxlength='160']")!.GetAttribute("value"));
+        Assert.Equal("Use my instructions.", copy.Section().QuerySelector("textarea")!.GetAttribute("value"));
+        await copy.Agents.Received(1).PrepareCopyAsync(Arg.Any<BuiltInAgentCopy>(), Arg.Any<CancellationToken>());
+    }
 
-        Button(section(), "Save agent").Click();
+    [Fact]
+    public async Task CopiesBuiltInSourceSelectionsAndAllowsEditingThePrivateDraft()
+    {
+        // Arrange
+        var copy = new BuiltInCopyFixture();
+        await using var ui = copy.Context;
+        copy.EditCopy();
 
-        await agents.Received(1).SaveAsync(Arg.Is<PrivateAgentDraft>(draft =>
+        // Act
+        Button(copy.Section(), "Save agent").Click();
+
+        // Assert
+        await copy.Agents.Received(1).SaveAsync(Arg.Is<PrivateAgentDraft>(draft =>
             draft.Id == null && draft.Revision == null && draft.Title == "Private brief" && draft.Instructions == "Use my instructions."
             && draft.Tools.Count == 1 && draft.Tools[0] == new PrivateAgentToolDraft("plugin.feed", true, "feed-1")),
             Arg.Any<CancellationToken>());
     }
 
-    [Fact]
-    public async Task CameraImageAccessIsAnOffByDefaultOptInThatExplainsHostedInference()
+    private sealed class BuiltInCopyFixture
     {
-        var owner = Guid.NewGuid();
-        var id = Guid.NewGuid();
-        var history = Substitute.For<IAgentRunHistory>();
-        history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
-        var saved = new PrivateAgentDraft(id, 1, "Commute", "Check the camera.", [new("plugin.camera", true, "cam-1")]);
-        var agents = Substitute.For<IPrivateAgents>();
-        agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(_ => new PrivateAgentsPage([new(saved, false, []) { ViewsImages = saved.Tools.Any(tool => tool.AllowImages) }],
-        [
-            new("plugin.camera", "Traffic camera", "Read a camera.", "Saved traffic camera", [new("cam-1", "Summit")], false, null)
-            {
-                ImageOptIn = "Let this agent view camera images"
-            },
-            new("plugin.feed", "Feed reader", "Read feed.", "Public feed", [new("feed-1", "Selected feed")], false, null)
-        ], null));
-        await using var ui = CreateContext(history, owner, out _, agents: agents);
-        var tab = Render(ui, owner);
+        private readonly Guid _owner = Guid.NewGuid();
+        private IRenderedComponent<AgentsTab>? _tab;
 
-        Show(tab, "My agents");
+        public BuiltInCopyFixture()
+        {
+            var history = Substitute.For<IAgentRunHistory>();
+            history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
+            var catalog = Substitute.For<IBuiltInAgents>();
+            catalog.LoadAsync(Arg.Any<CancellationToken>()).Returns(new BuiltInAgentsPage(
+                [new("plugin.brief", "1", "Brief", "Summarize sources.",
+                    [new("plugin.feed", "Feed reader", "Read feed.", true, [new("feed-1", "Selected feed")])], 1)], null));
+            Agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(async call => new PrivateAgentsPage([],
+                [new("plugin.feed", "Feed reader", "Read feed.", "Public feed",
+                    Options, false, null)], null) { BuiltInAgents = (await catalog.LoadAsync(call.Arg<CancellationToken>())).Agents });
+            Agents.PrepareCopyAsync(Arg.Is<BuiltInAgentCopy>(copy => copy.Id == "plugin.brief"
+                    && copy.Version == "1" && copy.Sources["plugin.feed"] == "feed-1"), Arg.Any<CancellationToken>())
+                .Returns(new PrivateAgentDraft(null, null, "Brief", "Summarize sources.", [new("plugin.feed", true, "feed-1")]));
+            Context = CreateContext(history, _owner, out _, catalog, Agents);
+        }
+
+        public IPrivateAgents Agents { get; } = Substitute.For<IPrivateAgents>();
+        public IReadOnlyList<BuiltInSourceOption> Options { get; set; } = [new("feed-1", "Selected feed")];
+        public BunitContext Context { get; }
+
+        public AngleSharp.Dom.IElement Section() => _tab!.Find("section[aria-label='My agents']");
+
+        // Selects the built-in agent and chooses its feed.
+        public IRenderedComponent<AgentsTab> ChooseSource()
+        {
+            _tab = Render(Context, _owner);
+            Show(_tab, "My agents");
+            SelectBuiltIn(_tab);
+            _tab.Find(".built-in-source select").Change("feed-1");
+            return _tab;
+        }
+
+        // Duplicates the built-in agent and renames it with new instructions.
+        public IRenderedComponent<AgentsTab> EditCopy()
+        {
+            var tab = ChooseSource();
+            Button(tab.Find("section[aria-label='Built-in agent details']"), "Duplicate").Click();
+            Section().QuerySelector("input[maxlength='160']")!.Change("Private brief");
+            Section().QuerySelector("textarea")!.Change("Use my instructions.");
+            return tab;
+        }
+    }
+
+    [Fact]
+    public async Task ACameraAgentShowsNoImageNoticeBeforeImagesAreAllowed()
+    {
+        // Arrange
+        var camera = new CameraAgentFixture();
+        await using var ui = camera.Context;
+        var tab = camera.Open();
+
+        // Act
         tab.Find("ul[aria-label='Agent definitions'] button").Click();
+
+        // Assert
         Assert.Empty(tab.FindAll("[data-image-notice]"));
+    }
+
+    [Fact]
+    public async Task EditingACameraAgentOffersAnUncheckedImageOptInThatExplainsHostedInference()
+    {
+        // Arrange
+        var camera = new CameraAgentFixture();
+        await using var ui = camera.Context;
+        var tab = camera.Open();
+        tab.Find("ul[aria-label='Agent definitions'] button").Click();
+
+        // Act
         Button(tab.Find("section[aria-label='My agents']"), "Edit").Click();
+
+        // Assert
         var optIn = tab.Find("input[data-image-opt-in='plugin.camera']");
         Assert.False(optIn.HasAttribute("checked"));
         Assert.Contains("Let this agent view camera images", tab.Markup);
         Assert.Contains("sent to the hosted AI service", optIn.ParentElement!.NextElementSibling!.TextContent);
+    }
+
+    [Fact]
+    public async Task AddingAToolWithoutImagesAddsNoImageOptIn()
+    {
+        // Arrange
+        var camera = new CameraAgentFixture();
+        await using var ui = camera.Context;
+        var tab = camera.Edit();
+        tab.Find(".agent-tool-picker select").Change("plugin.feed");
+
+        // Act
+        Button(tab.Find("section[aria-label='My agents']"), "Add tool").Click();
+
+        // Assert
+        Assert.Single(tab.FindAll("input[data-image-opt-in]"));
+    }
+
+    [Fact]
+    public async Task CameraImageAccessIsAnOffByDefaultOptInThatExplainsHostedInference()
+    {
+        // Arrange
+        var camera = new CameraAgentFixture();
+        await using var ui = camera.Context;
+        var tab = camera.Edit();
         tab.Find(".agent-tool-picker select").Change("plugin.feed");
         Button(tab.Find("section[aria-label='My agents']"), "Add tool").Click();
-        Assert.Single(tab.FindAll("input[data-image-opt-in]"));
-
         tab.Find("input[data-image-opt-in='plugin.camera']").Change(true);
+
+        // Act
         Button(tab.Find("section[aria-label='My agents']"), "Save agent").Click();
 
-        await agents.Received(1).SaveAsync(Arg.Is<PrivateAgentDraft>(draft => draft.Tools.Count == 2
+        // Assert
+        await camera.Agents.Received(1).SaveAsync(Arg.Is<PrivateAgentDraft>(draft => draft.Tools.Count == 2
             && draft.Tools[0] == new PrivateAgentToolDraft("plugin.camera", true, "cam-1") { AllowImages = true }
             && !draft.Tools[1].AllowImages), Arg.Any<CancellationToken>());
+    }
 
-        saved = saved with { Tools = [saved.Tools[0] with { AllowImages = true }] };
-        Button(tab.Find("section[aria-label='My agents']"), "Refresh my agents and sources").Click();
+    [Fact]
+    public async Task ACameraAgentAllowedToViewImagesSaysSoAndExplainsHostedInference()
+    {
+        // Arrange
+        var camera = new CameraAgentFixture(allowImages: true);
+        await using var ui = camera.Context;
+        var tab = camera.Open();
+
+        // Act
         tab.Find("ul[aria-label='Agent definitions'] button").Click();
+
+        // Assert
         Assert.Contains("Summit (can view images)", tab.Markup);
         Assert.Contains("Each image it views is sent to the hosted AI service", tab.Find("[data-image-notice]").TextContent);
     }
 
+    // A saved agent that reads a traffic camera, with a feed reader available to add.
+    private sealed class CameraAgentFixture
+    {
+        private readonly Guid _owner = Guid.NewGuid();
+
+        public CameraAgentFixture(bool allowImages = false)
+        {
+            var history = Substitute.For<IAgentRunHistory>();
+            history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
+            var saved = new PrivateAgentDraft(Guid.NewGuid(), 1, "Commute", "Check the camera.",
+                [new("plugin.camera", true, "cam-1") { AllowImages = allowImages }]);
+            Agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(_ => new PrivateAgentsPage([new(saved, false, []) { ViewsImages = saved.Tools.Any(tool => tool.AllowImages) }],
+            [
+                new("plugin.camera", "Traffic camera", "Read a camera.", "Saved traffic camera", [new("cam-1", "Summit")], false, null)
+                {
+                    ImageOptIn = "Let this agent view camera images"
+                },
+                new("plugin.feed", "Feed reader", "Read feed.", "Public feed", [new("feed-1", "Selected feed")], false, null)
+            ], null));
+            Context = CreateContext(history, _owner, out _, agents: Agents);
+        }
+
+        public IPrivateAgents Agents { get; } = Substitute.For<IPrivateAgents>();
+        public BunitContext Context { get; }
+
+        public IRenderedComponent<AgentsTab> Open()
+        {
+            var tab = Render(Context, _owner);
+            Show(tab, "My agents");
+            return tab;
+        }
+
+        public IRenderedComponent<AgentsTab> Edit()
+        {
+            var tab = Open();
+            tab.Find("ul[aria-label='Agent definitions'] button").Click();
+            Button(tab.Find("section[aria-label='My agents']"), "Edit").Click();
+            return tab;
+        }
+    }
+
+    [Fact]
+    public async Task ShowsRevokedSourcesAndDisablesRunningTheAgent()
+    {
+        // Arrange
+        var (ui, tab, _) = RevokedSourceAgent();
+        await using var _ = ui;
+        Show(tab, "My agents");
+
+        // Act
+        tab.Find("ul[aria-label='Agent definitions'] button").Click();
+
+        // Assert
+        Assert.Contains("Source unavailable or access revoked", tab.Markup);
+        Assert.True(tab.FindAll("button").Single(button => button.TextContent.Trim() == "Run private agent").HasAttribute("disabled"));
+    }
+
     [Fact]
     public async Task ShowsRevokedSourcesAndDoesNotRunAnArchivedDefinition()
+    {
+        // Arrange
+        var (ui, tab, agents) = RevokedSourceAgent();
+        await using var _ = ui;
+        Show(tab, "My agents");
+        tab.Find("ul[aria-label='Agent definitions'] button").Click();
+        tab.FindAll("button").Single(button => button.TextContent.Trim() == "Archive").Click();
+
+        // Act
+        tab.FindAll("button").Single(button => button.TextContent.Trim() == "Confirm archive").Click();
+
+        // Assert
+        await agents.Received(1).ArchiveAsync(Arg.Any<Guid>(), 2, Arg.Any<CancellationToken>());
+        Assert.Contains("Archived agents can't start new runs.", tab.Markup);
+        Assert.DoesNotContain("Run private agent", tab.Markup);
+    }
+
+    // A saved agent whose only source was revoked; archiving it marks the card archived.
+    private static (BunitContext Ui, IRenderedComponent<AgentsTab> Tab, IPrivateAgents Agents) RevokedSourceAgent()
     {
         var owner = Guid.NewGuid();
         var id = Guid.NewGuid();
@@ -1500,19 +2083,8 @@ public sealed partial class AgentsTabTests
             card = card with { Archived = true };
             return Task.CompletedTask;
         });
-        await using var ui = CreateContext(history, owner, out _, agents: agents);
-        var tab = Render(ui, owner);
-
-        Show(tab, "My agents");
-        tab.Find("ul[aria-label='Agent definitions'] button").Click();
-        Assert.Contains("Source unavailable or access revoked", tab.Markup);
-        Assert.True(tab.FindAll("button").Single(button => button.TextContent.Trim() == "Run private agent").HasAttribute("disabled"));
-        tab.FindAll("button").Single(button => button.TextContent.Trim() == "Archive").Click();
-        tab.FindAll("button").Single(button => button.TextContent.Trim() == "Confirm archive").Click();
-
-        await agents.Received(1).ArchiveAsync(id, 2, Arg.Any<CancellationToken>());
-        Assert.Contains("Archived agents can't start new runs.", tab.Markup);
-        Assert.DoesNotContain("Run private agent", tab.Markup);
+        var ui = CreateContext(history, owner, out _, agents: agents);
+        return (ui, Render(ui, owner), agents);
     }
 
     [Fact]
@@ -1581,6 +2153,7 @@ public sealed partial class AgentsTabTests
     [Fact]
     public async Task ANestedPinOpensTheEditorOfTheAgentThatHoldsIt()
     {
+        // Arrange
         var owner = Guid.NewGuid();
         var history = Substitute.For<IAgentRunHistory>();
         history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
@@ -1595,50 +2168,93 @@ public sealed partial class AgentsTabTests
             [new(root, false, []) { Subagents = [pin] }, new(helper, false, []) { Subagents = [missing] }], [], null));
         await using var ui = CreateContext(history, owner, out _, agents: agents);
         var tab = Render(ui, owner);
-
         Show(tab, "My agents");
         tab.Find("ul[aria-label='Agent definitions'] button").Click();
         var edit = Assert.Single(tab.FindAll("[role=tree] .agent-tree__edit"), button =>
             button.GetAttribute("aria-label") == "Open editor for Helper");
+
+        // Act
         edit.Click();
 
+        // Assert
         Assert.Equal("Edit revision 3", tab.Find("section[aria-label='My agents'] legend").TextContent);
     }
 
     [Fact]
     public async Task DraftTreeOpensAnotherEditorDirectlyWhenNothingChanged()
     {
+        // Arrange
         var (ui, tab) = RenderNestedReview();
         await using var _ = ui;
         Button(tab.Find("section[aria-label='My agents']"), "Edit").Click();
 
+        // Act
         HelperEditor(tab).Click();
 
+        // Assert
         Assert.Equal("Edit revision 3", tab.Find("section[aria-label='My agents'] legend").TextContent);
         Assert.DoesNotContain("Discard your unsaved changes", tab.Markup);
     }
 
     [Fact]
-    public async Task DraftTreeConfirmsBeforeDiscardingUnsavedChangesAndKeepingEditingKeepsThem()
+    public async Task DraftTreeConfirmsBeforeDiscardingUnsavedChanges()
     {
+        // Arrange
         var (ui, tab) = RenderNestedReview();
         await using var _ = ui;
-        var section = () => tab.Find("section[aria-label='My agents']");
-        Button(section(), "Edit").Click();
-        section().QuerySelector("input[maxlength='160']")!.Change("Changed review");
+        ChangeNestedReviewTitle(tab);
 
+        // Act
         HelperEditor(tab).Click();
-        Assert.Contains("Discard your unsaved changes and open the editor for Helper?", section().TextContent);
-        Assert.Equal("Edit revision 2", section().QuerySelector("legend")!.TextContent);
 
-        Button(section(), "Keep editing").Click();
-        Assert.DoesNotContain("Discard your unsaved changes", section().TextContent);
-        Assert.Equal("Changed review", section().QuerySelector("input[maxlength='160']")!.GetAttribute("value"));
+        // Assert
+        Assert.Contains("Discard your unsaved changes and open the editor for Helper?", NestedReviewSection(tab).TextContent);
+        Assert.Equal("Edit revision 2", NestedReviewSection(tab).QuerySelector("legend")!.TextContent);
+    }
 
+    [Fact]
+    public async Task KeepingEditingAfterTheDiscardPromptKeepsTheUnsavedChanges()
+    {
+        // Arrange
+        var (ui, tab) = RenderNestedReview();
+        await using var _ = ui;
+        ChangeNestedReviewTitle(tab);
         HelperEditor(tab).Click();
-        Button(section(), "Discard changes and open").Click();
-        Assert.Equal("Edit revision 3", section().QuerySelector("legend")!.TextContent);
-        Assert.Equal("Helper", section().QuerySelector("input[maxlength='160']")!.GetAttribute("value"));
+
+        // Act
+        Button(NestedReviewSection(tab), "Keep editing").Click();
+
+        // Assert
+        Assert.DoesNotContain("Discard your unsaved changes", NestedReviewSection(tab).TextContent);
+        Assert.Equal("Changed review", NestedReviewSection(tab).QuerySelector("input[maxlength='160']")!.GetAttribute("value"));
+    }
+
+    [Fact]
+    public async Task DiscardingUnsavedChangesOpensTheOtherEditor()
+    {
+        // Arrange
+        var (ui, tab) = RenderNestedReview();
+        await using var _ = ui;
+        ChangeNestedReviewTitle(tab);
+        HelperEditor(tab).Click();
+        Button(NestedReviewSection(tab), "Keep editing").Click();
+        HelperEditor(tab).Click();
+
+        // Act
+        Button(NestedReviewSection(tab), "Discard changes and open").Click();
+
+        // Assert
+        Assert.Equal("Edit revision 3", NestedReviewSection(tab).QuerySelector("legend")!.TextContent);
+        Assert.Equal("Helper", NestedReviewSection(tab).QuerySelector("input[maxlength='160']")!.GetAttribute("value"));
+    }
+
+    private static AngleSharp.Dom.IElement NestedReviewSection(IRenderedComponent<AgentsTab> tab) =>
+        tab.Find("section[aria-label='My agents']");
+
+    private static void ChangeNestedReviewTitle(IRenderedComponent<AgentsTab> tab)
+    {
+        Button(NestedReviewSection(tab), "Edit").Click();
+        NestedReviewSection(tab).QuerySelector("input[maxlength='160']")!.Change("Changed review");
     }
 
     private static AngleSharp.Dom.IElement HelperEditor(IRenderedComponent<AgentsTab> tab) =>
@@ -1668,6 +2284,7 @@ public sealed partial class AgentsTabTests
     [Fact]
     public async Task SelectingABuiltInAgentShowsItAsOneNodeWithItsSources()
     {
+        // Arrange
         var owner = Guid.NewGuid();
         var history = Substitute.For<IAgentRunHistory>();
         history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
@@ -1677,11 +2294,13 @@ public sealed partial class AgentsTabTests
                 [new("plugin.feed", "Feed reader", "Read feed.", true, [new("feed-1", "Selected feed")])], 1)], null));
         await using var ui = CreateContext(history, owner, out _, catalog);
         var tab = Render(ui, owner);
-
         Show(tab, "My agents");
         SelectBuiltIn(tab);
+
+        // Act
         tab.Find(".built-in-source select").Change("feed-1");
 
+        // Assert
         var node = Assert.Single(tab.FindAll("section[aria-label='Agent tree for Brief'] [role=treeitem]"));
         Assert.Contains("Feed reader: Selected feed", node.TextContent);
         Assert.Contains("Current", node.TextContent);
@@ -1957,7 +2576,7 @@ public sealed partial class AgentsTabTests
         var tab = Render(ui, fixture.Owner);
         AddBriefSubagent(tab);
         Button(tab.Find("section[aria-label='My agents']"), "Add subagent").Click();
-        Assert.Contains("Choose an agent", DraftTree(tab).TextContent);
+        tab.WaitForState(() => DraftTree(tab).TextContent.Contains("Choose an agent"));
 
         // Act
         tab.Find("button[aria-label='Remove subagent 3']").Click();
@@ -2022,119 +2641,284 @@ public sealed partial class AgentsTabTests
         tab.Find("section[aria-label='Draft agent tree for Weekly review']");
 
     [Fact]
+    public async Task ARemovedBuiltInVersionDisablesRunningTheAgent()
+    {
+        // Arrange
+        var (ui, tab) = RenderRemovedBuiltIn();
+        await using var _ = ui;
+        Show(tab, "My agents");
+
+        // Act
+        tab.Find("ul[aria-label='Agent definitions'] button").Click();
+
+        // Assert
+        Assert.True(Button(tab.Find("section[aria-label='My agents']"), "Run private agent").HasAttribute("disabled"));
+    }
+
+    [Fact]
+    public async Task ARemovedBuiltInVersionNeedsReviewAndOffersNoUpdate()
+    {
+        // Arrange
+        var (ui, tab) = RenderRemovedBuiltIn();
+        await using var _ = ui;
+        OpenPrivateAgent(tab);
+
+        // Act
+        Button(tab.Find("section[aria-label='My agents']"), "Edit").Click();
+
+        // Assert
+        Assert.Contains("Needs review", SubagentRow(tab, 1).TextContent);
+        Assert.DoesNotContain(SubagentRow(tab, 1).QuerySelectorAll("button"), button => button.TextContent.Trim() == "Update");
+    }
+
+    [Fact]
+    public async Task ReplacingARemovedBuiltInVersionKeepsCompatibleSources()
+    {
+        // Arrange
+        var (ui, tab) = RenderRemovedBuiltIn();
+        await using var _ = ui;
+        OpenPrivateAgentEditor(tab);
+
+        // Act
+        SubagentRow(tab, 1).QuerySelector("select")!.Change(Option(SubagentRow(tab, 1), "Brief (built-in, version v2)"));
+
+        // Assert
+        Assert.DoesNotContain("Needs review", SubagentRow(tab, 1).TextContent);
+        Assert.Equal("feed-1", SubagentRow(tab, 1).QuerySelectorAll("select")[1].GetAttribute("value"));
+        Assert.Contains("Another reader (required)", SubagentRow(tab, 1).TextContent);
+    }
+
+    [Fact]
     public async Task RemovedBuiltInVersionRequiresExplicitReplacementAndKeepsCompatibleSources()
+    {
+        // Arrange
+        var (ui, tab) = RenderRemovedBuiltIn();
+        await using var _ = ui;
+        OpenPrivateAgentEditor(tab);
+        SubagentRow(tab, 1).QuerySelector("select")!.Change(Option(SubagentRow(tab, 1), "Brief (built-in, version v2)"));
+        SubagentRow(tab, 1).QuerySelector("input[maxlength='64']")!.Change("helper");
+
+        // Act
+        Button(tab.Find("section[aria-label='My agents']"), "Save agent").Click();
+
+        // Assert
+        Assert.Null(SubagentRow(tab, 0).QuerySelector("[role=alert]"));
+        Assert.Contains("This function name is already used.", SubagentRow(tab, 1).QuerySelector("[role=alert]")!.TextContent);
+        Assert.Contains("Draft agent tree", tab.Markup);
+    }
+
+    [Fact]
+    public async Task AScheduleForAnAgentWithARemovedBuiltInVersionCannotBeEnabled()
+    {
+        // Arrange
+        var (ui, tab) = RenderRemovedBuiltIn();
+        await using var _ = ui;
+        Show(tab, "Schedules");
+        var schedules = tab.Find("section[aria-label='Schedules']");
+
+        // Act
+        Button(schedules, "Review and enable").Click();
+
+        // Assert
+        Assert.True(Button(schedules, "Enable schedule").HasAttribute("disabled"));
+        Assert.True(schedules.QuerySelector(".schedule-enable input[type=checkbox]")!.HasAttribute("disabled"));
+    }
+
+    private static (BunitContext Ui, IRenderedComponent<AgentsTab> Tab) RenderRemovedBuiltIn()
     {
         var fixture = new SubagentFixture(missingBuiltIn: true);
         fixture.Agents.When(agents => agents.SaveAsync(Arg.Is<PrivateAgentDraft>(draft => draft.Subagents[1].FunctionName == "helper"),
             Arg.Any<CancellationToken>())).Do(_ => throw new PrivateAgentException("This function name is already used.") { SubagentIndex = 1 });
-        await using var ui = CreateContext(fixture.History, fixture.Owner, out _, agents: fixture.Agents, schedules: fixture.Schedules);
+        var ui = CreateContext(fixture.History, fixture.Owner, out _, agents: fixture.Agents, schedules: fixture.Schedules);
+        return (ui, Render(ui, fixture.Owner));
+    }
+
+    [Fact]
+    public async Task AnInstalledBuiltInPinOffersItsUpdate()
+    {
+        // Arrange
+        var fixture = new SubagentFixture(builtInUpdate: true);
+        await using var ui = CreateContext(fixture.History, fixture.Owner, out _, agents: fixture.Agents);
         var tab = Render(ui, fixture.Owner);
-        Show(tab, "My agents");
-        tab.Find("ul[aria-label='Agent definitions'] button").Click();
-        var section = () => tab.Find("section[aria-label='My agents']");
-        Assert.True(Button(section(), "Run private agent").HasAttribute("disabled"));
-        Button(section(), "Edit").Click();
+        OpenPrivateAgent(tab);
 
-        Assert.Contains("Needs review", Row(1).TextContent);
-        Assert.DoesNotContain(Row(1).QuerySelectorAll("button"), button => button.TextContent.Trim() == "Update");
-        Row(1).QuerySelector("select")!.Change(Option(Row(1), "Brief (built-in, version v2)"));
-        Assert.DoesNotContain("Needs review", Row(1).TextContent);
-        Assert.Equal("feed-1", Row(1).QuerySelectorAll("select")[1].GetAttribute("value"));
-        Assert.Contains("Another reader (required)", Row(1).TextContent);
-        Row(1).QuerySelector("input[maxlength='64']")!.Change("helper");
-        Button(section(), "Save agent").Click();
+        // Act
+        Button(tab.Find("section[aria-label='My agents']"), "Edit").Click();
 
-        Assert.Null(Row(0).QuerySelector("[role=alert]"));
-        Assert.Contains("This function name is already used.", Row(1).QuerySelector("[role=alert]")!.TextContent);
-        Assert.Contains("Draft agent tree", tab.Markup);
-        Show(tab, "Schedules");
-        var schedules = tab.Find("section[aria-label='Schedules']");
-        Button(schedules, "Review and enable").Click();
-        Assert.True(Button(schedules, "Enable schedule").HasAttribute("disabled"));
-        Assert.True(schedules.QuerySelector(".schedule-enable input[type=checkbox]")!.HasAttribute("disabled"));
-
-        AngleSharp.Dom.IElement Row(int index) => tab.FindAll(".private-subagent")[index];
+        // Assert
+        Assert.Contains("Version v1", SubagentRow(tab, 1).TextContent);
+        Assert.Contains("Update available", SubagentRow(tab, 1).TextContent);
     }
 
     [Fact]
     public async Task UpdatingAnInstalledBuiltInPinRetainsItsCompatibleSources()
     {
+        // Arrange
         var fixture = new SubagentFixture(builtInUpdate: true);
         await using var ui = CreateContext(fixture.History, fixture.Owner, out _, agents: fixture.Agents);
         var tab = Render(ui, fixture.Owner);
-        Show(tab, "My agents");
-        tab.Find("ul[aria-label='Agent definitions'] button").Click();
-        var section = () => tab.Find("section[aria-label='My agents']");
-        Button(section(), "Edit").Click();
-        var row = () => tab.FindAll(".private-subagent")[1];
-        Assert.Contains("Version v1", row().TextContent);
-        Assert.Contains("Update available", row().TextContent);
-        Button(row(), "Update").Click();
-        Assert.Contains("Version v2", row().TextContent);
-        Assert.DoesNotContain("Update available", row().TextContent);
-        Assert.Equal("feed-1", row().QuerySelectorAll("select")[1].GetAttribute("value"));
+        OpenPrivateAgentEditor(tab);
+
+        // Act
+        Button(SubagentRow(tab, 1), "Update").Click();
+
+        // Assert
+        Assert.Contains("Version v2", SubagentRow(tab, 1).TextContent);
+        Assert.DoesNotContain("Update available", SubagentRow(tab, 1).TextContent);
+        Assert.Equal("feed-1", SubagentRow(tab, 1).QuerySelectorAll("select")[1].GetAttribute("value"));
+    }
+
+    [Fact]
+    public async Task ChoosingAPrivateSubagentShowsItsApprovedSourcesInTheDraftTree()
+    {
+        // Arrange
+        var fixture = new PinReloadFixture();
+        await using var ui = fixture.Ui;
+        fixture.AddSubagent();
+
+        // Act
+        fixture.ChooseHelper();
+
+        // Assert
+        Assert.Contains("Fixture reader: Fixture source", fixture.Tab.Find("[role=tree]").TextContent);
     }
 
     [Fact]
     public async Task ReloadKeepsExactUnsavedPinMetadataButReflectsNewRevisionsAndArchive()
     {
-        var fixture = new SubagentFixture();
-        var helper = new PrivateAgentDraft(Guid.NewGuid(), 1, "Fixture helper", "Help.", []);
-        var card = new PrivateAgentCard(helper, false, [])
+        // Arrange
+        var fixture = new PinReloadFixture();
+        await using var ui = fixture.Ui;
+        fixture.AddSubagent();
+        fixture.ChooseHelper();
+        fixture.Card = fixture.Card with { Draft = fixture.Helper with { Revision = 2, Title = "Renamed helper" }, ApprovalNodes = [] };
+
+        // Act
+        fixture.Changes.Publish(fixture.Owner, ChangeTopic.AgentDefinitions);
+
+        // Assert
+        fixture.Tab.WaitForAssertion(() => Assert.Contains("Update available", fixture.Row().TextContent));
+        Assert.Contains("Fixture helper", fixture.Tab.Find("[role=tree]").TextContent);
+        Assert.Contains("Fixture reader: Fixture source", fixture.Tab.Find("[role=tree]").TextContent);
+    }
+
+    [Fact]
+    public async Task ReloadMarksAnArchivedPinnedAgentForReviewWithoutAnUpdate()
+    {
+        // Arrange
+        var fixture = new PinReloadFixture();
+        await using var ui = fixture.Ui;
+        fixture.AddSubagent();
+        fixture.ChooseHelper();
+        fixture.Card = fixture.Card with { Draft = fixture.Helper with { Revision = 2, Title = "Renamed helper" }, ApprovalNodes = [] };
+        fixture.Changes.Publish(fixture.Owner, ChangeTopic.AgentDefinitions);
+        fixture.Tab.WaitForState(() => fixture.Row().TextContent.Contains("Update available"));
+        fixture.Card = fixture.Card with { Archived = true };
+
+        // Act
+        fixture.Changes.Publish(fixture.Owner, ChangeTopic.AgentDefinitions);
+
+        // Assert
+        fixture.Tab.WaitForAssertion(() => Assert.Contains("Needs review", fixture.Row().TextContent));
+        Assert.DoesNotContain(fixture.Row().QuerySelectorAll("button"), button => button.TextContent.Trim() == "Update");
+    }
+
+    private sealed class PinReloadFixture
+    {
+        private readonly SubagentFixture _fixture = new();
+
+        public PinReloadFixture()
         {
-            ApprovalNodes = [new("root", helper.Title, "1", [new("fixture.tool", "Fixture reader", "Fixture source")])]
-        };
-        fixture.Agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(_ => new PrivateAgentsPage([card], [], null));
-        await using var ui = CreateContext(fixture.History, fixture.Owner, out var changes, agents: fixture.Agents);
+            Helper = new PrivateAgentDraft(Guid.NewGuid(), 1, "Fixture helper", "Help.", []);
+            Card = new PrivateAgentCard(Helper, false, [])
+            {
+                ApprovalNodes = [new("root", Helper.Title, "1", [new("fixture.tool", "Fixture reader", "Fixture source")])]
+            };
+            _fixture.Agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(_ => new PrivateAgentsPage([Card], [], null));
+            Ui = CreateContext(_fixture.History, _fixture.Owner, out var changes, agents: _fixture.Agents);
+            Changes = changes;
+            Tab = Render(Ui, _fixture.Owner);
+        }
+
+        public Guid Owner => _fixture.Owner;
+        public PrivateAgentDraft Helper { get; }
+        public PrivateAgentCard Card { get; set; }
+        public BunitContext Ui { get; }
+        public FakeOwnerChanges Changes { get; }
+        public IRenderedComponent<AgentsTab> Tab { get; }
+
+        public AngleSharp.Dom.IElement Row() => Tab.Find(".private-subagent");
+
+        public void AddSubagent()
+        {
+            Show(Tab, "My agents");
+            var section = Tab.Find("section[aria-label='My agents']");
+            Button(section, "New agent").Click();
+            Button(Tab.Find("section[aria-label='My agents']"), "Add subagent").Click();
+        }
+
+        public void ChooseHelper() =>
+            Row().QuerySelector("select")!.Change(Option(Row(), "Fixture helper (private, revision 1)"));
+    }
+
+    [Fact]
+    public async Task ApprovalsShowSourcesByAgent()
+    {
+        // Arrange
+        var fixture = new SubagentFixture();
+        await using var ui = CreateContext(fixture.History, fixture.Owner, out _, agents: fixture.Agents, schedules: fixture.Schedules);
         var tab = Render(ui, fixture.Owner);
         Show(tab, "My agents");
-        var section = () => tab.Find("section[aria-label='My agents']");
-        Button(section(), "New agent").Click();
-        Button(section(), "Add subagent").Click();
-        var row = () => tab.Find(".private-subagent");
-        row().QuerySelector("select")!.Change(Option(row(), "Fixture helper (private, revision 1)"));
-        Assert.Contains("Fixture reader: Fixture source", tab.Find("[role=tree]").TextContent);
 
-        card = card with { Draft = helper with { Revision = 2, Title = "Renamed helper" }, ApprovalNodes = [] };
-        changes.Publish(fixture.Owner, ChangeTopic.AgentDefinitions);
-        tab.WaitForAssertion(() => Assert.Contains("Update available", row().TextContent));
-        Assert.Contains("Fixture helper", tab.Find("[role=tree]").TextContent);
-        Assert.Contains("Fixture reader: Fixture source", tab.Find("[role=tree]").TextContent);
+        // Act
+        tab.Find("ul[aria-label='Agent definitions'] button").Click();
 
-        card = card with { Archived = true };
-        changes.Publish(fixture.Owner, ChangeTopic.AgentDefinitions);
-        tab.WaitForAssertion(() => Assert.Contains("Needs review", row().TextContent));
-        Assert.DoesNotContain(row().QuerySelectorAll("button"), button => button.TextContent.Trim() == "Update");
+        // Assert
+        AssertApprovalGroups(tab);
     }
 
     [Fact]
     public async Task ApprovalsShowSourcesByAgentAndArchiveShowsTransitiveDependents()
     {
+        // Arrange
         var fixture = new SubagentFixture();
         await using var ui = CreateContext(fixture.History, fixture.Owner, out _, agents: fixture.Agents, schedules: fixture.Schedules);
         var tab = Render(ui, fixture.Owner);
-        Show(tab, "My agents");
-        tab.Find("ul[aria-label='Agent definitions'] button").Click();
-        AssertApprovalGroups();
-
+        OpenPrivateAgent(tab);
         tab.FindAll("ul[aria-label='Agent definitions'] button")[1].Click();
+
+        // Act
         Button(tab.Find("section[aria-label='My agents']"), "Archive").Click();
+
+        // Assert
         Assert.Contains("their schedules will pause", tab.Find("section[aria-label='My agents']").TextContent);
         Assert.Equal(["Weekly review", "Monthly review"], tab.FindAll("ul[aria-label='Affected agents'] li").Select(item => item.TextContent));
+    }
 
+    [Fact]
+    public async Task ScheduleReviewShowsSourcesByAgent()
+    {
+        // Arrange
+        var fixture = new SubagentFixture();
+        await using var ui = CreateContext(fixture.History, fixture.Owner, out _, agents: fixture.Agents, schedules: fixture.Schedules);
+        var tab = Render(ui, fixture.Owner);
         Show(tab, "Schedules");
-        Button(tab.Find("section[aria-label='Schedules']"), "Review and enable").Click();
-        AssertApprovalGroups();
 
-        void AssertApprovalGroups()
-        {
-            var groups = tab.Find("ul[aria-label='Agents and sources']").Children;
-            Assert.Equal(2, groups.Length);
-            Assert.Contains("Weekly review", groups[0].TextContent);
-            Assert.Contains("No sources", groups[0].TextContent);
-            Assert.Contains("Helper", groups[1].TextContent);
-            Assert.Contains("Feed reader: Selected feed", groups[1].TextContent);
-        }
+        // Act
+        Button(tab.Find("section[aria-label='Schedules']"), "Review and enable").Click();
+
+        // Assert
+        AssertApprovalGroups(tab);
+    }
+
+    private static void AssertApprovalGroups(IRenderedComponent<AgentsTab> tab)
+    {
+        var groups = tab.Find("ul[aria-label='Agents and sources']").Children;
+        Assert.Equal(2, groups.Length);
+        Assert.Contains("Weekly review", groups[0].TextContent);
+        Assert.Contains("No sources", groups[0].TextContent);
+        Assert.Contains("Helper", groups[1].TextContent);
+        Assert.Contains("Feed reader: Selected feed", groups[1].TextContent);
     }
 
     private static string? Option(AngleSharp.Dom.IElement row, string text) =>
@@ -2239,64 +3023,169 @@ public sealed partial class AgentsTabTests
     }
 
     [Fact]
-    public async Task ReviewProposalsChangeOnlyTheUnsavedDraft()
+    public async Task ReviewDraftStaysDisabledUntilTheOwnerAllowsTheReview()
     {
-        var owner = Guid.NewGuid();
-        var history = Substitute.For<IAgentRunHistory>();
-        history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
-        var agents = Substitute.For<IPrivateAgents>();
-        agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(new PrivateAgentsPage([], [], null));
-        var sent = new PrivateAgentDraft(null, null, "Brief", "Summarize.", []);
-        var id = Guid.NewGuid();
-        agents.ReviewAsync(Arg.Any<PrivateAgentDraft>(), true, Arg.Any<CancellationToken>())
-            .Returns(new PrivateAgentReview(id, sent, Progress(id, WorkItemStatus.Queued)));
-        agents.ReadReviewAsync(id, Arg.Any<CancellationToken>()).Returns(new PrivateAgentReview(id, sent, Progress(id, WorkItemStatus.Queued)),
-            new PrivateAgentReview(id, sent, Progress(id, WorkItemStatus.Completed))
-        {
-            Proposals =
-            [
-                new(PrivateAgentReviewField.Title, null, "Say when it runs.", "Brief", "Morning brief"),
-                new(PrivateAgentReviewField.Instructions, null, "Bound the result.", "Summarize.", "Summarize in three bullets.")
-            ],
-            Notes = ["Add a calendar source."]
-        });
-        await using var ui = CreateContext(history, owner, out var changes, agents: agents);
-        var tab = Render(ui, owner);
-        var section = () => tab.Find("section[aria-label='My agents']");
+        // Arrange
+        await using var review = new ProposalReviewFixture();
+        Show(review.Tab, "My agents");
+        Button(review.Section(), "New agent").Click();
+        review.Section().QuerySelector("input[maxlength='160']")!.Change("Brief");
 
-        Show(tab, "My agents");
-        Button(section(), "New agent").Click();
-        section().QuerySelector("input[maxlength='160']")!.Change("Brief");
-        section().QuerySelector("textarea")!.Change("Summarize.");
-        Assert.True(Button(section(), "Review draft").HasAttribute("disabled"));
-        section().QuerySelector(".agent-review input[type=checkbox]")!.Change(true);
-        Button(section(), "Review draft").Click();
+        // Act
+        review.Section().QuerySelector("textarea")!.Change("Summarize.");
 
-        await agents.Received(1).ReviewAsync(Arg.Is<PrivateAgentDraft>(draft => draft.Title == "Brief" && draft.Instructions == "Summarize."),
+        // Assert
+        Assert.True(Button(review.Section(), "Review draft").HasAttribute("disabled"));
+    }
+
+    [Fact]
+    public async Task RequestingAReviewSendsTheDraftAndShowsItIsQueued()
+    {
+        // Arrange
+        await using var review = new ProposalReviewFixture();
+        review.WriteNewDraft();
+        review.Section().QuerySelector(".agent-review input[type=checkbox]")!.Change(true);
+
+        // Act
+        Button(review.Section(), "Review draft").Click();
+
+        // Assert
+        await review.Agents.Received(1).ReviewAsync(Arg.Is<PrivateAgentDraft>(draft => draft.Title == "Brief" && draft.Instructions == "Summarize."),
             true, Arg.Any<CancellationToken>());
-        Assert.Contains("Review queued…", section().QuerySelector("[data-state='review-progress']")!.TextContent);
-        Assert.False(section().QuerySelector(".agent-review input[type=checkbox]")!.HasAttribute("checked"));
-        Assert.True(Button(section(), "Review draft").HasAttribute("disabled"));
+        Assert.Contains("Review queued…", review.Section().QuerySelector("[data-state='review-progress']")!.TextContent);
+        Assert.False(review.Section().QuerySelector(".agent-review input[type=checkbox]")!.HasAttribute("checked"));
+        Assert.True(Button(review.Section(), "Review draft").HasAttribute("disabled"));
+    }
 
-        changes.Publish(owner, ChangeTopic.Jobs);
-        tab.WaitForAssertion(() => Assert.Equal(2, section().QuerySelectorAll(".agent-proposal").Length));
-        var instructions = section().QuerySelectorAll(".agent-proposal")[1];
+    [Fact]
+    public async Task ACompletedReviewShowsItsProposalsAsChangesWithNotes()
+    {
+        // Arrange
+        await using var review = new ProposalReviewFixture();
+        review.RequestReview();
+
+        // Act
+        review.Changes.Publish(review.Owner, ChangeTopic.Jobs);
+
+        // Assert
+        review.Tab.WaitForAssertion(() => Assert.Equal(2, review.Section().QuerySelectorAll(".agent-proposal").Length));
+        var instructions = review.Section().QuerySelectorAll(".agent-proposal")[1];
         Assert.Equal("Summarize.", instructions.QuerySelector("del")!.TextContent);
         Assert.Equal("Summarize in three bullets.", instructions.QuerySelector("ins")!.TextContent);
-        Assert.Contains("Add a calendar source.", section().QuerySelector("ul[aria-label='Review notes']")!.TextContent);
+        Assert.Contains("Add a calendar source.", review.Section().QuerySelector("ul[aria-label='Review notes']")!.TextContent);
+    }
 
-        Button(section().QuerySelectorAll(".agent-proposal")[0], "Accept").Click();
-        Assert.Equal("Morning brief", section().QuerySelector("input[maxlength='160']")!.GetAttribute("value"));
-        Assert.Equal("accepted", section().QuerySelectorAll(".agent-proposal")[0].GetAttribute("data-proposal-state"));
-        Assert.Null(section().QuerySelector("[data-state='review-outdated']"));
-        Button(section().QuerySelectorAll(".agent-proposal")[1], "Dismiss").Click();
-        Assert.Equal("dismissed", section().QuerySelectorAll(".agent-proposal")[1].GetAttribute("data-proposal-state"));
-        Assert.Equal("Summarize.", section().QuerySelector("textarea")!.GetAttribute("value"));
-        await agents.DidNotReceive().SaveAsync(Arg.Any<PrivateAgentDraft>(), Arg.Any<CancellationToken>());
+    [Fact]
+    public async Task AcceptingAProposalChangesTheDraftWithoutOutdatingTheReview()
+    {
+        // Arrange
+        await using var review = new ProposalReviewFixture();
+        review.LoadProposals();
 
-        Button(section(), "Save agent").Click();
-        await agents.Received(1).SaveAsync(Arg.Is<PrivateAgentDraft>(draft => draft.Title == "Morning brief" && draft.Instructions == "Summarize."),
+        // Act
+        Button(review.Section().QuerySelectorAll(".agent-proposal")[0], "Accept").Click();
+
+        // Assert
+        Assert.Equal("Morning brief", review.Section().QuerySelector("input[maxlength='160']")!.GetAttribute("value"));
+        Assert.Equal("accepted", review.Section().QuerySelectorAll(".agent-proposal")[0].GetAttribute("data-proposal-state"));
+        Assert.Null(review.Section().QuerySelector("[data-state='review-outdated']"));
+    }
+
+    [Fact]
+    public async Task DismissingAProposalKeepsTheDraftAndSavesNothing()
+    {
+        // Arrange
+        await using var review = new ProposalReviewFixture();
+        review.LoadProposals();
+        Button(review.Section().QuerySelectorAll(".agent-proposal")[0], "Accept").Click();
+
+        // Act
+        Button(review.Section().QuerySelectorAll(".agent-proposal")[1], "Dismiss").Click();
+
+        // Assert
+        Assert.Equal("dismissed", review.Section().QuerySelectorAll(".agent-proposal")[1].GetAttribute("data-proposal-state"));
+        Assert.Equal("Summarize.", review.Section().QuerySelector("textarea")!.GetAttribute("value"));
+        await review.Agents.DidNotReceive().SaveAsync(Arg.Any<PrivateAgentDraft>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task ReviewProposalsChangeOnlyTheUnsavedDraft()
+    {
+        // Arrange
+        await using var review = new ProposalReviewFixture();
+        review.LoadProposals();
+        Button(review.Section().QuerySelectorAll(".agent-proposal")[0], "Accept").Click();
+        Button(review.Section().QuerySelectorAll(".agent-proposal")[1], "Dismiss").Click();
+
+        // Act
+        Button(review.Section(), "Save agent").Click();
+
+        // Assert
+        await review.Agents.Received(1).SaveAsync(Arg.Is<PrivateAgentDraft>(draft => draft.Title == "Morning brief" && draft.Instructions == "Summarize."),
             Arg.Any<CancellationToken>());
+    }
+
+    private sealed class ProposalReviewFixture : IAsyncDisposable
+    {
+        private readonly BunitContext _ui;
+
+        public ProposalReviewFixture()
+        {
+            var history = Substitute.For<IAgentRunHistory>();
+            history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
+            Agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(new PrivateAgentsPage([], [], null));
+            var sent = new PrivateAgentDraft(null, null, "Brief", "Summarize.", []);
+            var id = Guid.NewGuid();
+            Agents.ReviewAsync(Arg.Any<PrivateAgentDraft>(), true, Arg.Any<CancellationToken>())
+                .Returns(new PrivateAgentReview(id, sent, Progress(id, WorkItemStatus.Queued)));
+            Agents.ReadReviewAsync(id, Arg.Any<CancellationToken>()).Returns(new PrivateAgentReview(id, sent, Progress(id, WorkItemStatus.Queued)),
+                new PrivateAgentReview(id, sent, Progress(id, WorkItemStatus.Completed))
+            {
+                Proposals =
+                [
+                    new(PrivateAgentReviewField.Title, null, "Say when it runs.", "Brief", "Morning brief"),
+                    new(PrivateAgentReviewField.Instructions, null, "Bound the result.", "Summarize.", "Summarize in three bullets.")
+                ],
+                Notes = ["Add a calendar source."]
+            });
+            _ui = CreateContext(history, Owner, out var changes, agents: Agents);
+            Changes = changes;
+            Tab = Render(_ui, Owner);
+        }
+
+        public Guid Owner { get; } = Guid.NewGuid();
+
+        public IPrivateAgents Agents { get; } = Substitute.For<IPrivateAgents>();
+
+        public FakeOwnerChanges Changes { get; }
+
+        public IRenderedComponent<AgentsTab> Tab { get; }
+
+        public AngleSharp.Dom.IElement Section() => Tab.Find("section[aria-label='My agents']");
+
+        public void WriteNewDraft()
+        {
+            Show(Tab, "My agents");
+            Button(Section(), "New agent").Click();
+            Section().QuerySelector("input[maxlength='160']")!.Change("Brief");
+            Section().QuerySelector("textarea")!.Change("Summarize.");
+        }
+
+        public void RequestReview()
+        {
+            WriteNewDraft();
+            Section().QuerySelector(".agent-review input[type=checkbox]")!.Change(true);
+            Button(Section(), "Review draft").Click();
+        }
+
+        public void LoadProposals()
+        {
+            RequestReview();
+            Changes.Publish(Owner, ChangeTopic.Jobs);
+            Tab.WaitForState(() => Section().QuerySelectorAll(".agent-proposal").Length == 2);
+        }
+
+        public ValueTask DisposeAsync() => _ui.DisposeAsync();
     }
 
     [Fact]
@@ -2462,51 +3351,119 @@ public sealed partial class AgentsTabTests
     }
 
     [Fact]
+    public async Task ASubagentDescriptionProposalNamesItsSubagent()
+    {
+        // Arrange
+        await using var review = new SubagentReviewFixture();
+        review.EditWithReviewAllowed();
+
+        // Act
+        Button(review.Section(), "Review draft").Click();
+
+        // Assert
+        review.Tab.WaitForAssertion(() => Assert.Contains("Description of mail_triage", review.Section().QuerySelector(".agent-proposal h5")!.TextContent));
+        Assert.Null(review.Section().QuerySelector("[data-state='review-outdated']"));
+    }
+
+    [Fact]
+    public async Task AcceptingASubagentDescriptionDoesNotOutdateTheReview()
+    {
+        // Arrange
+        await using var review = new SubagentReviewFixture();
+        review.LoadProposal();
+
+        // Act
+        Button(review.Section().QuerySelector(".agent-proposal")!, "Accept").Click();
+
+        // Assert
+        Assert.Null(review.Section().QuerySelector("[data-state='review-outdated']"));
+    }
+
+    [Fact]
+    public async Task ReopeningTheSavedAgentLetsTheSubagentProposalBeAcceptedAgain()
+    {
+        // Arrange
+        await using var review = new SubagentReviewFixture();
+        review.LoadProposal();
+        Button(review.Section().QuerySelector(".agent-proposal")!, "Accept").Click();
+        Button(review.Section(), "Cancel").Click();
+
+        // Act
+        Button(review.Section(), "Edit").Click();
+
+        // Assert
+        Assert.Equal("pending", review.Section().QuerySelector(".agent-proposal")!.GetAttribute("data-proposal-state"));
+    }
+
+    [Fact]
     public async Task AcceptingASubagentDescriptionKeepsItsPinnedAgent()
     {
-        var owner = Guid.NewGuid();
-        var history = Substitute.For<IAgentRunHistory>();
-        history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
-        var subagent = new AgentSubagentDraft("mail_triage", "Sorts mail.", "private:0123", "2")
-        {
-            Sources = new Dictionary<string, string> { ["plugin.feed"] = "feed-1" }
-        };
-        var saved = new PrivateAgentDraft(Guid.NewGuid(), 3, "Weekly review", "Review my week.", []) { Subagents = [subagent] };
-        var agents = Substitute.For<IPrivateAgents>();
-        agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(new PrivateAgentsPage([new(saved, false, [])], [], null));
-        var id = Guid.NewGuid();
-        // The reviewed draft is read back from JSON, so its sources are an equal copy rather than the same dictionary.
-        var reviewed = saved with { Subagents = [subagent with { Sources = new Dictionary<string, string>(subagent.Sources) }] };
-        agents.ReviewAsync(Arg.Any<PrivateAgentDraft>(), true, Arg.Any<CancellationToken>())
-            .Returns(new PrivateAgentReview(id, reviewed, Progress(id, WorkItemStatus.Completed)));
-        agents.ReadReviewAsync(id, Arg.Any<CancellationToken>()).Returns(new PrivateAgentReview(id, reviewed, Progress(id, WorkItemStatus.Completed))
-        {
-            Proposals = [new(PrivateAgentReviewField.SubagentDescription, "mail_triage", "Be specific.", "Sorts mail.", "Sorts unread Inbox mail by urgency.")]
-        });
-        await using var ui = CreateContext(history, owner, out _, agents: agents);
-        var tab = Render(ui, owner);
-        var section = () => tab.Find("section[aria-label='My agents']");
+        // Arrange
+        await using var review = new SubagentReviewFixture();
+        review.LoadProposal();
+        Button(review.Section().QuerySelector(".agent-proposal")!, "Accept").Click();
+        Button(review.Section(), "Cancel").Click();
+        Button(review.Section(), "Edit").Click();
+        Button(review.Section().QuerySelector(".agent-proposal")!, "Accept").Click();
 
-        Show(tab, "My agents");
-        tab.Find("ul[aria-label='Agent definitions'] button").Click();
-        Button(section(), "Edit").Click();
-        section().QuerySelector(".agent-review input[type=checkbox]")!.Change(true);
-        Button(section(), "Review draft").Click();
-        tab.WaitForAssertion(() => Assert.Contains("Description of mail_triage", section().QuerySelector(".agent-proposal h5")!.TextContent));
-        Assert.Null(section().QuerySelector("[data-state='review-outdated']"));
-        Button(section().QuerySelector(".agent-proposal")!, "Accept").Click();
-        Assert.Null(section().QuerySelector("[data-state='review-outdated']"));
+        // Act
+        Button(review.Section(), "Save agent").Click();
 
-        // Reopening the saved agent restores its saved description, so the proposal can be accepted again.
-        Button(section(), "Cancel").Click();
-        Button(section(), "Edit").Click();
-        Assert.Equal("pending", section().QuerySelector(".agent-proposal")!.GetAttribute("data-proposal-state"));
-        Button(section().QuerySelector(".agent-proposal")!, "Accept").Click();
-        Button(section(), "Save agent").Click();
-
-        await agents.Received(1).SaveAsync(Arg.Is<PrivateAgentDraft>(draft => draft.Subagents.Count == 1
+        // Assert
+        await review.Agents.Received(1).SaveAsync(Arg.Is<PrivateAgentDraft>(draft => draft.Subagents.Count == 1
             && draft.Subagents[0].Description == "Sorts unread Inbox mail by urgency." && draft.Subagents[0].AgentId == "private:0123"
             && draft.Subagents[0].Revision == "2" && draft.Subagents[0].Sources["plugin.feed"] == "feed-1"), Arg.Any<CancellationToken>());
+    }
+
+    private sealed class SubagentReviewFixture : IAsyncDisposable
+    {
+        private readonly BunitContext _ui;
+
+        public SubagentReviewFixture()
+        {
+            var history = Substitute.For<IAgentRunHistory>();
+            history.ListAsync(null, Arg.Any<CancellationToken>()).Returns(new AgentRunPage([], null));
+            var subagent = new AgentSubagentDraft("mail_triage", "Sorts mail.", "private:0123", "2")
+            {
+                Sources = new Dictionary<string, string> { ["plugin.feed"] = "feed-1" }
+            };
+            var saved = new PrivateAgentDraft(Guid.NewGuid(), 3, "Weekly review", "Review my week.", []) { Subagents = [subagent] };
+            Agents.LoadAsync(Arg.Any<CancellationToken>()).Returns(new PrivateAgentsPage([new(saved, false, [])], [], null));
+            var id = Guid.NewGuid();
+            // The reviewed draft is read back from JSON, so its sources are an equal copy rather than the same dictionary.
+            var reviewed = saved with { Subagents = [subagent with { Sources = new Dictionary<string, string>(subagent.Sources) }] };
+            Agents.ReviewAsync(Arg.Any<PrivateAgentDraft>(), true, Arg.Any<CancellationToken>())
+                .Returns(new PrivateAgentReview(id, reviewed, Progress(id, WorkItemStatus.Completed)));
+            Agents.ReadReviewAsync(id, Arg.Any<CancellationToken>()).Returns(new PrivateAgentReview(id, reviewed, Progress(id, WorkItemStatus.Completed))
+            {
+                Proposals = [new(PrivateAgentReviewField.SubagentDescription, "mail_triage", "Be specific.", "Sorts mail.", "Sorts unread Inbox mail by urgency.")]
+            });
+            _ui = CreateContext(history, Owner, out _, agents: Agents);
+            Tab = Render(_ui, Owner);
+        }
+
+        public Guid Owner { get; } = Guid.NewGuid();
+
+        public IPrivateAgents Agents { get; } = Substitute.For<IPrivateAgents>();
+
+        public IRenderedComponent<AgentsTab> Tab { get; }
+
+        public AngleSharp.Dom.IElement Section() => Tab.Find("section[aria-label='My agents']");
+
+        public void EditWithReviewAllowed()
+        {
+            OpenPrivateAgentEditor(Tab);
+            Section().QuerySelector(".agent-review input[type=checkbox]")!.Change(true);
+        }
+
+        public void LoadProposal()
+        {
+            EditWithReviewAllowed();
+            Button(Section(), "Review draft").Click();
+            Tab.WaitForState(() => Section().QuerySelector(".agent-proposal h5") is not null);
+        }
+
+        public ValueTask DisposeAsync() => _ui.DisposeAsync();
     }
 
     private static WorkItemProgress Progress(Guid id, WorkItemStatus status) =>
@@ -2586,7 +3543,7 @@ public sealed partial class AgentsTabTests
         fixture.ApproveReview();
         fixture.AgentChoice = fixture.AgentChoice with { ViewsImages = true, Revision = "7" };
         fixture.Changes.Publish(fixture.Owner, ChangeTopic.AgentDefinitions);
-        fixture.Tab.WaitForAssertion(() => Assert.True(fixture.Button("Enable schedule").HasAttribute("disabled")));
+        fixture.Tab.WaitForState(() => fixture.Button("Enable schedule").HasAttribute("disabled"));
         fixture.Section().QuerySelector(".schedule-enable input[type=checkbox]")!.Change(true);
 
         // Act

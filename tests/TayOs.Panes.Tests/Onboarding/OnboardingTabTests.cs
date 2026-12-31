@@ -28,10 +28,13 @@ public sealed class OnboardingTabTests
     [Fact]
     public async Task AnEmptyOwnerGetsAFirstStepAndDirectSetupLinksForEnabledSources()
     {
+        // Arrange
         await using var fixture = new Fixture(new(AccountIntegration, true), new(FeedIntegration, true), new(PlaceIntegration, true));
 
+        // Act
         var pane = fixture.Render();
 
+        // Assert
         Assert.Equal(["Get started", "Welcome to Taylor OS", "Connect an account", "Follow a news feed", "Save a weather place"],
             pane.FindAll("h2, h3").Select(heading => heading.TextContent.Trim()));
         Assert.Equal("0 sources added", pane.Find(".onboarding-progress").TextContent.Trim());
@@ -44,10 +47,14 @@ public sealed class OnboardingTabTests
     [Fact]
     public async Task OnboardingLinksToSourceSetupWithoutChangingProviderChoices()
     {
+        // Arrange
         await using var fixture = new Fixture(new(FeedIntegration, false), new(new("unrelated", "Unrelated"), false));
-        var pane = fixture.Render();
-        var card = pane.Find(".onboarding-cards section");
 
+        // Act
+        var pane = fixture.Render();
+
+        // Assert
+        var card = pane.Find(".onboarding-cards section");
         Assert.Equal("./connections/news/add", card.QuerySelector("a")!.GetAttribute("href"));
         Assert.Single(pane.FindAll(".onboarding-cards section"));
         Assert.DoesNotContain("Unrelated", pane.Markup);
@@ -59,15 +66,13 @@ public sealed class OnboardingTabTests
     [Fact]
     public async Task UnavailableAndReconnectNeededAccountsOfferItemRecovery()
     {
-        await using var fixture = new Fixture(new IntegrationProviderChoice(AccountIntegration, false));
-        fixture.User.Features.SetKeyed("offline", new AccountProviderUnavailable("offline", AccountIntegration.Id,
-            "Saved account", MailAccountAccess.Read));
-        fixture.User.Features.SetKeyed("repair", BoundAccount("repair", "Account needing repair"));
-        var reconnect = new WorkItemProgress("sample-job", "fixture", "Sync", WorkItemStatus.Reconnect, 0, "",
-            DateTimeOffset.UnixEpoch, [], []) { ConnectionAlias = "repair" };
+        // Arrange
+        await using var fixture = RecoveryFixture();
 
-        var pane = fixture.Render(new([reconnect], null, default, default));
+        // Act
+        var pane = fixture.Render(new([ReconnectProgress], null, default, default));
 
+        // Assert
         Assert.Equal("2 sources added", pane.Find(".onboarding-progress").TextContent.Trim());
         var offline = pane.Find("section[aria-labelledby=onboarding-recover-offline]");
         Assert.Contains("This saved account's provider is unavailable.", offline.TextContent);
@@ -75,50 +80,109 @@ public sealed class OnboardingTabTests
         Assert.Equal("./connections/accounts/offline", offline.QuerySelector("a")!.GetAttribute("href"));
         Assert.Equal("./connections/accounts/repair",
             pane.Find("section[aria-labelledby=onboarding-recover-repair] a").GetAttribute("href"));
+    }
 
+    [Fact]
+    public async Task RebindingAnUnavailableAccountRemovesItsRecoveryCard()
+    {
+        // Arrange
+        await using var fixture = RecoveryFixture();
+        var pane = fixture.Render(new([ReconnectProgress], null, default, default));
+
+        // Act
         await pane.InvokeAsync(() =>
         {
             fixture.User.Features.SetKeyed("offline", BoundAccount("offline", "Saved account"));
             fixture.Changes.Publish(fixture.User.Id, ChangeTopic.Account());
         });
+
+        // Assert
         pane.WaitForAssertion(() => Assert.Empty(pane.FindAll("#onboarding-recover-offline")));
         Assert.Contains("2 sources added", pane.Find(".onboarding-progress").TextContent);
+    }
 
-        var completed = reconnect with { Status = WorkItemStatus.Completed, UpdatedAt = reconnect.UpdatedAt.AddMinutes(1) };
-        pane.Render(parameters => parameters.Add(tab => tab.Context, new PaneViewContext([reconnect, completed], null, default, default)));
-        Assert.Empty(pane.FindAll("#onboarding-recover-repair"));
-
-        static IConnectedAccount BoundAccount(string alias, string displayName)
+    [Fact]
+    public async Task CompletingAReconnectJobRemovesItsRecoveryCard()
+    {
+        // Arrange
+        await using var fixture = RecoveryFixture();
+        var pane = fixture.Render(new([ReconnectProgress], null, default, default));
+        var completed = ReconnectProgress with
         {
-            var account = Substitute.For<IConnectedAccount>();
-            account.Alias.Returns(alias);
-            account.DisplayName.Returns(displayName);
-            account.Provider.Returns(new AccountProviderKind(AccountIntegration.Id, AccountIntegration.DisplayName));
-            account.Features.Returns(new FeatureCollection());
-            return account;
-        }
+            Status = WorkItemStatus.Completed, UpdatedAt = ReconnectProgress.UpdatedAt.AddMinutes(1)
+        };
+
+        // Act
+        pane.Render(parameters => parameters.Add(tab => tab.Context,
+            new PaneViewContext([ReconnectProgress, completed], null, default, default)));
+
+        // Assert
+        Assert.Empty(pane.FindAll("#onboarding-recover-repair"));
     }
 
     [Fact]
     public async Task AnOwnerChangeUpdatesProgressAndOnlyConfirmedAvailabilityOffersToday()
     {
+        // Arrange
         await using var fixture = new Fixture(new IntegrationProviderChoice(FeedIntegration, true));
         var pane = fixture.Render();
 
+        // Act
         await pane.InvokeAsync(() =>
         {
             fixture.User.Features.SetKeyed("saved-feed", Substitute.For<IFeedSource>());
             fixture.Changes.Publish(fixture.User.Id, ChangeTopic.FeedSources);
         });
 
+        // Assert
         pane.WaitForAssertion(() => Assert.Equal("1 source added", pane.Find(".onboarding-progress").TextContent.Trim()));
         Assert.Empty(pane.FindAll(".onboarding-welcome a"));
+    }
+
+    [Fact]
+    public async Task AConfirmedDefaultPaneOffersTodayOnceASourceIsAdded()
+    {
+        // Arrange
+        await using var fixture = new Fixture(new IntegrationProviderChoice(FeedIntegration, true));
+        var pane = fixture.Render();
+        await pane.InvokeAsync(() =>
+        {
+            fixture.User.Features.SetKeyed("saved-feed", Substitute.For<IFeedSource>());
+            fixture.Changes.Publish(fixture.User.Id, ChangeTopic.FeedSources);
+        });
+        pane.WaitForState(() => pane.Find(".onboarding-progress").TextContent.Trim() == "1 source added");
+
+        // Act
         pane.Render(parameters => parameters.Add(tab => tab.Context,
             new PaneViewContext([], null, default, default) { DefaultPaneConfirmed = true }));
+
+        // Assert
         var ready = pane.Find(".onboarding-welcome a[data-action=primary]");
         Assert.Equal("Go to Today", ready.TextContent.Trim());
         Assert.Equal("./today", ready.GetAttribute("href"));
         Assert.Equal("http://localhost/", fixture.Ui.Services.GetRequiredService<NavigationManager>().Uri);
+    }
+
+    private static readonly WorkItemProgress ReconnectProgress = new("sample-job", "fixture", "Sync", WorkItemStatus.Reconnect, 0, "",
+        DateTimeOffset.UnixEpoch, [], []) { ConnectionAlias = "repair" };
+
+    private static Fixture RecoveryFixture()
+    {
+        var fixture = new Fixture(new IntegrationProviderChoice(AccountIntegration, false));
+        fixture.User.Features.SetKeyed("offline", new AccountProviderUnavailable("offline", AccountIntegration.Id,
+            "Saved account", MailAccountAccess.Read));
+        fixture.User.Features.SetKeyed("repair", BoundAccount("repair", "Account needing repair"));
+        return fixture;
+    }
+
+    private static IConnectedAccount BoundAccount(string alias, string displayName)
+    {
+        var account = Substitute.For<IConnectedAccount>();
+        account.Alias.Returns(alias);
+        account.DisplayName.Returns(displayName);
+        account.Provider.Returns(new AccountProviderKind(AccountIntegration.Id, AccountIntegration.DisplayName));
+        account.Features.Returns(new FeatureCollection());
+        return account;
     }
 
     private sealed class Fixture : IAsyncDisposable

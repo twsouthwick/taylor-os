@@ -16,6 +16,7 @@ public sealed class PaneCompositionTests
     [Fact]
     public async Task PageLayoutAppliesTheCatalogStyleWhileKeepingTheSameBlocksInReadingOrder()
     {
+        // Arrange
         await using var ui = new BunitContext();
         var layout = new PageLayout([new PageRow([new PageColumn(["first"]), new PageColumn(["second"])])]);
         var blocks = new Dictionary<string, PaneControl>
@@ -24,10 +25,13 @@ public sealed class PaneCompositionTests
             ["second"] = new PaneTextControl("second", PaneRegion.Main, "Second block"),
         };
         var content = new PageLayoutControl.Content(layout, blocks) { Style = PageLayoutStyles.Find("focus") };
+
+        // Act
         var rendered = ui.Render<PaneControlShell>(p => p.Add(x => x.Title, "Example")
             .Add(x => x.Context, new PaneViewContext([], null, default, default))
             .Add(x => x.Controls, [PaneControl.For<PageLayoutControl, PageLayoutControl.Content>("layout", PaneRegion.Main, content)]));
 
+        // Assert
         var page = rendered.Find(".page-layout.page-style-focus");
         Assert.Equal(["First block", "Second block"],
             page.QuerySelectorAll(".page-layout__column").Select(column => column.TextContent.Trim()));
@@ -37,6 +41,7 @@ public sealed class PaneCompositionTests
     [Fact]
     public void RegistrationIsOrderedIdempotentAndScoped()
     {
+        // Arrange
         var services = new ServiceCollection()
             .AddSingleton(new PaneInput("Cancel"))
             .AddPaneView<SecondPane>()
@@ -46,8 +51,11 @@ public sealed class PaneCompositionTests
         using var firstScope = provider.CreateScope();
         using var secondScope = provider.CreateScope();
         var firstManager = firstScope.ServiceProvider.GetRequiredService<PaneViewManager>();
+
+        // Act
         var tabs = firstManager.Compose(new([], null, default, default));
 
+        // Assert
         Assert.Equal(
             [("second", "Second", "2"), ("first", "First", "1")],
             tabs.Select(tab => (tab.Id, tab.Title, tab.Icon)).ToArray());
@@ -58,6 +66,7 @@ public sealed class PaneCompositionTests
     [Fact]
     public async Task ComposedControlsUseTheRegisteredInputAndInvokeTheSuppliedJobCallback()
     {
+        // Arrange
         await using var ui = new BunitContext();
         ui.Services.AddSingleton(new PaneInput("Cancel")).AddPaneView<FirstPane>();
         var job = new WorkItemProgress("sample", "test", "Synthetic job", WorkItemStatus.Running, 25, "",
@@ -66,18 +75,22 @@ public sealed class PaneCompositionTests
         var context = new PaneViewContext([job], null,
             EventCallback.Factory.Create<WorkItemProgress>(this, item => selected = item), default);
 
-        var tab = Assert.Single(ui.Services.GetRequiredService<PaneViewManager>().Compose(context));
-        var page = tab.ControlPage;
+        var page = ui.Services.GetRequiredService<PaneViewManager>().Compose(context).Single().ControlPage;
         var rendered = ui.Render(page.Content(page.Context));
+
+        // Act
+        await rendered.Find("button").ClickAsync(new MouseEventArgs());
+
+        // Assert
         Assert.Equal("First", rendered.Find("h2").TextContent.Trim());
         Assert.Equal("Cancel Synthetic job", rendered.Find("button").TextContent);
-        await rendered.Find("button").ClickAsync(new MouseEventArgs());
         Assert.Same(job, selected);
     }
 
     [Fact]
     public async Task TypedActionsRankCommandsAndKeepRefreshAndRemovalWithTheirSubjects()
     {
+        // Arrange
         await using var ui = new BunitContext();
         var clicked = new List<string>();
         PaneButton Action(string text, PaneActionKind kind = PaneActionKind.Secondary) =>
@@ -98,15 +111,18 @@ public sealed class PaneCompositionTests
                     HeaderActions = [Action("Refresh sources", PaneActionKind.Refresh) with { Busy = true }],
                 },
             ]));
+        var remove = rendered.Find("[aria-label='Destructive actions for Synthetic source'] button");
 
+        // Act
+        await remove.ClickAsync(new());
+
+        // Assert
         Assert.Equal(["Start", "Settings"], rendered.FindAll(".pane-command-bar__actions button").Select(button => button.TextContent));
         var refresh = rendered.Find("[aria-labelledby=sources-heading] .pane-card__header button[data-action=refresh]");
         Assert.Equal("true", refresh.GetAttribute("aria-busy"));
         Assert.True(refresh.HasAttribute("disabled"));
         var row = rendered.Find(".control-list li");
         Assert.Equal(["Open source", "Review removal"], row.QuerySelectorAll("button").Select(button => button.TextContent));
-        var remove = rendered.Find("[aria-label='Destructive actions for Synthetic source'] button");
-        await remove.ClickAsync(new());
         Assert.Equal(["Review removal"], clicked);
     }
 

@@ -66,55 +66,122 @@ public sealed class MessagesComponentTests
     [Fact]
     public async Task ThreadRowIsOneSelectableButtonWithFacts()
     {
+        // Arrange
         await using var ui = new BunitContext();
-        var selected = 0;
 
-        var row = ui.Render<ThreadRow>(parameters => parameters
-            .Add(r => r.Thread, Budget with { Subject = " " }).Add(r => r.Connection, Work).Add(r => r.Now, Now)
-            .Add(r => r.Selected, true).Add(r => r.OnSelected, () => selected++));
+        // Act
+        var row = RenderThreadRow(ui, () => { });
 
+        // Assert
         Assert.Equal("true", row.Find("button.thread-row").GetAttribute("aria-current"));
         Assert.Equal("(No subject)", row.Find(".thread-row__subject").TextContent);
         Assert.Equal("Needs you", row.Find(".status-chip").TextContent);
         Assert.Equal("Outlook · Work mail", row.Find(".thread-source").TextContent);
         Assert.Single(row.FindAll("button"));
+    }
+
+    [Fact]
+    public async Task ClickingAThreadRowSelectsIt()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
+        var selected = 0;
+        var row = RenderThreadRow(ui, () => selected++);
+
+        // Act
         await row.InvokeAsync(() => row.Find("button").Click());
+
+        // Assert
         Assert.Equal(1, selected);
+    }
+
+    [Fact]
+    public async Task ThreadListMarksTheSelectedRowInAVirtualizedList()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
+
+        // Act
+        var list = RenderThreadList(ui, _ => { });
+
+        // Assert
+        Assert.NotNull(list.Find(".thread-list.older-threads[role=list] [role=listitem] .thread-row[aria-current=true]"));
     }
 
     [Fact]
     public async Task ThreadListDispatchesSelectionFromVirtualizedRows()
     {
+        // Arrange
         await using var ui = new BunitContext();
         PaneMessageThread? selected = null;
+        var list = RenderThreadList(ui, thread => selected = thread);
 
-        var list = ui.Render<ThreadList>(parameters => parameters
-            .Add(l => l.Model, new ThreadListData([Budget], [Work], Now, Budget.Key,
-                EventCallback.Factory.Create<PaneMessageThread>(this, thread => selected = thread), "Conversations", "older-threads")));
-        Assert.NotNull(list.Find(".thread-list.older-threads[role=list] [role=listitem] .thread-row[aria-current=true]"));
+        // Act
         await list.InvokeAsync(() => list.Find(".thread-row").Click());
+
+        // Assert
         Assert.Same(Budget, selected);
     }
 
     [Fact]
     public async Task ActionItemRowOffersTheActionsForItsState()
     {
+        // Arrange
+        await using var ui = new BunitContext();
+
+        // Act
+        var row = RenderActionItemRow(ui, () => { }, _ => { });
+
+        // Assert
+        Assert.Equal(["Budget review", "Done", "Dismiss"], row.FindAll("button").Select(button => button.TextContent));
+    }
+
+    [Fact]
+    public async Task ClickingAnActionItemsThreadOpensIt()
+    {
+        // Arrange
         await using var ui = new BunitContext();
         var states = new List<PaneActionItemState>();
         var opened = 0;
+        var row = RenderActionItemRow(ui, () => opened++, state => states.Add(state));
 
-        var row = ui.Render<ActionItemRow>(parameters => parameters
-            .Add(r => r.Item, Approve).Add(r => r.CanOpen, true).Add(r => r.OnOpen, () => opened++)
-            .Add(r => r.OnStateChanged, state => states.Add(state)));
-
-        Assert.Equal(["Budget review", "Done", "Dismiss"], row.FindAll("button").Select(button => button.TextContent));
+        // Act
         await row.InvokeAsync(() => row.Find("button.action-thread").Click());
-        await row.InvokeAsync(() => row.Find("button.action-dismiss").Click());
-        Assert.Equal(1, opened);
-        Assert.Equal([PaneActionItemState.Dismissed], states);
 
-        row.Render(parameters => parameters.Add(r => r.Item, Approve with { State = PaneActionItemState.Dismissed })
+        // Assert
+        Assert.Equal(1, opened);
+        Assert.Empty(states);
+    }
+
+    [Fact]
+    public async Task DismissingAnActionItemReportsTheDismissedState()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
+        var states = new List<PaneActionItemState>();
+        var opened = 0;
+        var row = RenderActionItemRow(ui, () => opened++, state => states.Add(state));
+
+        // Act
+        await row.InvokeAsync(() => row.Find("button.action-dismiss").Click());
+
+        // Assert
+        Assert.Equal([PaneActionItemState.Dismissed], states);
+        Assert.Equal(0, opened);
+    }
+
+    [Fact]
+    public async Task ASavingDismissedActionItemHidesItsFactsAndDisablesItsAction()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
+
+        // Act
+        var row = ui.Render<ActionItemRow>(parameters => parameters
+            .Add(r => r.Item, Approve with { State = PaneActionItemState.Dismissed }).Add(r => r.CanOpen, true)
             .Add(r => r.ShowThread, false).Add(r => r.Saving, true));
+
+        // Assert
         Assert.Equal("dismissed", row.Find(".action-item").GetAttribute("data-state"));
         Assert.Empty(row.FindAll(".action-facts, .action-thread"));
         Assert.True(Assert.Single(row.FindAll("button")).HasAttribute("disabled"));
@@ -123,13 +190,16 @@ public sealed class MessagesComponentTests
     [Fact]
     public async Task ActionItemListSeparatesDismissedItems()
     {
+        // Arrange
         await using var ui = new BunitContext();
 
+        // Act
         var list = ui.Render<ActionItemList>(parameters => parameters
             .Add(l => l.Model, new ActionItemListData(
                 [Approve, Approve with { Key = "b", Action = "Ignore", State = PaneActionItemState.Dismissed }],
                 _ => false, _ => false, default, default)));
 
+        // Assert
         Assert.Equal(["Approve"], list.FindAll(".action-items > .action-item-list .action-text").Select(text => text.TextContent));
         Assert.Equal("1 dismissed item", list.Find(".dismissed-actions summary").TextContent);
         Assert.Equal("span", list.Find(".action-thread").LocalName);
@@ -138,15 +208,27 @@ public sealed class MessagesComponentTests
     [Fact]
     public async Task DigestStatusReportsTheRefreshAndWhetherTheLastDigestIsKept()
     {
+        // Arrange
         await using var ui = new BunitContext();
-        var job = new WorkItemProgress("d", "messages", "Refresh", WorkItemStatus.Failed, 0, "Timed out.", Now, [], [], MailJobKinds.DigestMessages);
 
-        var model = new DigestStatusData(job, "Check Queue.", false);
-        var status = ui.Render<DigestStatus>(parameters => parameters.Add(s => s.Model, model));
+        // Act
+        var status = ui.Render<DigestStatus>(parameters => parameters.Add(s => s.Model, FailedDigestStatus));
 
+        // Assert
         Assert.Equal("The digest wasn't refreshed. Timed out.", status.Find("[data-state=digest-failed]").TextContent);
         Assert.Equal("Check Queue.", status.Find("[data-state=digest-notice]").TextContent);
-        status.Render(parameters => parameters.Add(s => s.Model, model with { HasDigest = true }));
+    }
+
+    [Fact]
+    public async Task DigestStatusSaysTheLastDigestIsStillShownWhenThereIsOne()
+    {
+        // Arrange
+        await using var ui = new BunitContext();
+
+        // Act
+        var status = ui.Render<DigestStatus>(parameters => parameters.Add(s => s.Model, FailedDigestStatus with { HasDigest = true }));
+
+        // Assert
         Assert.EndsWith("Your last digest is still shown.", status.Find("[data-state=digest-failed]").TextContent);
     }
 
@@ -180,6 +262,25 @@ public sealed class MessagesComponentTests
         // Assert
         Assert.Contains("Select a conversation", detail.Find("[data-state=no-selection]").TextContent);
     }
+
+    private static readonly DigestStatusData FailedDigestStatus = new(
+        new WorkItemProgress("d", "messages", "Refresh", WorkItemStatus.Failed, 0, "Timed out.", Now, [], [], MailJobKinds.DigestMessages),
+        "Check Queue.", false);
+
+    private static IRenderedComponent<ThreadRow> RenderThreadRow(BunitContext ui, Action selected) =>
+        ui.Render<ThreadRow>(parameters => parameters
+            .Add(r => r.Thread, Budget with { Subject = " " }).Add(r => r.Connection, Work).Add(r => r.Now, Now)
+            .Add(r => r.Selected, true).Add(r => r.OnSelected, selected));
+
+    private IRenderedComponent<ThreadList> RenderThreadList(BunitContext ui, Action<PaneMessageThread> selected) =>
+        ui.Render<ThreadList>(parameters => parameters
+            .Add(l => l.Model, new ThreadListData([Budget], [Work], Now, Budget.Key,
+                EventCallback.Factory.Create(this, selected), "Conversations", "older-threads")));
+
+    private static IRenderedComponent<ActionItemRow> RenderActionItemRow(BunitContext ui, Action opened, Action<PaneActionItemState> stateChanged) =>
+        ui.Render<ActionItemRow>(parameters => parameters
+            .Add(r => r.Item, Approve).Add(r => r.CanOpen, true).Add(r => r.OnOpen, opened)
+            .Add(r => r.OnStateChanged, stateChanged));
 
     private static readonly ThreadDetailData ThreadDetailModel = new(Budget, Work, Now,
         new(Budget.Key, Budget.Subject, "Dana needs approval.", true, Now), [Approve], _ => false, default);
