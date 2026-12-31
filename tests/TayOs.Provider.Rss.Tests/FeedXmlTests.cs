@@ -15,12 +15,22 @@ namespace TayOs.Provider.Rss.Tests;
 public sealed partial class FeedXmlTests
 {
     [Fact]
-    public void OnlyTheBuilderExtensionsAreExportedAsATopLevelType() =>
-        Assert.Equal(typeof(RssExtensions), Assert.Single(typeof(RssExtensions).Assembly.GetExportedTypes(), type => !type.IsNested));
+    public void OnlyTheBuilderExtensionsAreExportedAsATopLevelType()
+    {
+        // Arrange
+        var assembly = typeof(RssExtensions).Assembly;
+
+        // Act
+        var exported = assembly.GetExportedTypes();
+
+        // Assert
+        Assert.Equal(typeof(RssExtensions), Assert.Single(exported, type => !type.IsNested));
+    }
 
     [Fact]
     public async Task OpmlOutlinesAreFlattenedUnderTheirNearestNamedFolder()
     {
+        // Arrange
         const string opml = """
             <opml version="2.0"><body>
               <outline xmlUrl="https://top.example/feed"/>
@@ -41,6 +51,10 @@ public sealed partial class FeedXmlTests
             </body></opml>
             """;
 
+        // Act
+        var result = await ReadOpmlAsync(opml);
+
+        // Assert
         Assert.Equal(
         [
             new OpmlEntry("https://top.example/feed", null),
@@ -50,38 +64,53 @@ public sealed partial class FeedXmlTests
             new OpmlEntry("https://parent.example/feed", null),
             new OpmlEntry("https://child.example/feed", null),
             new OpmlEntry(null, null)
-        ], (await ReadOpmlAsync(opml)).Entries);
+        ], result.Entries);
     }
 
     [Fact]
     public async Task FolderLabelsAreLimitedTo256Characters()
     {
+        // Arrange
         var label = new string('g', 300);
+        var opml = $"""<opml><body><outline text="{label}"><outline xmlUrl="https://feeds.example/feed"/></outline></body></opml>""";
 
-        var result = await ReadOpmlAsync(
-            $"""<opml><body><outline text="{label}"><outline xmlUrl="https://feeds.example/feed"/></outline></body></opml>""");
+        // Act
+        var result = await ReadOpmlAsync(opml);
+
+        // Assert
         var entry = Assert.Single(result.Entries!);
-
         Assert.Equal(label[..256], entry.Group);
     }
 
     [Fact]
     public async Task FoldersDoNotCountTowardTheEntryLimit()
     {
+        // Arrange
         const int feedLimit = 100;
         var feeds = string.Concat(Enumerable.Range(0, feedLimit)
             .Select(i => $"""<outline xmlUrl="https://feeds.example/{i}"/>"""));
+        var opml = $"""<opml><body><outline text="All">{feeds}</outline></body></opml>""";
 
-        var result = await ReadOpmlAsync($"""<opml><body><outline text="All">{feeds}</outline></body></opml>""");
+        // Act
+        var result = await ReadOpmlAsync(opml);
 
+        // Assert
         Assert.Equal(feedLimit, result.Entries!.Count);
     }
 
     [Theory]
     [InlineData("""<rss version="2.0"><channel/></rss>""")]
     [InlineData("""<opml version="2.0"><head/></opml>""")]
-    public async Task DocumentsThatAreNotOpmlWithABodyAreRejected(string xml) =>
-        Assert.Contains("OPML document with a body", (await Assert.ThrowsAsync<FeedInputException>(() => ReadOpmlAsync(xml))).Message);
+    public async Task DocumentsThatAreNotOpmlWithABodyAreRejected(string xml)
+    {
+        // Arrange
+
+        // Act
+        var exception = await Record.ExceptionAsync(() => ReadOpmlAsync(xml));
+
+        // Assert
+        Assert.Contains("OPML document with a body", Assert.IsType<FeedInputException>(exception).Message);
+    }
 
     private static Task<FeedRead<OpmlEntry, string>> ReadOpmlAsync(string xml) =>
         ReadAsync<IFeedListFeature, FeedRead<OpmlEntry, string>>(FeedSourceKind.Opml, Xml(xml), null, feature => feature.ReadAsync(default));
@@ -113,26 +142,32 @@ public sealed partial class FeedXmlTests
 
     private static byte[] Xml(string value) => Encoding.UTF8.GetBytes(value);
 
-    [Fact]
-    public async Task ASourceWhoseRequiredCredentialIsMissingOrOfAnotherKindBindsNoReadFeature()
+    [Theory]
+    [InlineData("feed", "Feed", true)]
+    [InlineData("other", "Other", false)]
+    public async Task ASourceWithAMissingRequiredCredentialOrAnUnsupportedKindBindsNoReadFeature(
+        string kindId, string kindLabel, bool credentialRequired)
     {
+        // Arrange
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
         builder.TayOs.AddRss();
         builder.Services.AddSingleton<IUserDbContextFactory, UnavailableContextFactory>();
         await using var services = builder.Services.BuildServiceProvider();
         await using var scope = services.CreateAsyncScope();
         var chain = scope.ServiceProvider.GetRequiredService<IFeatureChain<IFeedFeatureContext>>();
+        var features = new FeatureCollection();
+        var source = new TestFeedSource(Guid.NewGuid(), new(kindId, kindLabel), FeedUrl, features);
+        var context = new TestFeedContext(source, scope.ServiceProvider, Guid.NewGuid(),
+            (_, _) => throw new InvalidOperationException("Nothing reads."))
+        {
+            CredentialRequired = credentialRequired
+        };
 
-        var signedOut = new FeatureCollection();
-        await chain.AddFeaturesAsync(new TestFeedContext(new TestFeedSource(Guid.NewGuid(), FeedSourceKind.Feed, FeedUrl, signedOut),
-            scope.ServiceProvider, Guid.NewGuid(), (_, _) => throw new InvalidOperationException("Nothing reads."))
-        { CredentialRequired = true }, default);
-        var other = new FeatureCollection();
-        await chain.AddFeaturesAsync(new TestFeedContext(new TestFeedSource(Guid.NewGuid(), new("other", "Other"), FeedUrl, other),
-            scope.ServiceProvider, Guid.NewGuid(), (_, _) => throw new InvalidOperationException("Nothing reads.")), default);
+        // Act
+        await chain.AddFeaturesAsync(context, default);
 
-        Assert.Empty(signedOut);
-        Assert.Empty(other);
+        // Assert
+        Assert.Empty(features);
     }
 
     private sealed record TestFeedSource(Guid Id, FeedSourceKind Kind, Uri Url, IFeatureCollection Features) : IFeedSource

@@ -31,6 +31,18 @@ the supplied client before returning a stable, non-secret identity and safe defa
 upstream response text in errors. The host displays only the normalized server origin. A field's
 optional `Help` text is shown with it, so a provider can explain, for example, that its server needs an
 app-specific password without the shared form naming a vendor.
+Set `requireExplicitAccessSelection: true` at registration to start new connections with no access
+selected, including when a pane asks for access. Credential updates keep the saved selection.
+Use `AddCredentialGrantArea` when Connections can save a grant before that area has a working
+feature; these grants aren't offered by pane setup. A credential provider can bind
+`ICredentialConnectionCheck` to use the saved account client when the owner selects **Check
+connection** in Accounts. Binding the feature must not probe the server.
+
+If the server reads the credential from a header other than Authorization, such as an API-key header, return
+that header's name from `CredentialHeader`. The host then sends the credential's value under that
+name on every verification, exchange and runtime request instead of the Authorization header. The value must
+be a single HTTP token. The host refuses reserved, hop-by-hop, cookie, proxy and forwarding header names, and
+keeps the value out of telemetry and logs. Never put a credential in the query string.
 
 Derive the provider's internal row from `CredentialAccountRow` and use `ProviderAccountRow.Configure`
 in that provider's schema. `ProviderAccountStore<TRow>` protects the entire address and credential

@@ -72,7 +72,7 @@ internal sealed class ConnectedAccountResolver(
             else if (grant.Credential is { } credential)
             {
                 var store = user.CredentialAccountStore(grant.Provider);
-                client = clients.CreateCredentialClient(user.Id, grant, credential, provider as ICredentialAccountTokenSource,
+                client = clients.CreateCredentialClient(user.Id, grant, credential, provider as ICredentialAccountProvider,
                     token => store.MarkCredentialRejectedAsync(grant.ConnectionId, grant.Revision, token), grant.CredentialRejected,
                     CheckConnectionAsync);
                 context = new AccountFeatureContext(account, grant, null, client, scopes, services, false);
@@ -119,7 +119,7 @@ internal sealed class ConnectedAccountResolver(
 internal interface IAccountBindingClients
 {
     HttpClient CreateCredentialClient(Guid owner, AccountGrant grant, ServerAccountCredential credential,
-        ICredentialAccountTokenSource? source, Func<CancellationToken, Task> rejected, bool needsUpdate,
+        ICredentialAccountProvider? provider, Func<CancellationToken, Task> rejected, bool needsUpdate,
         Func<CancellationToken, Task> checkConnection);
 
     (HttpClient Client, IAccessTokenSource Tokens, bool IsCurrentClient) CreateDelegatedClient(

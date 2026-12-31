@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using AngleSharp.Html.Parser;
 using Bunit;
@@ -8,12 +9,15 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Accounts;
 using TayOs.Data;
 using TayOs.Jobs;
+using TayOs.Provider.HomeAssistant;
 using TayOs.Services;
 using TayOs.Tests.Infrastructure;
 using Xunit;
@@ -28,6 +32,125 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
     private const string Address = "https://calendar.example.test/private/embedded-secret";
     private const string OldSecret = "old-synthetic-secret";
     private const string NewSecret = "new-synthetic-secret";
+    private const string HomeAssistantProviderId = "homeassistant";
+    private const string HomeAssistantConnect = "/auth/accounts/credentials/" + HomeAssistantProviderId + "/connect";
+
+    [Theory]
+    [InlineData("dns", "credential-unavailable")]
+    [InlineData("timeout", "credential-unavailable")]
+    [InlineData("blocked", "credential-invalid")]
+    [Trait("Category", "Unit")]
+    public async Task PrivateResolutionDistinguishesAnUnavailableServerFromABlockedAddress(string failure, string outcome)
+    {
+        // Arrange
+        var clock = new FakeTimeProvider();
+        var waitingForDns = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var network = new CredentialPrivateNetwork(new() { Enabled = true }, async (_, ct) =>
+        {
+            switch (failure)
+            {
+                case "dns":
+                    throw new SocketException((int)SocketError.HostNotFound);
+                case "blocked":
+                    return [IPAddress.Loopback];
+                case "timeout":
+                    waitingForDns.SetResult();
+                    await Task.Delay(Timeout.InfiniteTimeSpan, clock, ct);
+                    throw new InvalidOperationException("DNS did not time out.");
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(failure));
+            }
+        }, (_, _) => throw new InvalidOperationException("An unresolved or blocked address can't be dialed."));
+        await using var host = await ConnectedAccountTestHost.StartAsync(new OwnerStores(), clock, configure: tayOs =>
+        {
+            tayOs.AddHomeAssistant().AddAccountBindingClients();
+            tayOs.Builder.Services.AddSingleton(network);
+        }, optIn: false);
+        using var browser = await host.SignInAsync(Guid.NewGuid());
+
+        // Act
+        var connecting = PostHomeAssistantAsync(browser, HomeAssistantConnect, "http://server.lan:8123", OldSecret);
+        if (failure == "timeout")
+        {
+            await waitingForDns.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            clock.Advance(CredentialAccountHttp.Timeout);
+        }
+        using var response = await connecting;
+
+        // Assert
+        Assert.Equal($"/connections/accounts?accounts={outcome}", response.Headers.Location?.OriginalString);
+        Assert.Contains("temporarily unavailable", AccountsOutcomes.Message("credential-unavailable"));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.ServiceUnavailable)]
+    [Trait("Category", "Unit")]
+    public async Task UnavailabilityAndFailedTokenReplacementDoNotChangeTheSavedGrant(HttpStatusCode replacementFailure)
+    {
+        // Arrange
+        var clock = new FakeTimeProvider();
+        var savedStatus = HttpStatusCode.OK;
+        using var transport = new ResponseTransport(request =>
+        {
+            var status = request.Headers.Authorization?.Parameter == OldSecret ? savedStatus : replacementFailure;
+            return new(status)
+            {
+                Content = new StringContent(request.RequestUri!.AbsolutePath == "/api/"
+                    ? """{"message":"API running."}""" : """{"version":"2026.12.0"}""")
+            };
+        });
+        await using var host = await ConnectedAccountTestHost.StartAsync(new OwnerStores(), clock, configure: tayOs =>
+        {
+            tayOs.AddHomeAssistant().AddJobStateStore().AddUserFeatures().AddAccountFeatures().AddAccountBindingClients();
+            tayOs.Builder.Services.AddSingleton<IDbContextFactory<TayOsDbContext>>(sp =>
+                new InMemoryContexts([.. sp.GetServices<IDbModelBuilderPlugin>()]));
+            tayOs.Builder.Services.AddSingleton<ProtectedJobData>();
+            tayOs.Builder.Services.AddOwnerChanges();
+            tayOs.Builder.Services.AddHttpClient(CredentialAccountHttp.ClientName).ConfigurePrimaryHttpMessageHandler(() => transport);
+        }, optIn: false);
+        var factory = host.Services.GetRequiredService<IDbContextFactory<TayOsDbContext>>();
+        var userId = await new AppUserStore(factory, clock).ResolveAsync("https://login.example.test", "alice", null, default);
+        await using var user = await host.Services.OpenUserAsync(userId);
+        using var browser = await host.SignInAsync(userId);
+        const string address = "https://assistant.example.test";
+        using var connected = await PostHomeAssistantAsync(browser, HomeAssistantConnect, address, OldSecret);
+        Assert.Equal("/connections/accounts?accounts=credential-connected", connected.Headers.Location?.OriginalString);
+        var store = user.AccountStore(HomeAssistantProviderId);
+        var original = Assert.Single(await store.LoadAllAsync(default));
+        using var replacement = await PostHomeAssistantAsync(browser,
+            $"/auth/accounts/credentials/{HomeAssistantProviderId}/reconnect/{original.ConnectionId}", address, NewSecret);
+        if (replacementFailure == HttpStatusCode.ServiceUnavailable)
+            Assert.Equal("/connections/accounts?accounts=credential-unavailable", replacement.Headers.Location?.OriginalString);
+        else
+            Assert.Contains("rejected the access token", await replacement.Content.ReadAsStringAsync());
+        Assert.False((await store.GetGrantAsync(original.ConnectionId, default))!.CredentialRejected);
+        var check = $"/auth/accounts/credentials/check/{original.ConnectionId}";
+        using var missingToken = await browser.PostAsync(check, includeAntiforgery: false);
+        Assert.Equal(HttpStatusCode.BadRequest, missingToken.StatusCode);
+        using var otherBrowser = await host.SignInAsync(Guid.NewGuid());
+        using var wrongOwner = await otherBrowser.PostAsync(check);
+        Assert.Equal(HttpStatusCode.NotFound, wrongOwner.StatusCode);
+        savedStatus = HttpStatusCode.ServiceUnavailable;
+
+        // Act
+        using var response = await browser.PostAsync(check);
+
+        // Assert
+        Assert.Equal($"/connections/accounts/{original.ConnectionId}?accounts=credential-unavailable", response.Headers.Location?.OriginalString);
+        var saved = (await store.GetGrantAsync(original.ConnectionId, default))!;
+        Assert.False(saved.CredentialRejected);
+        Assert.Equal(original.Revision, saved.Revision);
+        Assert.Equal($"Bearer {OldSecret}", saved.Credential?.Authorization);
+    }
+
+    private static Task<HttpResponseMessage> PostHomeAssistantAsync(Browser browser, string path, string address, string token) =>
+        browser.SendAsync(HttpMethod.Post, path, new FormUrlEncodedContent([
+            new("credential.server", address),
+            new("credential.token", token),
+            new("access", CalendarAccountAccess.ReadId),
+            new("__RequestVerificationToken", browser.Session.AntiforgeryToken)
+        ]));
 
     [Theory]
     [InlineData(false, false)]
@@ -255,7 +378,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         await using var host = await ConnectedAccountTestHost.StartAsync(new OwnerStores(), clock, configure: tayOs =>
         {
             tayOs.AddCredentialAccountProvider<FakeProvider, CredentialRow>(FakeProvider.ServerKind, FakeProvider.Fields)
-                .AddCredentialAccountAccess(ProviderId, CalendarAccountAccess.ReadId, typeof(CalendarProbe))
+                .AddCredentialAccountAccess(ProviderId, CalendarAccountAccess.ReadId, typeof(CalendarProbe), typeof(ICredentialConnectionCheck))
                 .AddCredentialAccountAccess(ProviderId, TasksAccountAccess.ReadId, typeof(TasksProbe))
                 .AddFeatureProvider<IAccountFeatureContext, FakeLink>()
                 .AddJobStateStore().AddUserFeatures().AddAccountFeatures().AddAccountBindingClients();
@@ -304,8 +427,8 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
             Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
 
         server.RejectOld = true;
-        var rejected = await Assert.ThrowsAsync<AccountProviderException>(probe.ReadAsync);
-        Assert.Equal(AccountProviderFailure.ReconnectRequired, rejected.Failure);
+        using var rejected = await aliceBrowser.PostAsync($"/auth/accounts/credentials/check/{alias}");
+        Assert.Equal($"/connections/accounts/{alias}?accounts=credential-check-rejected", rejected.Headers.Location?.OriginalString);
         Assert.NotNull((await user.ReadAccountAsync(alias, default))!.Features.Get<AccountCredentialUpdateRequired>());
         Assert.True((await store.GetGrantAsync(alias, default))!.CredentialRejected);
         await AssertOutcomeAsync(aliceBrowser, reconnect, Address, NewSecret, "credential-updated", displayName: "School calendar");
@@ -536,6 +659,161 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
 
     [Fact]
     [Trait("Category", "Unit")]
+    public async Task AProviderDeclaredHeaderCarriesTheKeyInsteadOfAuthorization()
+    {
+        // Arrange
+        var requests = new List<(string? Key, bool HasAuthorization)>();
+        using var transport = new ResponseTransport(request =>
+        {
+            requests.Add((request.Headers.TryGetValues("x-api-key", out var values) ? Assert.Single(values) : null,
+                request.Headers.Authorization is not null));
+            return new(HttpStatusCode.OK) { Content = new StringContent("verified") };
+        });
+        var http = new CredentialAccountHttp(new StubHandlerFactory(transport), new FakeTimeProvider(), new CredentialPrivateNetwork());
+        var provider = new HeaderProvider("x-api-key");
+        var credential = Assert.IsType<ServerAccountCredential>(http.Normalize(provider.Validate(Fields(OldSecret))!, provider.CredentialHeader));
+
+        // Act
+        var verified = await http.VerifyAsync(provider, credential, Fields(OldSecret), CalendarAccountAccess.Read, default,
+            _ => Task.CompletedTask);
+        using var runtime = http.Create(credential, header: provider.CredentialHeader);
+        using var request = new HttpRequestMessage(HttpMethod.Get, Address) { Headers = { { "x-api-key", "caller-supplied" } } };
+        using var response = await runtime.SendAsync(request);
+
+        // Assert
+        Assert.IsType<CredentialVerification.Accepted>(verified?.Verification);
+        Assert.Equal([(OldSecret, false), (OldSecret, false)], requests);
+    }
+
+    [Theory]
+    [InlineData("Authorization")]
+    [InlineData("cookie")]
+    [InlineData("Host")]
+    [InlineData("Proxy-Authorization")]
+    [InlineData("X-Forwarded-For")]
+    [InlineData("Transfer-Encoding")]
+    [InlineData("x api key")]
+    [Trait("Category", "Unit")]
+    public async Task AReservedOrInvalidCredentialHeaderNameIsRefusedBeforeAnyRequest(string header)
+    {
+        // Arrange
+        var requests = 0;
+        using var transport = new ResponseTransport(_ =>
+        {
+            requests++;
+            return new(HttpStatusCode.OK) { Content = new StringContent("verified") };
+        });
+        var http = new CredentialAccountHttp(new StubHandlerFactory(transport), new FakeTimeProvider(), new CredentialPrivateNetwork());
+        var provider = new HeaderProvider(header);
+        var credential = provider.Validate(Fields(OldSecret))!;
+
+        // Act
+        var normalized = http.Normalize(credential, header);
+        var verified = await http.VerifyAsync(provider, credential, Fields(OldSecret), CalendarAccountAccess.Read, default,
+            _ => Task.CompletedTask);
+        using var runtime = http.Create(credential, header: header);
+        var error = await Assert.ThrowsAsync<AccountProviderException>(() => runtime.GetAsync(Address));
+
+        // Assert
+        Assert.Null(normalized);
+        Assert.Null(verified);
+        Assert.Equal(AccountProviderFailure.Incomplete, error.Failure);
+        Assert.Equal(0, requests);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task ACustomHeaderKeyNeverReachesTheLogs()
+    {
+        // Arrange
+        var logs = new ConcurrentQueue<string>();
+        var sent = new ConcurrentQueue<string?>();
+        var builder = Host.CreateEmptyApplicationBuilder(null);
+        builder.Services.AddSingleton<TimeProvider>(new FakeTimeProvider()).AddOptions()
+            .AddSingleton<IDataProtectionProvider, EphemeralDataProtectionProvider>()
+            .AddLogging(logging => logging.SetMinimumLevel(LogLevel.Trace).AddProvider(new ListLoggerProvider(logs)));
+        builder.TayOs.AddAccountBindingClients();
+        builder.Services.AddHttpClient(CredentialAccountHttp.ClientName).ConfigurePrimaryHttpMessageHandler(() => new ResponseTransport(request =>
+        {
+            sent.Enqueue(request.Headers.TryGetValues("x-api-key", out var values) ? values.Single() : null);
+            return new(HttpStatusCode.Unauthorized);
+        }));
+        using var app = builder.Build();
+        var http = app.Services.GetRequiredService<CredentialAccountHttp>();
+        using var client = http.Create(new(new Uri(Address), OldSecret), header: "x-api-key");
+
+        // Act
+        var error = await Assert.ThrowsAsync<AccountProviderException>(() => client.GetAsync(Address));
+
+        // Assert
+        Assert.Equal(AccountProviderFailure.ReconnectRequired, error.Failure);
+        Assert.Equal([OldSecret], sent);
+        Assert.DoesNotContain(logs, line => line.Contains(OldSecret, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task AServerThatDoesNotRespondBeforeTheVerificationDeadlineIsReportedAsUnavailable()
+    {
+        // Arrange
+        var clock = new FakeTimeProvider();
+        using var transport = new ResponseTransport(_ => new(HttpStatusCode.OK));
+        var http = new CredentialAccountHttp(new StubHandlerFactory(transport), clock, new CredentialPrivateNetwork());
+        var provider = new SlowProvider();
+        var verifying = http.VerifyAsync(provider, new(new Uri(Address), OldSecret), Fields(OldSecret), CalendarAccountAccess.Read,
+            default, _ => Task.CompletedTask);
+        await Task.WhenAny(provider.Started.Task, verifying);
+        Assert.True(provider.Started.Task.IsCompleted);
+
+        // Act
+        clock.Advance(CredentialAccountHttp.Timeout);
+        var verified = await verifying;
+
+        // Assert
+        Assert.Equal("Synthetic server didn't respond in time. Try again when the server is reachable.",
+            Assert.IsType<CredentialVerification.Refused>(verified?.Verification).Reason);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task CancellingVerificationIsNotReportedAsAnUnavailableServer()
+    {
+        // Arrange
+        using var transport = new ResponseTransport(_ => new(HttpStatusCode.OK));
+        var http = new CredentialAccountHttp(new StubHandlerFactory(transport), new FakeTimeProvider(), new CredentialPrivateNetwork());
+        var provider = new SlowProvider();
+        using var cancellation = new CancellationTokenSource();
+        var verifying = http.VerifyAsync(provider, new(new Uri(Address), OldSecret), Fields(OldSecret), CalendarAccountAccess.Read,
+            cancellation.Token, _ => Task.CompletedTask);
+        await Task.WhenAny(provider.Started.Task, verifying);
+        Assert.True(provider.Started.Task.IsCompleted);
+
+        // Act
+        await cancellation.CancelAsync();
+
+        // Assert
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => verifying);
+    }
+
+    private static Dictionary<string, string> Fields(string key) => new() { ["key"] = key };
+
+    private sealed class SlowProvider : ICredentialAccountProvider
+    {
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public AccountProviderKind Kind => FakeProvider.ServerKind;
+
+        public ServerAccountCredential? Validate(IReadOnlyDictionary<string, string> fields) => new(new Uri(Address), fields["key"]);
+
+        public async Task<ProviderAccount?> VerifyAsync(HttpClient client, ConnectedAccountAccess access, CancellationToken ct)
+        {
+            Started.SetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            return null;
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
     public void AConfirmationCanOnlyBeUsedOnceByTheInitiatingOwnerSession()
     {
         // Arrange
@@ -755,6 +1033,33 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
                 ? new("stable-user-id", client.BaseAddress!.GetLeftPart(UriPartial.Authority)) : null;
     }
 
+    private sealed class HeaderProvider(string header) : ICredentialAccountProvider
+    {
+        public AccountProviderKind Kind => FakeProvider.ServerKind;
+        public string? CredentialHeader => header;
+
+        public ServerAccountCredential? Validate(IReadOnlyDictionary<string, string> fields) => new(new Uri(Address), fields["key"]);
+
+        public async Task<ProviderAccount?> VerifyAsync(HttpClient client, ConnectedAccountAccess access, CancellationToken ct) =>
+            await client.GetStringAsync(client.BaseAddress!, ct) == "verified" ? new("stable-user-id", "Keyed server") : null;
+    }
+
+    private sealed class ListLoggerProvider(ConcurrentQueue<string> logs) : ILoggerProvider
+    {
+        public ILogger CreateLogger(string categoryName) => new ListLogger(logs);
+        public void Dispose() { }
+
+        private sealed class ListLogger(ConcurrentQueue<string> logs) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+                Func<TState, Exception?, string> formatter) =>
+                logs.Enqueue($"{formatter(state, exception)} {state} {exception}");
+        }
+    }
+
     private sealed class ExchangingProvider(TimeProvider time) : ICredentialAccountExchange, ICredentialAccountTokenSource
     {
         public AccountProviderKind Kind => FakeProvider.ServerKind;
@@ -794,6 +1099,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
             {
                 if (context.Allows(typeof(CalendarProbe)))
                     context.Host.Features.Set(new CalendarProbe(context.Http));
+                context.Bind<ICredentialConnectionCheck>(() => new CalendarProbe(context.Http));
                 // Deliberately bypass Bind so the outer grant filter has to remove this feature.
                 context.Host.Features.Set(new TasksProbe());
             }
@@ -801,9 +1107,12 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         }
     }
 
-    private sealed class CalendarProbe(HttpClient http)
+    private sealed class CalendarProbe(HttpClient http) : ICredentialConnectionCheck
     {
         public Task<string> ReadAsync() => http.GetStringAsync(http.BaseAddress!);
+
+        public async Task<bool> CheckAsync(CancellationToken ct) =>
+            await http.GetStringAsync(http.BaseAddress!, ct) == "verified";
     }
 
     private sealed class TasksProbe;

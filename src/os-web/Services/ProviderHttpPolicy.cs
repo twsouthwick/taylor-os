@@ -107,6 +107,40 @@ internal readonly record struct CredentialRequestAuthorization(string Value, Gui
     public override string ToString() => nameof(CredentialRequestAuthorization);
 }
 
+/// <summary>Sends a credential under the standard Authorization header or a provider-declared custom header.</summary>
+internal static class CredentialHeaders
+{
+    private const int MaxNameLength = 64;
+
+    // Names the transport, proxies or the browser security model own, plus the standard header that the default already uses.
+    private static readonly HashSet<string> Reserved = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Authorization", "Host", "Cookie", "Cookie2", "Set-Cookie", "Connection", "Keep-Alive", "TE", "Trailer",
+        "Transfer-Encoding", "Upgrade", "Content-Length", "Content-Type", "Content-Encoding", "Expect", "Via", "Forwarded",
+        "Origin", "Referer", "User-Agent", "Accept", "Accept-Encoding", "Range", "Date", "Max-Forwards", "Traceparent",
+        "Tracestate", "Baggage", "X-Real-IP", "X-HTTP-Method-Override"
+    };
+
+    private static readonly string[] ReservedPrefixes = ["Proxy-", "Sec-", "X-Forwarded-", "Access-Control-", "If-"];
+
+    internal static bool IsAllowed(string? name) => name is null
+        || name.Length is > 0 and <= MaxNameLength && IsToken(name) && !Reserved.Contains(name)
+            && !ReservedPrefixes.Any(prefix => name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+
+    internal static bool IsToken(string value) => value.All(c => char.IsAsciiLetterOrDigit(c)
+        || c is '!' or '#' or '$' or '%' or '&' or '\'' or '*' or '+' or '-' or '.' or '^' or '_' or '`' or '|' or '~');
+
+    internal static void Apply(HttpRequestMessage request, string? name, string? value)
+    {
+        request.Headers.Authorization = name is null && value is not null ? AuthenticationHeaderValue.Parse(value) : null;
+        if (name is null)
+            return;
+        request.Headers.Remove(name);
+        if (value is not null)
+            request.Headers.TryAddWithoutValidation(name, value);
+    }
+}
+
 internal sealed class CredentialPrivateNetworkOptions
 {
     public bool Enabled { get; set; }
@@ -231,15 +265,17 @@ internal sealed class CredentialAccountHttp(IHttpMessageHandlerFactory handlers,
         ConnectCallback = (context, ct) => connect(context.DnsEndPoint, ct)
     };
 
-    internal ServerAccountCredential? Normalize(ServerAccountCredential credential)
+    internal ServerAccountCredential? Normalize(ServerAccountCredential credential, string? header = null)
     {
+        if (!CredentialHeaders.IsAllowed(header))
+            return null;
         var address = credential.Address;
         if (address.IsAbsoluteUri && address.Scheme == "webcal")
             address = new UriBuilder(address) { Scheme = Uri.UriSchemeHttps }.Uri;
         if (!TryNormalize(address, network.Enabled, out var normalized)
             || IPAddress.TryParse(normalized.IdnHost, out var literal) && !PublicDestinationPolicy.IsPublic(literal)
                 && !network.Allows(literal.IsIPv4MappedToIPv6 ? literal.MapToIPv4() : literal)
-            || credential.Authorization is { } value && !ValidAuthorization(value))
+            || credential.Authorization is { } value && !ValidAuthorization(value, header))
             return null;
         return credential with { Address = normalized, ConfirmedAddress = null };
     }
@@ -269,8 +305,9 @@ internal sealed class CredentialAccountHttp(IHttpMessageHandlerFactory handlers,
 
     public HttpClient Create(ServerAccountCredential credential, Func<CancellationToken, Task>? rejected = null,
         bool needsUpdate = false, Func<CancellationToken, Task>? checkProvider = null,
-        Func<CancellationToken, Task<CredentialRequestAuthorization>>? accessToken = null, Action<Guid>? invalidateAccessToken = null) =>
-        CreateClient(credential, CreateHandler(credential, rejected, needsUpdate, RequestMode.Runtime, checkProvider,
+        Func<CancellationToken, Task<CredentialRequestAuthorization>>? accessToken = null, Action<Guid>? invalidateAccessToken = null,
+        string? header = null) =>
+        CreateClient(credential, CreateHandler(credential, rejected, needsUpdate, RequestMode.Runtime, checkProvider, header,
             accessToken, invalidateAccessToken));
 
     public async Task<(ServerAccountCredential Credential, CredentialVerification Verification)?> VerifyAsync(
@@ -279,12 +316,30 @@ internal sealed class CredentialAccountHttp(IHttpMessageHandlerFactory handlers,
     {
         using var deadline = new CancellationTokenSource(Timeout, time);
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
-        var token = cancellation.Token;
+        try
+        {
+            return await VerifyWithinAsync(provider, credential, input, access, checkProvider, cancellation.Token);
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            // The host's deadline, not the owner, ended verification, so the server is slow or unreachable.
+            return (credential, new CredentialVerification.Refused(
+                $"{provider.Kind.Label} didn't respond in time. Try again when the server is reachable."));
+        }
+    }
+
+    private async Task<(ServerAccountCredential Credential, CredentialVerification Verification)?> VerifyWithinAsync(
+        ICredentialAccountProvider provider, ServerAccountCredential credential, IReadOnlyDictionary<string, string> input,
+        ConnectedAccountAccess access, Func<CancellationToken, Task> checkProvider, CancellationToken token)
+    {
+        var header = provider.CredentialHeader;
+        if (!CredentialHeaders.IsAllowed(header))
+            return null;
         if (provider is ICredentialAccountExchange exchange)
         {
-            using var exchangeClient = CreateExchangeClient(credential, checkProvider);
+            using var exchangeClient = CreateExchangeClient(credential, checkProvider, header);
             var exchanged = await exchange.ExchangeAsync(exchangeClient, input, token);
-            if (exchanged is null || Normalize(exchanged) is not { } normalized
+            if (exchanged is null || Normalize(exchanged, header) is not { } normalized
                 || Origin(normalized.Address) != Origin(credential.Address))
                 return null;
             // The exchanged key keeps the owner-confirmed pin of the address it was exchanged at.
@@ -297,7 +352,7 @@ internal sealed class CredentialAccountHttp(IHttpMessageHandlerFactory handlers,
         var verificationCredential = provider is ICredentialAccountTokenSource source
             ? credential with { Authorization = (await ExchangeAccessTokenAsync(source, credential, checkProvider, token)).Authorization }
             : credential;
-        var handler = CreateHandler(verificationCredential, null, false, RequestMode.Verify, checkProvider);
+        var handler = CreateHandler(verificationCredential, null, false, RequestMode.Verify, checkProvider, header);
         using var client = CreateClient(verificationCredential, handler);
         var verification = await provider.CheckAsync(client, access, token);
         token.ThrowIfCancellationRequested();
@@ -322,34 +377,36 @@ internal sealed class CredentialAccountHttp(IHttpMessageHandlerFactory handlers,
     {
         using var deadline = new CancellationTokenSource(Timeout, time);
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
-        using var client = CreateExchangeClient(credential, checkProvider);
+        using var client = CreateExchangeClient(credential, checkProvider, source.CredentialHeader);
         var access = await source.GetAccessTokenAsync(client, cancellation.Token);
         cancellation.Token.ThrowIfCancellationRequested();
-        if (access.ExpiresAtUtc <= time.GetUtcNow() || !ValidAuthorization(access.Authorization))
+        if (access.ExpiresAtUtc <= time.GetUtcNow() || !ValidAuthorization(access.Authorization, source.CredentialHeader))
             throw new AccountProviderException(AccountProviderFailure.Incomplete);
         return access;
     }
 
-    private HttpClient CreateExchangeClient(ServerAccountCredential credential, Func<CancellationToken, Task> checkProvider) =>
-        CreateClient(credential, CreateHandler(credential, null, false, RequestMode.Exchange, checkProvider));
+    private HttpClient CreateExchangeClient(ServerAccountCredential credential, Func<CancellationToken, Task> checkProvider,
+        string? header) =>
+        CreateClient(credential, CreateHandler(credential, null, false, RequestMode.Exchange, checkProvider, header));
 
     private static string Origin(Uri address) => address.GetLeftPart(UriPartial.Authority);
 
-    private static bool ValidAuthorization(string value) =>
-        value.Length <= MaxAuthorizationLength && AuthenticationHeaderValue.TryParse(value, out _);
+    private static bool ValidAuthorization(string value, string? header) => header is null
+        ? value.Length <= MaxAuthorizationLength && AuthenticationHeaderValue.TryParse(value, out _)
+        : value.Length is > 0 and <= MaxAuthorizationLength && CredentialHeaders.IsToken(value);
 
     private RequestHandler CreateHandler(ServerAccountCredential credential, Func<CancellationToken, Task>? rejected,
-        bool needsUpdate, RequestMode mode, Func<CancellationToken, Task>? checkProvider,
+        bool needsUpdate, RequestMode mode, Func<CancellationToken, Task>? checkProvider, string? header,
         Func<CancellationToken, Task<CredentialRequestAuthorization>>? accessToken = null, Action<Guid>? invalidateAccessToken = null)
     {
         if (credential.ConfirmedAddress is null)
             return new(credential, handlers.CreateHandler(ClientName), time, rejected, needsUpdate, mode, checkProvider,
-                accessToken, invalidateAccessToken);
+                header, accessToken, invalidateAccessToken);
 
         var allowed = IPAddress.TryParse(credential.ConfirmedAddress, out var pin) && network.Allows(pin);
         var transport = CreateTransport((endpoint, token) => network.ConnectAsync(credential.Address, pin!, endpoint, token));
         return new(credential, transport, time, rejected, needsUpdate || !allowed, mode, checkProvider,
-            accessToken, invalidateAccessToken, pinned: true);
+            header, accessToken, invalidateAccessToken, pinned: true);
     }
 
     private static HttpClient CreateClient(ServerAccountCredential credential, HttpMessageHandler handler) =>
@@ -360,12 +417,11 @@ internal sealed class CredentialAccountHttp(IHttpMessageHandlerFactory handlers,
 
     private sealed class RequestHandler(ServerAccountCredential credential, HttpMessageHandler transport, TimeProvider time,
         Func<CancellationToken, Task>? rejected, bool needsUpdate, RequestMode mode = RequestMode.Runtime,
-        Func<CancellationToken, Task>? checkProvider = null, Func<CancellationToken, Task<CredentialRequestAuthorization>>? accessToken = null,
+        Func<CancellationToken, Task>? checkProvider = null, string? header = null,
+        Func<CancellationToken, Task<CredentialRequestAuthorization>>? accessToken = null,
         Action<Guid>? invalidateAccessToken = null, bool pinned = false) : HttpMessageHandler
     {
         private readonly HttpMessageInvoker _transport = new(transport, disposeHandler: pinned);
-        private readonly AuthenticationHeaderValue? _authorization =
-            credential.Authorization is { } value ? AuthenticationHeaderValue.Parse(value) : null;
         private readonly string _origin = Origin(credential.Address);
         private int _rejected = needsUpdate ? 1 : 0;
         private int _verified;
@@ -378,6 +434,9 @@ internal sealed class CredentialAccountHttp(IHttpMessageHandlerFactory handlers,
 
             if (Volatile.Read(ref _rejected) != 0 || credential.ExpiresAtUtc <= time.GetUtcNow())
                 throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
+            if (!CredentialHeaders.IsAllowed(header)
+                || credential.Authorization is { } saved && !ValidAuthorization(saved, header))
+                throw new AccountProviderException(AccountProviderFailure.Incomplete);
             if (mode == RequestMode.Verify && request.Method.Method is not ("GET" or "HEAD" or "PROPFIND" or "REPORT")
                 || mode == RequestMode.Exchange && request.Method.Method is not ("GET" or "HEAD" or "POST"))
                 throw new AccountProviderException(AccountProviderFailure.Incomplete);
@@ -390,7 +449,7 @@ internal sealed class CredentialAccountHttp(IHttpMessageHandlerFactory handlers,
             try
             {
                 var address = request.RequestUri!;
-                var authorization = _authorization;
+                var authorization = credential.Authorization;
                 Guid? generation = null;
                 for (var redirects = 0; ; redirects++)
                 {
@@ -401,7 +460,9 @@ internal sealed class CredentialAccountHttp(IHttpMessageHandlerFactory handlers,
                         try
                         {
                             var exchanged = await accessToken(token);
-                            authorization = AuthenticationHeaderValue.Parse(exchanged.Value);
+                            if (!ValidAuthorization(exchanged.Value, header))
+                                throw new AccountProviderException(AccountProviderFailure.Incomplete);
+                            authorization = exchanged.Value;
                             generation = exchanged.Generation;
                         }
                         catch (AccountProviderException ex) when (ex.Failure == AccountProviderFailure.ReconnectRequired)
@@ -416,7 +477,7 @@ internal sealed class CredentialAccountHttp(IHttpMessageHandlerFactory handlers,
                         throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
                     request.RequestUri = normalized;
                     request.Headers.Host = null;
-                    request.Headers.Authorization = authorization;
+                    CredentialHeaders.Apply(request, header, authorization);
                     request.Version = HttpVersion.Version11;
                     request.VersionPolicy = HttpVersionPolicy.RequestVersionExact;
 
@@ -459,8 +520,10 @@ internal sealed class CredentialAccountHttp(IHttpMessageHandlerFactory handlers,
                     }
                 }
             }
-            catch (HttpRequestException)
+            catch (HttpRequestException ex)
             {
+                if (ex.GetBaseException() is DestinationBlockedException)
+                    throw new DestinationBlockedException("The credential destination is outside the allowed network policy.");
                 throw new AccountProviderException(AccountProviderFailure.Transient);
             }
             catch (OperationCanceledException) when (deadline.IsCancellationRequested && !ct.IsCancellationRequested)
