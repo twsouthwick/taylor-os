@@ -78,6 +78,9 @@ and lose leases on it. `InMemorySharedCache` keeps cache entries in process.
 `InMemoryTaskMutationStore` holds one owner's Tasks connections, saved sources and
 queued writes; tests connect or reconnect accounts, queue writes, lose leases and
 fail the next write receipt on it.
+`InMemoryHomeEntityStore` holds one owner's Home allowlist and latest states; tests
+connect or disconnect accounts on it. Register a `Func<ITayOsUser, IHomeEntityStore>`
+that returns one store per owner before `AddHome()`.
 Use `ScriptedHttpHandler` for HTTP request snapshots and queued responses, and
 `ScriptedChatClient` to script non-streaming replies without contacting Copilot.
 Use `ScriptedEmbeddings` for embedding requests, vectors and failures.

@@ -99,9 +99,10 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         Assert.All(provider.Areas, area =>
         {
             Assert.False(area.IncludesWriteAccess);
-            Assert.True(area.GrantOnly);
+            Assert.Equal(area.Id != HomeAccountAccess.ReadId, area.GrantOnly);
         });
         Assert.False(provider.SupportsSetup(CalendarAccountAccess.Read));
+        Assert.True(provider.SupportsSetup(HomeAccountAccess.Read));
         Assert.Collection(provider.CredentialFields!,
             address => Assert.Equal(AccountCredentialFieldKind.Address, address.Kind),
             token => Assert.Equal(AccountCredentialFieldKind.Secret, token.Kind));
@@ -123,7 +124,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
 
         // Assert
         Assert.Equal([
-            "agents", "ai", "caldav", "calendar", "google", "homeassistant", "ics", "jobs", "mail", "microsoft",
+            "agents", "ai", "caldav", "calendar", "google", "home", "homeassistant", "ics", "jobs", "mail", "microsoft",
             "mountains", "news", "rss", "tasks", "test_provider", "today", "traffic", "weather"
         ], contributions.Select(migration => migration.Name).Order(StringComparer.Ordinal));
         await using var platformContext = await platform.CreateDbContextAsync();

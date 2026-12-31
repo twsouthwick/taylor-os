@@ -1,0 +1,25 @@
+@inherits PaneControlComponent<HomeSearchControl>
+
+<PaneCard Title="Find a device" HeadingId="home-search-title">
+    <form class="home-form" @onsubmit="() => Model.Submit.InvokeAsync()" @onsubmit:preventDefault>
+        @if (Model.Accounts.Count > 1)
+        {
+            <label for="home-search-account">Home Assistant server</label>
+            <select id="home-search-account" value="@Model.Alias" disabled="@Model.Busy"
+                    @onchange="e => Model.AliasChanged.InvokeAsync(e.Value?.ToString() ?? string.Empty)">
+                @foreach (var account in Model.Accounts)
+                {
+                    <option value="@account.Alias">@account.Name</option>
+                }
+            </select>
+        }
+        <label for="home-search-query">Name or entity ID</label>
+        <div class="home-form__row">
+            <input id="home-search-query" value="@Model.Query" @oninput="e => Model.QueryChanged.InvokeAsync(e.Value?.ToString() ?? string.Empty)"
+                   placeholder="e.g. front door or sensor.kitchen" autocomplete="off" minlength="@HomeLimits.MinQueryLength"
+                   maxlength="@HomeLimits.MaxQueryLength" aria-describedby="home-search-privacy" required disabled="@Model.Busy" />
+            <button type="submit" class="button-primary" disabled="@Model.Busy">Search</button>
+        </div>
+        <small id="home-search-privacy">Only the devices you add are refreshed. Search results aren't saved.</small>
+    </form>
+</PaneCard>

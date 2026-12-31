@@ -24,7 +24,7 @@ public static class HomeAssistantExtensions
                     capabilities: [], requireExplicitAccessSelection: true)
                 .AddCredentialGrantArea(kind.Id, CalendarAccountAccess.ReadId, typeof(ICredentialConnectionCheck))
                 .AddCredentialGrantArea(kind.Id, TasksAccountAccess.ReadId, typeof(ICredentialConnectionCheck))
-                .AddCredentialGrantArea(kind.Id, HomeAccountAccess.ReadId, typeof(ICredentialConnectionCheck))
+                .AddHomeAssistantHome(kind)
                 .AddFeatureProvider<IAccountFeatureContext, HomeAssistantAccountLink>();
         }
     }

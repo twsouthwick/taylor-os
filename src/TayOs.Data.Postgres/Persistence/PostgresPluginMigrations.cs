@@ -13,6 +13,7 @@ internal static class PostgresPluginMigrations
         services.AddPostgresPluginMigrations<CalendarMigrationsDbContext>(CalendarMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<GoogleMigrationsDbContext>(GoogleMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<HomeAssistantMigrationsDbContext>(HomeAssistantMigrationsDbContext.PluginName);
+        services.AddPostgresPluginMigrations<HomeMigrationsDbContext>(HomeMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<IcsMigrationsDbContext>(IcsMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<JobsMigrationsDbContext>(JobsMigrationsDbContext.PluginName);
         services.AddPostgresPluginMigrations<MailMigrationsDbContext>(MailMigrationsDbContext.PluginName);
@@ -108,6 +109,13 @@ internal sealed class HomeAssistantMigrationsDbContext(
     : PluginMigrationsDbContext(options, PostgresPluginMigrations.ModelPlugin(plugins, PluginName))
 {
     internal const string PluginName = "homeassistant";
+}
+
+internal sealed class HomeMigrationsDbContext(
+    DbContextOptions<HomeMigrationsDbContext> options, IEnumerable<IDbModelBuilderPlugin> plugins)
+    : PluginMigrationsDbContext(options, PostgresPluginMigrations.ModelPlugin(plugins, PluginName))
+{
+    internal const string PluginName = "home";
 }
 
 internal sealed class MailMigrationsDbContext(
