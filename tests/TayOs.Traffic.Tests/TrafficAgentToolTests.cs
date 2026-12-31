@@ -1,13 +1,11 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.FileProviders;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Primitives;
 using Microsoft.Extensions.Time.Testing;
 using TayOs.Models;
 using TayOs.Plugins;
 using TayOs.Services;
+using TayOs.Testing.Fakes;
 using Xunit;
 
 namespace TayOs.Traffic.Tests;
@@ -16,35 +14,79 @@ namespace TayOs.Traffic.Tests;
 public sealed class TrafficAgentToolTests
 {
     private const string Tool = "tayos.traffic.snapshot";
+    private static readonly JsonElement NoArguments = JsonSerializer.SerializeToElement(new { });
     private static readonly DateTimeOffset Now = new(2026, 12, 26, 8, 0, 0, TimeSpan.Zero);
     private static readonly IntegrationProvider Cameras = new("cameras", "Example cameras");
 
     [Fact]
     public async Task ChoicesListSavedCamerasAndDisableOnesWithoutAReadableSource()
     {
-        var traffic = await TrafficAsync(new FakeReader());
+        // Arrange
+        await using var host = CreateHost(new FakeReader());
+        var traffic = await TrafficAsync(host);
         var scope = traffic.Scope();
 
-        Assert.True(traffic.Registration.HasBriefingReader);
+        // Act
+        var choices = await scope.ListAsync(default);
+
+        // Assert
         Assert.Equal("Traffic camera", scope.ToolLabel);
-        Assert.Equal(new AgentToolScopeOption[] { new("1", "Summit"), new("3", "Elsewhere", Disabled: true) },
-            await scope.ListAsync(default));
-        Assert.NotNull(await scope.ResolveResourceAsync(traffic.User.Id, "1", default));
-        Assert.Null(await scope.ResolveResourceAsync(traffic.User.Id, "2", default));
-        Assert.Null(await scope.ResolveResourceAsync(traffic.User.Id, "3", default));
+        Assert.Equal(new AgentToolScopeOption[] { new("1", "Summit"), new("3", "Elsewhere", Disabled: true) }, choices);
+    }
+
+    [Fact]
+    public async Task TheSnapshotToolOffersBriefingsAndLetsOwnersOptInToImages()
+    {
+        // Arrange
+        await using var host = CreateHost(new FakeReader());
+        var traffic = await TrafficAsync(host);
+
+        // Act
+        var registration = traffic.Registration;
+
+        // Assert
+        Assert.True(registration.HasBriefingReader);
+        Assert.Equal("Let this agent view camera images", registration.ImageOptIn);
+    }
+
+    [Theory]
+    [InlineData("1", false, true)]
+    [InlineData("2", false, false)]
+    [InlineData("3", false, false)]
+    [InlineData("01", false, false)]
+    [InlineData("1", true, false)]
+    public async Task OnlyTheOwnerCanResolveACanonicalIdForASavedCameraWithAReadableSource(
+        string cameraId, bool otherOwner, bool canResolve)
+    {
+        // Arrange
+        await using var host = CreateHost(new FakeReader());
+        var traffic = await TrafficAsync(host);
+        var scope = traffic.Scope();
+        var owner = otherOwner ? Guid.NewGuid() : traffic.User.Id;
+
+        // Act
+        var grant = await scope.ResolveResourceAsync(owner, cameraId, default);
+
+        // Assert
+        Assert.Equal(canResolve, grant is not null);
     }
 
     [Fact]
     public async Task SnapshotStatusReadsOnlyTheBoundCameraWithoutItsImage()
     {
-        var reader = new FakeReader { Snapshot = new(TrafficSnapshotState.Available, "/traffic/cameras/images/secret", Now.AddMinutes(-2)) };
-        var traffic = await TrafficAsync(reader);
-        var grant = await traffic.Scope().ResolveResourceAsync(traffic.User.Id, "1", default);
+        // Arrange
+        var images = new FakeImages();
+        var (reader, _) = CacheSnapshot(images);
+        await using var host = CreateHost(reader, images);
+        var traffic = await TrafficAsync(host);
+        var grant = await GrantAsync(traffic);
 
-        var result = await traffic.Registration.ReadAsync(traffic.Handlers, traffic.User, grant!.Resource,
-            JsonSerializer.SerializeToElement(new { }), default);
+        // Act
+        var result = await traffic.Registration.ReadAsync(traffic.Handlers, traffic.User, grant.Resource, NoArguments, default);
 
+        // Assert
         Assert.Equal(["cam-summit"], reader.Reads);
+        Assert.Empty(images.Reads);
         Assert.Equal(new[] { "camera", "status", "checkedAt", "capturedAt", "attribution" },
             result.EnumerateObject().Select(property => property.Name));
         Assert.Equal("Summit", result.GetProperty("camera").GetString());
@@ -52,59 +94,133 @@ public sealed class TrafficAgentToolTests
         Assert.Equal(Now.AddMinutes(-2), result.GetProperty("capturedAt").GetDateTimeOffset());
         Assert.Equal(Now, result.GetProperty("checkedAt").GetDateTimeOffset());
         Assert.Equal("Images by Example", result.GetProperty("attribution").GetProperty("text").GetString());
-        Assert.DoesNotContain("/traffic/cameras/images", result.GetRawText());
-        await Assert.ThrowsAsync<AgentToolContractException>(() => traffic.Registration.ReadAsync(traffic.Handlers, traffic.User,
-            grant.Resource, JsonSerializer.SerializeToElement(new { cameraId = "cam-other" }), default));
-
-        var briefing = Assert.Single(await traffic.Registration.ReadBriefingAsync(traffic.Handlers, traffic.User, grant.Resource, default));
-        Assert.Equal("https://cameras.example.test/", briefing.Link);
-        Assert.DoesNotContain("/traffic/cameras/images", briefing.Excerpt.Excerpt);
-
-        reader.Snapshot = TrafficSnapshot.NotListed;
-        Assert.Equal("not-listed", (await traffic.Registration.ReadAsync(traffic.Handlers, traffic.User, grant.Resource,
-            JsonSerializer.SerializeToElement(new { }), default)).GetProperty("status").GetString());
+        Assert.DoesNotContain(FakeImages.Prefix, result.GetRawText());
     }
 
     [Fact]
-    public async Task AccessFailsClosedForOtherOwnersRemovedCamerasAndATurnedOffProvider()
+    public async Task SnapshotStatusReportsWhenTheProviderNoLongerListsTheCamera()
     {
-        var reader = new FakeReader();
-        var traffic = await TrafficAsync(reader);
+        // Arrange
+        await using var host = CreateHost(new FakeReader { Snapshot = TrafficSnapshot.NotListed });
+        var traffic = await TrafficAsync(host);
+        var grant = await GrantAsync(traffic);
+
+        // Act
+        var result = await traffic.Registration.ReadAsync(traffic.Handlers, traffic.User, grant.Resource, NoArguments, default);
+
+        // Assert
+        Assert.Equal("not-listed", result.GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task SnapshotStatusRejectsAnArgumentThatOverridesTheBoundCamera()
+    {
+        // Arrange
+        await using var host = CreateHost(new FakeReader());
+        var traffic = await TrafficAsync(host);
+        var grant = await GrantAsync(traffic);
+        var arguments = JsonSerializer.SerializeToElement(new { cameraId = "cam-other" });
+
+        // Act & Assert
+        await Assert.ThrowsAsync<AgentToolContractException>(() => traffic.Registration.ReadAsync(traffic.Handlers, traffic.User, grant.Resource, arguments, default));
+    }
+
+    [Fact]
+    public async Task ABriefingCreditsTheSourceWithoutExposingTheImageOrReadingTheImageCache()
+    {
+        // Arrange
+        var images = new FakeImages();
+        var (reader, _) = CacheSnapshot(images);
+        await using var host = CreateHost(reader, images);
+        var traffic = await TrafficAsync(host);
+        var grant = await GrantAsync(traffic);
+
+        // Act
+        var briefings = await traffic.Registration.ReadBriefingAsync(traffic.Handlers, traffic.User, grant.Resource, default);
+
+        // Assert
+        var briefing = Assert.Single(briefings);
+        Assert.Equal("https://cameras.example.test/", briefing.Link);
+        Assert.DoesNotContain(FakeImages.Prefix, briefing.Excerpt.Excerpt);
+        Assert.Empty(images.Reads);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ScopeResolutionFailsClosedAfterTheCameraIsRemovedOrTheProviderIsTurnedOff(bool removeCamera)
+    {
+        // Arrange
+        await using var host = CreateHost(new FakeReader());
+        var traffic = await TrafficAsync(host);
         var scope = traffic.Scope();
-        var grant = Assert.IsType<AgentToolResourceGrant<AgentToolResource>>(await scope.ResolveResourceAsync(traffic.User.Id, "1", default));
+        if (removeCamera)
+            ResaveCamera(traffic);
+        else
+            traffic.Providers.Enabled = false;
 
-        Assert.Null(await scope.ResolveResourceAsync(Guid.NewGuid(), "1", default));
-        Assert.Null(await scope.ResolveResourceAsync(traffic.User.Id, "01", default));
+        // Act
+        var grant = await scope.ResolveResourceAsync(traffic.User.Id, "1", default);
 
-        // A camera saved again gets a new ID, so its earlier approvals don't apply.
-        traffic.Cameras.Saved = [traffic.Cameras.Saved[0] with { Id = 4 }, .. traffic.Cameras.Saved.Skip(1)];
-        Assert.Null(await scope.ResolveResourceAsync(traffic.User.Id, "1", default));
+        // Assert
+        Assert.Null(grant);
+    }
+
+    [Fact]
+    public async Task SavingTheSameCameraAgainGivesItANewGrantRevision()
+    {
+        // Arrange
+        await using var host = CreateHost(new FakeReader());
+        var traffic = await TrafficAsync(host);
+        var original = await GrantAsync(traffic);
+        var scope = traffic.Scope();
+        ResaveCamera(traffic);
+
+        // Act
+        var replacement = await scope.ResolveResourceAsync(traffic.User.Id, "4", default);
+
+        // Assert
+        Assert.NotNull(replacement);
+        Assert.NotEqual(original.Revision, replacement.Revision);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SnapshotStatusRejectsAnExistingGrantAfterTheCameraIsRemovedOrTheReaderIsDisabled(bool removeCamera)
+    {
+        // Arrange
+        var reader = new FakeReader();
+        await using var host = CreateHost(reader);
+        var traffic = await TrafficAsync(host);
+        var grant = await GrantAsync(traffic);
+        if (removeCamera)
+            ResaveCamera(traffic);
+        else
+            reader.Disabled = true;
+
+        // Act
         await Assert.ThrowsAsync<AgentToolAccessException>(() => traffic.Registration.ReadAsync(traffic.Handlers, traffic.User,
-            grant.Resource, JsonSerializer.SerializeToElement(new { }), default));
-        Assert.NotEqual(grant.Revision, (await scope.ResolveResourceAsync(traffic.User.Id, "4", default))?.Revision);
+            grant.Resource, NoArguments, default));
 
-        traffic.Providers.Enabled = false;
-        Assert.Null(await scope.ResolveResourceAsync(traffic.User.Id, "4", default));
-        var moved = await AgentResource(traffic, "4", enabled: true);
-        reader.Disabled = true;
-        await Assert.ThrowsAsync<AgentToolAccessException>(() => traffic.Registration.ReadAsync(traffic.Handlers, traffic.User,
-            moved, JsonSerializer.SerializeToElement(new { }), default));
+        // Assert
         Assert.Empty(reader.Reads);
     }
 
     [Fact]
     public async Task ImageReadAttachesOnlyTheBoundCamerasCachedSnapshotWithACitation()
     {
+        // Arrange
         var images = new FakeImages();
-        var key = images.Add(Jpeg(1024), "image/jpeg");
-        var reader = new FakeReader { Snapshot = new(TrafficSnapshotState.Available, $"{FakeImages.Prefix}/{key:D}", Now.AddMinutes(-2)) };
-        var traffic = await TrafficAsync(reader, images);
-        var grant = await traffic.Scope().ResolveResourceAsync(traffic.User.Id, "1", default);
+        var (reader, key) = CacheSnapshot(images, length: 1024);
+        await using var host = CreateHost(reader, images);
+        var traffic = await TrafficAsync(host);
+        var grant = await GrantAsync(traffic);
 
-        Assert.Equal("Let this agent view camera images", traffic.Registration.ImageOptIn);
-        var read = await traffic.Registration.ReadWithImageAsync(traffic.Handlers, traffic.User, grant!.Resource,
-            JsonSerializer.SerializeToElement(new { }), default);
+        // Act
+        var read = await traffic.Registration.ReadWithImageAsync(traffic.Handlers, traffic.User, grant.Resource, NoArguments, default);
 
+        // Assert
         Assert.Equal(["cam-summit"], reader.Reads);
         Assert.Equal([key], images.Reads);
         var image = Assert.IsType<AgentToolImage>(read.Image);
@@ -115,14 +231,19 @@ public sealed class TrafficAgentToolTests
         Assert.Equal("attached", read.Result.GetProperty("image").GetString());
         Assert.Equal(image.Citation, read.Result.GetProperty("imageCitation").GetString());
         Assert.DoesNotContain(FakeImages.Prefix, read.Result.GetRawText());
+    }
 
-        // Status reads and briefings never touch the image cache.
-        Assert.False((await traffic.Registration.ReadAsync(traffic.Handlers, traffic.User, grant.Resource,
-            JsonSerializer.SerializeToElement(new { }), default)).TryGetProperty("image", out _));
-        await traffic.Registration.ReadBriefingAsync(traffic.Handlers, traffic.User, grant.Resource, default);
-        Assert.Single(images.Reads);
-        await Assert.ThrowsAsync<AgentToolContractException>(() => traffic.Registration.ReadWithImageAsync(traffic.Handlers,
-            traffic.User, grant.Resource, JsonSerializer.SerializeToElement(new { imageUrl = "https://elsewhere.example.test/a.jpg" }), default));
+    [Fact]
+    public async Task ImageReadRejectsAnArgumentThatSuppliesAnImageUrl()
+    {
+        // Arrange
+        await using var host = CreateHost(new FakeReader());
+        var traffic = await TrafficAsync(host);
+        var grant = await GrantAsync(traffic);
+        var arguments = JsonSerializer.SerializeToElement(new { imageUrl = "https://elsewhere.example.test/a.jpg" });
+
+        // Act & Assert
+        await Assert.ThrowsAsync<AgentToolContractException>(() => traffic.Registration.ReadWithImageAsync(traffic.Handlers, traffic.User, grant.Resource, arguments, default));
     }
 
     [Theory]
@@ -133,6 +254,7 @@ public sealed class TrafficAgentToolTests
     [InlineData("not-listed", "unavailable")]
     public async Task ImageReadSendsNothingOutsideTheLimits(string scenario, string expected)
     {
+        // Arrange
         var images = new FakeImages();
         var key = scenario switch
         {
@@ -147,41 +269,96 @@ public sealed class TrafficAgentToolTests
             Snapshot = scenario == "not-listed" ? TrafficSnapshot.NotListed
                 : new(TrafficSnapshotState.Available, $"{prefix}/{key:D}", Now)
         };
-        var traffic = await TrafficAsync(reader, images);
-        var grant = await traffic.Scope().ResolveResourceAsync(traffic.User.Id, "1", default);
+        await using var host = CreateHost(reader, images);
+        var traffic = await TrafficAsync(host);
+        var grant = await GrantAsync(traffic);
 
-        var read = await traffic.Registration.ReadWithImageAsync(traffic.Handlers, traffic.User, grant!.Resource,
-            JsonSerializer.SerializeToElement(new { }), default);
+        // Act
+        var read = await traffic.Registration.ReadWithImageAsync(traffic.Handlers, traffic.User, grant.Resource, NoArguments, default);
 
+        // Assert
         Assert.Null(read.Image);
         Assert.Equal(expected, read.Result.GetProperty("image").GetString());
         Assert.False(read.Result.TryGetProperty("imageCitation", out _));
     }
 
     [Theory]
-    [InlineData("removed")]
-    [InlineData("provider-off")]
-    public async Task ImageReadFailsClosedWhenTheCameraOrProviderChangesBeforeTheImageIsSent(string change)
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ImageReadFailsClosedWhenTheCameraOrProviderChangesBeforeTheImageIsSent(bool removeCamera)
     {
+        // Arrange
         var images = new FakeImages();
-        var key = images.Add(Jpeg(64), "image/jpeg");
-        var reader = new FakeReader { Snapshot = new(TrafficSnapshotState.Available, $"{FakeImages.Prefix}/{key:D}", Now) };
-        var traffic = await TrafficAsync(reader, images);
-        var grant = await traffic.Scope().ResolveResourceAsync(traffic.User.Id, "1", default);
+        var (reader, key) = CacheSnapshot(images);
+        await using var host = CreateHost(reader, images);
+        var traffic = await TrafficAsync(host);
+        var grant = await GrantAsync(traffic);
         images.OnRead = () =>
         {
-            if (change == "removed") traffic.Cameras.Saved = [.. traffic.Cameras.Saved.Skip(1)];
-            if (change == "provider-off") traffic.Providers.Enabled = false;
+            if (removeCamera)
+                traffic.Cameras.Saved = [.. traffic.Cameras.Saved.Skip(1)];
+            else
+                traffic.Providers.Enabled = false;
         };
 
+        // Act
         await Assert.ThrowsAsync<AgentToolAccessException>(() => traffic.Registration.ReadWithImageAsync(traffic.Handlers,
-            traffic.User, grant!.Resource, JsonSerializer.SerializeToElement(new { }), default));
-        Assert.Single(images.Reads);
+            traffic.User, grant.Resource, NoArguments, default));
 
-        reader.Disabled = true;
+        // Assert
+        Assert.Equal(key, Assert.Single(images.Reads));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ImageReadFailsClosedBeforeOpeningTheCacheWhenTheCameraIsRemovedOrTheReaderIsDisabled(bool removeCamera)
+    {
+        // Arrange
+        var images = new FakeImages();
+        var (reader, _) = CacheSnapshot(images);
+        await using var host = CreateHost(reader, images);
+        var traffic = await TrafficAsync(host);
+        var grant = await GrantAsync(traffic);
+        if (removeCamera)
+            ResaveCamera(traffic);
+        else
+            reader.Disabled = true;
+
+        // Act
         await Assert.ThrowsAsync<AgentToolAccessException>(() => traffic.Registration.ReadWithImageAsync(traffic.Handlers,
-            traffic.User, grant!.Resource, JsonSerializer.SerializeToElement(new { }), default));
-        Assert.Single(images.Reads);
+            traffic.User, grant.Resource, NoArguments, default));
+
+        // Assert
+        Assert.Empty(images.Reads);
+    }
+
+    [Fact]
+    public async Task TheUserChainWatchesCameraChanges()
+    {
+        // Arrange
+        await using var host = CreateHost(new FakeReader());
+        var user = await host.OpenUserAsync();
+        var watch = user.ChangeToken;
+
+        // Act
+        host.Changes.Publish(user.Id, ITrafficCameras.Changed);
+
+        // Assert
+        Assert.True(watch.HasChanged);
+    }
+
+    [Fact]
+    public async Task TheUserChainContributesCameraPresence()
+    {
+        // Arrange
+        await using var host = CreateHost(new FakeReader());
+
+        // Act
+        var user = await host.OpenUserAsync();
+
+        // Assert
+        Assert.NotNull(user.Features.Get<IUserPresence<OwnerTrafficCameras>>());
     }
 
     private static byte[] Jpeg(int length)
@@ -193,45 +370,40 @@ public sealed class TrafficAgentToolTests
         return bytes;
     }
 
-    [Fact]
-    public async Task UserChainWatchesCameraChangesAndContributesCameraPresence()
+    private static (FakeReader Reader, Guid Key) CacheSnapshot(FakeImages images, int length = 64)
     {
-        var traffic = await TrafficAsync(new FakeReader());
-
-        Assert.Contains(ITrafficCameras.Changed, traffic.Watched);
-        Assert.NotNull(traffic.User.Features.Get<IUserPresence<OwnerTrafficCameras>>());
+        var key = images.Add(Jpeg(length), "image/jpeg");
+        return (new FakeReader
+        {
+            Snapshot = new(TrafficSnapshotState.Available, $"{FakeImages.Prefix}/{key:D}", Now.AddMinutes(-2))
+        }, key);
     }
 
-    private static async Task<AgentToolResource> AgentResource(TestTraffic traffic, string value, bool enabled)
-    {
-        traffic.Providers.Enabled = enabled;
-        return (await traffic.Scope().ResolveResourceAsync(traffic.User.Id, value, default))!.Resource;
-    }
+    private static void ResaveCamera(TestTraffic traffic) =>
+        traffic.Cameras.Saved = [traffic.Cameras.Saved[0] with { Id = 4 }, .. traffic.Cameras.Saved.Skip(1)];
 
-    private static async Task<TestTraffic> TrafficAsync(FakeReader reader, FakeImages? images = null)
+    private static async Task<AgentToolResourceGrant<AgentToolResource>> GrantAsync(TestTraffic traffic) =>
+        (await traffic.Scope().ResolveResourceAsync(traffic.User.Id, "1", default))!;
+
+    private static TayOsTestHost CreateHost(FakeReader reader, FakeImages? images = null) =>
+        new TayOsTestHost().With<ICachedImageReader>(images ?? new FakeImages())
+            .With<ITrafficSnapshotReader>(reader)
+            .With<TimeProvider>(new FakeTimeProvider(Now))
+            .Configure(builder => builder.AddTraffic());
+
+    private static async Task<TestTraffic> TrafficAsync(TayOsTestHost host)
     {
-        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
-        builder.TayOs.AddTraffic();
-        builder.Services.AddSingleton<ICachedImageReader>(images ?? new FakeImages());
-        builder.Services.AddSingleton<ITrafficSnapshotReader>(reader).AddSingleton<TimeProvider>(new FakeTimeProvider(Now))
-            .AddSingleton<IOwnerChangePublisher>(new NoChanges());
-        var root = builder.Services.BuildServiceProvider();
-        var services = root.CreateScope().ServiceProvider;
-        var user = new TestUser();
-        var context = new Context(user, services);
-        await services.GetRequiredService<IFeatureChain<IUserFeatureContext>>().AddFeaturesAsync(context, default);
         var cameras = new SavedCameras();
         var providers = new Choices();
+        var user = await host.OpenUserAsync(seed: features => features.Set<IUserProviders>(providers));
         user.Features.Set<ITrafficCameras>(cameras);
-        user.Features.Set<IUserProviders>(providers);
-        return new(services, user, cameras, providers, context.Watched);
+        return new(user, cameras, providers);
     }
 
-    private sealed record TestTraffic(IServiceProvider Services, TestUser User, SavedCameras Cameras, Choices Providers,
-        IReadOnlyList<ChangeTopic> Watched)
+    private sealed record TestTraffic(TayOsTestHost.OpenedUser User, SavedCameras Cameras, Choices Providers)
     {
-        public AgentToolRegistration Registration => Services.GetRequiredKeyedService<AgentToolRegistration>(Tool);
-        public IAgentToolHandlerResolver Handlers => Services.GetRequiredService<IAgentToolHandlerResolver>();
+        public AgentToolRegistration Registration => User.Services.GetRequiredKeyedService<AgentToolRegistration>(Tool);
+        public IAgentToolHandlerResolver Handlers => User.Services.GetRequiredService<IAgentToolHandlerResolver>();
 
         public AgentToolScopeProvider Scope() => User.GetAgentToolScope(Registration.ResourceType)
             ?? throw new InvalidOperationException("The Traffic owner link didn't set the scope.");
@@ -298,23 +470,5 @@ public sealed class TrafficAgentToolTests
             Task.FromResult<IReadOnlyList<IntegrationProviderChoice>>([new(Cameras, Enabled)]);
         public Task<bool> IsEnabledAsync(string providerId, CancellationToken ct) => Task.FromResult(Enabled && providerId == Cameras.Id);
         public Task SetEnabledAsync(string providerId, bool enabled, CancellationToken ct) => throw new NotSupportedException();
-    }
-
-    private sealed class TestUser : ITayOsUser
-    {
-        public Guid Id { get; } = Guid.NewGuid();
-        public IFeatureCollection Features { get; } = new FeatureCollection();
-        public IChangeToken ChangeToken => NullChangeToken.Singleton;
-    }
-
-    private sealed class NoChanges : IOwnerChangePublisher
-    {
-        public void Publish(Guid ownerId, ChangeTopic topic) { }
-    }
-
-    private sealed record Context(ITayOsUser Host, IServiceProvider Services) : IUserFeatureContext
-    {
-        public List<ChangeTopic> Watched { get; } = [];
-        public void Watch(ChangeTopic topic) => Watched.Add(topic);
     }
 }

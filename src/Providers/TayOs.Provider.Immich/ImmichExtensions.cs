@@ -21,7 +21,7 @@ public static class ImmichExtensions
                 .AddCredentialAccountProvider<ImmichAccountProvider, ImmichAccountRow>(kind, ImmichAccountProvider.Fields,
                     description: "Connect an Immich server with a read-only API key.", capabilities: [])
                 .AddCredentialAccountAccess(kind.Id, PhotosAccountAccess.ReadId, typeof(IPhotosReadFeature),
-                    typeof(IPhotoMemoriesFeature), typeof(IAccountImageFeature))
+                    typeof(IPhotoMemoriesFeature), typeof(IPhotoLibraryFeature), typeof(IAccountImageFeature))
                 .AddFeatureProvider<IAccountFeatureContext, ImmichAccountFeatures>();
         }
     }

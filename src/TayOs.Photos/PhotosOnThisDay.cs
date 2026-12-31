@@ -19,6 +19,7 @@ internal sealed class PhotosUserLink : IFeatureProvider<IUserFeatureContext>
         var store = services.GetService<IPhotoMemoryStore>()
             ?? services.GetRequiredService<Func<ITayOsUser, IPhotoMemoryStore>>()(user);
         user.Features.Set(new UserPhotos(store));
+        user.Features.Set<IUserPhotoLibrary>(new UserPhotoLibrary(user, store, services.GetService<ISharedCache>()));
         return next();
     }
 }

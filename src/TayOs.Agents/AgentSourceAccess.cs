@@ -23,8 +23,14 @@ internal sealed class AgentSourceAccess : IAgentSourceAccess
             return null;
         }
         var grant = await scope.ResolveResourceAsync(user.Id, AgentTargetValues.Value(target), ct);
-        return grant is not null && grant.Resource.GetType() == scope.ResourceType
-            && (usesNamedTarget ? grant.Revision != Guid.Empty : grant.Resource == expected) ? grant : null;
+        if (grant is null || grant.Resource.GetType() != scope.ResourceType
+            || !(usesNamedTarget ? grant.Revision != Guid.Empty : grant.Resource == expected))
+        {
+            return null;
+        }
+        // A display-only account never reaches the model, whichever scope resolved it.
+        return grant.Resource is not IAccountSourceResource source
+            || (await user.ReadAccountAsync(source.AccountAlias, ct))?.DataUse.AllowsSelectedUse == true ? grant : null;
     }
 }
 

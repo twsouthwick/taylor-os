@@ -18,6 +18,7 @@ using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Messages;
 using TayOs.Components.Panes.News;
 using TayOs.Components.Panes.Onboarding;
+using TayOs.Components.Panes.Photos;
 using TayOs.Components.Panes.Ski;
 using TayOs.Components.Panes.Tasks;
 using TayOs.Components.Panes.Today;
@@ -29,6 +30,7 @@ using TayOs.Home;
 using TayOs.Media;
 using TayOs.Models;
 using TayOs.Mountains;
+using TayOs.Photos;
 using TayOs.Plugins;
 using TayOs.Services;
 using TayOs.Services.Agents;
@@ -199,6 +201,30 @@ public sealed class PaneViewRegistrationTests
         Assert.Equal(media ? 1 : 0, panes.Count(id => id == MediaPaneView.PaneId));
         Assert.Equal(media, scope.ServiceProvider.GetRequiredService<PaneViewManager>().TodayControls()
             .Any(control => control.Id == "media-today"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ThePhotosPaneFollowsThePhotosModuleAndComesAfterMedia(bool photos)
+    {
+        // Arrange
+        var builder = Host.CreateEmptyApplicationBuilder(null);
+        builder.Services.AddLogging();
+        AddJob(builder.Services, HomeJobKinds.Refresh);
+        builder.TayOs.AddMedia();
+        if (photos) builder.TayOs.AddPhotos();
+
+        // Act
+        builder.Services.AddPaneViews();
+
+        // Assert
+        using var provider = builder.Services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var panes = scope.ServiceProvider.GetServices<IPaneView>().Select(pane => pane.Id).ToArray();
+        var afterMedia = panes.SkipWhile(id => id != MediaPaneView.PaneId).Skip(1).FirstOrDefault();
+        Assert.Equal(photos, afterMedia == PhotosPaneView.PaneId);
+        Assert.Equal(photos ? 1 : 0, panes.Count(id => id == PhotosPaneView.PaneId));
     }
 
     [Theory]

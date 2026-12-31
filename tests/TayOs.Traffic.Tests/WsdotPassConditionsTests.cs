@@ -3,7 +3,6 @@ using System.Net;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Primitives;
 using Microsoft.Extensions.Time.Testing;
 using TayOs.Mountains;
@@ -23,11 +22,15 @@ public sealed class WsdotPassConditionsTests
     [Fact]
     public async Task JoinsReportsByIdAndKeepsTheThreeNearestWithinSixtyKilometres()
     {
-        using var services = Services(new Feed());
-        var user = new User(true, true);
-        var feature = await BindAsync(services, user, new(47.50));
+        // Arrange
+        var feed = new Feed();
+        await using var host = Build(feed);
+        var feature = await BindAsync(host.Services, new User(true, true), new(47.50));
 
+        // Act
         var passes = (await feature!.ReadAsync(default))!.Passes;
+
+        // Assert
         Assert.Equal(["First Pass", "Second Pass", "Third Pass"], passes.Select(pass => pass.Name));
         var first = passes[0];
         Assert.InRange(first.Distance, 1.11, 1.12);
@@ -42,78 +45,225 @@ public sealed class WsdotPassConditionsTests
         Assert.Equal(PassRestrictionKind.Closed, passes[1].Restrictions[0].Kind);
         Assert.Null(passes[1].Temperature);
         Assert.Equal(TimeSpan.FromHours(-8), passes[1].Updated.Offset);
-
-        var southern = await BindAsync(services, user, new(47.29));
-        Assert.Equal(["First Pass", "Second Pass"], (await southern!.ReadAsync(default))!.Passes.Select(pass => pass.Name));
-        Assert.Null(await BindAsync(services, user, new(40)));
-    }
-
-    [Theory]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    public async Task RequiresPassOptInAndHonorsTheWsdotGate(bool wsdot, bool optedIn)
-    {
-        var feed = new Feed();
-        using var services = Services(feed);
-        var providers = services.GetServices<IntegrationProvider>().ToDictionary(provider => provider.Id);
-        Assert.True(providers[PassProvider].RequiresSetup);
-        Assert.False(providers["wsdot"].RequiresSetup);
-        var feature = await BindAsync(services, new User(wsdot, optedIn), new(47.50));
-        Assert.Equal([PassProvider], (await feature!.ReadAsync(default))!.SetupServiceIds);
-        Assert.Empty(feed.Requests);
+        Assert.Equal(
+            ["https://wsdot.wa.gov/traffic/api/MountainPassConditions/rss.aspx", "https://wsdot.wa.gov/traffic/api/MountainPassConditions/kml.aspx"],
+            feed.Requests.Select(uri => uri.AbsoluteUri));
     }
 
     [Fact]
-    public async Task SharesSuccessfulAndFailedRefreshesAndKeepsLastGoodData()
+    public async Task ExcludesPassesBeyondSixtyKilometres()
     {
+        // Arrange
+        await using var host = Build(new Feed());
+        var feature = await BindAsync(host.Services, new User(true, true), new(47.29));
+
+        // Act
+        var report = await feature!.ReadAsync(default);
+
+        // Assert
+        Assert.Equal(["First Pass", "Second Pass"], report!.Passes.Select(pass => pass.Name));
+    }
+
+    [Fact]
+    public async Task DoesNotBindPassConditionsOutsideTheSupportedRegion()
+    {
+        // Arrange
+        await using var host = Build(new Feed());
+        var user = new User(true, true);
+
+        // Act
+        var feature = await BindAsync(host.Services, user, new(40));
+
+        // Assert
+        Assert.Null(feature);
+    }
+
+    [Fact]
+    public async Task PassConditionsRequireSetupButWsdotDoesNot()
+    {
+        // Arrange
+        await using var host = Build(new Feed());
+
+        // Act
+        var providers = host.Services.GetServices<IntegrationProvider>().ToDictionary(provider => provider.Id);
+
+        // Assert
+        Assert.True(providers[PassProvider].RequiresSetup);
+        Assert.False(providers["wsdot"].RequiresSetup);
+    }
+
+    [Theory]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, true)]
+    public async Task RequiresPassOptInAndHonorsTheWsdotGate(bool wsdot, bool optedIn, bool hasStaleData)
+    {
+        // Arrange
         var feed = new Feed();
         var clock = new FakeTimeProvider();
-        using var services = Services(feed, clock);
-        var first = (await BindAsync(services, new User(true, true), new(47.50)))!;
-        var second = (await BindAsync(services, new User(true, true), new(47.50)))!;
-        Assert.All(await Task.WhenAll(first.ReadAsync(default), second.ReadAsync(default)),
-            result => Assert.All(result!.Passes, pass => Assert.False(pass.IsStale)));
-        Assert.Equal(2, feed.Requests.Count);
+        await using var host = Build(feed, clock);
+        if (hasStaleData)
+        {
+            var enabled = (await BindAsync(host.Services, new User(true, true), new(47.50)))!;
+            await enabled.ReadAsync(default);
+            feed.Status = HttpStatusCode.ServiceUnavailable;
+            clock.Advance(TimeSpan.FromMinutes(10));
+            await enabled.ReadAsync(default);
+        }
+        var feature = await BindAsync(host.Services, new User(wsdot, optedIn), new(47.50));
 
+        // Act
+        var report = await feature!.ReadAsync(default);
+
+        // Assert
+        Assert.Equal([PassProvider], report!.SetupServiceIds);
+        Assert.Empty(report.Passes);
+        Assert.Equal(hasStaleData ? 4 : 0, feed.Requests.Count);
+    }
+
+    [Fact]
+    public async Task OwnersShareTheSuccessfulRefreshUntilItExpires()
+    {
+        // Arrange
+        var feed = new Feed();
+        var clock = new FakeTimeProvider();
+        await using var host = Build(feed, clock);
+        var first = (await BindAsync(host.Services, new User(true, true), new(47.50)))!;
+        var second = (await BindAsync(host.Services, new User(true, true), new(47.50)))!;
+        var initial = (await first.ReadAsync(default))!.Passes;
         feed.Status = HttpStatusCode.ServiceUnavailable;
         clock.Advance(TimeSpan.FromMinutes(10) - TimeSpan.FromSeconds(1));
-        Assert.False((await second.ReadAsync(default))!.Passes[0].IsStale);
-        Assert.Equal(2, feed.Requests.Count);
 
-        clock.Advance(TimeSpan.FromSeconds(1));
-        Assert.All((await second.ReadAsync(default))!.Passes, pass => Assert.True(pass.IsStale));
+        // Act
+        var report = await second.ReadAsync(default);
+
+        // Assert
+        Assert.Equal(initial, report!.Passes);
+        Assert.All(report.Passes, pass => Assert.False(pass.IsStale));
+        Assert.Equal(2, feed.Requests.Count);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OwnersKeepLastGoodDataAfterAFailedRefresh(bool alreadyFailed)
+    {
+        // Arrange
+        var feed = new Feed();
+        var clock = new FakeTimeProvider();
+        await using var host = Build(feed, clock);
+        var first = (await BindAsync(host.Services, new User(true, true), new(47.50)))!;
+        var second = (await BindAsync(host.Services, new User(true, true), new(47.50)))!;
+        var initial = (await first.ReadAsync(default))!.Passes;
+        feed.Status = HttpStatusCode.ServiceUnavailable;
+        clock.Advance(TimeSpan.FromMinutes(10));
+        if (alreadyFailed)
+            await first.ReadAsync(default);
+
+        // Act
+        var report = await second.ReadAsync(default);
+
+        // Assert
+        Assert.Equal(initial.Select(pass => pass with { IsStale = true }), report!.Passes);
         Assert.Equal(4, feed.Requests.Count);
-        var off = (await BindAsync(services, new User(true, false), new(47.50)))!;
-        Assert.Equal([PassProvider], (await off.ReadAsync(default))!.SetupServiceIds);
-        Assert.True((await first.ReadAsync(default))!.Passes[0].IsStale);
-        Assert.Equal(4, feed.Requests.Count);
+    }
+
+    [Fact]
+    public async Task ASuccessfulRefreshClearsStaleDataWhenTheRetryIntervalElapses()
+    {
+        // Arrange
+        var feed = new Feed();
+        var clock = new FakeTimeProvider();
+        await using var host = Build(feed, clock);
+        var first = (await BindAsync(host.Services, new User(true, true), new(47.50)))!;
+        var second = (await BindAsync(host.Services, new User(true, true), new(47.50)))!;
+        await first.ReadAsync(default);
+        feed.Status = HttpStatusCode.ServiceUnavailable;
+        clock.Advance(TimeSpan.FromMinutes(10));
+        await first.ReadAsync(default);
 
         feed.Status = HttpStatusCode.OK;
         clock.Advance(TimeSpan.FromMinutes(10));
-        Assert.False((await second.ReadAsync(default))!.Passes[0].IsStale);
+
+        // Act
+        var report = await second.ReadAsync(default);
+
+        // Assert
+        Assert.Equal(3, report!.Passes.Count);
+        Assert.All(report.Passes, pass => Assert.False(pass.IsStale));
         Assert.Equal(6, feed.Requests.Count);
+    }
+
+    [Fact]
+    public async Task AnOwnerLeavingDoesNotCancelAnotherOwnersStalledRead()
+    {
+        // Arrange
+        var feed = new Feed { Stall = true };
+        var clock = new FakeTimeProvider();
+        await using var host = Build(feed, clock);
+        using var firstScreen = new CancellationTokenSource();
+        var first = (await BindAsync(host.Services, new User(true, true), new(47.50)))!;
+        var second = (await BindAsync(host.Services, new User(true, true), new(47.50)))!;
+        var firstRead = first.ReadAsync(firstScreen.Token);
+        var secondRead = second.ReadAsync(default);
+
+        // Act
+        firstScreen.Cancel();
+
+        // Assert
+        try
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => firstRead.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.False(secondRead.IsCompleted);
+            Assert.Equal(2, feed.Requests.Count);
+        }
+        finally
+        {
+            clock.Advance(TimeSpan.FromSeconds(15));
+            await secondRead.WaitAsync(TimeSpan.FromSeconds(5));
+        }
     }
 
     [Fact]
     public async Task AStalledResponseSharesOneDeadlineEvenWhenAnOwnerLeaves()
     {
+        // Arrange
         var feed = new Feed { Stall = true };
         var clock = new FakeTimeProvider();
-        using var services = Services(feed, clock);
+        await using var host = Build(feed, clock);
         using var firstScreen = new CancellationTokenSource();
-        var first = (await BindAsync(services, new User(true, true), new(47.50)))!;
-        var second = (await BindAsync(services, new User(true, true), new(47.50)))!;
-
+        var first = (await BindAsync(host.Services, new User(true, true), new(47.50)))!;
+        var second = (await BindAsync(host.Services, new User(true, true), new(47.50)))!;
         var firstRead = first.ReadAsync(firstScreen.Token);
         var secondRead = second.ReadAsync(default);
-        Assert.Equal(2, feed.Requests.Count);
         firstScreen.Cancel();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => firstRead);
-        Assert.False(secondRead.IsCompleted);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => firstRead.WaitAsync(TimeSpan.FromSeconds(5)));
 
+        // Act
         clock.Advance(TimeSpan.FromSeconds(15));
+
+        // Assert
         Assert.Null(await secondRead.WaitAsync(TimeSpan.FromSeconds(5)));
-        Assert.Null(await second.ReadAsync(default));
+        Assert.Equal(2, feed.Requests.Count);
+    }
+
+    [Fact]
+    public async Task AReadDoesNotRetryImmediatelyAfterTheSharedDeadline()
+    {
+        // Arrange
+        var feed = new Feed { Stall = true };
+        var clock = new FakeTimeProvider();
+        await using var host = Build(feed, clock);
+        var feature = (await BindAsync(host.Services, new User(true, true), new(47.50)))!;
+        var pending = feature.ReadAsync(default);
+        clock.Advance(TimeSpan.FromSeconds(15));
+        await pending.WaitAsync(TimeSpan.FromSeconds(5));
+
+        // Act
+        var report = await feature.ReadAsync(default).WaitAsync(TimeSpan.FromSeconds(5));
+
+        // Assert
+        Assert.Null(report);
         Assert.Equal(2, feed.Requests.Count);
     }
 
@@ -122,14 +272,20 @@ public sealed class WsdotPassConditionsTests
     [InlineData(false)]
     public async Task RejectsDtdsAndOversizedFeeds(bool dtd)
     {
+        // Arrange
         var feed = new Feed
         {
             Rss = dtd ? "<!DOCTYPE rss [<!ENTITY x 'test'>]><rss><channel>&x;</channel></rss>" :
                 Fixture("pass-conditions.xml") + new string(' ', 128 * 1024),
         };
-        using var services = Services(feed);
-        var feature = await BindAsync(services, new User(true, true), new(47.50));
-        Assert.Null(await feature!.ReadAsync(default));
+        await using var host = Build(feed);
+        var feature = await BindAsync(host.Services, new User(true, true), new(47.50));
+
+        // Act
+        var report = await feature!.ReadAsync(default);
+
+        // Assert
+        Assert.Null(report);
     }
 
     private static async Task<IPassConditionsFeature?> BindAsync(IServiceProvider services, ITayOsUser user, Resort resort)
@@ -139,13 +295,10 @@ public sealed class WsdotPassConditionsTests
         return resort.Features.Get<IPassConditionsFeature>();
     }
 
-    private static ServiceProvider Services(Feed feed, TimeProvider? clock = null)
-    {
-        var host = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
-        host.TayOs.AddWsdot();
-        host.Services.AddLogging().AddSingleton<IHttpClientFactory>(feed).AddSingleton(clock ?? TimeProvider.System);
-        return host.Services.BuildServiceProvider();
-    }
+    private static TayOsTestHost Build(Feed feed, TimeProvider? clock = null) => new TayOsTestHost()
+        .With<IHttpClientFactory>(feed)
+        .With(clock ?? TimeProvider.System)
+        .Configure(builder => builder.AddWsdot());
 
     private static string Fixture(string name) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", name));
 
@@ -162,8 +315,6 @@ public sealed class WsdotPassConditionsTests
         {
             var uri = request.RequestUri!;
             feed.Requests.Enqueue(uri);
-            Assert.Equal("wsdot.wa.gov", uri.Host);
-            Assert.Contains("/traffic/api/MountainPassConditions/", uri.AbsolutePath);
             if (feed.Stall)
                 await Task.Delay(Timeout.InfiniteTimeSpan, ct);
             return new HttpResponseMessage(feed.Status)

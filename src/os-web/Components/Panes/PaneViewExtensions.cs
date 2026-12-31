@@ -5,6 +5,7 @@ using TayOs.Components.Panes.Calendar;
 using TayOs.Components.Panes.Home;
 using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Media;
+using TayOs.Components.Panes.Photos;
 using TayOs.Components.Panes.Messages;
 using TayOs.Components.Panes.News;
 using TayOs.Components.Panes.Onboarding;
@@ -34,6 +35,7 @@ internal static class PaneViewExtensions
         .AddFeatureProvider<IUserFeatureContext, TasksPaneInputs.Link>(PaneBindingOrder)
         .AddFeatureProvider<IUserFeatureContext, HomePaneInputs.Link>(PaneBindingOrder)
         .AddFeatureProvider<IUserFeatureContext, MediaPaneInputs.Link>(PaneBindingOrder)
+        .AddFeatureProvider<IUserFeatureContext, PhotosPaneInputs.Link>(PaneBindingOrder)
         .AddFeatureProvider<IUserFeatureContext, MailPaneInputs.Link>(PaneBindingOrder)
         .AddFeatureProvider<IUserFeatureContext, MessagesPaneInputs.Link>(PaneBindingOrder)
         .AddFeatureProvider<IUserFeatureContext, NewsPaneInputs.Link>(PaneBindingOrder)
@@ -61,6 +63,7 @@ internal static class PaneViewExtensions
             .AddTasksPaneInputs()
             .AddHomePaneInputs()
             .AddMediaPaneInputs()
+            .AddPhotosPaneInputs()
             .AddMailPaneInputs()
             .AddNewsPaneInputs()
             .AddMessagesPaneInputs()

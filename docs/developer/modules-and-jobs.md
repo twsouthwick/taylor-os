@@ -326,6 +326,23 @@ The handlers read only the bound place or camera through the user's provider-neu
 reader whose provider ID matches the camera's source. The snapshot tool never returns image URLs and doesn't describe
 road conditions itself. None of these tools is added to existing agents or Daily Briefing.
 
+### Data-use policy and sensitive items
+
+A provider declares whether its accounts' data may reach the model with
+`tayOs.AddAccountDataUse(kind.Id, new AccountDataUse(model, maxCacheAge))`. The host binds that `AccountDataUse`
+on every account of the kind after all provider links, so a link can't change it; read it with `account.DataUse`.
+An account whose provider declares nothing is `AccountDataUse.Unrestricted`.
+
+- `ModelUse.Never` accounts are display-only. The shared account scope doesn't list them, and the runner denies an
+  approval or read from any scope whose resource implements `IAccountSourceResource` (`AgentAccountResource`,
+  `AgentAccountResource<TFeature>`, `AgentCalendarResource`). Implement it on a module resource that reads one account.
+- `ModelUse.OnlyWhenSelected` accounts reach the model only through sources the owner selects for a run, including a
+  schedule's saved, approved selection. Automatic summaries check `AccountDataUse.AllowsAutomaticUse` first.
+- Mark an item that must never reach the model, such as presence or health detail, as sensitive. Set
+  `Sensitive = true` on a briefing's `AgentReadItem`, and implement `IModelSafeResult<TResult>` on a tool result whose
+  items can be sensitive. The host drops them before the result is validated, sent to the model, recorded in the
+  Copilot session or cited in the run's sources.
+
 ### Image results
 
 A tool that can show the model an image registers with `builder.AddAgentImageTool<THandler, TResource, TArguments,

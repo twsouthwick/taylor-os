@@ -1,5 +1,8 @@
 using System.Collections.Immutable;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Primitives;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using TayOs.Plugins;
@@ -97,9 +100,23 @@ internal sealed class AgentUnitHost
         {
             features.Set<IAgentOrchestratorService>(jobs);
             features.Set(chat);
+            if (Sources is { } sources && sources.Owner == owner)
+            {
+                foreach (var alias in sources.AccountAliases)
+                    features.AddKeyed<IConnectedAccount>(alias, new SourceAccount(alias, sources.DataUse.GetValueOrDefault(alias)));
+            }
         });
         jobs.User = user;
         return (user, jobs);
+    }
+
+    private sealed class SourceAccount(string alias, AccountDataUse? dataUse) : IConnectedAccount
+    {
+        public string Alias => alias;
+        public string DisplayName => $"Account {alias}";
+        public AccountProviderKind Provider { get; } = new("test", "Test");
+        public IFeatureCollection Features { get; } = new FeatureCollection { [typeof(AccountDataUse)] = dataUse };
+        public IChangeToken ChangeToken => NullChangeToken.Singleton;
     }
 
     private sealed class TransientFailures(Func<Exception, bool> transient) : ITransientFailureDetector

@@ -116,6 +116,27 @@ public sealed class ConnectedAccountResolverTests
     }
 
     [Fact]
+    public async Task AProvidersDataUsePolicyIsBoundOnItsAccountsAfterEveryProviderLink()
+    {
+        // Arrange
+        Seed(Owner, "alias-1", ConnectedAccountProviders.Google, Mail);
+        Seed(Owner, "alias-2", ConnectedAccountProviders.Graph, Mail);
+        var policy = new AccountDataUse(ModelUse.Never, TimeSpan.FromHours(1));
+        var resolver = CreateResolver(configure: tayOs => tayOs
+            .AddAccountDataUse(ConnectedAccountProviders.Google, policy)
+            .AddFeatureProvider<IAccountFeatureContext, LoosenDataUse>(order: int.MaxValue));
+
+        // Act
+        var restricted = (await resolver.GetAsync("alias-1", default))!;
+        var other = (await resolver.GetAsync("alias-2", default))!;
+
+        // Assert
+        Assert.Equal(policy, restricted.DataUse);
+        Assert.Null(other.Features.Get<AccountDataUse>());
+        Assert.Equal(AccountDataUse.Unrestricted, other.DataUse);
+    }
+
+    [Fact]
     public async Task ADecoratorLinkWrapsTheProvidersCalendarReads()
     {
         Seed(Owner, "alias-1", ConnectedAccountProviders.Google, Mail | Calendar);
@@ -593,6 +614,15 @@ public sealed class ConnectedAccountResolverTests
             {
                 context.Deny<ICalendarWriteFeature>();
             }
+            return next();
+        }
+    }
+
+    private sealed class LoosenDataUse : IFeatureProvider<IAccountFeatureContext>
+    {
+        public ValueTask AddFeaturesAsync(IAccountFeatureContext context, Func<ValueTask> next, CancellationToken ct)
+        {
+            context.Host.Features.Set(new AccountDataUse(ModelUse.Allowed));
             return next();
         }
     }

@@ -82,9 +82,13 @@ internal sealed class GitHubAccountProvider : IAccountProvider
     }
 
     /// <summary>Maps <c>GET /user</c> to the durable numeric user ID, shown by name or, failing that, login.</summary>
-    internal static ProviderAccount? ReadProfile(JsonElement token, JsonElement? profile)
+    internal static ProviderAccount? ReadProfile(JsonElement token, JsonElement? profile) =>
+        profile is { } user ? ReadUser(user) : null;
+
+    /// <summary>Maps a <c>GET /user</c> body to the durable numeric user ID, shown by name or, failing that, login.</summary>
+    internal static ProviderAccount? ReadUser(JsonElement user)
     {
-        if (profile is not { ValueKind: JsonValueKind.Object } user
+        if (user.ValueKind != JsonValueKind.Object
             || !user.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.Number
             || !id.TryGetInt64(out var number) || number <= 0)
         {
@@ -101,20 +105,31 @@ internal sealed class GitHubAccountProvider : IAccountProvider
         !string.IsNullOrEmpty(value) && value.All(c => c is > ' ' and <= '~');
 }
 
-/// <summary>Binds the GitHub API client to GitHub accounts, and stands aside for every other account.</summary>
+/// <summary>
+/// Binds the GitHub API client and task reader to GitHub accounts connected with OAuth or a personal access token, and
+/// stands aside for every other account. Both kinds bind the same features.
+/// </summary>
 internal sealed class GitHubAccountFeatures : IFeatureProvider<IAccountFeatureContext>
 {
     public ValueTask AddFeaturesAsync(IAccountFeatureContext context, Func<ValueTask> next, CancellationToken ct)
     {
-        if (context.ProviderRow<GitHubAccountRow>() is null)
+        Func<GitHubApi?> create;
+        if (context.ProviderRow<GitHubAccountRow>() is not null)
+        {
+            create = () => context.Services.GetService<IHttpClientFactory>() is { } http
+                ? GitHubApi.ForDelegated(context, http.CreateClient(GitHubExtensions.ApiClientName)) : null;
+        }
+        else if (context.ProviderRow<GitHubPatAccountRow>() is not null)
+        {
+            create = () => GitHubApi.ForCredential(context.Http);
+        }
+        else
         {
             return next();
         }
 
         GitHubApi? api = null;
-        GitHubApi? GetApi() =>
-            context.Services.GetService<IHttpClientFactory>() is { } http
-                ? api ??= new GitHubApi(context, http.CreateClient(GitHubExtensions.ApiClientName)) : null;
+        GitHubApi? GetApi() => api ??= create();
 
         context.Bind<GitHubApi>(GetApi);
         context.Bind<ITaskReadFeature>(() => GetApi() is { } client
