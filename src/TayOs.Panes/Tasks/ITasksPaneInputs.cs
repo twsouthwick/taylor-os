@@ -23,7 +23,10 @@ public sealed record TaskItemListData(string Title, IReadOnlyList<TaskItemRow> R
     IReadOnlyList<PaneButton> HeaderActions, EventCallback<TaskKey> Open);
 
 public sealed record TaskNotesData(string Title, string Source, string? Notes, PaneStatus Status,
-    PaneButton? Action = null, PaneButton? Edit = null);
+    PaneButton? Action = null, PaneButton? Edit = null)
+{
+    public Uri? Link { get; init; }
+}
 
 public sealed record TaskEditorData(string Title, string Source, TaskDraft Draft, TimeZoneInfo Zone, bool Busy,
     bool SaveDisabled, bool Unconfirmed, EventCallback<TaskDraft> Change, EventCallback Save, EventCallback Close);

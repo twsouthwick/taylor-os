@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using TayOs.Plugins;
+using TayOs.Tasks;
 
 namespace TayOs.Provider.GitHub;
 
@@ -110,9 +111,15 @@ internal sealed class GitHubAccountFeatures : IFeatureProvider<IAccountFeatureCo
             return next();
         }
 
-        context.Bind<GitHubApi>(() =>
+        GitHubApi? api = null;
+        GitHubApi? GetApi() =>
             context.Services.GetService<IHttpClientFactory>() is { } http
-                ? new GitHubApi(context, http.CreateClient(GitHubExtensions.ApiClientName)) : null);
+                ? api ??= new GitHubApi(context, http.CreateClient(GitHubExtensions.ApiClientName)) : null;
+
+        context.Bind<GitHubApi>(GetApi);
+        context.Bind<ITaskReadFeature>(() => GetApi() is { } client
+            ? new GitHubTaskReader(client, context.Host.Alias, context.Access.Contains(GitHubAccountProvider.PrivateRepositoriesAccessId))
+            : null);
         return next();
     }
 }

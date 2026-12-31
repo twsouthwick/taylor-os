@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using TayOs.Plugins;
+using TayOs.Tasks;
 using Xunit;
 
 namespace TayOs.Provider.GitHub.Tests;
@@ -89,11 +90,13 @@ public sealed class GitHubAccountProviderTests
             .ToDictionary(request => request.Access);
         Assert.Equal(["read:user"], requests["github.activity"].Scopes);
         Assert.Equal(["notifications"], requests[NotificationsAccountAccess.ReadId].Scopes);
+        Assert.Equal(["read:user"], requests[TasksAccountAccess.ReadId].Scopes);
         Assert.Equal(["repo"], requests["github.private-repos"].Scopes);
-        Assert.Equal(3, requests.Count);
-        Assert.Equal([false, false, true], new[] { "github.activity", NotificationsAccountAccess.ReadId, "github.private-repos" }
+        Assert.Equal(4, requests.Count);
+        Assert.Equal([false, false, false, true], new[]
+            { "github.activity", NotificationsAccountAccess.ReadId, TasksAccountAccess.ReadId, "github.private-repos" }
             .Select(id => requests[id].IncludesWriteAccess));
-        Assert.All(requests.Values, request => Assert.Equal("GitHubApi", Assert.Single(request.Features).Name));
+        Assert.Equal(typeof(ITaskReadFeature), Assert.Single(requests[TasksAccountAccess.ReadId].Features));
         Assert.True(options.Area("github.activity")!.SelectedByDefault);
         Assert.True(options.Area(NotificationsAccountAccess.ReadId)!.SelectedByDefault);
         Assert.False(options.Area("github.private-repos")!.SelectedByDefault);
