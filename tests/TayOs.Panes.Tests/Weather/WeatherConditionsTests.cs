@@ -17,9 +17,13 @@ public sealed class WeatherConditionsTests
     [Fact]
     public async Task LeadsWithTheSkyAndALargeTemperatureThenLabelledSecondaryFacts()
     {
+        // Arrange
         await using var context = new BunitContext();
+
+        // Act
         var card = Render(context, new("Home", Full, false) { TimeZone = WeatherFakes.Pacific, Today = Today });
 
+        // Assert
         var hero = card.Find(".weather-conditions__hero");
         Assert.Equal("Rain", hero.QuerySelector(".weather-conditions__sky .weather-condition > span")!.TextContent);
         Assert.Equal("true", hero.QuerySelector(".weather-conditions__sky svg")!.GetAttribute("aria-hidden"));
@@ -34,36 +38,58 @@ public sealed class WeatherConditionsTests
     [Fact]
     public async Task AMissingConditionShowsAsUnavailable()
     {
+        // Arrange
         await using var context = new BunitContext();
+
+        // Act
         var card = Render(context, new("Home", Full with { Condition = null, IsDay = null }, false) { Today = Today });
 
+        // Assert
         Assert.Equal("Condition unavailable", card.Find(".weather-conditions__sky .weather-condition > span").TextContent);
         Assert.Equal("10 °C", card.Find(".weather-conditions__now dd").TextContent);
     }
 
     [Fact]
-    public async Task MissingReadingsShowAsUnavailableInPlaceAndHighLowWaitForTheForecast()
+    public async Task MissingReadingsShowAsUnavailableInPlace()
     {
+        // Arrange
         await using var context = new BunitContext();
         var missing = new CurrentWeather(WeatherFakes.Now, null, null, null, null, null) { Condition = WeatherCondition.Cloudy };
+
+        // Act
         var card = Render(context, new("Home", missing, false) { Today = Today with { High = null } });
 
+        // Assert
         Assert.Equal([("Temperature", "Unavailable"), ("Feels like", "Unavailable"), ("High", "Unavailable"), ("Low", "4 °C")],
             Readings(card.Find(".weather-conditions__hero")));
         Assert.Contains("weather-conditions__now--unavailable", card.Find(".weather-conditions__now").ClassName);
         Assert.Equal([("Wind", "Unavailable"), ("Humidity", "Unavailable"), ("Precipitation", "Unavailable")],
             Readings(card.Find(".weather-conditions__facts")));
+    }
 
-        card = Render(context, new("Home", Full, false));
+    [Fact]
+    public async Task HighAndLowWaitForTheForecast()
+    {
+        // Arrange
+        await using var context = new BunitContext();
+
+        // Act
+        var card = Render(context, new("Home", Full, false));
+
+        // Assert
         Assert.Equal(["Temperature", "Feels like"], Readings(card.Find(".weather-conditions__hero")).Select(r => r.Label));
     }
 
     [Fact]
     public async Task AStaleReadingKeepsItsAsOfTimeAndStaleMarker()
     {
+        // Arrange
         await using var context = new BunitContext();
+
+        // Act
         var card = Render(context, new("Home", Full, true) { TimeZone = WeatherFakes.Pacific, Today = Today });
 
+        // Assert
         var source = card.Find(".weather-conditions__source");
         Assert.Contains("As of 07:15", source.TextContent);
         Assert.Equal(Full.ModelTime.ToString("O"), source.QuerySelector("time")!.GetAttribute("datetime"));
@@ -74,9 +100,13 @@ public sealed class WeatherConditionsTests
     [Fact]
     public async Task ShowsHighAndLowInTheOwnersUnit()
     {
+        // Arrange
         await using var context = new BunitContext();
+
+        // Act
         var card = Render(context, new("Home", Full, false) { Unit = TemperatureUnit.Fahrenheit, Today = Today });
 
+        // Assert
         Assert.Equal(["50 °F", "45.3 °F", "54 °F", "39 °F"], Readings(card.Find(".weather-conditions__hero")).Select(r => r.Value));
     }
 

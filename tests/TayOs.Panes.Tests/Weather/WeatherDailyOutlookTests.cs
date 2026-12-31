@@ -27,9 +27,13 @@ public sealed class WeatherDailyOutlookTests
     [Fact]
     public async Task ShowsEachDayAsARowWithEveryValueInReadingOrder()
     {
+        // Arrange
         await using var context = new BunitContext();
+
+        // Act
         var outlook = Render(context, Week.Reverse().ToArray());
 
+        // Assert
         var rows = DayRows(outlook.Find(".weather-daily"));
         Assert.Equal(7, rows.Length);
         Assert.Equal(["Today, Tue 22 Dec", "Rain", "Precipitation chance 60 %", "Low 4 °C", "High 12 °C"], rows[0]);
@@ -46,9 +50,13 @@ public sealed class WeatherDailyOutlookTests
     [Fact]
     public async Task BarsShareTheWeeksScaleAndTheirColourFollowsTemperature()
     {
+        // Arrange
         await using var context = new BunitContext();
+
+        // Act
         var outlook = Render(context, Week);
 
+        // Assert
         // The week runs from -3 °C (Thursday's low) to 18 °C (Saturday's high).
         var bars = Bars(outlook);
         Assert.Equal(("33.3%", "71.4%"), (bars[0]["--weather-start"], bars[0]["--weather-end"]));
@@ -59,27 +67,36 @@ public sealed class WeatherDailyOutlookTests
         Assert.Equal("High 18 °C", DayRows(outlook.Find(".weather-daily"))[4][4]);
     }
 
-    [Fact]
-    public async Task EachDayShowsItsWindGustsSunriseAndSunsetInThePlacesTimeAndTheOwnersUnits()
+    [Theory]
+    [InlineData(TemperatureUnit.Celsius, 0, "Wind 10 km/h, gusts 35 km/h", "Sunset 16:30")]
+    [InlineData(TemperatureUnit.Celsius, 1, "Wind 11 km/h, gusts 35 km/h", "Sunset 16:31")]
+    [InlineData(TemperatureUnit.Fahrenheit, 0, "Wind 6 mph, gusts 22 mph", "Sunset 16:30")]
+    public async Task EachDayShowsItsWindGustsSunriseAndSunsetInThePlacesTimeAndTheOwnersUnits(
+        TemperatureUnit unit, int day, string wind, string sunset)
     {
+        // Arrange
         await using var context = new BunitContext();
-        var days = Week.Select((day, index) => day with { WindSpeed = 10 + index, Sunset = day.Sunset!.Value.AddMinutes(index) }).ToArray();
+        var days = Week.Select((forecast, index) => forecast with { WindSpeed = 10 + index, Sunset = forecast.Sunset!.Value.AddMinutes(index) }).ToArray();
 
-        var celsius = Facts(Render(context, days));
-        Assert.Equal(7, celsius.Length);
-        Assert.Equal(["Wind 10 km/h, gusts 35 km/h", "Sunrise 07:30", "Sunset 16:30"], celsius[0]);
-        Assert.Equal(["Wind 11 km/h, gusts 35 km/h", "Sunrise 07:30", "Sunset 16:31"], celsius[1]);
+        // Act
+        var outlook = Render(context, days, unit);
 
-        var fahrenheit = Facts(Render(context, days, TemperatureUnit.Fahrenheit));
-        Assert.Equal(["Wind 6 mph, gusts 22 mph", "Sunrise 07:30", "Sunset 16:30"], fahrenheit[0]);
+        // Assert
+        var facts = Facts(outlook);
+        Assert.Equal(7, facts.Length);
+        Assert.Equal([wind, "Sunrise 07:30", sunset], facts[day]);
     }
 
     [Fact]
     public async Task TheOutlookHasNoSeparateDetailsTable()
     {
+        // Arrange
         await using var context = new BunitContext();
+
+        // Act
         var outlook = Render(context, Week);
 
+        // Assert
         Assert.Empty(outlook.FindAll("details, table, .weather-daily__shared"));
         Assert.DoesNotContain("every day", outlook.Markup);
     }
@@ -87,6 +104,7 @@ public sealed class WeatherDailyOutlookTests
     [Fact]
     public async Task ShowsMissingValuesAsUnavailableAndNoBarWithoutBothTemperatures()
     {
+        // Arrange
         await using var context = new BunitContext();
         DailyForecast[] days =
         [
@@ -94,8 +112,11 @@ public sealed class WeatherDailyOutlookTests
             new(new(2026, 12, 23), 9, 2, 40, 10, 25, null, null) { Condition = WeatherCondition.Cloudy },
             new(new(2026, 12, 24), null, null, null, null, 30, null, Now.AddHours(8.5)),
         ];
+
+        // Act
         var outlook = Render(context, days, today: false);
 
+        // Assert
         var rows = DayRows(outlook.Find(".weather-daily"));
         Assert.Equal(["Tue 22 Dec", "Condition unavailable", "Precipitation chance Unavailable", "Low 4 °C", "High Unavailable"], rows[0]);
         Assert.Equal([[], ["Wind 10 km/h, gusts 25 km/h"], ["Gusts 30 km/h", "Sunset 16:30"]], Facts(outlook));
@@ -111,9 +132,13 @@ public sealed class WeatherDailyOutlookTests
     [Fact]
     public async Task AnEmptyOutlookSaysItIsUnavailable()
     {
+        // Arrange
         await using var context = new BunitContext();
+
+        // Act
         var outlook = Render(context, []);
 
+        // Assert
         Assert.Equal("The 7-day outlook is unavailable.", outlook.Find("[data-state=weather-daily-unavailable]").TextContent);
         Assert.Empty(outlook.FindAll(".weather-daily"));
     }
@@ -121,9 +146,14 @@ public sealed class WeatherDailyOutlookTests
     [Fact]
     public async Task AUniformWeekCentresTheSameShortBarOnEveryDay()
     {
+        // Arrange
         await using var context = new BunitContext();
-        var outlook = Render(context, Week.Select(day => day with { High = 10, Low = 10 }).ToArray(), TemperatureUnit.Fahrenheit);
+        var days = Week.Select(day => day with { High = 10, Low = 10 }).ToArray();
 
+        // Act
+        var outlook = Render(context, days, TemperatureUnit.Fahrenheit);
+
+        // Assert
         Assert.All(Bars(outlook), bar => Assert.Equal(("50%", "50%"), (bar["--weather-start"], bar["--weather-end"])));
         Assert.All(DayRows(outlook.Find(".weather-daily")), row => Assert.Equal(["Low 50 °F", "High 50 °F"], row[3..5]));
     }

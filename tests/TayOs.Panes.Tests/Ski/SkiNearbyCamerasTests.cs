@@ -24,6 +24,7 @@ public sealed class SkiNearbyCamerasTests
     [Fact]
     public async Task CamerasShowTheirSnapshotsDistanceAndCreditWithStaleAndUnavailableStates()
     {
+        // Arrange
         var feature = new FakeNearby(new([
             Camera("summit", "I-90 Summit", 1.24, new(TrafficSnapshotState.Available, "/traffic/cameras/images/a", Now.AddMinutes(-3))),
             Camera("east", "I-90 East", 12.6, new(TrafficSnapshotState.Available, "/traffic/cameras/images/b", Now.AddMinutes(-15))
@@ -35,8 +36,10 @@ public sealed class SkiNearbyCamerasTests
         ], 1, 0));
         await using var context = CreateContext();
 
+        // Act
         var region = Render(context, feature, SkiElevationUnit.Metres);
 
+        // Assert
         var cameras = region.FindAll(".ski-camera");
         Assert.Equal(["I-90 Summit", "I-90 East", "US 2 Old", "SR 207"],
             cameras.Select(camera => camera.QuerySelector(".ski-camera__name span")!.TextContent));
@@ -69,25 +72,31 @@ public sealed class SkiNearbyCamerasTests
     [Fact]
     public async Task AFailedImageFallsBackToUnavailable()
     {
+        // Arrange
         var feature = new FakeNearby(new([
             Camera("summit", "I-90 Summit", 1, new(TrafficSnapshotState.Available, "/traffic/cameras/images/a", Now)),
         ], 1, 0));
         await using var context = CreateContext();
         var region = Render(context, feature, SkiElevationUnit.Metres);
 
+        // Act
         region.Find("img").TriggerEvent("onerror", EventArgs.Empty);
 
+        // Assert
         Assert.NotNull(region.Find("[data-state=ski-camera-unavailable]"));
     }
 
     [Fact]
     public async Task DistancesShowInMilesWhenElevationsShowInFeet()
     {
+        // Arrange
         var feature = new FakeNearby(new([Camera("summit", "I-90 Summit", 12, TrafficSnapshot.Unavailable)], 1, 0));
         await using var context = CreateContext();
 
+        // Act
         var region = Render(context, feature, SkiElevationUnit.Feet);
 
+        // Assert
         Assert.Equal("7.5 mi away", region.Find(".ski-camera__distance").TextContent);
     }
 
@@ -99,13 +108,16 @@ public sealed class SkiNearbyCamerasTests
     public async Task EachSourceStateHasItsMessageAndTheSettingsLink(int cameras, int enabled, int unavailable, string state,
         string message)
     {
+        // Arrange
         var feature = new FakeNearby(new(
             [.. Enumerable.Range(0, cameras).Select(index => Camera($"c{index}", "Camera", 3, TrafficSnapshot.Unavailable))],
             enabled, unavailable));
         await using var context = CreateContext();
 
+        // Act
         var region = Render(context, feature, SkiElevationUnit.Metres);
 
+        // Assert
         Assert.Equal(message, region.Find($"[data-state={state}]").TextContent.Trim());
         Assert.Equal(cameras, region.FindAll(".ski-camera").Count);
         Assert.Equal("./connections/traffic-cameras/add", region.Find(".ski-cameras__settings a").GetAttribute("href"));
@@ -114,10 +126,14 @@ public sealed class SkiNearbyCamerasTests
     [Fact]
     public async Task WhileNearbyCamerasAreOffTheCardLinksToTurnThemOn()
     {
+        // Arrange
         await using var context = CreateContext();
+        var feature = new FakeNearby(NearbyTrafficCameraList.TurnedOff);
 
-        var region = Render(context, new FakeNearby(NearbyTrafficCameraList.TurnedOff), SkiElevationUnit.Metres);
+        // Act
+        var region = Render(context, feature, SkiElevationUnit.Metres);
 
+        // Assert
         Assert.Equal("Nearby traffic cameras are off.", region.Find("[data-state=ski-cameras-off]").TextContent.Trim());
         var link = region.Find(".ski-cameras__settings a");
         Assert.Equal(("Turn on nearby cameras", "./connections/traffic-cameras/add"), (link.TextContent, link.GetAttribute("href")));
@@ -125,45 +141,88 @@ public sealed class SkiNearbyCamerasTests
     }
 
     [Fact]
-    public async Task SnapshotsAreReReadOnTheTrafficPaneScheduleOnlyWhileTheCardIsShown()
+    public async Task SnapshotsAreReReadOnTheTrafficPaneSchedule()
     {
+        // Arrange
         var feature = new FakeNearby(NearbyTrafficCameraList.NoSources);
         var clock = new FakeTimeProvider(Now);
         await using var context = CreateContext(clock);
         var region = Render(context, feature, SkiElevationUnit.Metres);
-        Assert.Equal(1, feature.Reads);
+        var initialReads = feature.Reads;
 
+        // Act
         clock.Advance(TrafficSnapshot.RefreshInterval);
-        region.WaitForAssertion(() => Assert.Equal(2, feature.Reads));
 
+        // Assert
+        Assert.Equal(1, initialReads);
+        region.WaitForAssertion(() => Assert.Equal(2, feature.Reads));
+    }
+
+    [Fact]
+    public async Task SnapshotsStopRefreshingAfterTheCardIsDisposed()
+    {
+        // Arrange
+        var feature = new FakeNearby(NearbyTrafficCameraList.NoSources);
+        var clock = new FakeTimeProvider(Now);
+        await using var context = CreateContext(clock);
+        Render(context, feature, SkiElevationUnit.Metres);
         await context.DisposeComponentsAsync();
+        var readsAtDisposal = feature.Reads;
+
+        // Act
         clock.Advance(TrafficSnapshot.RefreshInterval * 3);
-        Assert.Equal(2, feature.Reads);
+
+        // Assert
+        Assert.Equal(readsAtDisposal, feature.Reads);
     }
 
     [Fact]
     public async Task AFailedReadOffersTryAgain()
     {
+        // Arrange
         var feature = new FakeNearby(NearbyTrafficCameraList.NoSources) { Failure = new TimeoutException() };
         await using var context = CreateContext();
+
+        // Act
         var region = Render(context, feature, SkiElevationUnit.Metres);
+
+        // Assert
         Assert.Contains("temporarily unavailable", region.Find("[data-state=ski-cameras-unavailable]").TextContent);
-
-        feature.Failure = null;
-        region.Find(".ski-cameras__retry").Click();
-
-        Assert.NotNull(region.Find("[data-state=ski-cameras-no-sources]"));
+        Assert.NotNull(region.Find(".ski-cameras__retry"));
     }
 
     [Fact]
-    public void TheRegionAppliesOnlyToResortsWithNearbyCameras()
+    public async Task TryingAgainReadsTheRecoveredCameraSource()
     {
-        var region = new SkiNearbyCamerasRegion(ConnectionRoutes.Add(TrafficCamerasSection.SectionId));
-        var with = Resort();
-        with.Features.Set<INearbyTrafficCameras>(new FakeNearby(NearbyTrafficCameraList.NoSources));
+        // Arrange
+        var feature = new FakeNearby(NearbyTrafficCameraList.NoSources) { Failure = new TimeoutException() };
+        await using var context = CreateContext();
+        var region = Render(context, feature, SkiElevationUnit.Metres);
+        feature.Failure = null;
 
-        Assert.True(region.Applies(with));
-        Assert.False(region.Applies(Resort()));
+        // Act
+        region.Find(".ski-cameras__retry").Click();
+
+        // Assert
+        Assert.NotNull(region.Find("[data-state=ski-cameras-no-sources]"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheRegionAppliesOnlyToResortsWithNearbyCameras(bool hasNearbyCameras)
+    {
+        // Arrange
+        var region = new SkiNearbyCamerasRegion(ConnectionRoutes.Add(TrafficCamerasSection.SectionId));
+        var resort = Resort();
+        if (hasNearbyCameras)
+            resort.Features.Set<INearbyTrafficCameras>(new FakeNearby(NearbyTrafficCameraList.NoSources));
+
+        // Act
+        var applies = region.Applies(resort);
+
+        // Assert
+        Assert.Equal(hasNearbyCameras, applies);
     }
 
     private static IRenderedComponent<Microsoft.AspNetCore.Components.IComponent> Render(BunitContext context,
