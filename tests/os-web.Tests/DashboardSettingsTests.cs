@@ -24,16 +24,18 @@ public sealed class DashboardSettingsTests
     [InlineData(null, "Settings", "Settings")]
     public void OwnerCanOpenSettingsFromTheMasthead(string? name, string text, string label)
     {
+        // Arrange
         using var ui = CreateDashboardContext();
         ui.AddAuthorization().SetAuthorized("owner").SetPolicies(OwnerIdentity.Policy);
         var principal = new ClaimsPrincipal(new ClaimsIdentity(
             name is null ? [] : [new Claim(ClaimTypes.Name, name)], "test"));
 
+        // Act
         var layout = ui.Render<CascadingValue<Task<AuthenticationState>>>(parameters => parameters
             .Add(cascade => cascade.Value, Task.FromResult(new AuthenticationState(principal)))
             .AddChildContent<MainLayout>());
+        // Assert
         var link = layout.Find("header a[href='./settings']");
-
         Assert.Equal(text, link.TextContent.Trim());
         Assert.Equal(label, link.GetAttribute("aria-label"));
         Assert.Equal("./", layout.Find("header .brand").GetAttribute("href"));
@@ -43,10 +45,15 @@ public sealed class DashboardSettingsTests
     [Fact]
     public void SignedOutMastheadDoesNotAdvertiseSettings()
     {
+        // Arrange
         using var ui = CreateDashboardContext();
         ui.AddAuthorization();
 
-        Assert.Empty(ui.Render<MainLayout>().FindAll("header .masthead-settings"));
+        // Act
+        var layout = ui.Render<MainLayout>();
+
+        // Assert
+        Assert.Empty(layout.FindAll("header .masthead-settings"));
     }
 
     [Theory]
@@ -78,22 +85,38 @@ public sealed class DashboardSettingsTests
     }
 
     [Fact]
-    public void AppearanceListsDesignStylesNextToThemeAndSavesTheOwnersChoice()
+    public void AppearanceListsDesignStylesNextToTheme()
     {
+        // Arrange
         using var ui = CreateDashboardContext();
         var designs = new FakeDesignStyles();
         var owner = Guid.NewGuid();
+
+        // Act
         var settings = RenderAppearance(ui, DesignUser(designs, owner));
 
+        // Assert
         var select = settings.Find(".appearance-pickers .design-picker select");
         Assert.Single(settings.FindAll(".appearance-pickers .theme-picker select"));
         Assert.Equal("Design", settings.Find(".design-picker span").TextContent);
         Assert.Equal(["Fluent", "Material", "Cupertino"], select.QuerySelectorAll("option").Select(option => option.TextContent));
         Assert.Equal(["fluent", "material", "cupertino"], select.QuerySelectorAll("option").Select(option => option.GetAttribute("value")));
         Assert.Equal("fluent", select.QuerySelector("option[selected]")?.GetAttribute("value"));
+    }
 
-        select.Change("cupertino");
+    [Fact]
+    public void AppearanceSavesTheOwnersDesignStyleChoice()
+    {
+        // Arrange
+        using var ui = CreateDashboardContext();
+        var designs = new FakeDesignStyles();
+        var owner = Guid.NewGuid();
+        var settings = RenderAppearance(ui, DesignUser(designs, owner));
 
+        // Act
+        settings.Find(".design-picker select").Change("cupertino");
+
+        // Assert
         Assert.Equal("cupertino", designs.Saved(owner));
         Assert.Equal("cupertino", settings.Find(".design-picker option[selected]").GetAttribute("value"));
         Assert.Empty(settings.FindAll("[data-control-id='design-style-error']"));
@@ -105,6 +128,7 @@ public sealed class DashboardSettingsTests
     [InlineData("retired", false, "That design style isn't available.")]
     public void FailedOrRejectedDesignSaveKeepsTheSavedStyleAndSaysSo(string chosen, bool transient, string message)
     {
+        // Arrange
         using var ui = CreateDashboardContext();
         var designs = new FakeDesignStyles();
         var owner = Guid.NewGuid();
@@ -113,16 +137,22 @@ public sealed class DashboardSettingsTests
             designs.FailNextSave = new TimeoutException();
         var settings = RenderAppearance(ui, DesignUser(designs, owner));
 
+        // Act
         settings.Find(".design-picker select").Change(chosen);
+        var savedAfterFailure = designs.Saved(owner);
+        var selectedAfterFailure = settings.Find(".design-picker option[selected]").GetAttribute("value");
+        var markupAfterFailure = settings.Markup;
 
-        Assert.Equal("fluent", designs.Saved(owner));
-        Assert.Equal("fluent", settings.Find(".design-picker option[selected]").GetAttribute("value"));
-        Assert.Contains(message, settings.Markup);
-
-        // A poll deadline reloads the picker but leaves the notice until the next save attempt.
         designs.Poll(owner);
-        settings.WaitForAssertion(() => Assert.Contains(message, settings.Markup));
+        settings.WaitForState(() => settings.Markup.Contains(message, StringComparison.Ordinal));
+        var markupAfterPoll = settings.Markup;
         settings.Find(".design-picker select").Change("material");
+
+        // Assert
+        Assert.Equal("fluent", savedAfterFailure);
+        Assert.Equal("fluent", selectedAfterFailure);
+        Assert.Contains(message, markupAfterFailure);
+        Assert.Contains(message, markupAfterPoll);
         Assert.DoesNotContain(message, settings.Markup);
         Assert.Equal("material", designs.Saved(owner));
     }
@@ -130,6 +160,7 @@ public sealed class DashboardSettingsTests
     [Fact]
     public void DesignPickerIsDisabledWhileASaveIsPending()
     {
+        // Arrange
         using var ui = CreateDashboardContext();
         var designs = new FakeDesignStyles();
         var hold = new TaskCompletionSource();
@@ -137,11 +168,16 @@ public sealed class DashboardSettingsTests
         var owner = Guid.NewGuid();
         var settings = RenderAppearance(ui, DesignUser(designs, owner));
 
+        // Act
         settings.Find(".design-picker select").Change("material");
-        Assert.True(settings.Find(".design-picker select").HasAttribute("disabled"));
-        Assert.Null(designs.Saved(owner));
+        var wasDisabled = settings.Find(".design-picker select").HasAttribute("disabled");
+        var savedWhilePending = designs.Saved(owner);
 
         hold.SetResult();
+
+        // Assert
+        Assert.True(wasDisabled);
+        Assert.Null(savedWhilePending);
         settings.WaitForAssertion(() => Assert.False(settings.Find(".design-picker select").HasAttribute("disabled")));
         Assert.Equal("material", designs.Saved(owner));
         Assert.Equal("material", settings.Find(".design-picker option[selected]").GetAttribute("value"));
@@ -150,21 +186,26 @@ public sealed class DashboardSettingsTests
     [Fact]
     public void DesignPickerFollowsTheOwnersChangesFromOtherSessions()
     {
+        // Arrange
         using var ui = CreateDashboardContext();
         var designs = new FakeDesignStyles();
         var owner = Guid.NewGuid();
         var settings = RenderAppearance(ui, DesignUser(designs, owner));
 
+        // Act
         designs.Save(Guid.NewGuid(), "material");
-        Assert.Equal("fluent", settings.Find(".design-picker option[selected]").GetAttribute("value"));
-
+        var selectedAfterOtherOwnerChanged = settings.Find(".design-picker option[selected]").GetAttribute("value");
         designs.Save(owner, "material");
+
+        // Assert
+        Assert.Equal("fluent", selectedAfterOtherOwnerChanged);
         settings.WaitForAssertion(() => Assert.Equal("material", settings.Find(".design-picker option[selected]").GetAttribute("value")));
     }
 
     [Fact]
     public void OpenDashboardAppliesTheOwnersSavedDesignAfterItChanges()
     {
+        // Arrange
         using var ui = new BunitContext();
         ui.Renderer.SetRendererInfo(new RendererInfo("Server", isInteractive: true));
         var apply = ui.JSInterop.SetupVoid("taylorOs.applyAppearance", _ => true);
@@ -175,24 +216,33 @@ public sealed class DashboardSettingsTests
             .Add(cascade => cascade.Value, DesignUser(designs, owner))
             .AddChildContent<AppearanceSync>());
 
+        // Act
         designs.Save(Guid.NewGuid(), "material");
-        Assert.Empty(apply.Invocations);
-
+        var invocationsAfterOtherOwnerChanged = apply.Invocations.ToArray();
         designs.Save(owner, "material");
-        sync.WaitForAssertion(() => Assert.Equal(["material"], apply.Invocations.Select(call => call.Arguments[0])));
+        sync.WaitForState(() => apply.Invocations.Count > 0);
+        var stylesAfterOwnerChanged = apply.Invocations.Select(call => call.Arguments[0]).ToArray();
 
         // A poll deadline without a change doesn't restyle the document again.
         designs.Poll(owner);
         designs.Save(owner, "cupertino");
+
+        // Assert
+        Assert.Empty(invocationsAfterOtherOwnerChanged);
+        Assert.Equal<object?>(["material"], stylesAfterOwnerChanged);
         sync.WaitForAssertion(() => Assert.Equal(["material", "cupertino"], apply.Invocations.Select(call => call.Arguments[0])));
     }
 
     [Fact]
     public void DesignCatalogStartsWithFluentAndEveryOtherStyleIsDefinedInTheStylesheet()
     {
-        var catalog = DesignStyles.Load();
+        // Arrange
         var stylesheet = File.ReadAllText(Path.Combine(PaneLayoutPage.Repository, "src", "os-web", "wwwroot", "designs.css"));
 
+        // Act
+        var catalog = DesignStyles.Load();
+
+        // Assert
         Assert.Equal(["fluent", "material", "cupertino"], catalog.Styles.Select(style => style.Id));
         Assert.Equal("fluent", catalog.Default.Id);
         Assert.Equal("fluent", catalog.Resolve("taylor").Id);
@@ -210,6 +260,7 @@ public sealed class DashboardSettingsTests
     [InlineData("settings/pages", "./pages")]
     public void ConnectionsPagesAndSettingsLinksSelectTheirOwnNavigationEntry(string path, string entry)
     {
+        // Arrange
         using var ui = new BunitContext();
         ui.AddDashboardShell();
         ui.Services.AddPaneView<TayOs.Components.Panes.Settings.ConnectionsPaneView>().AddPaneView<PagesPaneView>()
@@ -217,9 +268,12 @@ public sealed class DashboardSettingsTests
         var tabs = ui.Services.GetRequiredService<PaneViewManager>().Compose(new([], null, default, default));
 
         ui.Services.GetRequiredService<NavigationManager>().NavigateTo(path);
+
+        // Act
         var shell = ui.Render<DashboardShell>(parameters => parameters.Add(component => component.Tabs, tabs)
             .Add(component => component.ShowActivePane, false));
 
+        // Assert
         Assert.Equal(["./connections", "./pages", "./settings"],
             shell.FindAll("#pane-list a").Select(link => link.GetAttribute("href")));
         Assert.Equal(entry, Assert.Single(shell.FindAll("#pane-list a[aria-current=true]")).GetAttribute("href"));

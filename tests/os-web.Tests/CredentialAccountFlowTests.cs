@@ -113,32 +113,37 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         var userId = await new AppUserStore(factory, clock).ResolveAsync("https://login.example.test", "alice", null, default);
         await using var user = await host.Services.OpenUserAsync(userId);
         using var browser = await host.SignInAsync(userId);
+        using var otherBrowser = await host.SignInAsync(Guid.NewGuid());
         const string address = "https://assistant.example.test";
         using var connected = await PostHomeAssistantAsync(browser, HomeAssistantConnect, address, OldSecret);
-        Assert.Equal("/connections/accounts?accounts=connected", connected.Headers.Location?.OriginalString);
         var store = user.AccountStore(HomeAssistantProviderId);
-        var original = Assert.Single(await store.LoadAllAsync(default));
+        var originals = await store.LoadAllAsync(default);
+        var original = originals.Single();
+        var check = $"/auth/accounts/credentials/check/{original.ConnectionId}";
+
+        // Act
         using var replacement = await PostHomeAssistantAsync(browser,
             $"/auth/accounts/credentials/{HomeAssistantProviderId}/reconnect/{original.ConnectionId}", address, NewSecret);
+        var replacementPage = replacementFailure == HttpStatusCode.ServiceUnavailable
+            ? null : await replacement.Content.ReadAsStringAsync();
+        var afterReplacement = await store.GetGrantAsync(original.ConnectionId, default);
+        using var missingToken = await browser.PostAsync(check, includeAntiforgery: false);
+        using var wrongOwner = await otherBrowser.PostAsync(check);
+        savedStatus = HttpStatusCode.ServiceUnavailable;
+        using var response = await browser.PostAsync(check);
+        var saved = (await store.GetGrantAsync(original.ConnectionId, default))!;
+
+        // Assert
+        Assert.Equal("/connections/accounts?accounts=connected", connected.Headers.Location?.OriginalString);
+        Assert.Single(originals);
         if (replacementFailure == HttpStatusCode.ServiceUnavailable)
             Assert.Equal("/connections/accounts?accounts=credential-unavailable", replacement.Headers.Location?.OriginalString);
         else
-            Assert.Contains("rejected the access token", await replacement.Content.ReadAsStringAsync());
-        Assert.False((await store.GetGrantAsync(original.ConnectionId, default))!.CredentialRejected);
-        var check = $"/auth/accounts/credentials/check/{original.ConnectionId}";
-        using var missingToken = await browser.PostAsync(check, includeAntiforgery: false);
+            Assert.Contains("rejected the access token", replacementPage!);
+        Assert.False(afterReplacement!.CredentialRejected);
         Assert.Equal(HttpStatusCode.BadRequest, missingToken.StatusCode);
-        using var otherBrowser = await host.SignInAsync(Guid.NewGuid());
-        using var wrongOwner = await otherBrowser.PostAsync(check);
         Assert.Equal(HttpStatusCode.NotFound, wrongOwner.StatusCode);
-        savedStatus = HttpStatusCode.ServiceUnavailable;
-
-        // Act
-        using var response = await browser.PostAsync(check);
-
-        // Assert
         Assert.Equal($"/connections/accounts/{original.ConnectionId}?accounts=credential-unavailable", response.Headers.Location?.OriginalString);
-        var saved = (await store.GetGrantAsync(original.ConnectionId, default))!;
         Assert.False(saved.CredentialRejected);
         Assert.Equal(original.Revision, saved.Revision);
         Assert.Equal($"Bearer {OldSecret}", saved.Credential?.Authorization);
@@ -185,15 +190,8 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         const string address = "http://calendar.lan:8090/private/embedded-secret";
         using var prompt = await PostAsync(browser, Connect, address, OldSecret);
         var page = await prompt.Content.ReadAsStringAsync();
-        Assert.Equal(HttpStatusCode.OK, prompt.StatusCode);
-        Assert.Contains("http://calendar.lan:8090", page);
-        Assert.Contains("192.168.10.15", page);
-        Assert.Contains("without encryption", page);
-        Assert.DoesNotContain("embedded-secret", page);
-        Assert.DoesNotContain(OldSecret, page);
-        Assert.True(prompt.Headers.CacheControl?.NoStore);
-        Assert.Empty(server.Dials);
-        Assert.Null(saved);
+        var promptDials = server.Dials.ToArray();
+        var promptSaved = saved;
         var fields = new HtmlParser().ParseDocument(page).QuerySelectorAll("form input")
             .ToDictionary(input => input.GetAttribute("name")!, input => input.GetAttribute("value")!);
         using var otherBrowser = differentOwner ? await host.SignInAsync(Guid.NewGuid()) : null;
@@ -207,6 +205,15 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         using var confirmed = await (otherBrowser ?? browser).SendAsync(HttpMethod.Post, Connect, new FormUrlEncodedContent(fields));
 
         // Assert
+        Assert.Equal(HttpStatusCode.OK, prompt.StatusCode);
+        Assert.Contains("http://calendar.lan:8090", page);
+        Assert.Contains("192.168.10.15", page);
+        Assert.Contains("without encryption", page);
+        Assert.DoesNotContain("embedded-secret", page);
+        Assert.DoesNotContain(OldSecret, page);
+        Assert.True(prompt.Headers.CacheControl?.NoStore);
+        Assert.Empty(promptDials);
+        Assert.Null(promptSaved);
         if (differentOwner || expired)
         {
             Assert.Equal("/connections/accounts?accounts=credential-confirmation-expired", confirmed.Headers.Location?.OriginalString);
@@ -330,10 +337,10 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         using var client = http.Create(new(new Uri("http://calendar.lan/")) { ConfirmedAddress = "192.168.10.15" });
 
         // Act
-        var error = await Assert.ThrowsAsync<AccountProviderException>(() => client.GetAsync("/"));
+        var error = await Record.ExceptionAsync(() => client.GetAsync("/"));
 
         // Assert
-        Assert.Equal(AccountProviderFailure.Incomplete, error.Failure);
+        Assert.Equal(AccountProviderFailure.Incomplete, Assert.IsType<AccountProviderException>(error).Failure);
         Assert.Single(server.Dials);
         Assert.Equal(0, server.Lookups);
     }
@@ -361,21 +368,174 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         Assert.Equal(0, server.Lookups);
     }
 
-    [PostgresFact]
-    public async Task CredentialPostVerifiesProtectsFiltersRenewsAndDisconnectsInTheOwnerScope()
+    [Theory]
+    [InlineData("antiforgery", null, 0)]
+    [InlineData("invalid-address", "credential-invalid", 0)]
+    [InlineData("failed-verification", "credential-verification-failed", 1)]
+    [Trait("Category", "Unit")]
+    public async Task AnUnverifiedCredentialIsNeverSaved(string guard, string? outcome, int requests)
     {
-        await using var database = await postgres.CreateAppMigratedAsync();
-        var factory = database.CreateContextFactory([new CredentialModel()]);
-        var contexts = new OwnerContexts(factory);
-        await using (var db = await factory.CreateDbContextAsync())
-            await CreateCredentialTableAsync(db);
-
+        // Arrange
+        var factory = new InMemoryContexts(new CredentialModel());
         var clock = new FakeTimeProvider();
-        var users = new AppUserStore(factory, clock);
-        var alice = await users.ResolveAsync("https://login.example.test", "alice", null, default);
-        var bob = await users.ResolveAsync("https://login.example.test", "bob", null, default);
         var server = new FakeTransport();
-        await using var host = await ConnectedAccountTestHost.StartAsync(new OwnerStores(), clock, configure: tayOs =>
+        var owner = await ResolveCredentialOwnerAsync(factory, clock, "alice");
+        await using var host = await StartCredentialHostAsync(factory, clock, server);
+        using var browser = await host.SignInAsync(owner);
+        await using var user = await host.Services.OpenUserAsync(owner);
+        var store = user.AccountStore(ProviderId);
+
+        // Act
+        using var response = await PostAsync(browser, Connect, guard == "invalid-address" ? "https://127.0.0.1/hidden" : Address,
+            guard == "failed-verification" ? "rejected" : OldSecret, antiforgery: guard != "antiforgery");
+        var grants = await store.LoadAllAsync(default);
+
+        // Assert
+        if (outcome is null)
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        else
+            AssertOutcome(response, outcome);
+        Assert.Empty(grants);
+        Assert.Equal(requests, server.Requests.Count);
+        AssertCredentialRequests(server);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task ConnectingPersistsOnlyTheProtectedCredentialAndBindsItsSelectedAccess()
+    {
+        // Arrange
+        var factory = new InMemoryContexts(new CredentialModel());
+        var clock = new FakeTimeProvider();
+        var owner = await ResolveCredentialOwnerAsync(factory, clock, "alice");
+        var server = new FakeTransport();
+        await using var host = await StartCredentialHostAsync(factory, clock, server);
+        using var browser = await host.SignInAsync(owner);
+        await using var user = await host.Services.OpenUserAsync(owner);
+        await using var db = await new OwnerContexts(factory).CreateDbContextAsync(owner);
+
+        // Act
+        using var connected = await PostAsync(browser, Connect, "webcal" + Address["https".Length..], OldSecret);
+        var grants = await user.AccountStore(ProviderId).LoadAllAsync(default);
+        var row = await db.Set<CredentialRow>().SingleAsync();
+        var protectedCredential = Encoding.UTF8.GetString(row.ProtectedCredential);
+        var accounts = await user.ReadAccountsAsync(default);
+        var account = accounts.Single();
+        var probe = account.Features.Get<CalendarProbe>();
+        var read = probe is null ? null : await probe.ReadAsync();
+
+        // Assert
+        AssertOutcome(connected, "connected");
+        var original = Assert.Single(grants);
+        Assert.Equal(CalendarAccountAccess.Read, original.Access);
+        Assert.Equal("https://calendar.example.test", original.DisplayName);
+        Assert.Equal(OldSecret, original.Credential!.Authorization?.Split(' ')[1]);
+        Assert.Throws<InvalidOperationException>(() => original.Tokens);
+        Assert.DoesNotContain(OldSecret, protectedCredential);
+        Assert.DoesNotContain("embedded-secret", protectedCredential);
+        Assert.Single(accounts);
+        Assert.IsType<CalendarProbe>(probe);
+        Assert.Null(account.Features.Get<TasksProbe>());
+        Assert.Equal("verified", read);
+        AssertCredentialRequests(server);
+    }
+
+    [PostgresFact]
+    public async Task CheckingAndReplacingARejectedCredentialFencesTheOldRevision()
+    {
+        // Arrange
+        await using var database = await postgres.CreateAppMigratedAsync();
+        var factory = await CreateCredentialContextsAsync(database);
+        var clock = new FakeTimeProvider();
+        var owner = await ResolveCredentialOwnerAsync(factory, clock, "alice");
+        var server = new FakeTransport();
+        await using var host = await StartCredentialHostAsync(factory, clock, server);
+        using var browser = await host.SignInAsync(owner);
+        await using var user = await host.Services.OpenUserAsync(owner);
+        var store = user.AccountStore(ProviderId);
+        var original = await ConnectCredentialAsync(browser, store);
+        var alias = original.ConnectionId;
+        server.RejectOld = true;
+
+        // Act
+        using var rejected = await browser.PostAsync($"/auth/accounts/credentials/check/{alias}");
+        var rejectedMarker = (await user.ReadAccountAsync(alias, default))!.Features.Get<AccountCredentialUpdateRequired>();
+        var rejectedGrant = await store.GetGrantAsync(alias, default);
+        using var updated = await PostAsync(browser, CredentialReconnect(alias), Address, NewSecret, displayName: "School calendar");
+        var renewed = (await store.GetGrantAsync(alias, default))!;
+        await user.CredentialAccountStore(ProviderId).MarkCredentialRejectedAsync(alias, original.Revision, default);
+        var afterStaleRejection = await store.GetGrantAsync(alias, default);
+        var renewedAccount = (await user.ReadAccountAsync(alias, default))!;
+        var renewedRead = await renewedAccount.Features.Get<CalendarProbe>()!.ReadAsync();
+        var staleBinding = await user.BindAccountAsync(alias, original.Revision, default);
+
+        // Assert
+        Assert.Equal($"/connections/accounts/{alias}?accounts=credential-check-rejected", rejected.Headers.Location?.OriginalString);
+        Assert.NotNull(rejectedMarker);
+        Assert.True(rejectedGrant!.CredentialRejected);
+        AssertOutcome(updated, "credential-updated");
+        Assert.Equal("School calendar", renewed.DisplayName);
+        Assert.NotEqual(original.Revision, renewed.Revision);
+        Assert.False(afterStaleRejection!.CredentialRejected);
+        Assert.Null(renewedAccount.Features.Get<AccountCredentialUpdateRequired>());
+        Assert.Equal("verified", renewedRead);
+        Assert.Equal(AccountGrantBindingStatus.RevisionChanged, staleBinding.Status);
+        AssertCredentialRequests(server);
+    }
+
+    [PostgresTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OnlyTheGrantOwnerCanMutateOrRemoveTheConnection(bool attemptReconnect)
+    {
+        // Arrange
+        await using var database = await postgres.CreateAppMigratedAsync();
+        var factory = await CreateCredentialContextsAsync(database);
+        var clock = new FakeTimeProvider();
+        var owner = await ResolveCredentialOwnerAsync(factory, clock, "alice");
+        var other = await ResolveCredentialOwnerAsync(factory, clock, "bob");
+        var server = new FakeTransport();
+        await using var host = await StartCredentialHostAsync(factory, clock, server);
+        using var browser = await host.SignInAsync(owner);
+        using var otherBrowser = await host.SignInAsync(other);
+        await using var user = await host.Services.OpenUserAsync(owner);
+        var store = user.AccountStore(ProviderId);
+        var original = await ConnectCredentialAsync(browser, store);
+        var alias = original.ConnectionId;
+        var remove = $"/auth/accounts/remove/{alias}";
+
+        // Act
+        using var denied = attemptReconnect
+            ? await PostAsync(otherBrowser, CredentialReconnect(alias), Address, NewSecret)
+            : await otherBrowser.PostAsync(remove);
+        var afterDenial = await store.GetGrantAsync(alias, default);
+        using var removed = await browser.PostAsync(remove);
+        var remainingAccounts = await user.ReadAccountsAsync(default);
+        var remainingGrants = await store.LoadAllAsync(default);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
+        Assert.Equal(original.Revision, afterDenial?.Revision);
+        Assert.Equal("/connections/accounts?accounts=removed-credential", removed.Headers.Location?.OriginalString);
+        Assert.Empty(remainingAccounts);
+        Assert.Empty(remainingGrants);
+        AssertCredentialRequests(server);
+    }
+
+    private static async Task<IDbContextFactory<TayOsDbContext>> CreateCredentialContextsAsync(PostgresTestDatabase database)
+    {
+        var factory = database.CreateContextFactory([new CredentialModel()]);
+        await using var db = await factory.CreateDbContextAsync();
+        await CreateCredentialTableAsync(db);
+        return factory;
+    }
+
+    private static Task<Guid> ResolveCredentialOwnerAsync(IDbContextFactory<TayOsDbContext> factory, TimeProvider clock, string subject) =>
+        new AppUserStore(factory, clock).ResolveAsync("https://login.example.test", subject, null, default);
+
+    private static Task<ConnectedAccountTestHost> StartCredentialHostAsync(IDbContextFactory<TayOsDbContext> factory,
+        TimeProvider clock, FakeTransport server) =>
+        ConnectedAccountTestHost.StartAsync(new OwnerStores(), clock, configure: tayOs =>
         {
             tayOs.AddCredentialAccountProvider<FakeProvider, CredentialRow>(FakeProvider.ServerKind, FakeProvider.Fields)
                 .AddCredentialAccountAccess(ProviderId, CalendarAccountAccess.ReadId, typeof(CalendarProbe), typeof(ICredentialConnectionCheck))
@@ -387,67 +547,21 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
             tayOs.Builder.Services.AddOwnerChanges();
             tayOs.Builder.Services.AddHttpClient(CredentialAccountHttp.ClientName).ConfigurePrimaryHttpMessageHandler(() => server);
         }, optIn: false);
-        using var aliceBrowser = await host.SignInAsync(alice);
-        using var bobBrowser = await host.SignInAsync(bob);
-        await using var scope = await host.Services.OpenUserAsync(alice);
-        var user = scope;
-        var store = user.AccountStore(ProviderId);
 
-        using (var denied = await PostAsync(aliceBrowser, Connect, Address, OldSecret, antiforgery: false))
-            Assert.Equal(HttpStatusCode.BadRequest, denied.StatusCode);
-        await AssertOutcomeAsync(aliceBrowser, Connect, "https://127.0.0.1/hidden", OldSecret, "credential-invalid");
-        Assert.Equal(0, server.Requests);
-        await AssertOutcomeAsync(aliceBrowser, Connect, Address, "rejected", "credential-verification-failed");
-        Assert.Empty(await store.LoadAllAsync(default));
-        Assert.Equal(1, server.Requests);
-
-        await AssertOutcomeAsync(aliceBrowser, Connect, "webcal" + Address["https".Length..], OldSecret, "connected");
-        var original = Assert.Single(await store.LoadAllAsync(default));
-        Assert.Equal(CalendarAccountAccess.Read, original.Access);
-        Assert.Equal("https://calendar.example.test", original.DisplayName);
-        Assert.Equal(OldSecret, original.Credential!.Authorization?.Split(' ')[1]);
-        Assert.Throws<InvalidOperationException>(() => original.Tokens);
-        await using (var db = await contexts.CreateDbContextAsync(alice))
-        {
-            var row = await db.Set<CredentialRow>().SingleAsync();
-            Assert.DoesNotContain(OldSecret, Encoding.UTF8.GetString(row.ProtectedCredential));
-            Assert.DoesNotContain("embedded-secret", Encoding.UTF8.GetString(row.ProtectedCredential));
-        }
-
-        var alias = original.ConnectionId;
-        var account = Assert.Single(await user.ReadAccountsAsync(default));
-        var probe = Assert.IsType<CalendarProbe>(account.Features.Get<CalendarProbe>());
-        Assert.Null(account.Features.Get<TasksProbe>());
-        Assert.Equal("verified", await probe.ReadAsync());
-        var reconnect = $"/auth/accounts/credentials/{ProviderId}/reconnect/{alias}";
-        var remove = $"/auth/accounts/remove/{alias}";
-        using (var denied = await PostAsync(bobBrowser, reconnect, Address, NewSecret))
-            Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
-        using (var denied = await bobBrowser.PostAsync(remove))
-            Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
-
-        server.RejectOld = true;
-        using var rejected = await aliceBrowser.PostAsync($"/auth/accounts/credentials/check/{alias}");
-        Assert.Equal($"/connections/accounts/{alias}?accounts=credential-check-rejected", rejected.Headers.Location?.OriginalString);
-        Assert.NotNull((await user.ReadAccountAsync(alias, default))!.Features.Get<AccountCredentialUpdateRequired>());
-        Assert.True((await store.GetGrantAsync(alias, default))!.CredentialRejected);
-        await AssertOutcomeAsync(aliceBrowser, reconnect, Address, NewSecret, "credential-updated", displayName: "School calendar");
-        var renewed = (await store.GetGrantAsync(alias, default))!;
-        Assert.Equal("School calendar", renewed.DisplayName);
-        Assert.NotEqual(original.Revision, renewed.Revision);
-        await user.CredentialAccountStore(ProviderId)
-            .MarkCredentialRejectedAsync(alias, original.Revision, default);
-        Assert.False((await store.GetGrantAsync(alias, default))!.CredentialRejected);
-        account = (await user.ReadAccountAsync(alias, default))!;
-        Assert.Null(account.Features.Get<AccountCredentialUpdateRequired>());
-        Assert.Equal("verified", await account.Features.Get<CalendarProbe>()!.ReadAsync());
-        Assert.Equal(AccountGrantBindingStatus.RevisionChanged, (await user.BindAccountAsync(alias, original.Revision, default)).Status);
-
-        using var removed = await aliceBrowser.PostAsync(remove);
-        Assert.Equal("/connections/accounts?accounts=removed-credential", removed.Headers.Location?.OriginalString);
-        Assert.Empty(await user.ReadAccountsAsync(default));
-        Assert.Empty(await store.LoadAllAsync(default));
+    private static async Task<AccountGrant> ConnectCredentialAsync(Browser browser, IProviderAccountStore store)
+    {
+        using var response = await PostAsync(browser, Connect, Address, OldSecret);
+        return (await store.LoadAllAsync(default)).Single();
     }
+
+    private static string CredentialReconnect(string alias) => $"/auth/accounts/credentials/{ProviderId}/reconnect/{alias}";
+
+    private static void AssertCredentialRequests(FakeTransport server) =>
+        Assert.All(server.Requests, request =>
+        {
+            Assert.Equal(Address, request.Address);
+            Assert.Equal(HttpMethod.Get, request.Method);
+        });
 
     [Fact]
     [Trait("Category", "Unit")]
@@ -482,7 +596,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         var page = new HtmlParser().ParseDocument(html);
         var fields = page.QuerySelectorAll("input").Select(input =>
             KeyValuePair.Create(input.GetAttribute("name")!, input.GetAttribute("value")!)).ToArray();
-        Assert.Empty(await store.LoadAllAsync(default));
+        var beforeConfirmation = await store.LoadAllAsync(default);
 
         // Act
         using var confirmed = await browser.SendAsync(HttpMethod.Post, Connect, new FormUrlEncodedContent(fields));
@@ -493,6 +607,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         Assert.DoesNotContain(OldSecret, html);
         Assert.DoesNotContain(NewSecret, html);
         Assert.DoesNotContain(Address, html);
+        Assert.Empty(beforeConfirmation);
         Assert.Equal("/connections/accounts?accounts=connected", confirmed.Headers.Location?.OriginalString);
         var grant = Assert.Single(await store.LoadAllAsync(default));
         Assert.Equal($"Bearer {NewSecret}", grant.Credential?.Authorization);
@@ -504,14 +619,19 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
     [Trait("Category", "Unit")]
     public void FormDisplaysProviderFieldsWithoutSavedValues()
     {
+        // Arrange
         using var bunit = new BunitContext();
         var provider = new AccountProvider("Synthetic server", Connect, [new(TestAccountProviders.CalendarRead, [])], [])
         {
             CredentialFields = FakeProvider.Fields
         };
+
+        // Act
         var form = bunit.Render<AccountAccessChooser>(parameters => parameters
             .Add(component => component.Provider, provider).Add(component => component.Action, Connect)
             .Add(component => component.Initial, CalendarAccountAccess.Read));
+
+        // Assert
         var address = form.Find("input[name='credential.address']");
         var password = form.Find("input[name='credential.password']");
         Assert.Equal("url", address.GetAttribute("type"));
@@ -530,15 +650,14 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
     [Trait("Category", "Unit")]
     public async Task CredentialClientRechecksRedirectsAndNeverSendsAuthCrossOrigin(string redirect)
     {
-        var addresses = new List<string>();
+        // Arrange
+        var requests = new List<(string Address, string? Authorization, string? Host)>();
         using var transport = new ResponseTransport(request =>
         {
-            addresses.Add(request.RequestUri!.AbsoluteUri);
-            Assert.Equal(OldSecret, request.Headers.Authorization?.Parameter);
-            Assert.Null(request.Headers.Host);
+            requests.Add((request.RequestUri!.AbsoluteUri, request.Headers.Authorization?.Parameter, request.Headers.Host));
             return new HttpResponseMessage(HttpStatusCode.Redirect)
             {
-                Headers = { Location = new Uri(addresses.Count == 1 ? "/same-origin" : redirect, UriKind.RelativeOrAbsolute) }
+                Headers = { Location = new Uri(requests.Count == 1 ? "/same-origin" : redirect, UriKind.RelativeOrAbsolute) }
             };
         });
         var factory = new StubHandlerFactory(transport);
@@ -546,20 +665,30 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         using var client = http.Create(new(new Uri(Address), $"Bearer {OldSecret}"));
         using var request = new HttpRequestMessage(HttpMethod.Get, Address);
         request.Headers.Host = "other.example.test";
-        var error = await Assert.ThrowsAsync<AccountProviderException>(() => client.SendAsync(request));
-        Assert.Equal(AccountProviderFailure.Incomplete, error.Failure);
-        Assert.Equal([Address, "https://calendar.example.test/same-origin"], addresses);
+
+        // Act
+        var error = await Record.ExceptionAsync(() => client.SendAsync(request));
+
+        // Assert
+        Assert.Equal(AccountProviderFailure.Incomplete, Assert.IsType<AccountProviderException>(error).Failure);
+        Assert.Equal([Address, "https://calendar.example.test/same-origin"], requests.Select(sent => sent.Address));
+        Assert.All(requests, sent =>
+        {
+            Assert.Equal(OldSecret, sent.Authorization);
+            Assert.Null(sent.Host);
+        });
     }
 
     [Fact]
     [Trait("Category", "Unit")]
     public async Task CredentialClientFollowsSameOriginPropfindRedirectsWithTheirBody()
     {
-        var requests = new List<(string Method, string Path, string Body)>();
+        // Arrange
+        var requests = new List<(string Method, string Path, string Body, string? Authorization)>();
         using var transport = new ResponseTransport(request =>
         {
-            requests.Add((request.Method.Method, request.RequestUri!.AbsolutePath, request.Content!.ReadAsStringAsync().Result));
-            Assert.Equal(OldSecret, request.Headers.Authorization?.Parameter);
+            requests.Add((request.Method.Method, request.RequestUri!.AbsolutePath, request.Content!.ReadAsStringAsync().Result,
+                request.Headers.Authorization?.Parameter));
             return request.RequestUri.AbsolutePath == "/.well-known/caldav"
                 ? new HttpResponseMessage(HttpStatusCode.MovedPermanently) { Headers = { Location = new Uri("/dav/", UriKind.Relative) } }
                 : new HttpResponseMessage(HttpStatusCode.MultiStatus);
@@ -567,9 +696,15 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         var http = new CredentialAccountHttp(new StubHandlerFactory(transport), new FakeTimeProvider(), new CredentialPrivateNetwork());
         using var client = http.Create(new(new Uri(Address), $"Bearer {OldSecret}"));
         using var request = new HttpRequestMessage(new HttpMethod("PROPFIND"), "/.well-known/caldav") { Content = new StringContent("<propfind/>") };
+
+        // Act
         using var response = await client.SendAsync(request);
+
+        // Assert
         Assert.Equal(HttpStatusCode.MultiStatus, response.StatusCode);
-        Assert.Equal([("PROPFIND", "/.well-known/caldav", "<propfind/>"), ("PROPFIND", "/dav/", "<propfind/>")], requests);
+        Assert.Equal([("PROPFIND", "/.well-known/caldav", "<propfind/>"), ("PROPFIND", "/dav/", "<propfind/>")],
+            requests.Select(sent => (sent.Method, sent.Path, sent.Body)));
+        Assert.All(requests, sent => Assert.Equal(OldSecret, sent.Authorization));
         Assert.Equal("https://calendar.example.test/dav/", response.RequestMessage?.RequestUri?.AbsoluteUri);
     }
 
@@ -577,6 +712,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
     [Trait("Category", "Unit")]
     public async Task ForbiddenResourceDoesNotRejectCredentialsForOtherReads()
     {
+        // Arrange
         using var transport = new ResponseTransport(request => new HttpResponseMessage(
             request.RequestUri!.AbsolutePath == "/forbidden" ? HttpStatusCode.Forbidden : HttpStatusCode.OK));
         var http = new CredentialAccountHttp(new StubHandlerFactory(transport), new FakeTimeProvider(), new CredentialPrivateNetwork());
@@ -586,8 +722,11 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
             rejections++;
             return Task.CompletedTask;
         });
+        // Act
         using var denied = await client.GetAsync("/forbidden");
         using var allowed = await client.GetAsync(Address);
+
+        // Assert
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
         Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
         Assert.Equal(0, rejections);
@@ -597,15 +736,20 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
     [Trait("Category", "Unit")]
     public async Task CredentialClientChecksBodySizeEvenWhenTheCallerOnlyWaitsForHeaders()
     {
+        // Arrange
         using var transport = new ResponseTransport(_ => new HttpResponseMessage(HttpStatusCode.OK)
         {
             Content = new StringContent("") { Headers = { ContentLength = CredentialAccountHttp.MaxResponseBytes + 1L } }
         });
         var http = new CredentialAccountHttp(new StubHandlerFactory(transport), new FakeTimeProvider(), new CredentialPrivateNetwork());
         using var client = http.Create(new(new Uri(Address)));
-        var error = await Assert.ThrowsAsync<AccountProviderException>(
+
+        // Act
+        var error = await Record.ExceptionAsync(
             () => client.GetAsync(Address, HttpCompletionOption.ResponseHeadersRead));
-        Assert.Equal(AccountProviderFailure.Transient, error.Failure);
+
+        // Assert
+        Assert.Equal(AccountProviderFailure.Transient, Assert.IsType<AccountProviderException>(error).Failure);
     }
 
     [Fact]
@@ -695,16 +839,16 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
     public async Task AProviderDeclaredHeaderCarriesTheKeyInsteadOfAuthorization()
     {
         // Arrange
-        var requests = new List<(string? Key, bool HasAuthorization)>();
+        var requests = new List<(string[]? Keys, bool HasAuthorization)>();
         using var transport = new ResponseTransport(request =>
         {
-            requests.Add((request.Headers.TryGetValues("x-api-key", out var values) ? Assert.Single(values) : null,
+            requests.Add((request.Headers.TryGetValues("x-api-key", out var values) ? values.ToArray() : null,
                 request.Headers.Authorization is not null));
             return new(HttpStatusCode.OK) { Content = new StringContent("verified") };
         });
         var http = new CredentialAccountHttp(new StubHandlerFactory(transport), new FakeTimeProvider(), new CredentialPrivateNetwork());
         var provider = new HeaderProvider("x-api-key");
-        var credential = Assert.IsType<ServerAccountCredential>(http.Normalize(provider.Validate(Fields(OldSecret))!, provider.CredentialHeader));
+        var credential = http.Normalize(provider.Validate(Fields(OldSecret))!, provider.CredentialHeader)!;
 
         // Act
         var verified = await http.VerifyAsync(provider, credential, Fields(OldSecret), CalendarAccountAccess.Read, default,
@@ -714,8 +858,10 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         using var response = await runtime.SendAsync(request);
 
         // Assert
+        Assert.IsType<ServerAccountCredential>(credential);
         Assert.IsType<CredentialVerification.Accepted>(verified?.Verification);
-        Assert.Equal([(OldSecret, false), (OldSecret, false)], requests);
+        Assert.Equal([(OldSecret, false), (OldSecret, false)],
+            requests.Select(sent => (sent.Keys is null ? null : Assert.Single(sent.Keys), sent.HasAuthorization)));
     }
 
     [Theory]
@@ -745,12 +891,12 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         var verified = await http.VerifyAsync(provider, credential, Fields(OldSecret), CalendarAccountAccess.Read, default,
             _ => Task.CompletedTask);
         using var runtime = http.Create(credential, header: header);
-        var error = await Assert.ThrowsAsync<AccountProviderException>(() => runtime.GetAsync(Address));
+        var error = await Record.ExceptionAsync(() => runtime.GetAsync(Address));
 
         // Assert
         Assert.Null(normalized);
         Assert.Null(verified);
-        Assert.Equal(AccountProviderFailure.Incomplete, error.Failure);
+        Assert.Equal(AccountProviderFailure.Incomplete, Assert.IsType<AccountProviderException>(error).Failure);
         Assert.Equal(0, requests);
     }
 
@@ -776,10 +922,10 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         using var client = http.Create(new(new Uri(Address), OldSecret), header: "x-api-key");
 
         // Act
-        var error = await Assert.ThrowsAsync<AccountProviderException>(() => client.GetAsync(Address));
+        var error = await Record.ExceptionAsync(() => client.GetAsync(Address));
 
         // Assert
-        Assert.Equal(AccountProviderFailure.ReconnectRequired, error.Failure);
+        Assert.Equal(AccountProviderFailure.ReconnectRequired, Assert.IsType<AccountProviderException>(error).Failure);
         Assert.Equal([OldSecret], sent);
         Assert.DoesNotContain(logs, line => line.Contains(OldSecret, StringComparison.Ordinal));
     }
@@ -796,13 +942,14 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         var verifying = http.VerifyAsync(provider, new(new Uri(Address), OldSecret), Fields(OldSecret), CalendarAccountAccess.Read,
             default, _ => Task.CompletedTask);
         await Task.WhenAny(provider.Started.Task, verifying);
-        Assert.True(provider.Started.Task.IsCompleted);
+        var started = provider.Started.Task.IsCompleted;
 
         // Act
         clock.Advance(CredentialAccountHttp.Timeout);
         var verified = await verifying;
 
         // Assert
+        Assert.True(started);
         Assert.Equal("Synthetic server didn't respond in time. Try again when the server is reachable.",
             Assert.IsType<CredentialVerification.Refused>(verified?.Verification).Reason);
     }
@@ -819,13 +966,15 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         var verifying = http.VerifyAsync(provider, new(new Uri(Address), OldSecret), Fields(OldSecret), CalendarAccountAccess.Read,
             cancellation.Token, _ => Task.CompletedTask);
         await Task.WhenAny(provider.Started.Task, verifying);
-        Assert.True(provider.Started.Task.IsCompleted);
+        var started = provider.Started.Task.IsCompleted;
 
         // Act
         await cancellation.CancelAsync();
+        var cancelled = await Record.ExceptionAsync(() => verifying);
 
         // Assert
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => verifying);
+        Assert.True(started);
+        Assert.IsAssignableFrom<OperationCanceledException>(cancelled);
     }
 
     private static Dictionary<string, string> Fields(string key) => new() { ["key"] = key };
@@ -854,7 +1003,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         var binding = new CredentialConfirmations.Binding(Guid.NewGuid(), "original-session", ProviderId, Guid.NewGuid());
         var verified = new CredentialConfirmations.Verified(new("stable-user-id", "Calendar"), new(new Uri(Address), NewSecret),
             CalendarAccountAccess.Read, new(binding.Connection!.Value.ToString("N"), Guid.NewGuid()), []);
-        var ticket = Assert.IsType<string>(pending.Issue(binding, verified));
+        var ticket = pending.Issue(binding, verified)!;
 
         // Act
         var wrongOwner = pending.Take(binding with { Owner = Guid.NewGuid() }, ticket);
@@ -863,6 +1012,7 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         var replayed = pending.Take(binding, ticket);
 
         // Assert
+        Assert.IsType<string>(ticket);
         Assert.Null(wrongOwner);
         Assert.Null(wrongSession);
         Assert.NotNull(confirmed);
@@ -880,14 +1030,15 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         var clock = new FakeTimeProvider();
         using var pending = new CredentialConfirmations(new EphemeralDataProtectionProvider(), clock);
         var binding = new CredentialConfirmations.Binding(Guid.NewGuid(), "original-session", ProviderId, null);
-        var ticket = Assert.IsType<string>(pending.Issue(binding, new(new("stable-user-id", "Calendar"),
-            new(new Uri(Address)), CalendarAccountAccess.Read, null, [])));
+        var ticket = pending.Issue(binding, new(new("stable-user-id", "Calendar"),
+            new(new Uri(Address)), CalendarAccountAccess.Read, null, []))!;
         clock.Advance(TimeSpan.FromMinutes(5));
 
         // Act
         var expired = pending.Take(binding, ticket);
 
         // Assert
+        Assert.IsType<string>(ticket);
         Assert.Null(expired);
     }
 
@@ -951,10 +1102,10 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
             invalidateAccessToken: invalidations.Add);
 
         // Act
-        var failure = await Assert.ThrowsAsync<AccountProviderException>(() => client.GetAsync(Address));
+        var failure = await Record.ExceptionAsync(() => client.GetAsync(Address));
 
         // Assert
-        Assert.Equal(AccountProviderFailure.Transient, failure.Failure);
+        Assert.Equal(AccountProviderFailure.Transient, Assert.IsType<AccountProviderException>(failure).Failure);
         Assert.Equal(1, requests);
         Assert.Equal([generation], invalidations);
         Assert.Equal(0, rejections);
@@ -978,17 +1129,15 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
         clock.Advance(TimeSpan.FromDays(2));
 
         // Act
-        var expired = await Assert.ThrowsAsync<AccountProviderException>(() => client.GetAsync(Address));
+        var expired = await Record.ExceptionAsync(() => client.GetAsync(Address));
 
         // Assert
-        Assert.Equal(AccountProviderFailure.ReconnectRequired, expired.Failure);
+        Assert.Equal(AccountProviderFailure.ReconnectRequired, Assert.IsType<AccountProviderException>(expired).Failure);
         Assert.Equal(0, requests);
     }
 
-    private static async Task AssertOutcomeAsync(Browser browser, string path, string address, string secret, string outcome,
-        string? displayName = null)
+    private static void AssertOutcome(HttpResponseMessage response, string outcome)
     {
-        using var response = await PostAsync(browser, path, address, secret, displayName: displayName);
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
         Assert.Equal($"/connections/accounts?accounts={outcome}", response.Headers.Location?.OriginalString);
         Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
@@ -1211,14 +1360,12 @@ public sealed class CredentialAccountFlowTests(PostgresFixture postgres)
 
     private sealed class FakeTransport : HttpMessageHandler
     {
-        public int Requests { get; private set; }
+        public ConcurrentQueue<(string Address, HttpMethod Method)> Requests { get; } = new();
         public bool RejectOld { get; set; }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
-            Requests++;
-            Assert.Equal(Address, request.RequestUri!.AbsoluteUri);
-            Assert.Equal(HttpMethod.Get, request.Method);
+            Requests.Enqueue((request.RequestUri!.AbsoluteUri, request.Method));
             var authorized = request.Headers.Authorization?.Parameter is NewSecret
                 || request.Headers.Authorization?.Parameter is OldSecret && !RejectOld;
             return Task.FromResult(authorized ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("verified") }

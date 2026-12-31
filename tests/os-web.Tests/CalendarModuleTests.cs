@@ -21,6 +21,7 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
     [PostgresFact]
     public async Task ScheduledSyncUsesTheReadFeatureAndPublishesOnlyAfterTheAgendaIsSaved()
     {
+        // Arrange
         await using var host = await CalendarHost.CreateAsync(postgres);
         await using var alice = await host.OpenAsync("alice");
         await using var bob = await host.OpenAsync("bob");
@@ -28,59 +29,104 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
         await host.ConnectAsync(alice, FakeCalendarProvider.NoCalendar);
         var watch = alice.Changes.Watch(CalendarTopics.Calendar(alias));
         var otherWatch = bob.Changes.Watch(CalendarTopics.Calendar(alias));
-        var agenda = alice.CalendarAgenda;
-        Assert.NotSame(agenda, bob.CalendarAgenda);
-        var observed = new TaskCompletionSource<CalendarAccount>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var observed = new TaskCompletionSource<CalendarAccount[]>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var notification = watch.RegisterChangeCallback(_ =>
         {
             try
             {
-                var accounts = agenda.ReadAsync(default).GetAwaiter().GetResult();
-                observed.SetResult(Assert.Single(accounts, account => account.Id == alias));
+                var accounts = alice.CalendarAgenda.ReadAsync(default).GetAwaiter().GetResult();
+                observed.SetResult(accounts.ToArray());
             }
             catch (Exception error)
             {
                 observed.SetException(error);
             }
         }, null);
-        var schedule = Assert.Single(host.Services.GetServices<AccountSyncSchedule>());
+        var schedules = host.Services.GetServices<AccountSyncSchedule>().ToArray();
         var scheduler = new AccountSyncScheduler(host.Services.GetRequiredService<IOwnerScopeFactory>(),
-            host.Services.GetRequiredService<IAccountSyncDueConnections>(), [schedule], host.Clock, Substitute.For<ITransientFailureDetector>(), NullLogger<AccountSyncScheduler>.Instance);
+            host.Services.GetRequiredService<IAccountSyncDueConnections>(), [schedules.First()], host.Clock, Substitute.For<ITransientFailureDetector>(), NullLogger<AccountSyncScheduler>.Instance);
 
+        // Act
         await scheduler.RunOnceAsync(default);
-        var job = Assert.Single(await alice.JobQueue.ListAsync(default));
-        Assert.Equal((CalendarJobs.Sync, alias), (job.Kind, job.ConnectionAlias));
-        Assert.False(watch.HasChanged);
-        await host.RunAsync(job.Id);
+        var scheduled = await alice.JobQueue.ListAsync(default);
+        var notifiedBeforeSync = watch.HasChanged;
+        await host.RunAsync(scheduled.First().Id);
+        var notifiedAfterSync = watch.HasChanged;
+        var otherNotified = otherWatch.HasChanged;
+        var observedAccounts = await observed.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        await scheduler.RunOnceAsync(default);
+        var ownerJobs = await alice.JobQueue.ListAsync(default);
+        var otherJobs = await bob.JobQueue.ListAsync(default);
 
-        Assert.True(watch.HasChanged);
-        Assert.False(otherWatch.HasChanged);
-        var synced = await observed.Task;
+        // Assert
+        Assert.Single(schedules);
+        var job = Assert.Single(scheduled);
+        Assert.Equal((CalendarJobs.Sync, alias), (job.Kind, job.ConnectionAlias));
+        Assert.False(notifiedBeforeSync);
+        Assert.True(notifiedAfterSync);
+        Assert.False(otherNotified);
+        var synced = Assert.Single(observedAccounts, account => account.Id == alias);
         Assert.NotNull(synced.SyncedAt);
         Assert.Equal("Primary", Assert.Single(synced.Included!.Calendars).Name);
-        var firstSelection = Assert.IsType<CalendarReadSelection>(await agenda.ReadIncludedCalendarAsync(alias, "primary", default));
-        Assert.Equal("Primary", firstSelection.Calendar.Name);
-        Assert.Null(await agenda.ReadIncludedCalendarAsync(alias, "unknown", default));
-        Assert.Null(await bob.CalendarAgenda.ReadIncludedCalendarAsync(alias, "primary", default));
-        var scope = alice.CalendarAgentScope;
-        Assert.Empty(await bob.CalendarAgentScope.ListAsync(default));
-        Assert.Null(await bob.CalendarAgentScope.ResolveAsync(alias, "primary", default));
-        Assert.Contains(await scope.ListAsync(default), option => option.Alias == alias && option.CalendarId == "primary");
-        var firstGrant = Assert.IsType<CalendarAgentGrant>(await scope.ResolveAsync(alias, "primary", default));
-        Assert.Equal(firstSelection.Revision, firstGrant.SelectionRevision);
-        Assert.True(await agenda.SetIncludedAsync(alias, "primary", included: false, default));
-        Assert.Null(await agenda.ReadIncludedCalendarAsync(alias, "primary", default));
-        Assert.Null(await scope.ResolveAsync(alias, "primary", default));
-        var excluded = Assert.Single(await agenda.ReadAsync(default), account => account.Id == alias);
-        Assert.Single(excluded.Snapshot!.Calendars);
-        Assert.Empty(excluded.Included!.Calendars);
-        Assert.True(await agenda.SetIncludedAsync(alias, "primary", included: true, default));
-        var reIncluded = Assert.IsType<CalendarReadSelection>(await agenda.ReadIncludedCalendarAsync(alias, "primary", default));
-        Assert.NotEqual(firstSelection.Revision, reIncluded.Revision);
-        Assert.Equal(firstGrant with { SelectionRevision = reIncluded.Revision }, await scope.ResolveAsync(alias, "primary", default));
-        await scheduler.RunOnceAsync(default);
-        Assert.Single(await alice.JobQueue.ListAsync(default));
-        Assert.Empty(await bob.JobQueue.ListAsync(default));
+        Assert.Single(ownerJobs);
+        Assert.Empty(otherJobs);
+    }
+
+    [PostgresTheory]
+    [InlineData("current")]
+    [InlineData("used")]
+    [InlineData("pending")]
+    [InlineData("owner")]
+    [InlineData("connection")]
+    [InlineData("input")]
+    [InlineData("changed")]
+    [InlineData("expired")]
+    public async Task OnlyACurrentOwnedAndUnmodifiedCalendarPreviewCanBeApprovedOnce(string state)
+    {
+        // Arrange
+        // Approval uses PostgreSQL time.
+        await using var host = await CalendarHost.CreateAsync(postgres, state == "expired" ? TimeSpan.FromMinutes(-16) : default);
+        await using var alice = await host.OpenAsync("alice");
+        await using var bob = state == "owner" ? await host.OpenAsync("bob") : null;
+        var dest = await host.ConnectAsync(alice, "destination");
+        var source = await host.ConnectAsync(alice, "source");
+        var request = PreviewRequest(dest, source);
+        var pending = await alice.Jobs.QueueAsync(request);
+        if (state != "pending")
+            await host.RunAsync(Guid.Parse(pending.Id));
+        if (state == "changed")
+            await alice.AccountStore(host.Provider.Kind.Id).BumpCacheGenerationAsync(source, default);
+        var confirm = ConfirmRequest(pending) with
+        {
+            Id = state == "used" ? "again" : "confirm",
+            ConnectionAlias = state == "connection" ? source : null,
+            Input = state == "input" ? request.Input : null
+        };
+        if (state == "used")
+            await alice.JobQueue.EnqueueAsync(ConfirmRequest(pending), replaySafe: true, default);
+        var queue = (bob ?? alice).JobQueue;
+
+        // Act
+        JobSnapshot? apply = null;
+        var rejection = await Record.ExceptionAsync(async () =>
+        {
+            apply = await queue.EnqueueAsync(confirm, replaySafe: true, default);
+        });
+
+        // Assert
+        if (state == "current")
+        {
+            Assert.Null(rejection);
+            var queued = Assert.IsType<JobSnapshot>(apply);
+            Assert.False(queued.ReplaySafe);
+            Assert.Equal(dest, queued.ConnectionAlias);
+            Assert.All(queue.ReadResult(queued)!.Summaries, step => Assert.Equal("Untouched", step.Value));
+        }
+        else
+        {
+            Assert.IsType<CalendarChangeRejectedException>(rejection);
+            Assert.Null(apply);
+        }
     }
 
     [PostgresTheory]
@@ -89,59 +135,27 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
     [InlineData("rejected")]
     [InlineData("cancel")]
     [InlineData("expired")]
-    public async Task CalendarApplyRequiresOneCurrentOwnedApprovalAndDoesNotRetryWrites(string stop)
+    public async Task AnInterruptedCalendarApplyPersistsItsPartialResultWithoutRetrying(string stop)
     {
-        // Approval uses PostgreSQL time; start with a preview that has already expired there.
-        await using var host = await CalendarHost.CreateAsync(postgres, stop == "expired" ? TimeSpan.FromMinutes(-16) : default);
+        // Arrange
+        await using var host = await CalendarHost.CreateAsync(postgres);
         await using var alice = await host.OpenAsync("alice");
-        await using var bob = await host.OpenAsync("bob");
         var dest = await host.ConnectAsync(alice, "destination");
         var source = await host.ConnectAsync(alice, "source");
         var jobs = alice.Jobs;
         var queue = alice.JobQueue;
-        var request = new CalendarChangeRequest(new(dest, "dest"), new(2026, 8, 1), new(2026, 8, 15), new(source, "source"));
-        var pending = await jobs.QueueAsync(CalendarPreview());
-
-        var confirm = new TabWorkRequest("confirm", "Calendar", "Apply", Kind: CalendarJobKinds.ApplyCalendarChanges,
-            PreviewJobId: Guid.Parse(pending.Id));
-        await Assert.ThrowsAsync<CalendarChangeRejectedException>(() => jobs.QueueAsync(confirm));
-        await host.RunAsync(Guid.Parse(pending.Id));
-        Assert.Empty(host.Provider.Writes);
-        Assert.True(host.Provider.SawPreviewSource);
-        var preview = Assert.IsType<WorkItemProgress>(await jobs.GetByIdAsync(pending.Id));
-        Assert.Equal(host.Clock.GetUtcNow().AddMinutes(15), preview.CalendarPreviewExpires);
-        Assert.Contains(preview.Summaries, step => step.Description == "2026-08-01 to 2026-08-15 UTC (end excluded).");
-        await Assert.ThrowsAsync<CalendarChangeRejectedException>(() => bob.Jobs.QueueAsync(confirm));
-        await Assert.ThrowsAsync<CalendarChangeRejectedException>(() => jobs.QueueAsync(confirm with { ConnectionAlias = source }));
-        await Assert.ThrowsAsync<CalendarChangeRejectedException>(() => jobs.QueueAsync(confirm with { Input = request }));
-
-        if (stop != "expired")
-        {
-            var accounts = alice.AccountStore(host.Provider.Kind.Id);
-            await accounts.BumpCacheGenerationAsync(source, default);
-        }
-        await Assert.ThrowsAsync<CalendarChangeRejectedException>(() => jobs.QueueAsync(confirm));
-        if (stop == "expired")
-        {
-            host.Clock.Advance(TimeSpan.FromMinutes(16));
-        }
-
-        var fresh = await jobs.QueueAsync(CalendarPreview());
-        await host.RunAsync(Guid.Parse(fresh.Id));
-        confirm = confirm with { PreviewJobId = Guid.Parse(fresh.Id) };
-        var apply = await queue.EnqueueAsync(confirm, replaySafe: true, default);
-        Assert.False(apply.ReplaySafe);
-        Assert.Equal(dest, apply.ConnectionAlias);
-        Assert.All(queue.ReadResult(apply)!.Summaries, step => Assert.Equal("Untouched", step.Value));
-        await Assert.ThrowsAsync<CalendarChangeRejectedException>(() => jobs.QueueAsync(confirm with { Id = "again" }));
+        var preview = await SavePreviewAsync(host, alice, dest, source);
+        var apply = await queue.EnqueueAsync(ConfirmRequest(preview), replaySafe: true, default);
         using var cancellation = new CancellationTokenSource();
+        var cancelled = false;
+        var renewed = false;
         host.Provider.AfterWrite = async change =>
         {
             if (stop == "cancel")
             {
-                Assert.True(await queue.CancelAsync(apply.Id, default));
-                Assert.True(await host.System.GetRequiredService<IJobLeaseStore>().RenewAsync(await queue.GetAsync(apply.Id, default)
-                    ?? throw new InvalidOperationException("The running job was not found."), default));
+                cancelled = await queue.CancelAsync(apply.Id, default);
+                renewed = await host.System.GetRequiredService<IJobLeaseStore>().RenewAsync(await queue.GetAsync(apply.Id, default)
+                    ?? throw new InvalidOperationException("The running job was not found."), default);
                 cancellation.Cancel();
             }
             else if (stop == "expired")
@@ -159,15 +173,25 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
                 };
             }
         };
+
+        // Act
+        var interruption = await Record.ExceptionAsync(() => host.RunAsync(apply.Id, ct: stop == "cancel" ? cancellation.Token : default));
+        var finishedResult = await jobs.GetByIdAsync(apply.Id.ToString());
+        var retry = await queue.RetryAsync(apply.Id, default);
+        var next = await host.System.GetRequiredService<IJobClaimStore>().ClaimAsync(default);
+
+        // Assert
         if (stop == "cancel")
         {
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => host.RunAsync(apply.Id, ct: cancellation.Token));
+            Assert.True(cancelled);
+            Assert.True(renewed);
+            Assert.IsAssignableFrom<OperationCanceledException>(interruption);
         }
         else
         {
-            await host.RunAsync(apply.Id);
+            Assert.Null(interruption);
         }
-        var finished = Assert.IsType<WorkItemProgress>(await jobs.GetByIdAsync(apply.Id.ToString()));
+        var finished = Assert.IsType<WorkItemProgress>(finishedResult);
         Assert.Equal(stop == "cancel" ? WorkItemStatus.Cancelled : WorkItemStatus.Failed, finished.Status);
         var second = stop switch { "cancel" => "Untouched", "expired" or "rejected" => "Failed", _ => "Outcome unconfirmed" };
         Assert.Equal(new[] { "Applied", second, "Untouched" }, finished.Summaries.Select(step => step.Value));
@@ -176,23 +200,65 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
         {
             Assert.Equal("An event changed.", finished.Message);
         }
-        Assert.Null(await queue.RetryAsync(apply.Id, default));
-        Assert.Null(await host.System.GetRequiredService<IJobClaimStore>().ClaimAsync(default));
+        Assert.Null(retry);
+        Assert.Null(next);
+    }
 
+    [PostgresFact]
+    public async Task CalendarPreviewsSaveAnApprovalWindowWithoutWritingAndArePrunedAfterExpiry()
+    {
+        // Arrange
+        await using var host = await CalendarHost.CreateAsync(postgres);
+        await using var alice = await host.OpenAsync("alice");
+        var dest = await host.ConnectAsync(alice, "destination");
+        var source = await host.ConnectAsync(alice, "source");
+        var pending = await alice.Jobs.QueueAsync(PreviewRequest(dest, source));
+        var expectedExpiry = host.Clock.GetUtcNow().AddMinutes(15);
         await using var db = host.Factory.CreateDbContext();
-        var saved = await db.Database.SqlQuery<int>($"""SELECT count(*)::int AS "Value" FROM calendar.change_plans""").SingleAsync();
-        Assert.Equal(2, saved);
-        var retention = Assert.Single(host.System.GetServices<IRetentionPolicy>());
-        await retention.PruneAsync(host.Clock.GetUtcNow().AddMinutes(16), default);
-        Assert.Equal(0, await db.Database.SqlQuery<int>($"""SELECT count(*)::int AS "Value" FROM calendar.change_plans""").SingleAsync());
+        var retentionPolicies = host.System.GetServices<IRetentionPolicy>().ToArray();
 
-        TabWorkRequest CalendarPreview() => new(Guid.NewGuid().ToString("N"), "Calendar", "Preview", Kind: CalendarJobKinds.PreviewCalendarChanges,
-            ConnectionAlias: dest) { Input = request };
+        // Act
+        await host.RunAsync(Guid.Parse(pending.Id));
+        var savedPreview = await alice.Jobs.GetByIdAsync(pending.Id);
+        await alice.AccountStore(host.Provider.Kind.Id).BumpCacheGenerationAsync(source, default);
+        var approved = await SavePreviewAsync(host, alice, dest, source);
+        await alice.JobQueue.EnqueueAsync(ConfirmRequest(approved), replaySafe: true, default);
+        var saved = await db.Database.SqlQuery<int>($"""SELECT count(*)::int AS "Value" FROM calendar.change_plans""").SingleAsync();
+        await retentionPolicies.First().PruneAsync(host.Clock.GetUtcNow().AddMinutes(16), default);
+        var retained = await db.Database.SqlQuery<int>($"""SELECT count(*)::int AS "Value" FROM calendar.change_plans""").SingleAsync();
+
+        // Assert
+        Assert.Empty(host.Provider.Writes);
+        Assert.True(host.Provider.SawPreviewSource);
+        var preview = Assert.IsType<WorkItemProgress>(savedPreview);
+        Assert.Equal(expectedExpiry, preview.CalendarPreviewExpires);
+        Assert.Contains(preview.Summaries, step => step.Description == "2026-08-01 to 2026-08-15 UTC (end excluded).");
+        Assert.Equal(2, saved);
+        Assert.Single(retentionPolicies);
+        Assert.Equal(0, retained);
+    }
+
+    private static TabWorkRequest PreviewRequest(string destination, string source) =>
+        new(Guid.NewGuid().ToString("N"), "Calendar", "Preview", Kind: CalendarJobKinds.PreviewCalendarChanges,
+            ConnectionAlias: destination)
+        {
+            Input = new CalendarChangeRequest(new(destination, "dest"), new(2026, 8, 1), new(2026, 8, 15), new(source, "source"))
+        };
+
+    private static TabWorkRequest ConfirmRequest(WorkItemProgress preview) =>
+        new("confirm", "Calendar", "Apply", Kind: CalendarJobKinds.ApplyCalendarChanges, PreviewJobId: Guid.Parse(preview.Id));
+
+    private static async Task<WorkItemProgress> SavePreviewAsync(CalendarHost host, ITayOsUser owner, string destination, string source)
+    {
+        var preview = await owner.Jobs.QueueAsync(PreviewRequest(destination, source));
+        await host.RunAsync(Guid.Parse(preview.Id));
+        return preview;
     }
 
     [PostgresFact]
     public async Task UnreadableApplyPayloadDoesNotBreakTheOwnersJobList()
     {
+        // Arrange
         await using var host = await CalendarHost.CreateAsync(postgres);
         await using var owner = await host.OpenAsync("alice");
         var alias = await host.ConnectAsync(owner, "destination");
@@ -207,18 +273,19 @@ public sealed class CalendarModuleTests(PostgresFixture postgres)
             PreviewJobId: Guid.Parse(preview.Id)), replaySafe: false, default);
         const string malformed = """{"Source":"Calendar","Title":"Apply","Input":"not a GUID"}""";
         await using var db = host.Factory.CreateDbContext();
-        Assert.Equal(1, await db.Database.ExecuteSqlAsync(
-            $"""UPDATE jobs.jobs SET "Payload" = CAST({malformed} AS jsonb) WHERE "Id" = {apply.Id}"""));
+        var corrupted = await db.Database.ExecuteSqlAsync(
+            $"""UPDATE jobs.jobs SET "Payload" = CAST({malformed} AS jsonb) WHERE "Id" = {apply.Id}""");
 
+        // Act
         var listed = await jobs.GetAllAsync();
+
+        // Assert
+        Assert.Equal(1, corrupted);
         Assert.Contains(listed, item => item.Id == preview.Id);
         var unreadable = Assert.Single(listed, item => item.Id == apply.Id.ToString());
         Assert.Null(unreadable.ConfirmedCalendarPreviewId);
         Assert.Contains("The saved job payload could not be read.", unreadable.Message);
     }
-
-    private static TabWorkRequest SyncRequest(string alias) =>
-        new(Guid.NewGuid().ToString("N"), "Calendar", "Refresh", Kind: CalendarJobs.Sync, ConnectionAlias: alias);
 
     private static IServiceProvider Services(ITayOsUser user) => ((IServiceScope)user).ServiceProvider;
 

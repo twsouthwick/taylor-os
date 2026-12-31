@@ -19,6 +19,7 @@ public sealed class OwnerSignInTests(PostgresFixture postgres)
     [PostgresFact]
     public async Task SignInMapsOnlyIssuerAndSubjectToOwners()
     {
+        // Arrange
         await using var database = await postgres.CreateAppMigratedAsync();
         var dbFactory = database.CreateContextFactory();
         var scopedFactory = new OwnerContexts(dbFactory);
@@ -27,22 +28,30 @@ public sealed class OwnerSignInTests(PostgresFixture postgres)
         const string issuer = "https://login.example.test/first-tenant";
         const string subject = "first-user";
         const string email = "shared@example.test";
+
+        // Act
         var concurrentSignIns = await Task.WhenAll(Enumerable.Range(0, 6)
             .Select(_ => users.ResolveAsync(issuer, subject, email, CancellationToken.None)));
-        var ownerA = Assert.Single(concurrentSignIns.Distinct());
+        var ownerA = concurrentSignIns[0];
         var ownerB = await users.ResolveAsync(issuer, "FIRST-USER", email, CancellationToken.None);
         var differentIssuer = await users.ResolveAsync("https://login.example.test/other-tenant", subject, email, CancellationToken.None);
-        Assert.Equal(3, new[] { ownerA, ownerB, differentIssuer }.Distinct().Count());
-        Assert.Equal(ownerA, await users.ResolveAsync(issuer, subject, "changed@example.test", CancellationToken.None));
-
+        var changedEmail = await users.ResolveAsync(issuer, subject, "changed@example.test", CancellationToken.None);
         await using var owned = scopedFactory.CreateDbContext(ownerA);
-        Assert.Equal(ownerA, (await owned.AppUsers.SingleAsync()).OwnerId);
-        Assert.Null(await owned.AppUsers.SingleOrDefaultAsync(user => user.OwnerId == ownerB));
+        var visibleOwner = await owned.AppUsers.SingleAsync();
+        var hiddenOwner = await owned.AppUsers.SingleOrDefaultAsync(user => user.OwnerId == ownerB);
+
+        // Assert
+        Assert.Single(concurrentSignIns.Distinct());
+        Assert.Equal(3, new[] { ownerA, ownerB, differentIssuer }.Distinct().Count());
+        Assert.Equal(ownerA, changedEmail);
+        Assert.Equal(ownerA, visibleOwner.OwnerId);
+        Assert.Null(hiddenOwner);
     }
 
     [PostgresFact]
     public async Task JobsRejectGuessedIdsAcrossOwners()
     {
+        // Arrange
         await using var database = await postgres.CreateEmptyAsync();
         var host = Host.CreateApplicationBuilder();
         host.TayOs.AddJobs();
@@ -72,18 +81,30 @@ public sealed class OwnerSignInTests(PostgresFixture postgres)
                 [JobRegistration.For<DashboardJobPayload>(JobKind.AnalyzeDashboard, replaySafe: true)]);
         }
         var alicesJob = await jobs.QueueAsync(new TabWorkRequest("same-request", "test", "Alice's job"));
-        Assert.Empty(await otherJobs.GetAllAsync());
-        Assert.Null(await otherJobs.GetByIdAsync(alicesJob.Id));
-        Assert.False(await otherJobs.CancelAsync(alicesJob.Id));
-        var bobsJob = await otherJobs.QueueAsync(new TabWorkRequest("same-request", "test", "Bob's job"));
-        Assert.NotEqual(alicesJob.Id, bobsJob.Id);
-        Assert.Equal("Alice's job", Assert.Single(await jobs.GetAllAsync()).Title);
-        Assert.Equal("Bob's job", Assert.Single(await otherJobs.GetAllAsync()).Title);
 
-        var claim = Assert.IsType<JobSnapshot>(await systemJobs.ClaimAsync(default));
-        Assert.Equal(alicesJob.Id, claim.Id.ToString());
-        Assert.True(await systemJobs.FinishAsync(claim, WorkItemStatus.Failed, "Synthetic failure.", null, null, TimeSpan.Zero, default));
-        Assert.Null(await otherJobs.RetryAsync(alicesJob.Id));
-        Assert.NotNull(await jobs.RetryAsync(alicesJob.Id));
+        // Act
+        var bobsInitialJobs = await otherJobs.GetAllAsync();
+        var guessedJob = await otherJobs.GetByIdAsync(alicesJob.Id);
+        var guessedCancel = await otherJobs.CancelAsync(alicesJob.Id);
+        var bobsJob = await otherJobs.QueueAsync(new TabWorkRequest("same-request", "test", "Bob's job"));
+        var alicesJobs = await jobs.GetAllAsync();
+        var bobsJobs = await otherJobs.GetAllAsync();
+        var claim = await systemJobs.ClaimAsync(default);
+        var finished = claim is not null
+            && await systemJobs.FinishAsync(claim, WorkItemStatus.Failed, "Synthetic failure.", null, null, TimeSpan.Zero, default);
+        var guessedRetry = await otherJobs.RetryAsync(alicesJob.Id);
+        var ownedRetry = await jobs.RetryAsync(alicesJob.Id);
+
+        // Assert
+        Assert.Empty(bobsInitialJobs);
+        Assert.Null(guessedJob);
+        Assert.False(guessedCancel);
+        Assert.NotEqual(alicesJob.Id, bobsJob.Id);
+        Assert.Equal("Alice's job", Assert.Single(alicesJobs).Title);
+        Assert.Equal("Bob's job", Assert.Single(bobsJobs).Title);
+        Assert.Equal(alicesJob.Id, Assert.IsType<JobSnapshot>(claim).Id.ToString());
+        Assert.True(finished);
+        Assert.Null(guessedRetry);
+        Assert.NotNull(ownedRetry);
     }
 }

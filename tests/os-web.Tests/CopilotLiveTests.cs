@@ -45,13 +45,16 @@ public sealed class CopilotLiveTests
     [CopilotLiveFact]
     public async Task ARealTokenClassifiesSyntheticMailIntoDefinedCategories()
     {
+        // Arrange
         await using var factory = Factory();
         var store = new CapturingStore();
         await using var services = Services(factory, store);
 
+        // Act
         var outcome = await RunAsync(() => services.RunJobAsync(MailJobKinds.ClassifyMessages,
             new DashboardJobPayload("mail", "Classify mail", null), Execution(MailJobKinds.ClassifyMessages), CancellationToken.None));
 
+        // Assert
         var saved = Assert.Single(store.Saved);
         Assert.Equal(Messages.Select(message => message.Id).Order(), saved.Select(item => item.MessageId).Order());
         Assert.All(saved, item => Assert.True(Enum.IsDefined(item.Category)));
@@ -61,12 +64,15 @@ public sealed class CopilotLiveTests
     [CopilotLiveFact]
     public async Task ARealTokenSummarizesSyntheticMail()
     {
+        // Arrange
         await using var factory = Factory();
         await using var services = Services(factory, new CapturingStore());
 
+        // Act
         var outcome = await RunAsync(() => services.RunJobAsync(MailJobKinds.SummarizeMessages,
             new DashboardJobPayload("mail", "Summarize mail", null), Execution(MailJobKinds.SummarizeMessages), CancellationToken.None));
 
+        // Assert
         Assert.Equal("Summarized 3 messages.", outcome.Message);
         Assert.False(string.IsNullOrWhiteSpace(Assert.Single(outcome.Result.Summaries).Value));
         Assert.True(outcome.Result.Recommendations.Count <= 3);

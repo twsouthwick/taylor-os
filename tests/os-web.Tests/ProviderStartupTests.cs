@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
@@ -42,7 +43,9 @@ using TayOs.Models;
 using TayOs.News;
 using TayOs.Photos;
 using TayOs.Pages;
+using TayOs.Provider.OpenMeteo;
 using TayOs.Provider.Rss;
+using TayOs.Provider.Test;
 using TayOs.Plugins;
 using TayOs.Provider.Microsoft;
 using TayOs.ServiceDefaults;
@@ -50,10 +53,12 @@ using TayOs.Services;
 using TayOs.Services.Agents;
 using TayOs.Services.News;
 using TayOs.Tasks;
+using TayOs.Testing.Fakes;
 using TayOs.Tests.Infrastructure;
 using TayOs.Today;
 using Xunit;
 using Weather = TayOs.Weather;
+using static TayOs.Weather.WeatherModule;
 using static TayOs.Weather.WeatherPlaceUserExtensions;
 
 namespace TayOs.Tests;
@@ -63,23 +68,37 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
 {
     private const string TestScheme = "ProviderStartup";
     private const string OwnerHeader = "X-Test-Owner";
+    private const string SampleProvider = "test-provider";
+    private const string SampleAlias = "sample:test-provider";
+    private const string TasksChoice = "tasks";
+    private const string WeatherChoice = "weather";
+    private const string NewsChoice = "news";
+    private const string RssUrl = "https://feeds.example.test/news.xml";
+    private const string SampleCalendarId = "sample-calendar";
+    private const string SampleMessageId = "demo-checklist";
 
     [Fact]
     [Trait("Category", "Unit")]
     public async Task DashboardPluginMigrationsShareEfServicesWithoutSharingModels()
     {
+        // Arrange
         await using var app = DashboardHost.Build(NewBuilder("Host=unused;Database=unused;Username=unused"));
         using var scope = app.Services.CreateScope();
         var migrations = scope.ServiceProvider.GetServices<IDatabaseMigration>().ToArray();
         var modelSources = new HashSet<IModelSource>(ReferenceEqualityComparer.Instance);
+        var pluginNames = new List<(string Migration, string[] Plugins)>();
+
+        // Act
         foreach (var migration in migrations)
         {
             await using var context = await migration.CreateContextAsync(default);
             modelSources.Add(context.GetService<IModelSource>());
-            Assert.Equal([migration.Name], context.Model.GetEntityTypes().Select(entity => entity.PluginName())
-                .OfType<string>().Distinct());
+            pluginNames.Add((migration.Name, context.Model.GetEntityTypes().Select(entity => entity.PluginName())
+                .OfType<string>().Distinct().ToArray()));
         }
 
+        // Assert
+        Assert.All(pluginNames, entry => Assert.Equal([entry.Migration], entry.Plugins));
         Assert.Single(modelSources);
     }
 
@@ -224,52 +243,62 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
     }
 
     [PostgresFact]
-    public async Task TestProviderGatesTheNormalTasksPathIncludingSavedDataAndPreviouslyQueuedRefresh()
+    public async Task RefreshingSampleTasksPersistsAReadOnlySnapshotThatCanBeRestoredAfterRestart()
     {
-        const string providerId = "test-provider";
-        const string featureId = "tasks";
-        const string alias = "sample:test-provider";
+        // Arrange
         await using var database = await fixture.CreateEmptyAsync();
-        await using var app = DashboardHost.Build(NewBuilder(database.ConnectionString));
-        await app.Services.GetServices<IHostedService>().OfType<DatabaseMigrator>().Single().StartingAsync(default);
-        var owners = app.Services.GetRequiredService<AppUserStore>();
-        var aliceId = await owners.ResolveAsync("https://issuer.example.test", "alice", null, default);
-        var bobId = await owners.ResolveAsync("https://issuer.example.test", "bob", null, default);
-        await using var alice = await OpenAsync(app, aliceId);
-        await using var bob = await OpenAsync(app, bobId);
-        using var dashboard = app.Services.CreateScope();
-        var requirement = dashboard.ServiceProvider.GetServices<IPaneView>().OfType<TodayPaneView>().Single().Visibility.Requirement!;
-        var failures = dashboard.ServiceProvider.GetRequiredService<IPaneFailures>();
-        Task<bool?> TodayAvailableAsync() => requirement.ReadAsync(alice, failures,
-            Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, default);
+        await using var app = await BuildMigratedAsync(NewBuilder(database.ConnectionString));
+        var owner = await ResolveOwnerAsync(app, "alice");
+        await using var alice = await OpenAsync(app, owner);
         var settings = FeatureSettings(alice);
         // The provider needs no separate opt-in; choosing sample data is its setup.
-        Assert.True(Assert.Single(await alice.Providers.ListAsync(default), choice => choice.Provider.Id == providerId).Enabled);
-        Assert.Null(await alice.ReadAccountAsync(alias, default));
-        Assert.False(await TodayAvailableAsync());
-        Assert.False((await ReadTasksChoiceAsync(settings)).Enabled);
-        Assert.Empty(await alice.Tasks.Snapshots.ReadAsync(default));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(alice));
-
+        var providers = await alice.Providers.ListAsync(default);
+        var initialAccount = await alice.ReadAccountAsync(SampleAlias, default);
+        var initialToday = await TodayAvailableAsync(app, alice);
+        var initialChoices = await settings.ListAsync(default);
+        var initialSnapshots = await alice.Tasks.Snapshots.ReadAsync(default);
+        var initialQueueFailure = await Record.ExceptionAsync(() => QueueTasksAsync(alice));
         var beforeEnable = alice.ChangeToken;
-        await settings.SetEnabledAsync(featureId, true, default);
-        Assert.True(beforeEnable.HasChanged);
-        Assert.True(await TodayAvailableAsync());
-        var account = Assert.Single(await alice.ReadAccountsAsync(default));
-        Assert.Equal(alias, account.Alias);
-        Assert.Null(account.Features.Get<ITaskWriteFeature>());
-        var read = Assert.IsAssignableFrom<ITaskReadFeature>(account.Features.Get<ITaskReadFeature>());
-        var list = Assert.Single(await read.ListListsAsync(default));
-        Assert.False((await ReadTasksChoiceAsync(FeatureSettings(bob))).Enabled);
-        Assert.Empty(await bob.Tasks.Snapshots.ReadAsync(default));
-        Assert.Null(await bob.ReadAccountAsync(alias, default));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(bob));
 
-        var worker = app.Services.GetServices<IHostedService>().OfType<JobWorker>().Single();
-        var refresh = await QueueAsync(alice);
-        Assert.True(await worker.ClaimAndRunAsync(default));
-        Assert.Equal(WorkItemStatus.Completed, (await alice.Jobs.GetByIdAsync(refresh.Id))?.Status);
-        var snapshot = Assert.Single(await alice.Tasks.Snapshots.ReadAsync(default));
+        // Act
+        await settings.SetEnabledAsync(TasksChoice, true, default);
+        var notifiedOnEnable = beforeEnable.HasChanged;
+        var enabledToday = await TodayAvailableAsync(app, alice);
+        var accounts = await alice.ReadAccountsAsync(default);
+        var read = accounts.Single().Features.Get<ITaskReadFeature>();
+        var lists = read is null ? null : await read.ListListsAsync(default);
+        var refresh = await QueueTasksAsync(alice);
+        var ranRefresh = await Worker(app).ClaimAndRunAsync(default);
+        var refreshResult = await alice.Jobs.GetByIdAsync(refresh.Id);
+        var refreshedSnapshots = await alice.Tasks.Snapshots.ReadAsync(default);
+        await settings.SetEnabledAsync(TasksChoice, false, default);
+
+        await using var restarted = DashboardHost.Build(NewBuilder(database.ConnectionString));
+        await using var resumed = await OpenAsync(restarted, owner);
+        var resumedSettings = FeatureSettings(resumed);
+        var resumedChoices = await resumedSettings.ListAsync(default);
+        await resumedSettings.SetEnabledAsync(TasksChoice, true, default);
+        var restoredSnapshots = await resumed.Tasks.Snapshots.ReadAsync(default);
+
+        // Assert
+        Assert.IsAssignableFrom<IIntegrationProviderFeatures>(settings);
+        Assert.True(Assert.Single(providers, choice => choice.Provider.Id == SampleProvider).Enabled);
+        Assert.Null(initialAccount);
+        Assert.False(initialToday);
+        Assert.False(Assert.Single(initialChoices, choice => choice.Id == TasksChoice).Enabled);
+        Assert.Empty(initialSnapshots);
+        Assert.IsType<InvalidOperationException>(initialQueueFailure);
+
+        Assert.True(notifiedOnEnable);
+        Assert.True(enabledToday);
+        var account = Assert.Single(accounts);
+        Assert.Equal(SampleAlias, account.Alias);
+        Assert.Null(account.Features.Get<ITaskWriteFeature>());
+        Assert.IsAssignableFrom<ITaskReadFeature>(read);
+        Assert.Single(lists!);
+        Assert.True(ranRefresh);
+        Assert.Equal(WorkItemStatus.Completed, refreshResult?.Status);
+        var snapshot = Assert.Single(refreshedSnapshots);
         Assert.Equal(TaskSourceStatus.Fresh, snapshot.Status);
         Assert.False(snapshot.HasWriteGrant);
         Assert.False(snapshot.CanArchive);
@@ -279,206 +308,422 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         Assert.Contains(items, item => !item.IsCompleted && item.Fields.Due is { } due && due is TimedDue);
         Assert.Contains(items, item => item.IsCompleted);
 
-        var queued = await QueueAsync(alice);
-        var beforeDisable = alice.ChangeToken;
-        await settings.SetEnabledAsync(featureId, false, default);
-        var denied = await Assert.ThrowsAsync<AccountProviderException>(() => read.ListTasksAsync(list.Key, default));
-        Assert.Equal(AccountProviderFailure.NotFound, denied.Failure);
-        Assert.True(beforeDisable.HasChanged);
-        Assert.False(await TodayAvailableAsync());
-        Assert.Empty(await alice.Tasks.Snapshots.ReadAsync(default));
-        Assert.Null(await alice.ReadAccountAsync(alias, default));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(alice));
-        Assert.True(await worker.ClaimAndRunAsync(default));
-        var failure = Assert.IsType<WorkItemProgress>(await alice.Jobs.GetByIdAsync(queued.Id));
-        Assert.Equal((WorkItemStatus.Failed, "tasks_unavailable"), (failure.Status, failure.ErrorCode));
-        Assert.Null(await alice.Jobs.RetryAsync(queued.Id));
-
-        await using var restarted = DashboardHost.Build(NewBuilder(database.ConnectionString));
-        await using var resumed = await OpenAsync(restarted, aliceId);
-        Assert.False((await ReadTasksChoiceAsync(FeatureSettings(resumed))).Enabled);
-        await FeatureSettings(resumed).SetEnabledAsync(featureId, true, default);
-        var restored = Assert.Single(await resumed.Tasks.Snapshots.ReadAsync(default));
+        Assert.IsAssignableFrom<IIntegrationProviderFeatures>(resumedSettings);
+        Assert.False(Assert.Single(resumedChoices, choice => choice.Id == TasksChoice).Enabled);
+        var restored = Assert.Single(restoredSnapshots);
         Assert.Equal(snapshot.Source, restored.Source);
         Assert.Equal(items.OrderBy(item => item.Key.TaskId), Assert.Single(restored.Lists).Items.OrderBy(item => item.Key.TaskId));
-
-        var pending = await QueueAsync(resumed);
-        await using var production = BuildProduction(database.ConnectionString);
-        await using var productionUser = await OpenAsync(production, aliceId);
-        Assert.DoesNotContain(await productionUser.Providers.ListAsync(default), choice => choice.Provider.Id == providerId);
-        Assert.Null(productionUser.Features.GetKeyed<IIntegrationProviderFeatures>(providerId));
-        Assert.Null(await productionUser.ReadAccountAsync(alias, default));
-        Assert.Empty(await productionUser.Tasks.Snapshots.ReadAsync(default));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => QueueAsync(productionUser));
-        Assert.True(await production.Services.GetServices<IHostedService>().OfType<JobWorker>().Single().ClaimAndRunAsync(default));
-        Assert.Equal("tasks_unavailable", (await productionUser.Jobs.GetByIdAsync(pending.Id))?.ErrorCode);
-        Assert.Null(await productionUser.Jobs.RetryAsync(pending.Id));
-
-        static ValueTask<IOpenTayOsUser> OpenAsync(WebApplication host, Guid owner) =>
-            host.Services.GetRequiredService<TayOsUsers>().OpenAsync(TestUsers.Identity(owner));
-        static Task<WorkItemProgress> QueueAsync(ITayOsUser user) =>
-            user.Jobs.QueueAsync(new(Guid.NewGuid().ToString("N"), "Tasks", "Refresh", Kind: TaskJobKinds.Refresh, ConnectionAlias: alias));
-        static IIntegrationProviderFeatures FeatureSettings(ITayOsUser user) =>
-            Assert.IsAssignableFrom<IIntegrationProviderFeatures>(user.Features.GetKeyed<IIntegrationProviderFeatures>(providerId));
-        static async Task<IntegrationFeatureChoice> ReadTasksChoiceAsync(IIntegrationProviderFeatures settings) =>
-            Assert.Single(await settings.ListAsync(default), choice => choice.Id == featureId);
     }
+
+    [PostgresTheory]
+    [InlineData("disabled")]
+    [InlineData("production")]
+    [InlineData("other-owner")]
+    public async Task SampleTasksStayHiddenAndCannotBeRefreshedOutsideTheirOwnerAndDevelopmentChoice(string boundary)
+    {
+        // Arrange
+        var disabled = boundary == "disabled";
+        var production = boundary == "production";
+        var otherOwner = boundary == "other-owner";
+        await using var database = await fixture.CreateEmptyAsync();
+        await using var app = await BuildMigratedAsync(NewBuilder(database.ConnectionString));
+        var owner = await ResolveOwnerAsync(app, "alice");
+        await using var alice = await OpenAsync(app, owner);
+        var settings = FeatureSettings(alice);
+        await SaveSampleTasksAsync(app, alice);
+        var read = (await alice.ReadAccountAsync(SampleAlias, default))!.Features.Get<ITaskReadFeature>()!;
+        var list = (await read.ListListsAsync(default)).Single();
+        var queued = otherOwner ? null : await QueueTasksAsync(alice);
+        var beforeDisable = alice.ChangeToken;
+        await using var productionApp = production ? BuildProduction(database.ConnectionString) : null;
+        await using var separateUser = disabled ? null
+            : await OpenAsync(productionApp ?? app, otherOwner ? await ResolveOwnerAsync(app, "bob") : owner);
+        var user = separateUser ?? alice;
+
+        // Act
+        if (disabled)
+            await settings.SetEnabledAsync(TasksChoice, false, default);
+        var staleReadFailure = disabled ? await Record.ExceptionAsync(() => read.ListTasksAsync(list.Key, default)) : null;
+        var notifiedOnDisable = beforeDisable.HasChanged;
+        var today = disabled ? await TodayAvailableAsync(app, alice) : null;
+        var providers = production ? await user.Providers.ListAsync(default) : [];
+        var userSettings = user.Features.GetKeyed<IIntegrationProviderFeatures>(SampleProvider);
+        var userChoices = otherOwner ? await userSettings!.ListAsync(default) : [];
+        var snapshots = await user.Tasks.Snapshots.ReadAsync(default);
+        var account = await user.ReadAccountAsync(SampleAlias, default);
+        var queueFailure = await Record.ExceptionAsync(() => QueueTasksAsync(user));
+        var ranQueued = queued is not null && await Worker(productionApp ?? app).ClaimAndRunAsync(default);
+        var queuedResult = queued is null ? null : await user.Jobs.GetByIdAsync(queued.Id);
+        var retry = queued is null ? null : await user.Jobs.RetryAsync(queued.Id);
+
+        // Assert
+        if (production)
+        {
+            Assert.DoesNotContain(providers, choice => choice.Provider.Id == SampleProvider);
+            Assert.Null(userSettings);
+        }
+        else if (disabled)
+        {
+            Assert.Equal(AccountProviderFailure.NotFound, Assert.IsType<AccountProviderException>(staleReadFailure).Failure);
+            Assert.True(notifiedOnDisable);
+            Assert.False(today);
+        }
+        else
+        {
+            Assert.IsAssignableFrom<IIntegrationProviderFeatures>(userSettings);
+            Assert.False(Assert.Single(userChoices, choice => choice.Id == TasksChoice).Enabled);
+        }
+        Assert.Empty(snapshots);
+        Assert.Null(account);
+        Assert.IsType<InvalidOperationException>(queueFailure);
+        if (!otherOwner)
+        {
+            Assert.True(ranQueued);
+            var failure = Assert.IsType<WorkItemProgress>(queuedResult);
+            Assert.Equal((WorkItemStatus.Failed, "tasks_unavailable"), (failure.Status, failure.ErrorCode));
+            Assert.Null(retry);
+        }
+    }
+
+    private static async Task SaveSampleTasksAsync(WebApplication app, ITayOsUser user)
+    {
+        await FeatureSettings(user).SetEnabledAsync(TasksChoice, true, default);
+        await SeedRefreshAsync(app, user, await QueueTasksAsync(user), default);
+    }
+
+    private static async Task<bool?> TodayAvailableAsync(WebApplication app, ITayOsUser user)
+    {
+        using var scope = app.Services.CreateScope();
+        var requirement = scope.ServiceProvider.GetServices<IPaneView>().OfType<TodayPaneView>().Single().Visibility.Requirement!;
+        return await requirement.ReadAsync(user, scope.ServiceProvider.GetRequiredService<IPaneFailures>(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, default);
+    }
+
+    private static async Task<WebApplication> BuildMigratedAsync(WebApplicationBuilder builder, CancellationToken ct = default)
+    {
+        var app = DashboardHost.Build(builder);
+        try
+        {
+            await app.Services.GetServices<IHostedService>().OfType<DatabaseMigrator>().Single().StartingAsync(ct);
+            return app;
+        }
+        catch
+        {
+            await app.DisposeAsync();
+            throw;
+        }
+    }
+
+    private static Task<Guid> ResolveOwnerAsync(WebApplication app, string subject, CancellationToken ct = default) =>
+        app.Services.GetRequiredService<AppUserStore>().ResolveAsync("https://issuer.example.test", subject, null, ct);
+    private static ValueTask<IOpenTayOsUser> OpenAsync(WebApplication app, Guid owner) =>
+        app.Services.GetRequiredService<TayOsUsers>().OpenAsync(TestUsers.Identity(owner));
+    private static JobWorker Worker(WebApplication app) =>
+        app.Services.GetServices<IHostedService>().OfType<JobWorker>().Single();
+    private static IIntegrationProviderFeatures FeatureSettings(ITayOsUser user) =>
+        user.Features.GetKeyed<IIntegrationProviderFeatures>(SampleProvider)!;
+    private static Task<WorkItemProgress> QueueTasksAsync(ITayOsUser user) =>
+        user.Jobs.QueueAsync(new(Guid.NewGuid().ToString("N"), "Tasks", "Refresh", Kind: TaskJobKinds.Refresh, ConnectionAlias: SampleAlias));
 
     [Fact]
     [Trait("Category", "Unit")]
     public void InboxMappingSkipsMailboxesWithoutMailAndLabelsUnknownProviders()
     {
+        // Arrange
         var accounts = new ConnectedAccountSettings([], _ => null);
         var mailbox = new InboxMailboxView("unknown:mail", "unknown-provider", "Unknown mailbox",
             InboxSyncStatus.NeverSynced, null, null, null, false);
         var noMail = new InboxMailboxView("unknown:tasks", "unknown-provider", "Tasks only",
             InboxSyncStatus.NeverSynced, null, null, null, false) { CanReadMail = false };
 
-        Assert.Equal("unknown-provider", Assert.Single(InboxPaneMapping.ToPaneMailboxes([mailbox, noMail], accounts)).ProviderLabel);
+        // Act
+        var mailboxes = InboxPaneMapping.ToPaneMailboxes([mailbox, noMail], accounts);
+
+        // Assert
+        Assert.Equal("unknown-provider", Assert.Single(mailboxes).ProviderLabel);
     }
 
     [PostgresFact]
-    public async Task TestProviderRefreshesSampleMailAndCalendarWithIndependentLiveGates()
+    public async Task EnablingSampleMailAddsAReadOnlyMailboxWithSavedMessagesAndClassifications()
     {
-        const string providerId = "test-provider";
-        const string alias = "sample:test-provider";
-        const string calendarId = "sample-calendar";
-        const string messageId = "demo-checklist";
+        // Arrange
         await using var database = await fixture.CreateEmptyAsync();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var ct = timeout.Token;
-        var builder = NewBuilder(database.ConnectionString, new() { ["TAYOS_CONNECTED_ACCOUNTS_ORIGIN"] = "https://dashboard.example.test" });
         var clock = new FakeTimeProvider(TimeProvider.System.GetUtcNow());
+        await using var app = await BuildMailCalendarHostAsync(database.ConnectionString, clock, ct);
+        var seed = await SeedSyncAccountAsync(app, clock, ct);
+        var real = seed.Alias!;
+        await using var alice = await app.Services.OpenUserAsync(seed.Owner, ct);
+        var settings = FeatureSettings(alice);
+        var today = alice.Features.Get<ITodayPaneInbox>()!;
+        var paneInbox = alice.Features.Get<IMailPaneInbox>()!;
+        var paneQuery = new PaneInboxQuery(null, null, false, PaneInboxSort.Newest, new Dictionary<PaneInboxGroup, int>());
+        var initialChoices = await settings.ListAsync(ct);
+        await SeedRefreshAsync(app, alice, real, MailJobKinds.SyncInbox, ct);
+        await settings.SetEnabledAsync(TasksChoice, true, ct);
+        var tasksAccess = (await alice.ReadAccountAsync(SampleAlias, ct))?.Access;
+        var tasksToday = await today.GetTodayAsync(ct);
+        var tasksInbox = await paneInbox.GetOverviewAsync(paneQuery, ct);
+        await settings.SetEnabledAsync(TasksChoice, false, ct);
+
+        // Act
+        await settings.SetEnabledAsync("mail", true, ct);
+        var mailToday = await today.GetTodayAsync(ct);
+        var mailInbox = await paneInbox.GetOverviewAsync(paneQuery, ct);
+        var mailAccount = (await alice.ReadAccountAsync(SampleAlias, ct))!;
+        var refresh = await RunSyncAsync(app, alice, await QueueSyncAsync(alice, SampleAlias, MailJobKinds.SyncInbox, ct), ct);
+        var inbox = await alice.Mail.Inbox.GetOverviewAsync(new(), ct);
+        var selected = await alice.Mail.Inbox.GetMessageAsync(SampleAlias, SampleMessageId, ct);
+        var content = await alice.Mail.Content.ReadMessageAsync(SampleAlias, SampleMessageId, ct);
+        await alice.Mail.Classifications.SaveAsync(null, [new(content!.Id, content.Subject, MailCategory.Read, "Sample reason.")], ct);
+        var liveInbox = await alice.Mail.Inbox.GetTodayAsync(ct);
+        var bodies = mailAccount.Features.Get<IMessageBodyFeature>()!;
+        var body = await bodies.ReadBodyAsync(SampleMessageId, _ => Task.CompletedTask, ct);
+        var jobs = await alice.Jobs.GetAllAsync(ct);
+
+        // Assert
+        Assert.IsType<string>(real);
+        Assert.IsAssignableFrom<IIntegrationProviderFeatures>(settings);
+        Assert.All(initialChoices, choice => Assert.False(choice.Enabled));
+        Assert.IsAssignableFrom<ITodayPaneInbox>(today);
+        Assert.IsAssignableFrom<IMailPaneInbox>(paneInbox);
+        Assert.Equal(TasksAccountAccess.Read, tasksAccess);
+        Assert.Equal([real], tasksToday.Mailboxes.Select(mailbox => mailbox.Alias));
+        Assert.Equal([real], tasksInbox.Mailboxes.Select(mailbox => mailbox.Alias));
+        Assert.Equal((SampleAlias, "Test provider"), mailToday.Mailboxes
+            .Where(mailbox => mailbox.Alias == SampleAlias).Select(mailbox => (mailbox.Alias, mailbox.ProviderLabel)).Single());
+        Assert.Equal((SampleAlias, "Test provider"), mailInbox.Mailboxes
+            .Where(mailbox => mailbox.Alias == SampleAlias).Select(mailbox => (mailbox.Alias, mailbox.ProviderLabel)).Single());
+        Assert.IsAssignableFrom<IConnectedAccount>(mailAccount);
+        Assert.Equal(MailAccountAccess.Read, mailAccount.Access);
+        Assert.Null(mailAccount.Features.Get<IMailMoveFeature>());
+        Assert.IsAssignableFrom<IInboxChangesFeature>(mailAccount.Features.Get<IInboxChangesFeature>());
+        AssertSyncResult(refresh, WorkItemStatus.Completed);
+        Assert.True(SampleMessageIds(inbox).Length > 1);
+        Assert.Contains(inbox.Inbox.Messages, message => message.MailboxAlias == real && message.Subject == SyncProvider.Subject);
+        Assert.StartsWith("Sample:", Assert.IsType<InboxMessageView>(selected).Subject, StringComparison.Ordinal);
+        Assert.Contains("dashboard", Assert.IsType<MailContent>(content).Body);
+        Assert.Contains(liveInbox.NeedsYou.Messages, message => message.MailboxAlias == SampleAlias && message.MessageId == SampleMessageId);
+        Assert.IsAssignableFrom<IMessageBodyFeature>(bodies);
+        Assert.Contains("Open Mail", body.Body);
+        Assert.DoesNotContain(jobs, job => job.ConnectionAlias == SampleAlias && job.Kind == MailJobKinds.EmbedMessages);
+    }
+
+    [PostgresFact]
+    public async Task RefreshingSampleCalendarAddsAgendaEventsButKeepsSamplesOutOfThePaper()
+    {
+        // Arrange
+        await using var database = await fixture.CreateEmptyAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        var ct = timeout.Token;
+        var clock = new FakeTimeProvider(TimeProvider.System.GetUtcNow());
+        await using var app = await BuildMailCalendarHostAsync(database.ConnectionString, clock, ct);
+        var seed = await SeedSyncAccountAsync(app, clock, ct);
+        var real = seed.Alias!;
+        await using var alice = await app.Services.OpenUserAsync(seed.Owner, ct);
+        var settings = FeatureSettings(alice);
+        await SeedRefreshAsync(app, alice, real, CalendarJobKinds.SyncCalendar, ct);
+        var excluded = await alice.CalendarAgenda.SetIncludedAsync(real, "primary", included: false, ct);
+        await settings.SetEnabledAsync("mail", true, ct);
+        await SeedRefreshAsync(app, alice, SampleAlias, MailJobKinds.SyncInbox, ct);
+        var beforeCalendar = await ReadSampleCalendarAsync(alice, ct);
+
+        // Act
+        await settings.SetEnabledAsync("calendar", true, ct);
+        var both = (await alice.ReadAccountAsync(SampleAlias, ct))!;
+        var refresh = await RunSyncAsync(app, alice, await QueueSyncAsync(alice, SampleAlias, CalendarJobKinds.SyncCalendar, ct), ct);
+        var calendarSelection = await ReadSampleCalendarAsync(alice, ct);
+        var agenda = await alice.CalendarAgenda.ReadAsync(ct);
+        var agendaDay = CalendarAgenda.Create(agenda.Select(account => account.Included), clock.GetUtcNow(), TimeZoneInfo.Utc).Days[0];
+        var paper = await alice.ServiceProvider.GetRequiredService<ITodayPaperSource>().ReadAsync(alice, TimeZoneInfo.Utc, null, ct);
+
+        // Assert
+        Assert.True(excluded);
+        Assert.Null(beforeCalendar);
+        AssertSyncResult(refresh, WorkItemStatus.Completed);
+        Assert.IsAssignableFrom<IConnectedAccount>(both);
+        Assert.Equal(MailAccountAccess.Read | CalendarAccountAccess.Read, both.Access);
+        Assert.Null(both.Features.Get<ICalendarWriteFeature>());
+        Assert.IsAssignableFrom<ICalendarReadFeature>(both.Features.Get<ICalendarReadFeature>());
+        var sampleCalendar = Assert.IsType<CalendarReadSelection>(calendarSelection).Calendar;
+        Assert.Equal("Sample Calendar", sampleCalendar.Name);
+        Assert.Contains(sampleCalendar.Events, entry => entry.AllDayStart is null && entry.Start > clock.GetUtcNow());
+        Assert.Contains(sampleCalendar.Events, entry => entry.AllDayStart is not null);
+        Assert.Contains("primary", Assert.Single(agenda, account => account.Id == real).Excluded);
+        Assert.Contains(agendaDay.Events, entry => entry.Id == "sample-demo-day");
+        Assert.Empty(paper.Sections.Single(section => section.Descriptor.Id == "agenda").Content.Items);
+        Assert.DoesNotContain(paper.Sections.Single(section => section.Descriptor.Id == "mail").Content.Items.OfType<PaperCorrespondence>(),
+            item => item.Facts.MailboxAlias == SampleAlias);
+    }
+
+    [PostgresTheory]
+    [InlineData("mail", WorkItemStatus.Failed)]
+    [InlineData("calendar", WorkItemStatus.Reconnect)]
+    public async Task DisablingOneSampleChoiceFencesItsQueuedSyncWithoutHidingTheOther(string choice, WorkItemStatus expected)
+    {
+        // Arrange
+        var mail = choice == "mail";
+        var kind = mail ? MailJobKinds.SyncInbox : CalendarJobKinds.SyncCalendar;
+        await using var database = await fixture.CreateEmptyAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        var ct = timeout.Token;
+        var clock = new FakeTimeProvider(TimeProvider.System.GetUtcNow());
+        await using var app = await BuildMailCalendarHostAsync(database.ConnectionString, clock, ct);
+        var seed = await SeedSyncAccountAsync(app, clock, ct);
+        await using var alice = await app.Services.OpenUserAsync(seed.Owner, ct);
+        if (mail)
+            await SeedRefreshAsync(app, alice, seed.Alias!, MailJobKinds.SyncInbox, ct);
+        await SeedSampleMailAndCalendarAsync(app, alice, ct);
+        var settings = FeatureSettings(alice);
+        var initialIds = await ReadSampleMessageIdsAsync(alice, ct);
+        var initialCalendar = await ReadSampleCalendarAsync(alice, ct);
+        var stale = (await alice.ReadAccountAsync(SampleAlias, ct))!.Features;
+        var staleMail = stale.Get<IInboxChangesFeature>()!;
+        var staleCalendar = stale.Get<ICalendarReadFeature>()!;
+        var pending = await QueueSyncAsync(alice, SampleAlias, kind, ct);
+
+        // Act
+        await settings.SetEnabledAsync(choice, false, ct);
+        var ids = await ReadSampleMessageIdsAsync(alice, ct);
+        var message = await ReadSampleMessageAsync(alice, ct);
+        var calendar = await ReadSampleCalendarAsync(alice, ct);
+        var realMessage = mail ? await alice.Mail.Inbox.GetMessageAsync(seed.Alias!, "message-1", ct) : null;
+        var error = mail
+            ? await Record.ExceptionAsync(() => staleMail.ReadChangesAsync(null, false, ct))
+            : await Record.ExceptionAsync(() => staleCalendar.ReadCalendarsAsync(clock.GetUtcNow(), clock.GetUtcNow().AddDays(1), ct));
+        var denied = await RunSyncAsync(app, alice, pending, ct);
+        await settings.SetEnabledAsync(choice, true, ct);
+        var restored = await RunSyncAsync(app, alice, await QueueSyncAsync(alice, SampleAlias, kind, ct), ct);
+        var restoredIds = await ReadSampleMessageIdsAsync(alice, ct);
+        var restoredCalendar = await ReadSampleCalendarAsync(alice, ct);
+        var accounts = await alice.ReadAccountsAsync(ct);
+        var jobs = await alice.Jobs.GetAllAsync(ct);
+        var choices = await settings.ListAsync(ct);
+
+        // Assert
+        if (mail)
+        {
+            Assert.Empty(ids);
+            Assert.Null(message);
+            Assert.NotNull(realMessage);
+            Assert.NotNull(calendar);
+        }
+        else
+        {
+            Assert.Null(calendar);
+            Assert.NotNull(message);
+        }
+        Assert.Equal(AccountProviderFailure.NotFound, Assert.IsType<AccountProviderException>(error).Failure);
+        AssertSyncResult(denied, expected);
+        AssertSyncResult(restored, WorkItemStatus.Completed);
+        Assert.Equal(initialIds, restoredIds);
+        Assert.Equal(initialCalendar!.Calendar.Events.Select(entry => entry.Id), restoredCalendar!.Calendar.Events.Select(entry => entry.Id));
+        Assert.Single(accounts, account => account.Alias == SampleAlias);
+        Assert.DoesNotContain(jobs, job => job.ConnectionAlias == SampleAlias && job.Kind == MailJobKinds.EmbedMessages);
+        Assert.False(Assert.Single(choices, item => item.Id == TasksChoice).Enabled);
+    }
+
+    [PostgresTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SavedSampleMailAndCalendarStayHiddenFromOtherOwnersAndProduction(bool production)
+    {
+        // Arrange
+        await using var database = await fixture.CreateEmptyAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        var ct = timeout.Token;
+        var clock = new FakeTimeProvider(TimeProvider.System.GetUtcNow());
+        await using var app = await BuildMailCalendarHostAsync(database.ConnectionString, clock, ct);
+        var owner = await ResolveOwnerAsync(app, "alice", ct);
+        await using var alice = await OpenAsync(app, owner);
+        await SeedSampleMailAndCalendarAsync(app, alice, ct);
+        var savedIds = await ReadSampleMessageIdsAsync(alice, ct);
+        await using var productionApp = production ? BuildProduction(database.ConnectionString) : null;
+        var reader = production ? owner : await ResolveOwnerAsync(app, "bob", ct);
+        await using var user = await OpenAsync(productionApp ?? app, reader);
+
+        // Act
+        var hiddenIds = await ReadSampleMessageIdsAsync(user, ct);
+        var hiddenCalendar = await ReadSampleCalendarAsync(user, ct);
+        var hiddenAccount = await user.ReadAccountAsync(SampleAlias, ct);
+        var hiddenMail = await ReadSampleMessageAsync(user, ct);
+        var aliceIds = await ReadSampleMessageIdsAsync(alice, ct);
+        var aliceCalendar = await ReadSampleCalendarAsync(alice, ct);
+
+        // Assert
+        Assert.Empty(hiddenIds);
+        Assert.Null(hiddenCalendar);
+        Assert.Null(hiddenAccount);
+        Assert.Null(hiddenMail);
+        Assert.NotEmpty(savedIds);
+        Assert.Equal(savedIds, aliceIds);
+        Assert.NotNull(aliceCalendar);
+    }
+
+    private static Task<WebApplication> BuildMailCalendarHostAsync(string connectionString, FakeTimeProvider clock, CancellationToken ct)
+    {
+        var builder = NewBuilder(connectionString, new() { ["TAYOS_CONNECTED_ACCOUNTS_ORIGIN"] = "https://dashboard.example.test" });
         builder.Services.AddSingleton<TimeProvider>(clock);
         var embeddings = Substitute.For<IEmbeddingGenerator<string, Embedding<float>>>();
         embeddings.GetService(typeof(EmbeddingGeneratorMetadata)).Returns(new EmbeddingGeneratorMetadata(
             "test", default, "test-model", 1536));
         builder.Services.AddSingleton(embeddings);
         RegisterSyncProvider(builder.TayOs);
-        await using var app = DashboardHost.Build(builder);
-        await app.Services.GetServices<IHostedService>().OfType<DatabaseMigrator>().Single().StartingAsync(ct);
+        return BuildMigratedAsync(builder, ct);
+    }
+
+    private static async Task<SeedBeforeWorkers> SeedSyncAccountAsync(WebApplication app, TimeProvider clock, CancellationToken ct)
+    {
         var seed = new SeedBeforeWorkers(app.Services, provider: true, clock);
         await seed.StartAsync(ct);
-        var real = Assert.IsType<string>(seed.Alias);
-        await using var alice = await app.Services.OpenUserAsync(seed.Owner, ct);
-        var worker = app.Services.GetServices<IHostedService>().OfType<JobWorker>().Single();
-        var otherOwner = await app.Services.GetRequiredService<AppUserStore>().ResolveAsync("https://issuer.example.test", "sample-bob", null, ct);
-        await using var bob = await app.Services.GetRequiredService<TayOsUsers>().OpenAsync(TestUsers.Identity(otherOwner));
-        var settings = FeatureSettings(alice);
-
-        Assert.All(await settings.ListAsync(ct), choice => Assert.False(choice.Enabled));
-        await RefreshAsync(real, MailJobKinds.SyncInbox);
-        await RefreshAsync(real, CalendarJobKinds.SyncCalendar);
-        Assert.True(await alice.CalendarAgenda.SetIncludedAsync(real, "primary", included: false, ct));
-        // The sample account appears as a mailbox only while its mail choice is on.
-        var today = Assert.IsAssignableFrom<ITodayPaneInbox>(alice.Features.Get<ITodayPaneInbox>());
-        var paneInbox = Assert.IsAssignableFrom<IMailPaneInbox>(alice.Features.Get<IMailPaneInbox>());
-        var paneQuery = new PaneInboxQuery(null, null, false, PaneInboxSort.Newest, new Dictionary<PaneInboxGroup, int>());
-        await settings.SetEnabledAsync("tasks", true, ct);
-        Assert.Equal(TasksAccountAccess.Read, (await alice.ReadAccountAsync(alias, ct))?.Access);
-        Assert.Equal([real], (await today.GetTodayAsync(ct)).Mailboxes.Select(mailbox => mailbox.Alias));
-        Assert.Equal([real], (await paneInbox.GetOverviewAsync(paneQuery, ct)).Mailboxes.Select(mailbox => mailbox.Alias));
-        await settings.SetEnabledAsync("tasks", false, ct);
-
-        await settings.SetEnabledAsync("mail", true, ct);
-        Assert.Equal((alias, "Test provider"), (await today.GetTodayAsync(ct)).Mailboxes
-            .Where(mailbox => mailbox.Alias == alias).Select(mailbox => (mailbox.Alias, mailbox.ProviderLabel)).Single());
-        Assert.Equal((alias, "Test provider"), (await paneInbox.GetOverviewAsync(paneQuery, ct)).Mailboxes
-            .Where(mailbox => mailbox.Alias == alias).Select(mailbox => (mailbox.Alias, mailbox.ProviderLabel)).Single());
-        var mailAccount = Assert.IsAssignableFrom<IConnectedAccount>(await alice.ReadAccountAsync(alias, ct));
-        Assert.Equal(MailAccountAccess.Read, mailAccount.Access);
-        Assert.Null(mailAccount.Features.Get<IMailMoveFeature>());
-        var staleMail = Assert.IsAssignableFrom<IInboxChangesFeature>(mailAccount.Features.Get<IInboxChangesFeature>());
-        await RefreshAsync(alias, MailJobKinds.SyncInbox);
-        var inbox = await alice.Mail.Inbox.GetOverviewAsync(new(), ct);
-        var sampleIds = SampleMessageIds(inbox);
-        Assert.True(sampleIds.Length > 1);
-        Assert.Contains(inbox.Inbox.Messages, message => message.MailboxAlias == real && message.Subject == SyncProvider.Subject);
-        var selected = Assert.IsType<InboxMessageView>(await alice.Mail.Inbox.GetMessageAsync(alias, messageId, ct));
-        Assert.StartsWith("Sample:", selected.Subject, StringComparison.Ordinal);
-        var content = Assert.IsType<MailContent>(await alice.Mail.Content.ReadMessageAsync(alias, messageId, ct));
-        Assert.Contains("dashboard", content.Body);
-        await alice.Mail.Classifications.SaveAsync(null, [new(content.Id, content.Subject, MailCategory.Read, "Sample reason.")], ct);
-        var liveInbox = await alice.Mail.Inbox.GetTodayAsync(ct);
-        Assert.Contains(liveInbox.NeedsYou.Messages, message => message.MailboxAlias == alias && message.MessageId == messageId);
-        var bodies = Assert.IsAssignableFrom<IMessageBodyFeature>(mailAccount.Features.Get<IMessageBodyFeature>());
-        Assert.Contains("Open Mail", (await bodies.ReadBodyAsync(messageId, _ => Task.CompletedTask, ct)).Body);
-        Assert.Null(await alice.CalendarAgenda.ReadIncludedCalendarAsync(alias, calendarId, ct));
-
-        await settings.SetEnabledAsync("calendar", true, ct);
-        var both = Assert.IsAssignableFrom<IConnectedAccount>(await alice.ReadAccountAsync(alias, ct));
-        Assert.Equal(MailAccountAccess.Read | CalendarAccountAccess.Read, both.Access);
-        Assert.Null(both.Features.Get<ICalendarWriteFeature>());
-        var staleCalendar = Assert.IsAssignableFrom<ICalendarReadFeature>(both.Features.Get<ICalendarReadFeature>());
-        await RefreshAsync(alias, CalendarJobKinds.SyncCalendar);
-        var sampleCalendar = Assert.IsType<CalendarReadSelection>(await alice.CalendarAgenda.ReadIncludedCalendarAsync(alias, calendarId, ct)).Calendar;
-        Assert.Equal("Sample Calendar", sampleCalendar.Name);
-        Assert.Contains(sampleCalendar.Events, entry => entry.AllDayStart is null && entry.Start > clock.GetUtcNow());
-        Assert.Contains(sampleCalendar.Events, entry => entry.AllDayStart is not null);
-        var agenda = await alice.CalendarAgenda.ReadAsync(ct);
-        Assert.Contains("primary", Assert.Single(agenda, account => account.Id == real).Excluded);
-        Assert.Contains(CalendarAgenda.Create(agenda.Select(account => account.Included), clock.GetUtcNow(), TimeZoneInfo.Utc)
-            .Days[0].Events, entry => entry.Id == "sample-demo-day");
-        var paper = await alice.ServiceProvider.GetRequiredService<ITodayPaperSource>().ReadAsync(alice, TimeZoneInfo.Utc, null, ct);
-        Assert.Empty(paper.Sections.Single(section => section.Descriptor.Id == "agenda").Content.Items);
-        Assert.DoesNotContain(paper.Sections.Single(section => section.Descriptor.Id == "mail").Content.Items.OfType<PaperCorrespondence>(),
-            item => item.Facts.MailboxAlias == alias);
-
-        var staleMailJob = await QueueAsync(alias, MailJobKinds.SyncInbox);
-        await settings.SetEnabledAsync("mail", false, ct);
-        Assert.Empty(SampleMessageIds(await alice.Mail.Inbox.GetOverviewAsync(new(), ct)));
-        Assert.Null(await alice.Mail.Inbox.GetMessageAsync(alias, messageId, ct));
-        Assert.NotNull(await alice.Mail.Inbox.GetMessageAsync(real, "message-1", ct));
-        Assert.NotNull(await alice.CalendarAgenda.ReadIncludedCalendarAsync(alias, calendarId, ct));
-        Assert.Equal(AccountProviderFailure.NotFound,
-            (await Assert.ThrowsAsync<AccountProviderException>(() => staleMail.ReadChangesAsync(null, false, ct))).Failure);
-        await AssertRanAsync(staleMailJob, WorkItemStatus.Failed);
-
-        await settings.SetEnabledAsync("mail", true, ct);
-        var staleCalendarJob = await QueueAsync(alias, CalendarJobKinds.SyncCalendar);
-        await settings.SetEnabledAsync("calendar", false, ct);
-        Assert.Null(await alice.CalendarAgenda.ReadIncludedCalendarAsync(alias, calendarId, ct));
-        Assert.NotNull(await alice.Mail.Inbox.GetMessageAsync(alias, messageId, ct));
-        Assert.Equal(AccountProviderFailure.NotFound,
-            (await Assert.ThrowsAsync<AccountProviderException>(() => staleCalendar.ReadCalendarsAsync(clock.GetUtcNow(), clock.GetUtcNow().AddDays(1), ct))).Failure);
-        await AssertRanAsync(staleCalendarJob, WorkItemStatus.Reconnect);
-
-        await settings.SetEnabledAsync("calendar", true, ct);
-        await RefreshAsync(alias, MailJobKinds.SyncInbox);
-        await RefreshAsync(alias, CalendarJobKinds.SyncCalendar);
-        Assert.Equal(sampleIds, SampleMessageIds(await alice.Mail.Inbox.GetOverviewAsync(new(), ct)));
-        Assert.Equal(sampleCalendar.Events.Select(entry => entry.Id),
-            (await alice.CalendarAgenda.ReadIncludedCalendarAsync(alias, calendarId, ct))!.Calendar.Events.Select(entry => entry.Id));
-        Assert.Single(await alice.ReadAccountsAsync(ct), account => account.Alias == alias);
-        Assert.DoesNotContain(await alice.Jobs.GetAllAsync(ct), job => job.ConnectionAlias == alias && job.Kind == MailJobKinds.EmbedMessages);
-        Assert.False(Assert.Single(await settings.ListAsync(ct), choice => choice.Id == "tasks").Enabled);
-        Assert.Empty(SampleMessageIds(await bob.Mail.Inbox.GetOverviewAsync(new(), ct)));
-        Assert.Null(await bob.CalendarAgenda.ReadIncludedCalendarAsync(alias, calendarId, ct));
-
-        Assert.Equal(sampleIds, SampleMessageIds(await alice.Mail.Inbox.GetOverviewAsync(new(), ct)));
-        Assert.NotNull(await alice.CalendarAgenda.ReadIncludedCalendarAsync(alias, calendarId, ct));
-
-        await using var production = BuildProduction(database.ConnectionString);
-        await using var productionUser = await production.Services.GetRequiredService<TayOsUsers>().OpenAsync(TestUsers.Identity(seed.Owner));
-        Assert.Null(await productionUser.ReadAccountAsync(alias, ct));
-        Assert.Null(await productionUser.Mail.Inbox.GetMessageAsync(alias, messageId, ct));
-        Assert.Null(await productionUser.CalendarAgenda.ReadIncludedCalendarAsync(alias, calendarId, ct));
-
-        Task<WorkItemProgress> QueueAsync(string connection, JobKind kind) =>
-            alice.Jobs.QueueAsync(new(Guid.NewGuid().ToString("N"), "dashboard", "Refresh", Kind: kind, ConnectionAlias: connection), ct);
-        async Task AssertRanAsync(WorkItemProgress job, WorkItemStatus status)
-        {
-            Assert.True(await worker.ClaimAndRunAsync(ct));
-            var progress = Assert.IsType<WorkItemProgress>(await alice.Jobs.GetByIdAsync(job.Id, ct));
-            Assert.True(progress.Status == status, $"{job.Kind}: expected {status}, got {progress.Status} ({progress.ErrorCode}).");
-        }
-        async Task RefreshAsync(string connection, JobKind kind) =>
-            await AssertRanAsync(await QueueAsync(connection, kind), WorkItemStatus.Completed);
-        static string[] SampleMessageIds(InboxOverview overview) =>
-            [.. overview.Inbox.Messages.Where(message => message.MailboxAlias == alias).Select(message => message.MessageId).Order()];
-        static IIntegrationProviderFeatures FeatureSettings(ITayOsUser user) =>
-            Assert.IsAssignableFrom<IIntegrationProviderFeatures>(user.Features.GetKeyed<IIntegrationProviderFeatures>(providerId));
+        return seed;
     }
+
+    private static async Task SeedSampleMailAndCalendarAsync(WebApplication app, ITayOsUser user, CancellationToken ct)
+    {
+        var settings = FeatureSettings(user);
+        await settings.SetEnabledAsync("mail", true, ct);
+        await settings.SetEnabledAsync("calendar", true, ct);
+        await SeedRefreshAsync(app, user, SampleAlias, MailJobKinds.SyncInbox, ct);
+        await SeedRefreshAsync(app, user, SampleAlias, CalendarJobKinds.SyncCalendar, ct);
+    }
+
+    private static Task<WorkItemProgress> QueueSyncAsync(ITayOsUser user, string connection, JobKind kind, CancellationToken ct) =>
+        user.Jobs.QueueAsync(new(Guid.NewGuid().ToString("N"), "dashboard", "Refresh", Kind: kind, ConnectionAlias: connection), ct);
+
+    private static async Task<(bool Ran, WorkItemProgress? Progress)> RunSyncAsync(
+        WebApplication app, ITayOsUser user, WorkItemProgress job, CancellationToken ct)
+    {
+        var ran = await Worker(app).ClaimAndRunAsync(ct);
+        return (ran, await user.Jobs.GetByIdAsync(job.Id, ct));
+    }
+
+    private static async Task SeedRefreshAsync(WebApplication app, ITayOsUser user, string alias, JobKind kind, CancellationToken ct) =>
+        await SeedRefreshAsync(app, user, await QueueSyncAsync(user, alias, kind, ct), ct);
+
+    private static async Task SeedRefreshAsync(WebApplication app, ITayOsUser user, WorkItemProgress queued, CancellationToken ct)
+    {
+        var (ran, progress) = await RunSyncAsync(app, user, queued, ct);
+        if (!ran || progress?.Status != WorkItemStatus.Completed)
+            throw new InvalidOperationException($"{queued.Kind}: seed refresh did not complete ({progress?.ErrorCode}).");
+    }
+
+    private static void AssertSyncResult((bool Ran, WorkItemProgress? Progress) result, WorkItemStatus expected)
+    {
+        Assert.True(result.Ran);
+        var progress = Assert.IsType<WorkItemProgress>(result.Progress);
+        Assert.True(progress.Status == expected, $"{progress.Kind}: expected {expected}, got {progress.Status} ({progress.ErrorCode}).");
+    }
+
+    private static string[] SampleMessageIds(InboxOverview overview) =>
+        [.. overview.Inbox.Messages.Where(message => message.MailboxAlias == SampleAlias).Select(message => message.MessageId).Order()];
+    private static async Task<string[]> ReadSampleMessageIdsAsync(ITayOsUser user, CancellationToken ct) =>
+        SampleMessageIds(await user.Mail.Inbox.GetOverviewAsync(new(), ct));
+    private static Task<CalendarReadSelection?> ReadSampleCalendarAsync(ITayOsUser user, CancellationToken ct) =>
+        user.CalendarAgenda.ReadIncludedCalendarAsync(SampleAlias, SampleCalendarId, ct);
+    private static Task<InboxMessageView?> ReadSampleMessageAsync(ITayOsUser user, CancellationToken ct) =>
+        user.Mail.Inbox.GetMessageAsync(SampleAlias, SampleMessageId, ct);
 
     internal static void RegisterSyncProvider(ITayOsBuilder tayOs)
     {
@@ -492,63 +737,87 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
             .AddFeatureProvider<IAccountFeatureContext, SyncProvider>();
     }
 
-    [PostgresTheory]
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task TestWeatherUsesNormalPlaceReadsAndHidesItsReadingsWhenItsChoiceIsOff(bool liveWeatherEnabled)
+    [Trait("Category", "Unit")]
+    public async Task SampleWeatherAppearsBesideTheSavedDefaultWithoutChangingItsForecast(bool liveWeatherEnabled)
     {
-        const string providerId = "test-provider";
-        const string featureId = "weather";
+        // Arrange
         var requests = 0;
-        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 25, 23, 30, 0, TimeSpan.Zero));
-        await using var database = await fixture.CreateEmptyAsync();
-        var builder = NewBuilder(database.ConnectionString, liveWeatherEnabled ? new()
-        {
-            ["Weather:AllowNonCommercialOpenMeteo"] = "true",
-            ["Weather:GeocodingUrl"] = "https://weather.example.test/",
-            ["Weather:ForecastUrl"] = "https://weather.example.test/",
-            ["Weather:RadarUrl"] = "https://weather.example.test/",
-            ["Weather:AlertsUrl"] = "https://weather.example.test/",
-        } : null);
-        builder.Services.AddSingleton<TimeProvider>(clock);
-        builder.Services.ConfigureHttpClientDefaults(client => client.AddHttpMessageHandler(
-            () => new RejectOutboundWeather(() => Interlocked.Increment(ref requests))));
-        await using var app = DashboardHost.Build(builder);
-        await app.Services.GetServices<IHostedService>().OfType<DatabaseMigrator>().Single().StartingAsync(default);
-        var owners = app.Services.GetRequiredService<AppUserStore>();
-        var aliceId = await owners.ResolveAsync("https://issuer.example.test", "alice", null, default);
-        var bobId = await owners.ResolveAsync("https://issuer.example.test", "bob", null, default);
-        await using var alice = await app.Services.GetRequiredService<TayOsUsers>().OpenAsync(TestUsers.Identity(aliceId));
-        var inputs = Assert.IsAssignableFrom<IWeatherPaneInputs>(alice.Features.Get<IWeatherPaneInputs>());
-        var settingsInputs = Assert.IsAssignableFrom<IWeatherSettingsInputs>(alice.Features.Get<IWeatherSettingsInputs>());
-        var settings = Assert.IsAssignableFrom<IIntegrationProviderFeatures>(
-            alice.Features.GetKeyed<IIntegrationProviderFeatures>(providerId));
-
-        Assert.False(Assert.Single(await settings.ListAsync(default), choice => choice.Id == featureId).Enabled);
-        var real = new Weather.WeatherLocation(1, "Portland", "Oregon", "United States", 45.52, -122.68);
-        Assert.Equal(Weather.SaveWeatherPlaceResult.SavedAsDefault, await alice.SavedWeatherPlaces.SaveAsync(real, default));
-        Assert.True(await alice.SavedWeatherPlaces.SetDefaultAsync(real.Id, default));
-        Assert.True(await alice.SavedWeatherPlaces.SetUnitAsync(Weather.TemperatureUnit.Fahrenheit, default));
-        Assert.Equal(real.Id, Assert.Single(await inputs.ListAsync(default)).Location.Id);
-        var realHost = Assert.IsAssignableFrom<Weather.IWeatherPlace>(await alice.WeatherPlaces.GetAsync(real.Id, default));
+        var clock = SampleWeatherClock();
+        await using var test = BuildWeatherUnitHost(clock, liveWeatherEnabled,
+            () => Interlocked.Increment(ref requests));
+        var alice = await OpenWeatherUnitUserAsync(test);
+        var inputs = alice.Features.Get<IWeatherPaneInputs>()!;
+        var settingsInputs = alice.Features.Get<IWeatherSettingsInputs>()!;
+        var settings = FeatureSettings(alice);
+        var real = SavedWeatherLocation();
+        var initialChoices = await settings.ListAsync(default);
+        var saved = await alice.SavedWeatherPlaces.SaveAsync(real, default);
+        var defaultSet = await alice.SavedWeatherPlaces.SetDefaultAsync(real.Id, default);
+        var unitSet = await alice.SavedWeatherPlaces.SetUnitAsync(Weather.TemperatureUnit.Fahrenheit, default);
+        var initialPlaces = await inputs.ListAsync(default);
+        var realHost = (await alice.WeatherPlaces.GetAsync(real.Id, default))!;
         // A server that doesn't allow Open-Meteo gives real places no forecast to read.
         var realForecast = realHost.Features.Get<Weather.IForecastFeature>();
-        Assert.Equal(liveWeatherEnabled, realForecast is not null);
 
-        await settings.SetEnabledAsync(featureId, true, default);
+        // Act
+        await settings.SetEnabledAsync(WeatherChoice, true, default);
         var places = await inputs.ListAsync(default);
-        Assert.Collection(places, place => Assert.True(place.IsDefault), place => Assert.False(place.IsDefault));
         var sample = places[1].Location;
+        var settingsPlaces = await settingsInputs.ListAsync(default);
+        var unit = await inputs.ReadUnitAsync(default);
+        var enabledRealForecast = (await alice.WeatherPlaces.GetAsync(real.Id, default))!.Features.Get<Weather.IForecastFeature>();
+        var host = (await alice.WeatherPlaces.GetAsync(sample.Id, default))!;
+        var forecast = host.Features.Get<Weather.IForecastFeature>()!;
+        var latest = host.Features.Get<Weather.ILatestWeatherFeature>()!;
+
+        // Assert
+        Assert.IsAssignableFrom<IWeatherPaneInputs>(inputs);
+        Assert.IsAssignableFrom<IWeatherSettingsInputs>(settingsInputs);
+        Assert.IsAssignableFrom<IIntegrationProviderFeatures>(settings);
+        Assert.False(Assert.Single(initialChoices, choice => choice.Id == WeatherChoice).Enabled);
+        Assert.Equal(Weather.SaveWeatherPlaceResult.SavedAsDefault, saved);
+        Assert.True(defaultSet);
+        Assert.True(unitSet);
+        Assert.Equal(real.Id, Assert.Single(initialPlaces).Location.Id);
+        Assert.IsAssignableFrom<Weather.IWeatherPlace>(realHost);
+        Assert.Equal(liveWeatherEnabled, realForecast is not null);
+        Assert.Collection(places, place => Assert.True(place.IsDefault), place => Assert.False(place.IsDefault));
         Assert.Equal("Sample Weather Place", sample.City);
-        Assert.Equal(real.Id, Assert.Single(await settingsInputs.ListAsync(default)).Location.Id);
-        Assert.Equal(TemperatureUnit.Fahrenheit, await inputs.ReadUnitAsync(default));
-        Assert.Same(realForecast, (await alice.WeatherPlaces.GetAsync(real.Id, default))!.Features.Get<Weather.IForecastFeature>());
-        var host = Assert.IsAssignableFrom<Weather.IWeatherPlace>(await alice.WeatherPlaces.GetAsync(sample.Id, default));
-        var forecast = Assert.IsAssignableFrom<Weather.IForecastFeature>(host.Features.Get<Weather.IForecastFeature>());
-        var latest = Assert.IsAssignableFrom<Weather.ILatestWeatherFeature>(host.Features.Get<Weather.ILatestWeatherFeature>());
+        Assert.Equal(real.Id, Assert.Single(settingsPlaces).Location.Id);
+        Assert.Equal(TemperatureUnit.Fahrenheit, unit);
+        Assert.Same(realForecast, enabledRealForecast);
+        Assert.IsAssignableFrom<Weather.IWeatherPlace>(host);
+        Assert.IsAssignableFrom<Weather.IForecastFeature>(forecast);
+        Assert.IsAssignableFrom<Weather.ILatestWeatherFeature>(latest);
+        Assert.Equal(0, requests);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task SampleWeatherReportsSeattleDaylightWithoutCallingAnExternalProvider()
+    {
+        // Arrange
+        var clock = SampleWeatherClock();
+        var requests = 0;
+        await using var test = BuildWeatherUnitHost(clock, true, () => Interlocked.Increment(ref requests));
+        var user = await OpenWeatherUnitUserAsync(test);
+        var inputs = user.Features.Get<IWeatherPaneInputs>()!;
+        await FeatureSettings(user).SetEnabledAsync(WeatherChoice, true, default);
+        var sample = (await inputs.ListAsync(default)).Single().Location;
+        var host = (await user.WeatherPlaces.GetAsync(sample.Id, default))!;
+
+        // Act
+        var report = await inputs.ReadWeatherAsync(sample, default);
+        var radar = await inputs.ReadRadarAsync(sample, default);
+        var alerts = await inputs.ReadAlertsAsync(sample, default);
+        var latest = await inputs.ReadLatestAsync(sample, default);
+
+        // Assert
         Assert.Null(host.Features.Get<Weather.IRadarFeature>());
         Assert.Null(host.Features.Get<Weather.IAlertFeature>());
-        var report = await inputs.ReadWeatherAsync(sample, default);
         Assert.Equal(clock.GetUtcNow(), report.RetrievedAt);
         Assert.Equal(clock.GetUtcNow().AddMinutes(-30), report.Current!.ModelTime);
         Assert.Equal(report.Current.ModelTime.AddHours(23), report.Forecast!.Hours.Last().Time);
@@ -559,36 +828,144 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         // 15:00, 16:00 and 17:00 in Seattle, against the day's 16:20 sunset.
         Assert.Equal([true, true, false], report.Forecast.Hours.Take(3).Select(hour => hour.IsDay));
         Assert.True(report.Current.IsDay);
-        Assert.Equal(RadarCoverage.NotCovered, (await inputs.ReadRadarAsync(sample, default)).Coverage);
-        Assert.Equal(AlertCoverage.NotCovered, (await inputs.ReadAlertsAsync(sample, default)).Coverage);
-        Assert.Equal(report.RetrievedAt, (await inputs.ReadLatestAsync(sample, default)).Weather!.RetrievedAt);
-
-        await settings.SetEnabledAsync(featureId, false, default);
-        Assert.Equal(Weather.LatestWeather.None, latest.Read());
-        await Assert.ThrowsAsync<Weather.WeatherUnavailableException>(() => forecast.ReadWeatherAsync(default));
-        await AssertHiddenAsync();
-        await settings.SetEnabledAsync(featureId, true, default);
-        Assert.Equal(sample.Id, Assert.Single(await inputs.ListAsync(default), place => !place.IsDefault).Location.Id);
-
-        Assert.True(Assert.Single(await settings.ListAsync(default), choice => choice.Id == featureId).Enabled);
-        Assert.Equal(sample.Id, Assert.Single(await inputs.ListAsync(default), place => !place.IsDefault).Location.Id);
-        clock.Advance(TimeSpan.FromHours(1));
-        Assert.Equal(clock.GetUtcNow(), (await inputs.ReadWeatherAsync(sample, default)).RetrievedAt);
-
-        await using var bob = await app.Services.GetRequiredService<TayOsUsers>().OpenAsync(TestUsers.Identity(bobId));
-        Assert.Null(await bob.WeatherPlaces.GetAsync(sample.Id, default));
-        await using var production = BuildProduction(database.ConnectionString);
-        await using var productionUser = await production.Services.GetRequiredService<TayOsUsers>().OpenAsync(TestUsers.Identity(aliceId));
-        Assert.Null(productionUser.Features.GetKeyed<IIntegrationProviderFeatures>(providerId));
-        Assert.Null(await productionUser.WeatherPlaces.GetAsync(sample.Id, default));
-        Assert.Equal(real.Id, Assert.Single(await productionUser.WeatherPlaces.ListAsync(default)).Id);
+        Assert.Equal(RadarCoverage.NotCovered, radar.Coverage);
+        Assert.Equal(AlertCoverage.NotCovered, alerts.Coverage);
+        Assert.Equal(report.RetrievedAt, latest.Weather!.RetrievedAt);
         Assert.Equal(0, requests);
+    }
 
-        async Task AssertHiddenAsync()
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task TurningOffSampleWeatherInvalidatesOldReadingsAndReenablingRestoresTheSamePlace()
+    {
+        // Arrange
+        var requests = 0;
+        var clock = SampleWeatherClock();
+        await using var test = BuildWeatherUnitHost(clock, false, () => Interlocked.Increment(ref requests));
+        var alice = await OpenWeatherUnitUserAsync(test);
+        var inputs = alice.Features.Get<IWeatherPaneInputs>()!;
+        var settings = FeatureSettings(alice);
+        var real = SavedWeatherLocation();
+        await alice.SavedWeatherPlaces.SaveAsync(real, default);
+        await settings.SetEnabledAsync(WeatherChoice, true, default);
+        var sample = (await inputs.ListAsync(default)).Single(place => !place.IsDefault).Location;
+        var host = (await alice.WeatherPlaces.GetAsync(sample.Id, default))!;
+        var forecast = host.Features.Get<Weather.IForecastFeature>()!;
+        var latest = host.Features.Get<Weather.ILatestWeatherFeature>()!;
+        await inputs.ReadWeatherAsync(sample, default);
+
+        // Act
+        await settings.SetEnabledAsync(WeatherChoice, false, default);
+        var staleLatest = latest.Read();
+        var staleForecast = await Record.ExceptionAsync(() => forecast.ReadWeatherAsync(default));
+        var disabledPlace = await alice.WeatherPlaces.GetAsync(sample.Id, default);
+        var disabledLatest = await inputs.ReadLatestAsync(sample, default);
+        var disabledPlaces = await inputs.ListAsync(default);
+        await settings.SetEnabledAsync(WeatherChoice, true, default);
+        var restoredPlaces = await inputs.ListAsync(default);
+        var finalChoices = await settings.ListAsync(default);
+        var finalPlaces = await inputs.ListAsync(default);
+        clock.Advance(TimeSpan.FromHours(1));
+        var refreshedReport = await inputs.ReadWeatherAsync(sample, default);
+
+        // Assert
+        Assert.Equal(Weather.LatestWeather.None, staleLatest);
+        Assert.IsType<Weather.WeatherUnavailableException>(staleForecast);
+        Assert.Null(disabledPlace);
+        Assert.Equal(PlaceReadings.None, disabledLatest);
+        Assert.Equal(real.Id, Assert.Single(disabledPlaces).Location.Id);
+        Assert.Equal(sample.Id, Assert.Single(restoredPlaces, place => !place.IsDefault).Location.Id);
+        Assert.True(Assert.Single(finalChoices, choice => choice.Id == WeatherChoice).Enabled);
+        Assert.Equal(sample.Id, Assert.Single(finalPlaces, place => !place.IsDefault).Location.Id);
+        Assert.Equal(clock.GetUtcNow(), refreshedReport.RetrievedAt);
+        Assert.Equal(0, requests);
+    }
+
+    [PostgresTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AStoredSampleWeatherChoiceDoesNotLeakToAnotherOwnerOrProduction(bool production)
+    {
+        // Arrange
+        var requests = 0;
+        var clock = SampleWeatherClock();
+        await using var database = await fixture.CreateEmptyAsync();
+        var builder = NewBuilder(database.ConnectionString);
+        builder.Services.AddSingleton<TimeProvider>(clock);
+        builder.Services.ConfigureHttpClientDefaults(client => client.AddHttpMessageHandler(
+            () => new RejectOutboundWeather(() => Interlocked.Increment(ref requests))));
+        await using var app = await BuildMigratedAsync(builder);
+        var owner = await ResolveOwnerAsync(app, "alice");
+        await using var alice = await OpenAsync(app, owner);
+        var real = SavedWeatherLocation();
+        await alice.SavedWeatherPlaces.SaveAsync(real, default);
+        await FeatureSettings(alice).SetEnabledAsync(WeatherChoice, true, default);
+        var sample = (await alice.WeatherPlaces.ListAsync(default)).Single(place => place.Id != real.Id);
+        await using var productionApp = production ? BuildProduction(database.ConnectionString) : null;
+        var reader = production ? owner : await ResolveOwnerAsync(app, "bob");
+        await using var user = await OpenAsync(productionApp ?? app, reader);
+
+        // Act
+        var hiddenPlace = await user.WeatherPlaces.GetAsync(sample.Id, default);
+        var places = await user.WeatherPlaces.ListAsync(default);
+
+        // Assert
+        Assert.Null(hiddenPlace);
+        if (production)
         {
-            Assert.Null(await alice.WeatherPlaces.GetAsync(sample.Id, default));
-            Assert.Equal(PlaceReadings.None, await inputs.ReadLatestAsync(sample, default));
-            Assert.Equal(real.Id, Assert.Single(await inputs.ListAsync(default)).Location.Id);
+            Assert.Null(user.Features.GetKeyed<IIntegrationProviderFeatures>(SampleProvider));
+            Assert.Equal(real.Id, Assert.Single(places).Id);
+        }
+        else
+        {
+            Assert.Empty(places);
+        }
+        Assert.Equal(0, requests);
+    }
+
+    private static FakeTimeProvider SampleWeatherClock() => new(new DateTimeOffset(2026, 12, 25, 23, 30, 0, TimeSpan.Zero));
+    private static Weather.WeatherLocation SavedWeatherLocation() => new(1, "Portland", "Oregon", "United States", 45.52, -122.68);
+
+    private static TayOsTestHost BuildWeatherUnitHost(FakeTimeProvider clock, bool liveWeatherEnabled, Action onRequest)
+    {
+        var providers = Substitute.For<IUserProviders>();
+        providers.IsEnabledAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(true);
+        return new TayOsTestHost().With(providers).Configure(tayOs =>
+        {
+            tayOs.Builder.Environment.EnvironmentName = Environments.Development;
+            tayOs.Builder.Configuration["Weather:AllowNonCommercialOpenMeteo"] = liveWeatherEnabled ? "true" : "false";
+            tayOs.Builder.Services.AddSingleton<TimeProvider>(clock);
+            tayOs.Builder.Services.AddSingleton(Substitute.For<IPaneFailures>());
+            tayOs.Builder.Services.ConfigureHttpClientDefaults(client => client.AddHttpMessageHandler(
+                () => new RejectOutboundWeather(onRequest)));
+            tayOs.AddOpenMeteo().AddTestProvider().AddWeather();
+        });
+    }
+
+    private static async Task<ITayOsUser> OpenWeatherUnitUserAsync(TayOsTestHost test)
+    {
+        var owner = Guid.NewGuid();
+        var data = new WeatherTestData(owner, test.Services.GetServices<IDbModelBuilderPlugin>());
+        var user = await test.OpenUserAsync(owner, features => features.Set<IUserData>(data));
+        WeatherPaneSource.Attach(user, user.Services);
+        return user;
+    }
+
+    private sealed class WeatherTestData(Guid owner, IEnumerable<IDbModelBuilderPlugin> plugins) : IUserData
+    {
+        private readonly DbContextOptions<TayOsDbContext> _options = new DbContextOptionsBuilder<TayOsDbContext>()
+            .UseInMemoryDatabase($"sample-weather-{Guid.NewGuid():N}")
+            .ConfigureWarnings(warnings => warnings.Ignore(InMemoryEventId.TransactionIgnoredWarning))
+            .UseModelPlugins(plugins)
+            .Options;
+        private readonly IPlatformDatabaseOperations _operations = Substitute.For<IPlatformDatabaseOperations>();
+
+        public Task<TayOsDbContextBase> CreateDbContextAsync(CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            var db = new TayOsDbContext(_options, _operations);
+            db.SetOwner(owner);
+            return Task.FromResult<TayOsDbContextBase>(db);
         }
     }
 
@@ -602,58 +979,62 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
     }
 
     [PostgresFact]
-    public async Task TestProviderNewsRefreshAndSavedReadsFollowTheCurrentOwnerChoices()
+    public async Task RefreshingSampleNewsSavesExcerptsAndReenablingDoesNotDuplicateThem()
     {
-        const string providerId = "test-provider";
-        const string featureId = "news";
-        const string rssUrl = "https://feeds.example.test/news.xml";
+        // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(1));
         var ct = timeout.Token;
         await using var database = await fixture.CreateEmptyAsync();
-        var builder = NewBuilder(database.ConnectionString);
         var transport = new UnexpectedNewsHttp();
         var chat = Substitute.For<IChatClient>();
-        builder.Services.AddSingleton<IHttpMessageHandlerBuilderFilter>(transport);
-        builder.Services.AddSingleton(chat);
-        builder.TayOs.AddFeatureProvider<IFeedFeatureContext, RevisionEchoFeed>(order: 1);
-        await using var app = DashboardHost.Build(builder);
-        await app.Services.GetServices<IHostedService>().OfType<DatabaseMigrator>().Single().StartingAsync(ct);
-        var owners = app.Services.GetRequiredService<AppUserStore>();
-        var aliceId = await owners.ResolveAsync("https://issuer.example.test", "alice", null, ct);
-        var bobId = await owners.ResolveAsync("https://issuer.example.test", "bob", null, ct);
-        var factory = database.CreateNewsContextFactory();
-        var rss = await NewsTestData.AddFeedAsync(factory, aliceId, rssUrl, "Unrelated RSS");
-        await NewsTestData.AddEntryAsync(factory, aliceId, rss, "rss-story", "Unrelated story",
-            null, TimeProvider.System.GetUtcNow(), false);
-        await using (var db = await factory.CreateDbContextAsync(ct))
-            await db.Database.ExecuteSqlAsync($"UPDATE news.subscriptions SET \"IsPaused\" = TRUE WHERE \"Id\" = {rss}", ct);
-
-        var users = app.Services.GetRequiredService<TayOsUsers>();
-        await using var alice = await users.OpenAsync(TestUsers.Identity(aliceId));
-        await using var bob = await users.OpenAsync(TestUsers.Identity(bobId));
-        var settings = Assert.IsAssignableFrom<IIntegrationProviderFeatures>(alice.Features.GetKeyed<IIntegrationProviderFeatures>(providerId));
+        await using var app = await BuildNewsHostAsync(database.ConnectionString, transport, chat, ct);
+        var owner = await ResolveOwnerAsync(app, "alice", ct);
+        var rss = await SeedPausedFeedAsync(database, owner, ct);
+        await using var alice = await OpenAsync(app, owner);
+        var settings = FeatureSettings(alice);
         var news = alice.News.Subscriptions;
-        Assert.Equal(rss, Assert.Single(await news.ListAsync(ct)).Id);
-        Assert.All(await settings.ListAsync(ct), choice => Assert.False(choice.Enabled));
-        Assert.Equal(rss, Assert.Single(await news.ListAsync(ct)).Id);
-
+        var initialFeeds = await news.ListAsync(ct);
+        var initialChoices = await settings.ListAsync(ct);
+        var initialVisibleFeeds = await news.ListAsync(ct);
         var visibilityToken = alice.ChangeToken;
-        await settings.SetEnabledAsync(featureId, true, ct);
-        Assert.True(visibilityToken.HasChanged);
-        var sample = Assert.Single(await news.ListAsync(ct), feed => feed.Id != rss);
+
+        // Act
+        await settings.SetEnabledAsync(NewsChoice, true, ct);
+        var notified = visibilityToken.HasChanged;
+        var enabledFeeds = await news.ListAsync(ct);
+        var sample = enabledFeeds.Single(feed => feed.Id != rss);
+        var source = (await alice.ReadFeedAsync(sample.Id, ct))!;
+        var read = source.Features.Get<IFeedEntriesFeature>()!;
+        var initialEntries = await read.ReadAsync(ct);
+        var duplicateFailure = await Record.ExceptionAsync(() => news.AddAsync(source.Url.AbsoluteUri, ct));
+
+        var first = await RunSyncAsync(app, alice, await QueueNewsAsync(alice, ct), ct);
+        var saved = (await news.ReadDigestAsync(ct)).Where(entry => entry.SubscriptionId == sample.Id).ToArray();
+        await settings.SetEnabledAsync(NewsChoice, false, ct);
+        await settings.SetEnabledAsync(NewsChoice, true, ct);
+        var restoredFeeds = await news.ListAsync(ct);
+        var repeat = await RunSyncAsync(app, alice, await QueueNewsAsync(alice, ct), ct);
+        var restoredDigest = await news.ReadDigestAsync(ct);
+        var finalChoices = await settings.ListAsync(ct);
+        var finalFeeds = await news.ListAsync(ct);
+
+        // Assert
+        Assert.IsAssignableFrom<IIntegrationProviderFeatures>(settings);
+        Assert.Equal(rss, Assert.Single(initialFeeds).Id);
+        Assert.All(initialChoices, choice => Assert.False(choice.Enabled));
+        Assert.Equal(rss, Assert.Single(initialVisibleFeeds).Id);
+        Assert.True(notified);
+        Assert.Single(enabledFeeds, feed => feed.Id != rss);
         Assert.Equal("Sample News (Test provider)", sample.Title);
         Assert.Null(sample.LastSuccessfulRefreshAtUtc);
         Assert.Empty(sample.FeedUrl);
-        var source = Assert.IsAssignableFrom<IFeedSource>(await alice.ReadFeedAsync(sample.Id, ct));
-        var read = Assert.IsAssignableFrom<IFeedEntriesFeature>(source.Features.Get<IFeedEntriesFeature>());
-        Assert.Equal(3, (await read.ReadAsync(ct)).Entries?.Count);
-        Assert.Null(await bob.ReadFeedAsync(sample.Id, ct));
-        await Assert.ThrowsAsync<FeedInputException>(() => news.AddAsync(source.Url.AbsoluteUri, ct));
+        Assert.IsAssignableFrom<IFeedSource>(source);
+        Assert.IsAssignableFrom<IFeedEntriesFeature>(read);
+        Assert.Equal(3, initialEntries.Entries?.Count);
+        Assert.IsType<FeedInputException>(duplicateFailure);
 
-        var worker = app.Services.GetServices<IHostedService>().OfType<JobWorker>().Single();
-        var first = await RunRefreshAsync(alice, worker, await QueueAsync(alice));
-        Assert.Equal((WorkItemStatus.Completed, 1, 0), (first.Status, first.SuccessfulSteps, first.FailedSteps));
-        var saved = (await news.ReadDigestAsync(ct)).Where(entry => entry.SubscriptionId == sample.Id).ToArray();
+        var firstProgress = AssertRefresh(first);
+        Assert.Equal((WorkItemStatus.Completed, 1, 0), (firstProgress.Status, firstProgress.SuccessfulSteps, firstProgress.FailedSteps));
         Assert.Equal(3, saved.Length);
         Assert.All(saved, entry =>
         {
@@ -662,74 +1043,154 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
             Assert.Null(entry.Url);
             Assert.Equal(ArticleAvailability.FeedExcerptOnly, entry.ArticleStatus);
         });
+        Assert.Equal("No new or updated news.", AssertRefresh(repeat).Message);
+        Assert.Equal(saved, restoredDigest.Where(entry => entry.SubscriptionId == sample.Id));
+        Assert.True(Assert.Single(finalChoices, choice => choice.Id == NewsChoice).Enabled);
+        Assert.Equal(sample.Id, Assert.Single(finalFeeds, feed => feed.Id != rss).Id);
+        Assert.NotNull(Assert.Single(restoredFeeds, feed => feed.Id == sample.Id).LastSuccessfulRefreshAtUtc);
+        Assert.Equal(0, transport.Calls);
+        Assert.Empty(chat.ReceivedCalls());
+    }
 
-        var queued = await QueueAsync(alice);
-        await settings.SetEnabledAsync(featureId, false, ct);
-        await Assert.ThrowsAsync<FeedInputException>(() => read.ReadAsync(ct));
-        await AssertHiddenAsync(alice);
-        var skipped = await RunRefreshAsync(alice, worker, queued);
-        Assert.Equal((WorkItemStatus.Completed, 0, 0), (skipped.Status, skipped.SuccessfulSteps, skipped.FailedSteps));
+    [PostgresTheory]
+    [InlineData("disabled")]
+    [InlineData("production")]
+    [InlineData("other-owner")]
+    public async Task SavedSampleNewsIsHiddenWhenTheOwnerOrDevelopmentChoiceDoesNotMatch(string boundary)
+    {
+        // Arrange
+        var disabled = boundary == "disabled";
+        var production = boundary == "production";
+        var otherOwner = boundary == "other-owner";
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+        var ct = timeout.Token;
+        await using var database = await fixture.CreateEmptyAsync();
+        var transport = new UnexpectedNewsHttp();
+        var chat = Substitute.For<IChatClient>();
+        await using var app = await BuildNewsHostAsync(database.ConnectionString, transport, chat, ct);
+        var owner = await ResolveOwnerAsync(app, "alice", ct);
+        var rss = await SeedPausedFeedAsync(database, owner, ct);
+        await using var alice = await OpenAsync(app, owner);
+        var sample = await SeedSampleNewsAsync(app, alice, rss, ct);
+        var stale = (await alice.ReadFeedAsync(sample.Id, ct))!.Features.Get<IFeedEntriesFeature>()!;
+        var queued = otherOwner ? null : await QueueNewsAsync(alice, ct);
+        await using var productionApp = production ? BuildProduction(database.ConnectionString) : null;
+        await using var separateUser = disabled ? null
+            : await OpenAsync(productionApp ?? app, otherOwner ? await ResolveOwnerAsync(app, "bob", ct) : owner);
+        var user = separateUser ?? alice;
 
-        await settings.SetEnabledAsync(featureId, true, ct);
-        var beforeOptOut = Assert.Single(await news.ListAsync(ct), feed => feed.Id == sample.Id);
-        var repeat = await RunRefreshAsync(alice, worker, await QueueAsync(alice));
-        Assert.Equal("No new or updated news.", repeat.Message);
-        Assert.Equal(saved, (await news.ReadDigestAsync(ct)).Where(entry => entry.SubscriptionId == sample.Id));
+        // Act
+        if (disabled)
+            await FeatureSettings(alice).SetEnabledAsync(NewsChoice, false, ct);
+        var staleFailure = disabled ? await Record.ExceptionAsync(() => stale.ReadAsync(ct)) : null;
+        var source = await user.ReadFeedAsync(sample.Id, ct);
+        var feeds = await user.News.Subscriptions.ListAsync(ct);
+        var digest = await user.News.Subscriptions.ReadDigestAsync(ct);
+        var skipped = queued is null ? default : await RunSyncAsync(productionApp ?? app, user, queued, ct);
 
-        Assert.True(Assert.Single(await settings.ListAsync(ct), choice => choice.Id == featureId).Enabled);
-        Assert.Equal(sample.Id, Assert.Single(await news.ListAsync(ct), feed => feed.Id != rss).Id);
-        Assert.NotNull(beforeOptOut.LastSuccessfulRefreshAtUtc);
-        Assert.Empty(await bob.News.Subscriptions.ListAsync(ct));
-        Assert.Empty(await bob.News.Subscriptions.ReadDigestAsync(ct));
+        // Assert
+        if (disabled)
+            Assert.IsType<FeedInputException>(staleFailure);
+        Assert.Null(source);
+        if (otherOwner)
+        {
+            Assert.Empty(feeds);
+            Assert.Empty(digest);
+        }
+        else
+        {
+            Assert.Equal(rss, Assert.Single(feeds).Id);
+            Assert.Equal(rss, Assert.Single(digest).SubscriptionId);
+            var skippedProgress = AssertRefresh(skipped);
+            Assert.Equal((WorkItemStatus.Completed, 0, 0), (skippedProgress.Status, skippedProgress.SuccessfulSteps, skippedProgress.FailedSteps));
+        }
+        Assert.Equal(0, transport.Calls);
+        Assert.Empty(chat.ReceivedCalls());
+    }
 
-        var pending = await QueueAsync(alice);
-        await using var production = BuildProduction(database.ConnectionString);
-        await using var productionUser = await production.Services.GetRequiredService<TayOsUsers>().OpenAsync(TestUsers.Identity(aliceId));
-        await AssertHiddenAsync(productionUser);
-        var productionWorker = production.Services.GetServices<IHostedService>().OfType<JobWorker>().Single();
-        Assert.Equal(0, (await RunRefreshAsync(productionUser, productionWorker, pending)).SuccessfulSteps);
-
-        await settings.SetEnabledAsync(featureId, false, ct);
+    [PostgresFact]
+    public async Task RefreshingRssUsesThePersistedCredentialRevisionEvenWhenTheOwnerHasAnOlderFeed()
+    {
+        // Arrange
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+        var ct = timeout.Token;
+        await using var database = await fixture.CreateEmptyAsync();
+        var transport = new UnexpectedNewsHttp();
+        var chat = Substitute.For<IChatClient>();
+        await using var app = await BuildNewsHostAsync(database.ConnectionString, transport, chat, ct, echoRevision: true);
+        var owner = await ResolveOwnerAsync(app, "alice", ct);
+        var rss = await SeedPausedFeedAsync(database, owner, ct);
+        await using var alice = await OpenAsync(app, owner);
         var staleRss = await alice.ReadFeedAsync(rss, ct);
         var newRevision = Guid.NewGuid();
-        await using (var db = await factory.CreateDbContextAsync(ct))
+        await using (var db = await database.CreateNewsContextFactory().CreateDbContextAsync(ct))
             await db.Database.ExecuteSqlAsync($"""
                 UPDATE news.subscriptions SET "IsPaused" = FALSE, "CredentialRevision" = {newRevision} WHERE "Id" = {rss}
                 """, ct);
-        Assert.Same(staleRss, await alice.ReadFeedAsync(rss, ct));
-        await QueueAsync(alice);
+        await QueueNewsAsync(alice, ct);
         await using var claimScope = await app.Services.GetRequiredService<IServiceScopeFactory>().CreateSystemScopeAsync();
         var services = claimScope.ServiceProvider;
-        var claim = Assert.IsType<JobSnapshot>(await services.GetRequiredService<IJobClaimStore>().ClaimAsync(ct));
-        var execution = TestUsers.Execution(claim, services.GetRequiredService<IJobLeaseStore>(), user: alice, connection: JobConnection.None);
-        await services.GetRequiredService<IJobHandler<NewsRefreshPayload>>().RunAsync(new([rss], []), execution, ct);
-        Assert.Contains(await news.ReadDigestAsync(ct), entry => entry.SubscriptionId == rss && entry.Key == newRevision.ToString("N"));
 
+        // Act
+        var cachedRss = await alice.ReadFeedAsync(rss, ct);
+        var claim = await services.GetRequiredService<IJobClaimStore>().ClaimAsync(ct);
+        var execution = TestUsers.Execution(claim!, services.GetRequiredService<IJobLeaseStore>(), user: alice, connection: JobConnection.None);
+        await services.GetRequiredService<IJobHandler<NewsRefreshPayload>>().RunAsync(new([rss], []), execution, ct);
+        var refreshedDigest = await alice.News.Subscriptions.ReadDigestAsync(ct);
+
+        // Assert
+        Assert.NotNull(staleRss);
+        Assert.Same(staleRss, cachedRss);
+        Assert.IsType<JobSnapshot>(claim);
+        Assert.Contains(refreshedDigest, entry => entry.SubscriptionId == rss && entry.Key == newRevision.ToString("N"));
         Assert.Equal(0, transport.Calls);
         Assert.Empty(chat.ReceivedCalls());
+    }
 
-        Task<WorkItemProgress> QueueAsync(ITayOsUser user) =>
-            user.Jobs.QueueAsync(new(Guid.NewGuid().ToString("N"), NewsRefreshRequest.Source, NewsRefreshRequest.Title, Kind: NewsJobKinds.RefreshNews), ct);
+    private static Task<WebApplication> BuildNewsHostAsync(string connectionString, UnexpectedNewsHttp transport,
+        IChatClient chat, CancellationToken ct, bool echoRevision = false)
+    {
+        var builder = NewBuilder(connectionString);
+        builder.Services.AddSingleton<IHttpMessageHandlerBuilderFilter>(transport);
+        builder.Services.AddSingleton(chat);
+        if (echoRevision)
+            builder.TayOs.AddFeatureProvider<IFeedFeatureContext, RevisionEchoFeed>(order: 1);
+        return BuildMigratedAsync(builder, ct);
+    }
 
-        async Task<WorkItemProgress> RunRefreshAsync(ITayOsUser user, JobWorker jobWorker, WorkItemProgress job)
-        {
-            Assert.True(await jobWorker.ClaimAndRunAsync(ct));
-            return Assert.IsType<WorkItemProgress>(await user.Jobs.GetByIdAsync(job.Id, ct));
-        }
+    private static async Task<Guid> SeedPausedFeedAsync(PostgresTestDatabase database, Guid owner, CancellationToken ct)
+    {
+        var factory = database.CreateNewsContextFactory();
+        var rss = await NewsTestData.AddFeedAsync(factory, owner, RssUrl, "Unrelated RSS");
+        await NewsTestData.AddEntryAsync(factory, owner, rss, "rss-story", "Unrelated story",
+            null, TimeProvider.System.GetUtcNow(), false);
+        await using var db = await factory.CreateDbContextAsync(ct);
+        await db.Database.ExecuteSqlAsync($"UPDATE news.subscriptions SET \"IsPaused\" = TRUE WHERE \"Id\" = {rss}", ct);
+        return rss;
+    }
 
-        async Task AssertHiddenAsync(ITayOsUser user)
-        {
-            Assert.Null(await user.ReadFeedAsync(sample.Id, ct));
-            Assert.Equal(rss, Assert.Single(await user.News.Subscriptions.ListAsync(ct)).Id);
-            Assert.Equal(rss, Assert.Single(await user.News.Subscriptions.ReadDigestAsync(ct)).SubscriptionId);
-        }
+    private static async Task<NewsSubscriptionView> SeedSampleNewsAsync(WebApplication app, ITayOsUser user, Guid rss, CancellationToken ct)
+    {
+        await FeatureSettings(user).SetEnabledAsync(NewsChoice, true, ct);
+        var sample = (await user.News.Subscriptions.ListAsync(ct)).Single(feed => feed.Id != rss);
+        await SeedRefreshAsync(app, user, await QueueNewsAsync(user, ct), ct);
+        return sample;
+    }
+
+    private static Task<WorkItemProgress> QueueNewsAsync(ITayOsUser user, CancellationToken ct) =>
+        user.Jobs.QueueAsync(new(Guid.NewGuid().ToString("N"), NewsRefreshRequest.Source, NewsRefreshRequest.Title, Kind: NewsJobKinds.RefreshNews), ct);
+
+    private static WorkItemProgress AssertRefresh((bool Ran, WorkItemProgress? Progress) result)
+    {
+        Assert.True(result.Ran);
+        return Assert.IsType<WorkItemProgress>(result.Progress);
     }
 
     private sealed class RevisionEchoFeed : IFeatureProvider<IFeedFeatureContext>
     {
         public ValueTask AddFeaturesAsync(IFeedFeatureContext context, Func<ValueTask> next, CancellationToken ct)
         {
-            if (context.Host.Url.AbsoluteUri == "https://feeds.example.test/news.xml")
+            if (context.Host.Url.AbsoluteUri == RssUrl)
                 context.Host.Features.Set<IFeedEntriesFeature>(new Reader(context.Host.Url, context.CredentialRevision));
             return next();
         }

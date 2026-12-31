@@ -1,34 +1,17 @@
 # Paths relative to tests/ with legacy test methods missing AAA comments.
 # Remove a path once all its tests comply. Do not add new entries.
 os-web.Tests/AccountSetupBrowserTests.cs
-os-web.Tests/AgentModuleCompositionTests.cs
 os-web.Tests/AutheliaDevelopmentTests.cs
 os-web.Tests/AutheliaSignInTests.cs
-os-web.Tests/CalendarModuleTests.cs
-os-web.Tests/CalendarSyncTests.cs
-os-web.Tests/ConnectedAccountFlowTests.cs
-os-web.Tests/CopilotLiveTests.cs
-os-web.Tests/CredentialAccountFlowTests.cs
-os-web.Tests/DashboardSettingsTests.cs
 os-web.Tests/DashboardShellLayoutTests.cs
 os-web.Tests/DesignStyleBrowserTests.cs
-os-web.Tests/NewsDigestAgentTests.cs
-os-web.Tests/OwnerSignInTests.cs
 os-web.Tests/PaneDetailSheetBrowserTests.cs
-os-web.Tests/PaneViewCompositionTests.cs
-os-web.Tests/PaneViewRegistrationTests.cs
-os-web.Tests/ProviderStartupTests.cs
-os-web.Tests/SharedCacheRedisTests.cs
 os-web.Tests/SkiPassConditionsLayoutTests.cs
 os-web.Tests/SkiSnowForecastLayoutTests.cs
-os-web.Tests/TaskModuleTests.cs
-os-web.Tests/TodayInboxTests.cs
 os-web.Tests/TodayPaperPrintTests.cs
-os-web.Tests/TodayPaperTests.cs
 os-web.Tests/TodaySetupBrowserTests.cs
 os-web.Tests/TrafficCameraBrowseLayoutTests.cs
 os-web.Tests/TrafficCameraMapLayoutTests.cs
-os-web.Tests/TwoUserSmokeTests.cs
 os-web.Tests/WeatherConditionsLayoutTests.cs
 os-web.Tests/WeatherDailyOutlookLayoutTests.cs
 os-web.Tests/WeatherHourlyGraphLayoutTests.cs

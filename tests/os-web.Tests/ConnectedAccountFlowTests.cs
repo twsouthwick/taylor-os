@@ -1,3 +1,4 @@
+using AngleSharp.Html.Parser;
 using Bunit;
 using Microsoft.AspNetCore.Components.Forms;
 using Microsoft.AspNetCore.DataProtection;
@@ -34,49 +35,50 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
 
         // Act
-        var (otherConnection, otherOwnersConnection, acquiredAfterRelease) = await AcquireScopesAsync();
+        AccountGrant? otherConnection;
+        AccountGrant? otherOwnersConnection;
+        Exception? timeout;
+        await using (await store.OpenTokenRefreshAsync(connection, deadline.Token))
+        {
+            await using var independent = await store.OpenTokenRefreshAsync("another-connection", deadline.Token);
+            await using var independentOwner = await otherStore.OpenTokenRefreshAsync(connection, deadline.Token);
+            otherConnection = await independent.ReadGrantAsync(deadline.Token);
+            otherOwnersConnection = await independentOwner.ReadGrantAsync(deadline.Token);
+
+            using var blocked = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+            timeout = await Record.ExceptionAsync(async () =>
+            {
+                await using var duplicate = await store.OpenTokenRefreshAsync(connection, blocked.Token);
+            });
+        }
+
+        AccountGrant? releasedGrant;
+        await using (var released = await store.OpenTokenRefreshAsync(connection, deadline.Token))
+        {
+            releasedGrant = await released.ReadGrantAsync(deadline.Token);
+            if (releasedGrant is not null)
+                await released.SaveAsync(releasedGrant, releasedGrant.Tokens with { RefreshToken = "rotated-refresh-token" }, deadline.Token);
+        }
+        var acquiredAfterRelease = await store.GetGrantAsync(connection, deadline.Token);
 
         // Assert
         Assert.Null(otherConnection);
         Assert.Null(otherOwnersConnection);
+        Assert.IsAssignableFrom<OperationCanceledException>(timeout);
+        Assert.IsType<AccountGrant>(releasedGrant);
         var saved = Assert.IsType<AccountGrant>(acquiredAfterRelease);
         Assert.Equal(connection, saved.ConnectionId);
         Assert.Equal("rotated-refresh-token", saved.Tokens.RefreshToken);
-
-        async Task<(AccountGrant?, AccountGrant?, AccountGrant?)> AcquireScopesAsync()
-        {
-            AccountGrant? otherConnection;
-            AccountGrant? otherOwnersConnection;
-            await using (await store.OpenTokenRefreshAsync(connection, deadline.Token))
-            {
-                await using var independent = await store.OpenTokenRefreshAsync("another-connection", deadline.Token);
-                await using var independentOwner = await otherStore.OpenTokenRefreshAsync(connection, deadline.Token);
-                otherConnection = await independent.ReadGrantAsync(deadline.Token);
-                otherOwnersConnection = await independentOwner.ReadGrantAsync(deadline.Token);
-
-                using var blocked = new CancellationTokenSource(TimeSpan.FromSeconds(1));
-                await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
-                {
-                    await using var duplicate = await store.OpenTokenRefreshAsync(connection, blocked.Token);
-                });
-            }
-
-            await using (var released = await store.OpenTokenRefreshAsync(connection, deadline.Token))
-            {
-                var grant = Assert.IsType<AccountGrant>(await released.ReadGrantAsync(deadline.Token));
-                await released.SaveAsync(grant, grant.Tokens with { RefreshToken = "rotated-refresh-token" }, deadline.Token);
-            }
-            return (otherConnection, otherOwnersConnection, await store.GetGrantAsync(connection, deadline.Token));
-        }
     }
 
     [PostgresFact]
     public async Task TenGrantsLoadAndBindInOneReadPerProvider()
     {
+        // Arrange
         var reads = new AccountReads();
         await using var test = await InboxDatabaseTest.CreateAsync(postgres, services => services.AddSingleton<IInterceptor>(reads));
         var providers = test.Alice.ServiceProvider.GetServices<AccountProviderDefinition>().ToArray();
-        Assert.Equal(2, providers.Length);
+        var binder = test.Alice.ServiceProvider.GetRequiredService<IConnectedAccountBinder>();
         foreach (var provider in providers)
         {
             for (var i = 0; i < 5; i++)
@@ -86,31 +88,47 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
             await test.ConnectAsync(test.OtherOwnerId, provider.Kind.Id, $"bob-{provider.Kind.Id}");
         }
 
+        // Act
         var beforeScope = reads.Count;
-        await using var scope = await test.Services.OpenUserAsync(test.OwnerId);
-        var user = scope;
-        Assert.Equal(10, user.Accounts.Count);
-        Assert.All(user.Accounts, account => Assert.StartsWith("alice-", account.DisplayName));
-        Assert.Equal(2, reads.Count - beforeScope);
+        await using var user = await test.Services.OpenUserAsync(test.OwnerId);
+        var accounts = user.Accounts.ToArray();
+        var scopeReads = reads.Count - beforeScope;
 
         var priorReads = reads.Count;
-        var binder = test.Alice.ServiceProvider.GetRequiredService<IConnectedAccountBinder>();
+        var loads = new List<(string Provider, List<(AccountGrant Grant, IConnectedAccount? Account)> Bindings)>();
         foreach (var provider in providers)
         {
             var store = test.Alice.AccountStore(provider.Kind.Id);
             var grants = await store.LoadAllAsync(default);
-            Assert.Equal(5, grants.Length);
+            var bindings = new List<(AccountGrant, IConnectedAccount?)>();
             foreach (var grant in grants)
             {
-                Assert.Equal(provider.Kind.Id, grant.Provider);
-                Assert.Equal($"synthetic-access-{grant.ProviderAccountId}", grant.Tokens.AccessToken);
-                var account = Assert.IsAssignableFrom<IConnectedAccount>(await binder.BindAsync(user, grant,
-                    user.Changes.Watch(ChangeTopic.Account(grant.ConnectionId)), default));
-                Assert.Equal(grant.ConnectionId, account.Alias);
-                Assert.StartsWith("alice-", account.DisplayName);
+                var account = await binder.BindAsync(user, grant,
+                    user.Changes.Watch(ChangeTopic.Account(grant.ConnectionId)), default);
+                bindings.Add((grant, account));
             }
+            loads.Add((provider.Kind.Id, bindings));
         }
-        Assert.Equal(2, reads.Count - priorReads);
+        var providerReads = reads.Count - priorReads;
+
+        // Assert
+        Assert.Equal(2, providers.Length);
+        Assert.Equal(10, accounts.Length);
+        Assert.All(accounts, account => Assert.StartsWith("alice-", account.DisplayName));
+        Assert.Equal(2, scopeReads);
+        Assert.All(loads, load =>
+        {
+            Assert.Equal(5, load.Bindings.Count);
+            Assert.All(load.Bindings, binding =>
+            {
+                Assert.Equal(load.Provider, binding.Grant.Provider);
+                Assert.Equal($"synthetic-access-{binding.Grant.ProviderAccountId}", binding.Grant.Tokens.AccessToken);
+                var account = Assert.IsAssignableFrom<IConnectedAccount>(binding.Account);
+                Assert.Equal(binding.Grant.ConnectionId, account.Alias);
+                Assert.StartsWith("alice-", account.DisplayName);
+            });
+        });
+        Assert.Equal(2, providerReads);
     }
 
     private sealed class AccountReads : DbCommandInterceptor
@@ -147,41 +165,61 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         const string connect = "/auth/accounts/google/connect";
         var start = await host.BeginAsync(browser, connect);
         var connectedOutcome = await browser.CallbackAsync(host.Authorize(start, mailbox, "initial"));
-        var connected = Assert.Single(await store.LoadAllAsync(default));
-        var initial = Assert.IsType<AccountGrant>(await store.GetGrantAsync(connected.ConnectionId, default));
+        var connectedGrants = await store.LoadAllAsync(default);
+        var connected = connectedGrants.Single();
+        var initial = await store.GetGrantAsync(connected.ConnectionId, default);
 
         store = await OpenStoreAsync(new EphemeralDataProtectionProvider());
-        var unreadable = Assert.Single(await store.LoadAllAsync(default));
+        var unreadableGrants = await store.LoadAllAsync(default);
         var reconnect = $"/auth/accounts/google/reconnect/{connected.ConnectionId}";
+        var remove = $"/auth/accounts/remove/{connected.ConnectionId}";
         start = await host.BeginAsync(browser, reconnect, CalendarAccountAccess.Read);
 
         // Act
         var reconnectedOutcome = await browser.CallbackAsync(host.Authorize(start, mailbox, "new"));
+        var renewedGrant = await store.GetGrantAsync(connected.ConnectionId, default);
+        var session = await browser.ReadSessionAsync();
+        var (accountForms, removeConfirmation) = await ReadAccountFormsAsync(host.Settings, store, ownerId, changes, reconnect, remove);
+        using var removed = await browser.PostAsync(remove);
+        var remaining = await store.LoadAllAsync(default);
 
         // Assert
         Assert.Equal("/connections/accounts?accounts=connected", connectedOutcome);
-        Assert.Equal("provider-subject", initial.ProviderAccountId);
-        Assert.Equal("synthetic-refresh-initial", initial.Tokens.RefreshToken);
+        Assert.Single(connectedGrants);
+        var original = Assert.IsType<AccountGrant>(initial);
+        Assert.Equal("provider-subject", original.ProviderAccountId);
+        Assert.Equal("synthetic-refresh-initial", original.Tokens.RefreshToken);
         Assert.Equal(MailAccountAccess.Read | MailAccountAccess.Write | CalendarAccountAccess.Read
-            | TasksAccountAccess.Read | TasksAccountAccess.Write, initial.Access);
+            | TasksAccountAccess.Read | TasksAccountAccess.Write, original.Access);
+        var unreadable = Assert.Single(unreadableGrants);
         Assert.True(unreadable.IsUnreadable);
         Assert.Equal(connected.ConnectionId, unreadable.ConnectionId);
         Assert.Equal(connected.Revision, unreadable.Revision);
         Assert.Equal(connected.Access, unreadable.Access);
         Assert.Null(unreadable.ProviderRow);
         Assert.Equal("/connections/accounts?accounts=reconnected", reconnectedOutcome);
-        var renewed = Assert.IsType<AccountGrant>(await store.GetGrantAsync(connected.ConnectionId, default));
+        var renewed = Assert.IsType<AccountGrant>(renewedGrant);
         Assert.False(renewed.IsUnreadable);
-        Assert.NotEqual(initial.Revision, renewed.Revision);
+        Assert.NotEqual(original.Revision, renewed.Revision);
         Assert.Equal("synthetic-refresh-new", renewed.Tokens.RefreshToken);
         Assert.Equal(CalendarAccountAccess.Read, renewed.Access);
-        Assert.Equal(browser.Session.SessionId, (await browser.ReadSessionAsync()).SessionId);
+        Assert.Equal(browser.Session.SessionId, session.SessionId);
 
-        var remove = $"/auth/accounts/remove/{connected.ConnectionId}";
-        await AssertAccountFormsAsync(host.Settings, store, ownerId, changes, connect, reconnect, remove);
-        using var removed = await browser.PostAsync(remove);
+        var parser = new HtmlParser();
+        var forms = parser.ParseDocument(accountForms);
+        Assert.NotNull(forms.QuerySelector($"form[action='{connect}']"));
+        Assert.Single(forms.QuerySelectorAll($"form[action='{reconnect}']"));
+        Assert.NotNull(forms.QuerySelector($"form[action='{connect}'] input[name='access.mail.read'][value='mail.write'][checked]"));
+        Assert.NotNull(forms.QuerySelector($"form[action='{connect}'] input[name='access.calendar.read'][value='calendar.read'][checked]"));
+        Assert.NotNull(forms.QuerySelector($"form[action='{reconnect}'] input[name='access.mail.read'][value='0'][checked]"));
+        Assert.NotNull(forms.QuerySelector($"form[action='{reconnect}'] input[name='access.calendar.read'][value='calendar.read'][checked]"));
+        Assert.Empty(forms.QuerySelectorAll($"form[action='{remove}']"));
+        Assert.Equal(2, forms.QuerySelectorAll("input[name='__RequestVerificationToken']").Length);
+        Assert.Contains("revoke consent", forms.QuerySelector(".accounts-outcome")!.TextContent, StringComparison.OrdinalIgnoreCase);
+        Assert.NotNull(parser.ParseDocument(removeConfirmation)
+            .QuerySelector($"form[action='{remove}'] input[name='__RequestVerificationToken']"));
         Assert.Equal("/connections/accounts?accounts=removed-google", removed.Headers.Location?.OriginalString);
-        Assert.Empty(await store.LoadAllAsync(default));
+        Assert.Empty(remaining);
         Assert.Equal(2, host.Provider.ExchangeAttempts);
         Assert.Empty(host.Provider.AttemptedWrites);
 
@@ -190,8 +228,8 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
                 contexts.For(ownerId), keys, clock, changes, jobLifecycle);
     }
 
-    private static async Task AssertAccountFormsAsync(ConnectedAccountSettings settings, IProviderAccountStore store,
-        Guid ownerId, OwnerChanges changes, string connect, string reconnect, string remove)
+    private static async Task<(string Forms, string RemoveConfirmation)> ReadAccountFormsAsync(ConnectedAccountSettings settings,
+        IProviderAccountStore store, Guid ownerId, OwnerChanges changes, string reconnect, string remove)
     {
         await using var component = new BunitContext();
         component.JSInterop.Mode = JSRuntimeMode.Loose;
@@ -215,20 +253,11 @@ public sealed class ConnectedAccountFlowTests(PostgresFixture postgres)
         };
         var tab = component.Render<AccountsTab>(parameters => parameters.Add(t => t.Title, "Accounts").Add(t => t.Context, context)
             .AddCascadingValue(new PaneNavigation(AccountSetupLinks.Destination, default)));
-        tab.WaitForAssertion(() =>
-        {
-            Assert.NotNull(tab.Find($"form[action='{connect}']"));
-            Assert.Single(tab.FindAll($"form[action='{reconnect}']"));
-            Assert.NotNull(tab.Find($"form[action='{connect}'] input[name='access.mail.read'][value='mail.write'][checked]"));
-            Assert.NotNull(tab.Find($"form[action='{connect}'] input[name='access.calendar.read'][value='calendar.read'][checked]"));
-            Assert.NotNull(tab.Find($"form[action='{reconnect}'] input[name='access.mail.read'][value='0'][checked]"));
-            Assert.NotNull(tab.Find($"form[action='{reconnect}'] input[name='access.calendar.read'][value='calendar.read'][checked]"));
-            Assert.Empty(tab.FindAll($"form[action='{remove}']"));
-            Assert.Equal(2, tab.FindAll("input[name='__RequestVerificationToken']").Count);
-            Assert.Contains("revoke consent", tab.Find(".accounts-outcome").TextContent, StringComparison.OrdinalIgnoreCase);
-        });
+        tab.WaitForElement($"form[action='{reconnect}']");
+        var forms = tab.Markup;
         await tab.Find("button[aria-label^='Remove account ']").ClickAsync(new());
-        Assert.NotNull(tab.WaitForElement($"form[action='{remove}'] input[name='__RequestVerificationToken']"));
+        tab.WaitForElement($"form[action='{remove}'] input[name='__RequestVerificationToken']");
+        return (forms, tab.Markup);
     }
 
     private sealed class StubAntiforgeryState : AntiforgeryStateProvider

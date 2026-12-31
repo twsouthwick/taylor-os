@@ -27,17 +27,18 @@ namespace TayOs.Tests;
 public sealed class NewsDigestAgentTests(PostgresFixture postgres)
 {
     [PostgresFact]
-    public async Task NewsDigestRequiresAnApprovedSnapshotAndPreservesTheLastSuccessOnFailure()
+    public async Task AQueuedLegacyNewsDigestWithoutAnApprovedSnapshotFailsBeforeUsingInference()
     {
+        // Arrange
         await using var database = await postgres.CreateNewsAndAgentsMigratedAsync();
         var factory = database.CreateNewsAndAgentsContextFactory();
         var users = new AppUserStore(factory, TimeProvider.System);
         var owner = await users.ResolveAsync("https://login.example.test", "news-owner", null, default);
-        var other = await users.ResolveAsync("https://login.example.test", "other-owner", null, default);
-        var now = new DateTimeOffset(2026, 12, 20, 12, 0, 0, TimeSpan.Zero);
-        const string url = "https://news.example.test/story";
         var agent = new FakeAgent();
-
+        var now = new DateTimeOffset(2026, 12, 20, 12, 0, 0, TimeSpan.Zero);
+        var feed = await NewsTestData.AddFeedAsync(factory, owner, "https://news.example.test/feed", "Synthetic feed");
+        await NewsTestData.AddEntryAsync(factory, owner, feed, "public", "Public excerpt.",
+            "https://news.example.test/story", now, privateFeed: false);
         await using (var legacy = BuildServices(factory, agent, configure: builder =>
             builder.TayOs.AddJob<DashboardJobPayload, IJobHandler<DashboardJobPayload>>(NewsJobKinds.DigestNews,
                 replaySafe: true, lane: ":news", coalescing: JobCoalescing.SameKind, connection: JobConnection.None)))
@@ -47,6 +48,46 @@ public sealed class NewsDigestAgentTests(PostgresFixture postgres)
                 "Refresh News digest", Kind: NewsJobKinds.DigestNews));
         }
 
+        await using var services = BuildServices(factory, agent, configure: builder =>
+        {
+            builder.Services.AddSingleton<TimeProvider>(new FakeTimeProvider(now));
+            builder.TayOs.AddNews().AddAgents();
+        });
+        await using var ownerScope = await services.OpenUserAsync(owner);
+        var history = ownerScope.Agents.History;
+        var queued = (await history.ListAsync(null, default)).Runs.ToArray();
+        using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);
+
+        // Act
+        var claimed = await worker.ClaimAndRunAsync(default);
+        var claimedAgain = await worker.ClaimAndRunAsync(default);
+        var obsolete = await history.ReadAsync(queued.First().Id, default);
+
+        // Assert
+        Assert.Single(queued);
+        Assert.True(claimed);
+        Assert.False(claimedAgain);
+        Assert.Equal(WorkItemStatus.Failed, obsolete!.Run.Status);
+        Assert.Empty(agent.Requests);
+    }
+
+    [PostgresFact]
+    public async Task NewsDigestPreservesTheLastSuccessOnFailure()
+    {
+        // Arrange
+        await using var database = await postgres.CreateNewsAndAgentsMigratedAsync();
+        var factory = database.CreateNewsAndAgentsContextFactory();
+        var users = new AppUserStore(factory, TimeProvider.System);
+        var owner = await users.ResolveAsync("https://login.example.test", "news-owner", null, default);
+        var other = await users.ResolveAsync("https://login.example.test", "other-owner", null, default);
+        var now = new DateTimeOffset(2026, 12, 20, 12, 0, 0, TimeSpan.Zero);
+        const string url = "https://news.example.test/story";
+        var agent = new FakeAgent
+        {
+            Respond = _ => Task.FromResult("""
+                {"developments":[{"conflictingReports":false,"statements":[{"text":"Public excerpt.","articleIds":["a1"]}]}]}
+                """)
+        };
         var feed = await NewsTestData.AddFeedAsync(factory, owner, "https://news.example.test/feed", "Synthetic feed");
         await NewsTestData.AddEntryAsync(factory, owner, feed, "public", "Public excerpt.", url, now, privateFeed: false);
         await NewsTestData.AddEntryAsync(factory, owner, feed, "private", "Private excerpt.", url, now, privateFeed: true);
@@ -60,60 +101,61 @@ public sealed class NewsDigestAgentTests(PostgresFixture postgres)
         await using var ownerScope = await services.OpenUserAsync(owner);
         var pane = ownerScope.Features.Get<INewsDigestRuns>()!;
         var history = ownerScope.Agents.History;
-
-        var obsoleteRun = Assert.Single((await history.ListAsync(null, default)).Runs);
-        agent.Respond = _ => Task.FromResult("""
-            {"developments":[{"conflictingReports":false,"statements":[{"text":"Public excerpt.","articleIds":["a1"]}]}]}
-            """);
         using var worker = ActivatorUtilities.CreateInstance<JobWorker>(services);
-        Assert.True(await worker.ClaimAndRunAsync(default));
-        Assert.False(await worker.ClaimAndRunAsync(default));
-        Assert.Equal(WorkItemStatus.Failed, (await history.ReadAsync(obsoleteRun.Id, default))!.Run.Status);
-        Assert.Empty(agent.Requests);
+        await using var db = new OwnerContexts(factory).CreateDbContext(owner);
+        await using var otherScope = await services.OpenUserAsync(other);
+        var otherHistory = otherScope.Agents.History;
 
+        // Act
         var run = (await pane.StartAsync(default)).Job!;
-        Assert.Equal(run.Id, (await pane.StartAsync(default)).Job!.Id);
-        await using (var db = new OwnerContexts(factory).CreateDbContext(owner))
-        {
-            var id = Guid.Parse(run.Id);
-            var saved = await db.Jobs.AsNoTracking().SingleAsync(job => job.Id == id);
-            Assert.NotNull(saved.ProtectedInput);
-            Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<DashboardJobPayload>(saved.Payload));
-        }
-        Assert.True(await worker.ClaimAndRunAsync(default));
-        Assert.False(await worker.ClaimAndRunAsync(default));
-        var successful = (await history.ReadAsync(Guid.Parse(run.Id), default))!;
+        var duplicate = (await pane.StartAsync(default)).Job!;
+        var id = Guid.Parse(run.Id);
+        var saved = await db.Jobs.AsNoTracking().SingleAsync(job => job.Id == id);
+        var successfulClaim = await worker.ClaimAndRunAsync(default);
+        var duplicateClaim = await worker.ClaimAndRunAsync(default);
+        var successful = (await history.ReadAsync(id, default))!;
+        var successfulRequests = agent.Requests.ToArray();
+        var successfulPrompts = agent.Prompts.ToArray();
+        var cancelled = Guid.Parse((await pane.StartAsync(default)).Job!.Id);
+        var cancellationAccepted = await history.CancelAsync(cancelled, default);
+        var failed = Guid.Parse((await pane.StartAsync(default)).Job!.Id);
+        agent.Respond = _ => Task.FromResult("Not a digest.");
+        var failedClaim = await worker.ClaimAndRunAsync(default);
+        var cancelledDetail = (await history.ReadAsync(cancelled, default))!;
+        var failedDetail = (await history.ReadAsync(failed, default))!;
+        var digest = await ownerScope.News.GroupedDigest.ReadLatestAsync(default);
+        var otherRuns = await otherHistory.ListAsync(null, default);
+        var otherCancelled = await otherHistory.CancelAsync(id, default);
+
+        // Assert
+        Assert.Equal(run.Id, duplicate.Id);
+        Assert.NotNull(saved.ProtectedInput);
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<DashboardJobPayload>(saved.Payload));
+        Assert.True(successfulClaim);
+        Assert.False(duplicateClaim);
         Assert.Equal(("News digest", "1", "Dashboard", WorkItemStatus.Completed),
             (successful.Run.Definition, successful.Run.Revision, successful.Run.Trigger, successful.Run.Status));
         Assert.Equal("Public excerpt.", successful.Result!.Text);
         Assert.Equal(new SourceAttribution("news.example.test", url), Assert.Single(successful.Result.Sources));
-        Assert.All(agent.Requests, request =>
+        Assert.All(successfulRequests, request =>
         {
             Assert.Equal(owner, request.Owner);
             Assert.Empty(request.Request.Tools);
             Assert.True(request.Request.DiscardSessionFiles);
         });
-        Assert.All(agent.Prompts, prompt => Assert.DoesNotContain("Private excerpt.", prompt));
-
-        var cancelled = Guid.Parse((await pane.StartAsync(default)).Job!.Id);
-        Assert.True(await history.CancelAsync(cancelled, default));
-        var failed = Guid.Parse((await pane.StartAsync(default)).Job!.Id);
-        agent.Respond = _ => Task.FromResult("Not a digest.");
-        Assert.True(await worker.ClaimAndRunAsync(default));
+        Assert.All(successfulPrompts, prompt => Assert.DoesNotContain("Private excerpt.", prompt));
+        Assert.True(cancellationAccepted);
+        Assert.True(failedClaim);
         Assert.Equal(2, agent.Requests.Count);
-        foreach (var (id, status) in new[] { (cancelled, WorkItemStatus.Cancelled), (failed, WorkItemStatus.Failed) })
+        foreach (var (detail, status) in new[] { (cancelledDetail, WorkItemStatus.Cancelled), (failedDetail, WorkItemStatus.Failed) })
         {
-            var detail = (await history.ReadAsync(id, default))!;
             Assert.Equal(status, detail.Run.Status);
             Assert.Null(detail.Result);
             Assert.Equal(successful.Result.Text, detail.LastSuccessful!.Text);
         }
-        var digest = await ownerScope.News.GroupedDigest.ReadLatestAsync(default);
         Assert.Equal(url, Assert.Single(Assert.Single(digest!.Developments).Sources).Url);
-        await using var otherScope = await services.OpenUserAsync(other);
-        var otherHistory = otherScope.Agents.History;
-        Assert.Empty((await otherHistory.ListAsync(null, default)).Runs);
-        Assert.False(await otherHistory.CancelAsync(Guid.Parse(run.Id), default));
+        Assert.Empty(otherRuns.Runs);
+        Assert.False(otherCancelled);
     }
 
     private static ServiceProvider BuildServices(IDbContextFactory<TayOsDbContext> factory, FakeAgent agent,

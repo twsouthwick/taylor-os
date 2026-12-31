@@ -22,8 +22,9 @@ namespace TayOs.Tests;
 public sealed class TwoUserSmokeTests(PostgresFixture postgres)
 {
     [PostgresFact]
-    public async Task TwoOwnersStayIsolatedThroughTypedCopilotOutputAndConfirmedCleanup()
+    public async Task TypedCopilotClassificationReadsAndSavesOnlyTheJobsOwner()
     {
+        // Arrange
         FakeAIAgent agent = null!;
         agent = new FakeAIAgent((Func<CancellationToken, Task<AgentResponse>>)(_ => Task.FromResult(Classify(agent.Runs[^1]))));
         var agents = new FakeAgentFactory(agent);
@@ -32,82 +33,133 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
         var bob = test.OtherOwnerId;
         var (aliceMail, _) = await test.ConnectAsync(alice, ConnectedAccountProviders.Google, "alice-gmail", cleanup: true);
         var (bobMail, _) = await test.ConnectAsync(bob, ConnectedAccountProviders.Google, "bob-gmail", cleanup: true);
-        // Both owners use the same provider message ids, so any cross-owner lookup would collide.
-        await test.SeedAsync(alice, aliceMail,
+        await SeedMailAsync(test, aliceMail, bobMail);
+        var otherJobs = test.Bob.Jobs;
+        await using var worker = await StartWorkerAsync(test);
+
+        // Act
+        var classify = await RunAsync(test.Alice, new TabWorkRequest("classify", "mail", "Classify",
+            Kind: MailJobKinds.ClassifyMessages, ConnectionAlias: aliceMail));
+        var requests = agents.Requests.ToArray();
+        var runs = agent.Runs.ToArray();
+        var aliceNeedsYou = await GroupAsync(test, alice, aliceMail, InboxGroup.NeedsYou);
+        var aliceCleanup = await GroupAsync(test, alice, aliceMail, InboxGroup.SuggestedCleanup);
+        var bobCleanup = await GroupAsync(test, bob, bobMail, InboxGroup.SuggestedCleanup);
+        var bobLeftAlone = await GroupAsync(test, bob, bobMail, InboxGroup.LeftAlone);
+
+        var guessedJob = await otherJobs.GetByIdAsync(classify.Id);
+        var guessedCancel = await otherJobs.CancelAsync(classify.Id);
+        var visibleJobs = await otherJobs.GetAllAsync();
+
+        // Assert
+        AssertCompleted(classify);
+        Assert.Equal(alice, Assert.Single(requests).OwnerId);
+        var prompt = Assert.Single(Assert.Single(runs), message => message.Text.StartsWith("Untrusted mail data", StringComparison.Ordinal)).Text;
+        var sent = SentMessages(prompt);
+        // Decoded, so escaped characters such as the apostrophe in Bob's subjects can't hide a leak.
+        Assert.Equal(["Please review the contract", "Sale ends today", "Weekly newsletter 1", "Weekly newsletter 2"],
+            sent.Select(message => message.Subject).Order());
+        Assert.Equal(["example.test", "example.test", "partner.example", "shop.example"], sent.Select(message => message.FromDomain).Order());
+        Assert.All(sent, message => Assert.DoesNotContain("Bob", message.Subject + message.Body));
+        Assert.All(sent, message => Assert.DoesNotContain("Dana", message.FromDomain + message.Subject + message.Body));
+        Assert.Equal(["a1"], aliceNeedsYou);
+        Assert.Equal(["n1", "n2", "p1"], aliceCleanup);
+        Assert.Empty(bobCleanup);
+        Assert.Equal(["n1", "p1"], bobLeftAlone);
+        Assert.Null(guessedJob);
+        Assert.False(guessedCancel);
+        Assert.DoesNotContain(visibleJobs, job => job.Id == classify.Id);
+    }
+
+    [PostgresTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ConfirmingCleanupRequiresTheOwnersExactPreview(bool wrongOwner)
+    {
+        // Arrange
+        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
+        var (aliceMail, _) = await test.ConnectAsync(test.OwnerId, ConnectedAccountProviders.Google, "alice-gmail", cleanup: true);
+        await test.SeedAsync(test.OwnerId, aliceMail, InboxDatabaseTest.Message("n1", "Weekly newsletter"));
+        await test.ClassifyAsync(test.OwnerId, aliceMail, ("n1", MailCategory.None, MailSuggestion.Archive));
+        await using var worker = await StartWorkerAsync(test);
+        var (_, plan) = await PrepareCleanupAsync(test, aliceMail);
+        var jobs = wrongOwner ? test.Bob.Jobs : test.Alice.Jobs;
+        var confirmation = Apply(aliceMail, plan, wrongOwner ? plan.Digest : "not-the-digest");
+
+        // Act
+        var rejected = await Record.ExceptionAsync(() => jobs.QueueAsync(confirmation));
+        var guessedPlan = await test.Bob.Mail.CleanupPlans.GetLatestAsync(aliceMail, default);
+
+        // Assert
+        Assert.IsType<InvalidOperationException>(rejected);
+        Assert.Null(guessedPlan);
+        Assert.Empty(test.Provider.AttemptedWrites);
+    }
+
+    [PostgresFact]
+    public async Task ConfirmedCleanupAppliesOnlyToItsOwnerAndOnlyOnce()
+    {
+        // Arrange
+        await using var test = await InboxDatabaseTest.CreateAsync(postgres);
+        var alice = test.OwnerId;
+        var bob = test.OtherOwnerId;
+        var (aliceMail, _) = await test.ConnectAsync(alice, ConnectedAccountProviders.Google, "alice-gmail", cleanup: true);
+        var (bobMail, _) = await test.ConnectAsync(bob, ConnectedAccountProviders.Google, "bob-gmail", cleanup: true);
+        await SeedMailAsync(test, aliceMail, bobMail);
+        await test.ClassifyAsync(alice, aliceMail, ("a1", MailCategory.TakeAction, MailSuggestion.Keep),
+            ("n1", MailCategory.None, MailSuggestion.Archive), ("n2", MailCategory.None, MailSuggestion.Archive),
+            ("p1", MailCategory.None, MailSuggestion.Delete));
+        await using var worker = await StartWorkerAsync(test);
+        var (preview, plan) = await PrepareCleanupAsync(test, aliceMail);
+        var writesAfterPreview = test.Provider.AttemptedWrites.ToArray();
+        var confirmation = Apply(aliceMail, plan, plan.Digest);
+
+        // Act
+        var apply = await RunAsync(test.Alice, confirmation);
+        var writesAfterApply = test.Provider.AttemptedWrites.ToArray();
+        var replay = await test.Alice.Jobs.QueueAsync(confirmation);
+        var remainingNeedsYou = await GroupAsync(test, alice, aliceMail, InboxGroup.NeedsYou);
+        var remainingBobMail = await GroupAsync(test, bob, bobMail, InboxGroup.LeftAlone);
+        var finalBobJobs = await test.Bob.Jobs.GetAllAsync();
+
+        // Assert
+        AssertCompleted(preview);
+        Assert.IsType<CleanupPlanView>(plan);
+        Assert.Equal(CleanupPlanStatus.Prepared, plan.Status);
+        Assert.Equal(3, plan.Included);
+        Assert.Empty(writesAfterPreview);
+        AssertCompleted(apply);
+        Assert.Equal(
+            [("n1", GmailCleanupDestination.Archive), ("n2", GmailCleanupDestination.Archive), ("p1", GmailCleanupDestination.Trash)],
+            writesAfterApply.Select(move => (move.MessageId, move.Destination)).Order());
+        Assert.All(writesAfterApply, move => Assert.Equal(test.Mailbox(alice, aliceMail), move.Mailbox));
+        Assert.Equal(["a1"], remainingNeedsYou);
+        Assert.Equal(["n1", "p1"], remainingBobMail);
+        Assert.Equal(apply.Id, replay.Id);
+        Assert.Equal(3, test.Provider.AttemptedWrites.Count);
+        Assert.Equal([MailJobKinds.SyncInbox], finalBobJobs.Select(job => job.Kind));
+    }
+
+    private static async Task SeedMailAsync(InboxDatabaseTest test, string aliceMail, string bobMail)
+    {
+        // Overlapping provider IDs expose any cross-owner lookup.
+        await test.SeedAsync(test.OwnerId, aliceMail,
             InboxDatabaseTest.Message("a1", "Please review the contract") with { Sender = "Dana <dana@partner.example>" },
             InboxDatabaseTest.Message("n1", "Weekly newsletter 1") with { Sender = "News <news@example.test>" },
             InboxDatabaseTest.Message("n2", "Weekly newsletter 2") with { Sender = "News <news@example.test>" },
             InboxDatabaseTest.Message("p1", "Sale ends today") with { Sender = "Shop <deals@shop.example>" });
-        await test.SeedAsync(bob, bobMail,
+        await test.SeedAsync(test.OtherOwnerId, bobMail,
             InboxDatabaseTest.Message("n1", "Bob's private newsletter") with { Sender = "News <news@example.test>" },
             InboxDatabaseTest.Message("p1", "Bob's private sale") with { Sender = "Shop <deals@shop.example>" });
+    }
 
-        var jobs = test.Orchestrator;
-        var plans = test.Alice.Mail.CleanupPlans;
-        var worker = Worker(test);
-        await worker.StartAsync(default);
-        try
-        {
-            // Typed Copilot output is validated and saved for the job's owner only.
-            var classify = await RunAsync(test.Alice, new TabWorkRequest("classify", "mail", "Classify",
-                Kind: MailJobKinds.ClassifyMessages, ConnectionAlias: aliceMail));
-            AssertCompleted(classify);
-            Assert.Equal(alice, Assert.Single(agents.Requests).OwnerId);
-            var prompt = Assert.Single(Assert.Single(agent.Runs), message => message.Text.StartsWith("Untrusted mail data", StringComparison.Ordinal)).Text;
-            var sent = SentMessages(prompt);
-            // Decoded, so escaped characters such as the apostrophe in Bob's subjects can't hide a leak.
-            Assert.Equal(["Please review the contract", "Sale ends today", "Weekly newsletter 1", "Weekly newsletter 2"],
-                sent.Select(message => message.Subject).Order());
-            Assert.Equal(["example.test", "example.test", "partner.example", "shop.example"], sent.Select(message => message.FromDomain).Order());
-            Assert.All(sent, message => Assert.DoesNotContain("Bob", message.Subject + message.Body));
-            Assert.All(sent, message => Assert.DoesNotContain("Dana", message.FromDomain + message.Subject + message.Body));
-            Assert.Equal(["a1"], await GroupAsync(test, alice, aliceMail, InboxGroup.NeedsYou));
-            Assert.Equal(["n1", "n2", "p1"], await GroupAsync(test, alice, aliceMail, InboxGroup.SuggestedCleanup));
-            Assert.Empty(await GroupAsync(test, bob, bobMail, InboxGroup.SuggestedCleanup));
-            Assert.Equal(["n1", "p1"], await GroupAsync(test, bob, bobMail, InboxGroup.LeftAlone));
-
-            var otherJobs = test.Bob.Jobs;
-            var otherPlans = test.Bob.Mail.CleanupPlans;
-            // A guessed job id is invisible to the other owner.
-            Assert.Null(await otherJobs.GetByIdAsync(classify.Id));
-            Assert.False(await otherJobs.CancelAsync(classify.Id));
-            Assert.DoesNotContain(await otherJobs.GetAllAsync(), job => job.Id == classify.Id);
-
-            // A preview reads only local state and never writes to the provider.
-            var preview = await RunAsync(test.Alice, new TabWorkRequest("preview", "mail", "Prepare cleanup preview",
-                Kind: MailJobKinds.BuildCleanupPreview, ConnectionAlias: aliceMail));
-            AssertCompleted(preview);
-            var plan = Assert.IsType<CleanupPlanView>(await plans.GetLatestAsync(aliceMail, default));
-            Assert.Equal(CleanupPlanStatus.Prepared, plan.Status);
-            Assert.Equal(3, plan.Included);
-            Assert.Null(await otherPlans.GetLatestAsync(aliceMail, default));
-            Assert.Empty(test.Provider.AttemptedWrites);
-
-            // Only the owner can confirm, and only the exact preview they saw.
-            await Assert.ThrowsAsync<InvalidOperationException>(() => otherJobs.QueueAsync(Apply(aliceMail, plan, plan.Digest)));
-            await Assert.ThrowsAsync<InvalidOperationException>(() => jobs.QueueAsync(Apply(aliceMail, plan, "not-the-digest")));
-            Assert.Empty(test.Provider.AttemptedWrites);
-
-            var apply = await RunAsync(test.Alice, Apply(aliceMail, plan, plan.Digest));
-            AssertCompleted(apply);
-            Assert.Equal(
-                [("n1", GmailCleanupDestination.Archive), ("n2", GmailCleanupDestination.Archive), ("p1", GmailCleanupDestination.Trash)],
-                test.Provider.AttemptedWrites.Select(move => (move.MessageId, move.Destination)).Order());
-            Assert.All(test.Provider.AttemptedWrites, move => Assert.Equal(test.Mailbox(alice, aliceMail), move.Mailbox));
-            Assert.Equal(["a1"], await GroupAsync(test, alice, aliceMail, InboxGroup.NeedsYou));
-            Assert.Equal(["n1", "p1"], await GroupAsync(test, bob, bobMail, InboxGroup.LeftAlone));
-
-            // Confirming again returns the finished job; nothing moves twice.
-            var replay = await jobs.QueueAsync(Apply(aliceMail, plan, plan.Digest));
-            Assert.Equal(apply.Id, replay.Id);
-            Assert.Equal(3, test.Provider.AttemptedWrites.Count);
-            // Bob sees only his own Inbox sync.
-            Assert.Equal([MailJobKinds.SyncInbox], (await otherJobs.GetAllAsync()).Select(job => job.Kind));
-        }
-        finally
-        {
-            await worker.StopAsync(default);
-        }
+    private static async Task<(WorkItemProgress Job, CleanupPlanView Plan)> PrepareCleanupAsync(InboxDatabaseTest test, string alias)
+    {
+        var preview = await RunAsync(test.Alice, new TabWorkRequest("preview", "mail", "Prepare cleanup preview",
+            Kind: MailJobKinds.BuildCleanupPreview, ConnectionAlias: alias));
+        var plan = await test.Alice.Mail.CleanupPlans.GetLatestAsync(alias, default)
+            ?? throw new InvalidOperationException("The synthetic cleanup preview did not save a plan.");
+        return (preview, plan);
     }
 
     private static void AssertCompleted(WorkItemProgress job) =>
@@ -179,6 +231,15 @@ public sealed class TwoUserSmokeTests(PostgresFixture postgres)
         services.AddSingleton(agents);
     }
 
-    private static JobWorker Worker(InboxDatabaseTest test) =>
-        test.Services.GetServices<IHostedService>().OfType<JobWorker>().Single();
+    private static async Task<RunningWorker> StartWorkerAsync(InboxDatabaseTest test)
+    {
+        var worker = test.Services.GetServices<IHostedService>().OfType<JobWorker>().Single();
+        await worker.StartAsync(default);
+        return new(worker);
+    }
+
+    private sealed class RunningWorker(JobWorker worker) : IAsyncDisposable
+    {
+        public ValueTask DisposeAsync() => new(worker.StopAsync(default));
+    }
 }

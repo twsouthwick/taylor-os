@@ -19,11 +19,11 @@ public sealed class SharedCacheRedisTests
     [Fact]
     public async Task TheAppHostCacheStoresPrefixedEncryptedEntries()
     {
+        // Arrange
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
         var cancellation = timeout.Token;
         var appHost = await TestAppHost.CreateBuilderAsync([], cancellation);
-        Assert.Contains(appHost.Resources, resource => resource.Name == SharedCacheRegistration.ConnectionName);
-        Assert.DoesNotContain(appHost.Resources, resource => resource.Name == "pgweb");
+        var resourceNames = appHost.Resources.Select(resource => resource.Name).ToArray();
         await using var app = await appHost.BuildAsync(cancellation);
         await app.StartAsync(cancellation);
         await app.ResourceNotifications.WaitForResourceHealthyAsync(SharedCacheRegistration.ConnectionName, cancellation);
@@ -47,18 +47,24 @@ public sealed class SharedCacheRedisTests
         var scope = CacheScope.Connection(owner, "conn1", 0);
         var cache = host.Services.GetRequiredService<ISharedCache>();
         const string body = "synthetic body";
-        // GetOrCreateAsync can return before HybridCache's L2 write; SetAsync awaits that write.
-        await cache.SetAsync(CacheFeature.MailBody, scope, "message-1", body, ct: cancellation);
-        Assert.Equal(body, await cache.TryGetAsync<string>(CacheFeature.MailBody, scope, "message-1", cancellation));
-
         var redis = host.Services.GetRequiredService<IConnectionMultiplexer>().GetDatabase();
         var key = "tayos:testing:" + SharedCacheKeys.Build(CacheFeature.MailBody, scope, "message-1");
-        Assert.DoesNotContain("message-1", key);
+
+        // Act
+        // GetOrCreateAsync can return before HybridCache's L2 write; SetAsync awaits that write.
+        await cache.SetAsync(CacheFeature.MailBody, scope, "message-1", body, ct: cancellation);
+        var cached = await cache.TryGetAsync<string>(CacheFeature.MailBody, scope, "message-1", cancellation);
         var data = (byte[]?)await redis.HashGetAsync(key, "data");
+        var ttl = await redis.KeyTimeToLiveAsync(key);
+
+        // Assert
+        Assert.Contains(SharedCacheRegistration.ConnectionName, resourceNames);
+        Assert.DoesNotContain("pgweb", resourceNames);
+        Assert.Equal(body, cached);
+        Assert.DoesNotContain("message-1", key);
         Assert.NotNull(data);
         Assert.NotEmpty(data);
         Assert.DoesNotContain(body, Encoding.UTF8.GetString(data));
-        var ttl = await redis.KeyTimeToLiveAsync(key);
         Assert.NotNull(ttl);
         Assert.InRange(ttl.Value, TimeSpan.FromSeconds(1), TimeSpan.FromMinutes(15));
     }
