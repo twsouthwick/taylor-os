@@ -1,4 +1,7 @@
 using System.Collections.Immutable;
+using System.Security.Cryptography;
+using System.Text;
+using TayOs.Images;
 
 namespace TayOs.Cards;
 
@@ -70,6 +73,35 @@ public sealed record TextRun(string Text)
 /// through a proxy; otherwise, or if it fails to load, its <see cref="AltText"/> is shown instead.
 /// </summary>
 public sealed record Image(Uri Url, string AltText, ImageSize Size = ImageSize.Auto) : CardElement;
+
+/// <summary>
+/// An image from one of the owner's connected accounts. Card JSON holds only its slot; <see cref="Source"/> is set only when
+/// the JSON is read with the <see cref="CardImages"/> the app saved for exactly that JSON. In any other card, such as one a
+/// model wrote, the slot shows <see cref="AltText"/> and nothing else.
+/// </summary>
+public sealed record AccountImage(AccountImageReference? Source, string AltText, ImageSize Size = ImageSize.Auto) : CardElement
+{
+    internal int Slot { get; init; } = -1;
+}
+
+/// <summary>
+/// The account images a saved card's slots refer to, bound to the card's exact JSON by its SHA-256 digest. Only
+/// <see cref="CardWriter.Save"/> creates them, so card JSON from anywhere else can't borrow them.
+/// </summary>
+public sealed record CardImages(string CardDigest, IReadOnlyList<AccountImageReference> Images)
+{
+    public const int MaxImages = 16;
+
+    internal static string Digest(string json) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(json)));
+
+    /// <summary>Whether these images were saved for exactly <paramref name="json"/>.</summary>
+    public bool Matches(string json) =>
+        json is not null && Images is { Count: > 0 and <= MaxImages } && CardDigest is { Length: 64 }
+        && CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(CardDigest), Encoding.ASCII.GetBytes(Digest(json)));
+}
+
+/// <summary>A card's JSON and the account images its slots refer to, if any.</summary>
+public sealed record SavedCard(string Json, CardImages? Images);
 
 public enum ImageSize
 {

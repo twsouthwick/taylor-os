@@ -16,7 +16,7 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261230184439_InitialCreate";
+    public override string LastMigrationId => "20261231001852_AddImageHandleKeys";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -200,6 +200,25 @@ partial class TayOsDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("FriendlyName");
 
                 b.ToTable("data_protection_keys");
+            });
+
+        modelBuilder.Entity("TayOs.Data.ImageHandleKeyRecord", b =>
+            {
+                b.Property<int>("Id")
+                    .HasColumnType("integer");
+
+                b.Property<DateTimeOffset>("CreatedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<byte[]>("ProtectedKey")
+                    .IsRequired()
+                    .HasMaxLength(1024)
+                    .HasColumnType("bytea");
+
+                b.HasKey("Id")
+                    .HasName("PK_image_handle_keys");
+
+                b.ToTable("image_handle_keys");
             });
 
         modelBuilder.Entity("TayOs.Data.OwnerRecord", b =>

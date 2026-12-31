@@ -62,6 +62,8 @@ metadata only.
 Outside Development, the app also requires `DataProtection__CertificatePath` (and usually
 `DataProtection__CertificatePassword`) to encrypt the Data Protection key ring stored in PostgreSQL.
 
+`image_handle_keys` is the other ownerless table: the shared keys that sign private image handles, one per 30-day period, protected with Data Protection. Only system scopes read or add them; replicas insert a period's key with `ON CONFLICT DO NOTHING` and re-read the winner, and retired keys are pruned.
+
 ## Adding migrations
 
 **Second one-time database reset ([#920](https://github.com/twsouthwick/taylor-os/issues/920)).**

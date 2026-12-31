@@ -21,12 +21,12 @@ public static class HomeAssistantExtensions
             return tayOs.AddDbModelPlugin<HomeAssistantAccountModel>()
                 .AddCredentialAccountProvider<HomeAssistantAccountProvider, HomeAssistantAccountRow>(kind,
                     HomeAssistantAccountProvider.Fields, description: "Connect a Home Assistant server with a long-lived access token.",
-                    capabilities: [typeof(ICalendarReadFeature), typeof(ITaskReadFeature)], requireExplicitAccessSelection: true)
+                    capabilities: [typeof(ICalendarReadFeature), typeof(ITaskReadFeature), typeof(IHomeEntityCatalog), typeof(IHomeStateReader)], requireExplicitAccessSelection: true)
                 .AddCredentialAccountAccess(kind.Id, CalendarAccountAccess.ReadId, typeof(ICalendarReadFeature),
                     typeof(ICredentialConnectionCheck))
                 .AddCredentialAccountAccess(kind.Id, TasksAccountAccess.ReadId, typeof(ITaskReadFeature),
                     typeof(ICredentialConnectionCheck))
-                .AddCredentialGrantArea(kind.Id, HomeAccountAccess.ReadId, typeof(ICredentialConnectionCheck))
+                .AddHomeAssistantHome(kind)
                 .AddFeatureProvider<IAccountFeatureContext, HomeAssistantAccountLink>()
                 .AddFeatureProvider<IAccountFeatureContext, HomeAssistantReadLink>();
         }

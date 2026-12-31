@@ -97,8 +97,18 @@ calendars shows none found. With task read access, its to-do lists appear in Tas
 read-only source; complete or edit items in Home Assistant. Taylor OS finds to-do lists in Home
 Assistant's entity registry, so YAML to-do lists without a `unique_id` don't appear. While any to-do
 list is offline, or the registry lists one that no longer exists, Tasks keeps the last refreshed lists;
-remove or disable to-do entities that no longer exist in Home Assistant. Reading home status is not
-available yet.
+remove or disable to-do entities that no longer exist in Home Assistant.
+
+With **Read home status** granted, open **Home devices** to search your server by name or entity ID
+and choose up to 50 devices per account. Search results aren't saved. People, device trackers,
+zones, presence and occupancy sensors, and cameras ask for a second confirmation: Home shows a
+person or presence sensor only as Home, Away or Unavailable, and a camera only as its state, never
+an image. Give each device a room to group it in **Home**; devices without one appear under
+**Other**. Home refreshes your chosen devices every five minutes, or when you select **Refresh**,
+and keeps only each device's latest reading. It shows readings older than 15 minutes as stale, keeps
+the last readings when the server can't be reached, and asks you to update the token if Home
+Assistant rejects it. Home only reads: it can't control devices, and your devices' states aren't
+sent to agents, Today or the model.
 
 Use public HTTPS, or an operator-allowed LAN address (for example `http://homeassistant.local:8123`)
 with [private credential accounts](deploy/OPERATIONS.md#private-credential-accounts) enabled. Review

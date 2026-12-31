@@ -12,6 +12,7 @@ using TayOs.Components.Panes;
 using TayOs.Components.Panes.Accounts;
 using TayOs.Components.Panes.Agents;
 using TayOs.Components.Panes.Calendar;
+using TayOs.Components.Panes.Home;
 using TayOs.Components.Panes.Mail;
 using TayOs.Components.Panes.Messages;
 using TayOs.Components.Panes.News;
@@ -23,6 +24,7 @@ using TayOs.Components.Panes.Traffic;
 using TayOs.Components.Panes.Weather;
 using TayOs.Services.News;
 using TayOs.Data;
+using TayOs.Home;
 using TayOs.Models;
 using TayOs.Mountains;
 using TayOs.Plugins;
@@ -46,6 +48,7 @@ public sealed class PaneViewRegistrationTests
     {
         var services = new ServiceCollection();
         AddModuleInputs(services, mail: true, calendar: true, news: true, agents: true, tasks: true);
+        AddJob(services, HomeJobKinds.Refresh);
 
         services.AddPaneViews();
         services.AddPaneViews();
@@ -55,7 +58,7 @@ public sealed class PaneViewRegistrationTests
             services.Where(descriptor => descriptor.ServiceType == typeof(IPaneView)),
             descriptor => Assert.Equal(ServiceLifetime.Scoped, descriptor.Lifetime));
         Assert.Equal(
-            [typeof(TodayPaneView), typeof(NewspaperPaneView), typeof(CustomPagePaneView), typeof(OnboardingPaneView), typeof(CalendarPaneView), typeof(TasksPaneView), typeof(MailPaneView), typeof(NewsPaneView),
+            [typeof(TodayPaneView), typeof(NewspaperPaneView), typeof(CustomPagePaneView), typeof(OnboardingPaneView), typeof(CalendarPaneView), typeof(TasksPaneView), typeof(HomePaneView), typeof(HomeDevicesPaneView), typeof(MailPaneView), typeof(NewsPaneView),
                 typeof(MessagesPaneView), typeof(AgentsPaneView), typeof(QueuePaneView), typeof(TayOs.Components.Panes.Settings.ConnectionsPaneView),
                 typeof(PagesPaneView), typeof(SettingsPaneView)],
             services
@@ -63,7 +66,8 @@ public sealed class PaneViewRegistrationTests
                 .Select(descriptor => descriptor.ImplementationType)
                 .ToArray());
         Assert.DoesNotContain(services, descriptor => descriptor.ServiceType == typeof(ICopilotSessionsPaneSource)
-            || descriptor.ServiceType == typeof(INewsDigestRuns) || descriptor.ServiceType == typeof(ITasksPaneInputs));
+            || descriptor.ServiceType == typeof(INewsDigestRuns) || descriptor.ServiceType == typeof(ITasksPaneInputs)
+            || descriptor.ServiceType == typeof(IHomePaneInputs));
     }
 
     [Fact]

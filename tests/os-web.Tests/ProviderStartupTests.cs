@@ -99,10 +99,10 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
         Assert.Equal([CalendarAccountAccess.ReadId, HomeAccountAccess.ReadId, TasksAccountAccess.ReadId],
             provider.Areas.Select(area => area.Id).Order(StringComparer.Ordinal));
         Assert.All(provider.Areas, area => Assert.False(area.IncludesWriteAccess));
-        Assert.Equal([HomeAccountAccess.ReadId], provider.Areas.Where(area => area.GrantOnly).Select(area => area.Id));
+        Assert.Empty(provider.Areas.Where(area => area.GrantOnly));
         Assert.True(provider.SupportsSetup(CalendarAccountAccess.Read));
         Assert.True(provider.SupportsSetup(TasksAccountAccess.Read));
-        Assert.False(provider.SupportsSetup(HomeAccountAccess.Read));
+        Assert.True(provider.SupportsSetup(HomeAccountAccess.Read));
         Assert.Collection(provider.CredentialFields!,
             address => Assert.Equal(AccountCredentialFieldKind.Address, address.Kind),
             token => Assert.Equal(AccountCredentialFieldKind.Secret, token.Kind));
@@ -144,7 +144,7 @@ public sealed class ProviderStartupTests(PostgresFixture fixture)
 
         // Assert
         Assert.Equal([
-            "agents", "ai", "caldav", "calendar", "github", "google", "homeassistant", "ics", "immich", "jellyfin", "jobs", "mail", "microsoft",
+            "agents", "ai", "caldav", "calendar", "github", "google", "home", "homeassistant", "ics", "immich", "jellyfin", "jobs", "mail", "microsoft",
             "mountains", "news", "rss", "tasks", "test_provider", "today", "traffic", "weather"
         ], contributions.Select(migration => migration.Name).Order(StringComparer.Ordinal));
         await using var platformContext = await platform.CreateDbContextAsync();

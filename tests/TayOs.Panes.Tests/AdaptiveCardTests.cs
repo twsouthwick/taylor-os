@@ -6,6 +6,7 @@ using TayOs.Cards;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Layout;
 using TayOs.Components.Panes.Layout.Cards;
+using TayOs.Images;
 using TayOs.Services;
 using Xunit;
 
@@ -294,6 +295,71 @@ public sealed class AdaptiveCardTests
         Assert.Equal("Proxied", Assert.Single(rendered.FindAll("img")).GetAttribute("alt"));
         Assert.Equal(["Allowed", "Missing"], rendered.FindAll(".card-image-alt[data-state=failed]").Select(alt => alt.TextContent));
         Assert.Equal(4, store.Requests.Count);
+    }
+
+    [Fact]
+    public void ASavedAccountImageLoadsThroughTheOwnersHandleLinkAndAModelSlotShowsOnlyAltText()
+    {
+        // Arrange
+        using var ui = new BunitContext();
+        var links = new FakeAccountImageLinks();
+        ui.Services.AddCascadingValue<ITayOsUser>(services =>
+        {
+            var user = new TestCurrentUser(Guid.NewGuid(), services);
+            user.Features.Set<IAccountImageLinks>(links);
+            return user;
+        });
+        var photo = new AccountImageReference("photos", new ImageRef("asset-1"), "A beach");
+        var saved = CardWriter.Save(Card.Create().AccountImage(photo, ImageSize.Small).Build());
+        var savedCard = Assert.IsType<CardParseResult.Success>(CardParser.Parse(saved.Json, saved.Images)).Card;
+        var modelCard = Parse("""{"type":"TayOs.AccountImage","slot":0,"altText":"Borrowed"}""");
+
+        // Act
+        var rendered = RenderPane(ui, savedCard, modelCard);
+
+        // Assert
+        var image = Assert.Single(rendered.FindAll("img.account-image"));
+        Assert.Equal(("/images/v1.asset-1", "A beach", "no-referrer"),
+            (image.GetAttribute("src"), image.GetAttribute("alt"), image.GetAttribute("referrerpolicy")));
+        Assert.Contains("card-account-image--small", rendered.Markup);
+        var alt = rendered.Find(".account-image-alt");
+        Assert.Equal(("Borrowed", "blocked"), (alt.TextContent, alt.GetAttribute("data-state")));
+        Assert.Equal([photo], links.Requests);
+    }
+
+    [Fact]
+    public void AnAccountImageThatFailsWithAnUnchangedLinkFallsBackToAltText()
+    {
+        // Arrange
+        using var ui = new BunitContext();
+        var links = new FakeAccountImageLinks();
+        ui.Services.AddCascadingValue<ITayOsUser>(services =>
+        {
+            var user = new TestCurrentUser(Guid.NewGuid(), services);
+            user.Features.Set<IAccountImageLinks>(links);
+            return user;
+        });
+        var saved = CardWriter.Save(Card.Create().AccountImage(new("photos", new ImageRef("asset-1"), "A beach")).Build());
+        var rendered = RenderPane(ui, Assert.IsType<CardParseResult.Success>(CardParser.Parse(saved.Json, saved.Images)).Card);
+
+        // Act
+        rendered.Find("img.account-image").TriggerEvent("onerror", new Microsoft.AspNetCore.Components.Web.ErrorEventArgs());
+
+        // Assert
+        Assert.Empty(rendered.FindAll("img"));
+        Assert.Equal("failed", rendered.Find(".account-image-alt").GetAttribute("data-state"));
+        Assert.Equal(2, links.Requests.Count);
+    }
+
+    private sealed class FakeAccountImageLinks : IAccountImageLinks
+    {
+        public List<AccountImageReference> Requests { get; } = [];
+
+        public ValueTask<string?> GetUrlAsync(AccountImageReference image, CancellationToken ct)
+        {
+            Requests.Add(image);
+            return ValueTask.FromResult<string?>($"{IAccountImageLinks.RoutePrefix}/v1.{image.Image.Key}");
+        }
     }
 
     [Fact]

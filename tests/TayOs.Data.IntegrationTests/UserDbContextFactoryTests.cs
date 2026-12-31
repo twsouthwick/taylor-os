@@ -105,9 +105,17 @@ public sealed class UserDbContextFactoryTests(PostgresFixture postgres)
         keys.StoreElement(new XElement("key", new XAttribute("id", "duplicate")), "test-key");
         Assert.True(XNode.DeepEquals(element, Assert.Single(keys.GetAllElements())));
 
+        var imageKeys = new ImageHandleKeyStore(scopes);
+        Assert.True(await imageKeys.TryAddAsync(new() { Id = 701, CreatedAtUtc = DateTimeOffset.UnixEpoch, ProtectedKey = [1] }, default));
+        Assert.False(await imageKeys.TryAddAsync(new() { Id = 701, CreatedAtUtc = DateTimeOffset.UnixEpoch, ProtectedKey = [2] }, default));
+        Assert.True(await imageKeys.TryAddAsync(new() { Id = 702, CreatedAtUtc = DateTimeOffset.UnixEpoch, ProtectedKey = [3] }, default));
+        await imageKeys.PruneAsync(702, default);
+        Assert.Equal([3], Assert.Single(await imageKeys.ReadAsync(0, default)).ProtectedKey);
+
         await using var user = await services.OpenUserAsync(owner);
         await using var db = await user.Data.CreatePlatformDbContextAsync();
         Assert.Empty(await db.DataProtectionKeys.ToListAsync());
+        Assert.Empty(await db.ImageHandleKeys.ToListAsync());
     }
 
     [PostgresFact]
