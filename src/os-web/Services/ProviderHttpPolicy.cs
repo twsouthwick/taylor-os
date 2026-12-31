@@ -1,7 +1,11 @@
+using System.Buffers;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
+using System.Net.WebSockets;
 using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
@@ -280,7 +284,7 @@ internal sealed class CredentialAccountHttp(IHttpMessageHandlerFactory handlers,
         return credential with { Address = normalized, ConfirmedAddress = null };
     }
 
-    private static bool TryNormalize(Uri address, bool allowPrivate, out Uri normalized)
+    internal static bool TryNormalize(Uri address, bool allowPrivate, out Uri normalized)
     {
         if (PublicDestinationPolicy.TryNormalize(address, requireHttps: true, out normalized))
             return !normalized.IsLoopback;
@@ -389,11 +393,24 @@ internal sealed class CredentialAccountHttp(IHttpMessageHandlerFactory handlers,
         string? header) =>
         CreateClient(credential, CreateHandler(credential, null, false, RequestMode.Exchange, checkProvider, header));
 
-    private static string Origin(Uri address) => address.GetLeftPart(UriPartial.Authority);
+    internal static string Origin(Uri address) => address.GetLeftPart(UriPartial.Authority);
 
-    private static bool ValidAuthorization(string value, string? header) => header is null
+    internal static bool ValidAuthorization(string value, string? header) => header is null
         ? value.Length <= MaxAuthorizationLength && AuthenticationHeaderValue.TryParse(value, out _)
         : value.Length is > 0 and <= MaxAuthorizationLength && CredentialHeaders.IsToken(value);
+
+    /// <summary>A socket connector over the same transport as <see cref="Create"/>: the confirmed pin or the public policy.</summary>
+    public CredentialSocketConnector CreateSocketConnector(ServerAccountCredential credential, Func<CancellationToken, Task> rejected,
+        bool needsUpdate, Func<CancellationToken, Task> checkProvider, string? header)
+    {
+        if (credential.ConfirmedAddress is null)
+            return new(credential, header, time, rejected, needsUpdate, checkProvider, () => handlers.CreateHandler(ClientName),
+                pinned: false);
+
+        var allowed = IPAddress.TryParse(credential.ConfirmedAddress, out var pin) && network.Allows(pin);
+        return new(credential, header, time, rejected, needsUpdate || !allowed, checkProvider,
+            () => CreateTransport((endpoint, token) => network.ConnectAsync(credential.Address, pin!, endpoint, token)), pinned: true);
+    }
 
     private RequestHandler CreateHandler(ServerAccountCredential credential, Func<CancellationToken, Task>? rejected,
         bool needsUpdate, RequestMode mode, Func<CancellationToken, Task>? checkProvider, string? header,
@@ -545,5 +562,312 @@ internal sealed class CredentialAccountHttp(IHttpMessageHandlerFactory handlers,
                 _transport.Dispose();
             base.Dispose(disposing);
         }
+    }
+}
+
+/// <summary>
+/// Opens WebSockets for one credential account over the same transport and origin checks as its HTTP client. The upgrade
+/// carries no credential; the host writes it into an outbound JSON message only when the provider asks.
+/// </summary>
+internal sealed class CredentialSocketConnector(ServerAccountCredential credential, string? header, TimeProvider time,
+    Func<CancellationToken, Task> rejected, bool needsUpdate, Func<CancellationToken, Task> checkProvider,
+    Func<HttpMessageHandler> transport, bool pinned) : ICredentialSocketConnector, IAsyncDisposable
+{
+    internal const int MaxMessageBytes = 1024 * 1024;
+    private const int MaxCredentialPropertyLength = 64;
+    private readonly string _origin = CredentialAccountHttp.Origin(credential.Address);
+    private int _rejected = needsUpdate ? 1 : 0;
+    private int _disposed;
+
+    public async Task<ICredentialSocket> OpenAsync(string relativePath, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(relativePath);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        await CheckAsync(ct);
+        if (!TryResolve(relativePath, out var address))
+            throw new AccountProviderException(AccountProviderFailure.Incomplete);
+
+        // One total deadline covers the upgrade and every message on the socket.
+        var deadline = new CancellationTokenSource(CredentialAccountHttp.Timeout, time);
+        var socket = new ClientWebSocket();
+        socket.Options.HttpVersion = HttpVersion.Version11;
+        socket.Options.HttpVersionPolicy = HttpVersionPolicy.RequestVersionExact;
+        socket.Options.KeepAliveInterval = TimeSpan.Zero;
+        socket.Options.CollectHttpResponseDetails = true;
+        var invoker = new HttpMessageInvoker(transport(), disposeHandler: pinned);
+        try
+        {
+            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
+            // The URL can itself be secret, so the upgrade stays out of HTTP telemetry like every account request.
+            using (SuppressInstrumentationScope.Begin())
+                await socket.ConnectAsync(address, invoker, cancellation.Token);
+            return new CredentialSocket(this, socket, invoker, deadline);
+        }
+        catch (Exception ex) when (IsTransportFailure(ex))
+        {
+            var status = socket.HttpStatusCode;
+            socket.Dispose();
+            invoker.Dispose();
+            deadline.Dispose();
+            if (status == HttpStatusCode.Unauthorized && !ct.IsCancellationRequested
+                && ex.GetBaseException() is not DestinationBlockedException)
+            {
+                await RejectAsync(ct);
+                throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
+            }
+            if (status == HttpStatusCode.TooManyRequests && !ct.IsCancellationRequested)
+                throw new AccountProviderException(AccountProviderFailure.Throttled);
+            if (status is > 0 and < HttpStatusCode.InternalServerError and not HttpStatusCode.SwitchingProtocols
+                && !ct.IsCancellationRequested)
+                throw new AccountProviderException(AccountProviderFailure.Incomplete);
+            throw Map(ex, ct);
+        }
+        catch
+        {
+            socket.Dispose();
+            invoker.Dispose();
+            deadline.Dispose();
+            throw;
+        }
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        Interlocked.Exchange(ref _disposed, 1);
+        return ValueTask.CompletedTask;
+    }
+
+    internal async Task CheckAsync(CancellationToken ct)
+    {
+        await checkProvider(ct);
+        if (Volatile.Read(ref _rejected) != 0 || credential.ExpiresAtUtc <= time.GetUtcNow())
+            throw new AccountProviderException(AccountProviderFailure.ReconnectRequired);
+    }
+
+    /// <summary>The bare secret: the Authorization parameter without its scheme, or a custom header's value.</summary>
+    internal string ReadSecret() => TryReadSecret() ?? throw new AccountProviderException(AccountProviderFailure.Incomplete);
+
+    internal string? TryReadSecret()
+    {
+        if (credential.Authorization is not { } value || !CredentialAccountHttp.ValidAuthorization(value, header))
+            return null;
+        var secret = header is null ? AuthenticationHeaderValue.Parse(value).Parameter : value;
+        return string.IsNullOrEmpty(secret) ? null : secret;
+    }
+
+    internal static bool IsCredentialProperty(string? name) =>
+        name is { Length: > 0 and <= MaxCredentialPropertyLength }
+        && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.');
+
+    internal static bool IsTransportFailure(Exception ex) =>
+        ex is WebSocketException or HttpRequestException or OperationCanceledException or IOException;
+
+    internal static Exception Map(Exception ex, CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested)
+            return new OperationCanceledException(ct);
+        if (ex.GetBaseException() is DestinationBlockedException)
+            return new DestinationBlockedException("The credential destination is outside the allowed network policy.");
+        // The host's deadline, a refused connection or a dropped socket: the server is slow or unreachable.
+        return new AccountProviderException(AccountProviderFailure.Transient);
+    }
+
+    private async Task RejectAsync(CancellationToken ct)
+    {
+        await rejected(ct);
+        Interlocked.Exchange(ref _rejected, 1);
+    }
+
+    private bool TryResolve(string relativePath, out Uri address)
+    {
+        address = null!;
+        if (relativePath.Length > 2048 || relativePath.Any(c => char.IsControl(c) || c == '\\')
+            || relativePath.StartsWith("//", StringComparison.Ordinal)
+            || !Uri.TryCreate(relativePath, UriKind.Relative, out var relative)
+            || !Uri.TryCreate(credential.Address, relative, out var target)
+            || !CredentialAccountHttp.TryNormalize(target, pinned, out var normalized)
+            || CredentialAccountHttp.Origin(normalized) != _origin)
+            return false;
+
+        address = new UriBuilder(normalized)
+        {
+            Scheme = normalized.Scheme == Uri.UriSchemeHttps ? Uri.UriSchemeWss : Uri.UriSchemeWs,
+            Fragment = ""
+        }.Uri;
+        return true;
+    }
+}
+
+internal sealed class CredentialSocket(CredentialSocketConnector owner, ClientWebSocket socket, HttpMessageInvoker invoker,
+    CancellationTokenSource deadline) : ICredentialSocket
+{
+    private const int ReceiveChunk = 16 * 1024;
+    private readonly SemaphoreSlim _send = new(1, 1);
+    private readonly SemaphoreSlim _receive = new(1, 1);
+    // Every received message is checked for the stored secret, including any the server sends before authentication.
+    private readonly string? _secret = owner.TryReadSecret();
+    private int _disposed;
+
+    public Task SendJsonAsync(JsonElement message, CancellationToken ct) => SendAsync(message, null, ct);
+
+    public Task SendCredentialJsonAsync(JsonElement message, string credentialProperty, CancellationToken ct)
+    {
+        if (!CredentialSocketConnector.IsCredentialProperty(credentialProperty))
+            throw new ArgumentException("The credential property name is not valid.", nameof(credentialProperty));
+        if (message.ValueKind != JsonValueKind.Object)
+            throw new ArgumentException("The message must be a JSON object.", nameof(message));
+        if (message.EnumerateObject().Any(property => property.NameEquals(credentialProperty)))
+            throw new ArgumentException("The message already contains the credential property.", nameof(message));
+        return SendAsync(message, credentialProperty, ct);
+    }
+
+    private async Task SendAsync(JsonElement message, string? credentialProperty, CancellationToken ct)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        await _send.WaitAsync(ct);
+        var buffer = new ArrayBufferWriter<byte>(4096);
+        try
+        {
+            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
+            // The grant can change, be rejected or expire while the socket is open.
+            await owner.CheckAsync(cancellation.Token);
+            var secret = credentialProperty is null ? null : owner.ReadSecret();
+
+            using (var writer = new Utf8JsonWriter(buffer))
+            {
+                if (secret is null)
+                {
+                    message.WriteTo(writer);
+                }
+                else
+                {
+                    writer.WriteStartObject();
+                    foreach (var property in message.EnumerateObject())
+                        property.WriteTo(writer);
+                    writer.WriteString(credentialProperty!, secret);
+                    writer.WriteEndObject();
+                }
+            }
+            if (buffer.WrittenCount > CredentialSocketConnector.MaxMessageBytes)
+                throw new AccountProviderException(AccountProviderFailure.Incomplete);
+
+            using (SuppressInstrumentationScope.Begin())
+                await socket.SendAsync(buffer.WrittenMemory, WebSocketMessageType.Text, endOfMessage: true, cancellation.Token);
+        }
+        catch (Exception ex) when (CredentialSocketConnector.IsTransportFailure(ex))
+        {
+            socket.Abort();
+            throw CredentialSocketConnector.Map(ex, ct);
+        }
+        finally
+        {
+            // Clear the written bytes, which can include the credential.
+            buffer.Clear();
+            _send.Release();
+        }
+    }
+
+    public async Task<JsonElement?> ReceiveJsonAsync(CancellationToken ct)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        await _receive.WaitAsync(ct);
+        var buffer = new ArrayBufferWriter<byte>(ReceiveChunk);
+        try
+        {
+            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
+            while (true)
+            {
+                // Read at most one byte past the cap, so an oversized message is refused without buffering it.
+                var room = CredentialSocketConnector.MaxMessageBytes + 1 - buffer.WrittenCount;
+                var memory = buffer.GetMemory(Math.Min(ReceiveChunk, room));
+                memory = memory[..Math.Min(memory.Length, room)];
+                ValueWebSocketReceiveResult result;
+                using (SuppressInstrumentationScope.Begin())
+                    result = await socket.ReceiveAsync(memory, cancellation.Token);
+                if (result.MessageType == WebSocketMessageType.Close)
+                    return null;
+                if (result.MessageType != WebSocketMessageType.Text)
+                    throw Refuse();
+                buffer.Advance(result.Count);
+                if (buffer.WrittenCount > CredentialSocketConnector.MaxMessageBytes)
+                    throw Refuse();
+                if (result.EndOfMessage)
+                    break;
+            }
+
+            JsonDocument document;
+            try
+            {
+                document = JsonDocument.Parse(buffer.WrittenMemory);
+            }
+            catch (JsonException)
+            {
+                throw Refuse();
+            }
+            using (document)
+            {
+                if (_secret is { } secret && Echoes(buffer.WrittenSpan, document.RootElement, secret))
+                    throw Refuse();
+                return document.RootElement.Clone();
+            }
+        }
+        catch (Exception ex) when (CredentialSocketConnector.IsTransportFailure(ex))
+        {
+            socket.Abort();
+            throw CredentialSocketConnector.Map(ex, ct);
+        }
+        finally
+        {
+            buffer.Clear();
+            _receive.Release();
+        }
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) == 0)
+        {
+            socket.Dispose();
+            invoker.Dispose();
+            deadline.Dispose();
+        }
+        return ValueTask.CompletedTask;
+    }
+
+    private AccountProviderException Refuse()
+    {
+        socket.Abort();
+        return new AccountProviderException(AccountProviderFailure.Incomplete);
+    }
+
+    // A message that repeats the credential, raw or through JSON escapes, is refused so the provider never reads it.
+    private static bool Echoes(ReadOnlySpan<byte> raw, JsonElement root, string secret)
+    {
+        if (raw.IndexOf(Encoding.UTF8.GetBytes(secret)) >= 0)
+            return true;
+
+        var pending = new Stack<JsonElement>();
+        pending.Push(root);
+        while (pending.TryPop(out var element))
+        {
+            switch (element.ValueKind)
+            {
+                case JsonValueKind.String when element.GetString()!.Contains(secret, StringComparison.Ordinal):
+                    return true;
+                case JsonValueKind.Array:
+                    foreach (var item in element.EnumerateArray())
+                        pending.Push(item);
+                    break;
+                case JsonValueKind.Object:
+                    foreach (var property in element.EnumerateObject())
+                    {
+                        if (property.Name.Contains(secret, StringComparison.Ordinal))
+                            return true;
+                        pending.Push(property.Value);
+                    }
+                    break;
+            }
+        }
+        return false;
     }
 }
