@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Components;
 using Microsoft.Playwright;
 using TayOs.Components.Panes;
 using TayOs.Components.Panes.Layout;
+using TayOs.Tests.Infrastructure;
 using Xunit;
 
 namespace TayOs.Tests;
@@ -13,7 +14,7 @@ namespace TayOs.Tests;
 /// </summary>
 [Trait("Category", "Integration")]
 [Trait("Browser", "Chromium")]
-public sealed class PaneDetailSheetBrowserTests
+public sealed class PaneDetailSheetBrowserTests(ChromiumFixture chromium) : IClassFixture<ChromiumFixture>
 {
     private const string Script = """
         async ({ open }) => {
@@ -37,13 +38,18 @@ public sealed class PaneDetailSheetBrowserTests
     [InlineData(390, "fluent")]
     [InlineData(360, "cupertino")]
     [InlineData(390, "cupertino")]
-    public async Task NarrowPaneRaisesTheDetailAsAModalSheetThatClosesAndReturnsFocus(int width, string design)
+    public async Task NarrowPaneRaisesTheDetailAsAModalSheet(int width, string design)
     {
-        await using var page = await OpenAsync(width, design, PaneDetailPresentation.Sheet);
+        // Arrange
+        await using var context = await OpenAsync(width, design, PaneDetailPresentation.Sheet);
+        var page = context.Pages.Single();
 
-        Assert.True(await page.Page.EvaluateAsync<bool>(Script, new { open = true }));
+        // Act
+        var opened = await page.EvaluateAsync<bool>(Script, new { open = true });
 
-        var sheet = await SheetAsync(page.Page);
+        // Assert
+        Assert.True(opened);
+        var sheet = await SheetAsync(page);
         Assert.True(sheet.Open);
         Assert.Equal("dialog", sheet.Role);
         Assert.Equal("true", sheet.Modal);
@@ -54,36 +60,91 @@ public sealed class PaneDetailSheetBrowserTests
         Assert.True(sheet.ListVisible, "The list stays in place behind the sheet.");
         Assert.True(sheet.CloseVisible, "The sheet has a visible close button.");
         Assert.False(sheet.ScrollsPage);
+    }
 
-        await page.Page.Keyboard.PressAsync("Escape");
+    [BrowserTheory]
+    [InlineData(360, "material", "escape")]
+    [InlineData(390, "material", "escape")]
+    [InlineData(360, "fluent", "escape")]
+    [InlineData(390, "fluent", "escape")]
+    [InlineData(360, "cupertino", "escape")]
+    [InlineData(390, "cupertino", "escape")]
+    [InlineData(360, "material", "outside")]
+    [InlineData(390, "material", "outside")]
+    [InlineData(360, "fluent", "outside")]
+    [InlineData(390, "fluent", "outside")]
+    [InlineData(360, "cupertino", "outside")]
+    [InlineData(390, "cupertino", "outside")]
+    public async Task EscapeOrAClickOutsideClosesTheSheetAndReturnsFocusToTheRow(int width, string design, string dismissal)
+    {
+        // Arrange
+        await using var context = await OpenAsync(width, design, PaneDetailPresentation.Sheet);
+        var page = context.Pages.Single();
+        await page.EvaluateAsync<bool>(Script, new { open = true });
 
-        Assert.False((await SheetAsync(page.Page)).Open);
-        Assert.Equal("second", await page.Page.EvaluateAsync<string>("() => document.activeElement.dataset.row"));
-        Assert.Equal("""[["DetailSheetClosed",true]]""", await page.Page.EvaluateAsync<string>("() => JSON.stringify(window.sheetCalls)"));
-        Assert.Equal("region", await page.Page.EvaluateAsync<string>("() => document.querySelector('.pane-layout__detail').getAttribute('role')"));
+        // Act
+        if (dismissal == "escape")
+            await page.Keyboard.PressAsync("Escape");
+        else
+            await page.Mouse.ClickAsync(width / 2, 10);
 
-        Assert.True(await page.Page.EvaluateAsync<bool>("() => window.openSheet()"));
-        await page.Page.Mouse.ClickAsync(width / 2, 10);
+        // Assert
+        Assert.False((await SheetAsync(page)).Open);
+        Assert.Equal("second", await page.EvaluateAsync<string>("() => document.activeElement.dataset.row"));
+        Assert.Equal("""[["DetailSheetClosed",true]]""", await page.EvaluateAsync<string>("() => JSON.stringify(window.sheetCalls)"));
+        Assert.Equal("region", await page.EvaluateAsync<string>("() => document.querySelector('.pane-layout__detail').getAttribute('role')"));
+    }
 
-        Assert.False((await SheetAsync(page.Page)).Open);
-        Assert.Equal("second", await page.Page.EvaluateAsync<string>("() => document.activeElement.dataset.row"));
-        Assert.Equal(2, await page.Page.EvaluateAsync<int>("() => window.sheetCalls.filter(call => call[1] === true).length"));
-
-        // The close button and browser Back close the sheet from .NET, which needs no callback.
-        Assert.True(await page.Page.EvaluateAsync<bool>("() => window.openSheet()"));
+    [BrowserTheory]
+    [InlineData(360, "material")]
+    [InlineData(390, "material")]
+    [InlineData(360, "fluent")]
+    [InlineData(390, "fluent")]
+    [InlineData(360, "cupertino")]
+    [InlineData(390, "cupertino")]
+    public async Task ClosingFromDotNetKeepsTheRenamedRegionAndNeedsNoCallback(int width, string design)
+    {
+        // Arrange
+        await using var context = await OpenAsync(width, design, PaneDetailPresentation.Sheet);
+        var page = context.Pages.Single();
+        await page.EvaluateAsync<bool>(Script, new { open = true });
         // Blazor can rename the region while the sheet is open; closing keeps the new name.
-        await page.Page.EvaluateAsync("() => document.querySelector('.pane-layout__detail').setAttribute('aria-label', 'First item details')");
-        await page.Page.EvaluateAsync("() => window.paneLayout.closeDetailSheet(document.querySelector('.pane-layout'))");
+        await page.EvaluateAsync("() => document.querySelector('.pane-layout__detail').setAttribute('aria-label', 'First item details')");
 
-        Assert.False((await SheetAsync(page.Page)).Open);
-        Assert.Equal("First item details", await page.Page.EvaluateAsync<string>(
+        // Act
+        // The close button and browser Back close the sheet from .NET, which needs no callback.
+        await page.EvaluateAsync("() => window.paneLayout.closeDetailSheet(document.querySelector('.pane-layout'))");
+
+        // Assert
+        Assert.False((await SheetAsync(page)).Open);
+        Assert.Equal("First item details", await page.EvaluateAsync<string>(
             "() => document.querySelector('.pane-layout__detail').getAttribute('aria-label')"));
-        // A closed sheet's detail never shows inline below the list, even once the pane stops requesting it.
-        await page.Page.EvaluateAsync("() => document.querySelector('.pane-layout__grid').removeAttribute('data-list-detail')");
-        Assert.Equal(0, await page.Page.EvaluateAsync<int>(
+        Assert.Equal("second", await page.EvaluateAsync<string>("() => document.activeElement.dataset.row"));
+        Assert.Equal(0, await page.EvaluateAsync<int>("() => window.sheetCalls.length"));
+    }
+
+    [BrowserTheory]
+    [InlineData(360, "material")]
+    [InlineData(390, "material")]
+    [InlineData(360, "fluent")]
+    [InlineData(390, "fluent")]
+    [InlineData(360, "cupertino")]
+    [InlineData(390, "cupertino")]
+    public async Task AClosedSheetsDetailNeverShowsInlineOnceThePaneStopsRequestingIt(int width, string design)
+    {
+        // Arrange
+        await using var context = await OpenAsync(width, design, PaneDetailPresentation.Sheet);
+        var page = context.Pages.Single();
+        await page.EvaluateAsync<bool>(Script, new { open = true });
+        await page.EvaluateAsync("() => window.paneLayout.closeDetailSheet(document.querySelector('.pane-layout'))");
+
+        // Act
+        await page.EvaluateAsync("() => document.querySelector('.pane-layout__grid').removeAttribute('data-list-detail')");
+
+        // Assert
+        Assert.Equal(0, await page.EvaluateAsync<int>(
             "() => document.querySelector('.pane-layout__detail').getClientRects().length"));
-        Assert.Equal("second", await page.Page.EvaluateAsync<string>("() => document.activeElement.dataset.row"));
-        Assert.Equal(2, await page.Page.EvaluateAsync<int>("() => window.sheetCalls.length"));
+        Assert.Equal("second", await page.EvaluateAsync<string>("() => document.activeElement.dataset.row"));
     }
 
     [BrowserTheory]
@@ -92,11 +153,16 @@ public sealed class PaneDetailSheetBrowserTests
     [InlineData(390, "cupertino")]
     public async Task TallSheetFillsThePaneHeightAndScrollsInsideItself(int width, string design)
     {
-        await using var page = await OpenAsync(width, design, PaneDetailPresentation.TallSheet, longDetail: true);
+        // Arrange
+        await using var context = await OpenAsync(width, design, PaneDetailPresentation.TallSheet, longDetail: true);
+        var page = context.Pages.Single();
 
-        Assert.True(await page.Page.EvaluateAsync<bool>(Script, new { open = true }));
+        // Act
+        var opened = await page.EvaluateAsync<bool>(Script, new { open = true });
 
-        var sheet = await SheetAsync(page.Page);
+        // Assert
+        Assert.True(opened);
+        var sheet = await SheetAsync(page);
         Assert.True(sheet.Open);
         Assert.Equal(0, sheet.Top, 1);
         Assert.Equal(sheet.ViewportHeight, sheet.Bottom, 1);
@@ -109,11 +175,16 @@ public sealed class PaneDetailSheetBrowserTests
     [InlineData(1280, "cupertino")]
     public async Task WidePaneKeepsTheDetailBesideTheList(int width, string design)
     {
-        await using var page = await OpenAsync(width, design, PaneDetailPresentation.Sheet);
+        // Arrange
+        await using var context = await OpenAsync(width, design, PaneDetailPresentation.Sheet);
+        var page = context.Pages.Single();
 
-        Assert.False(await page.Page.EvaluateAsync<bool>(Script, new { open = true }));
+        // Act
+        var opened = await page.EvaluateAsync<bool>(Script, new { open = true });
 
-        Assert.True(await page.Page.EvaluateAsync<bool>("""
+        // Assert
+        Assert.False(opened);
+        Assert.True(await page.EvaluateAsync<bool>("""
             () => {
                 const main = document.querySelector('.pane-layout__main').getBoundingClientRect();
                 const detail = document.querySelector('.pane-layout__detail');
@@ -128,11 +199,16 @@ public sealed class PaneDetailSheetBrowserTests
     [InlineData(390, "material")]
     public async Task SheetRespectsReducedMotion(int width, string design)
     {
-        await using var page = await OpenAsync(width, design, PaneDetailPresentation.Sheet, reducedMotion: true);
+        // Arrange
+        await using var context = await OpenAsync(width, design, PaneDetailPresentation.Sheet, reducedMotion: true);
+        var page = context.Pages.Single();
 
-        Assert.True(await page.Page.EvaluateAsync<bool>(Script, new { open = true }));
+        // Act
+        var opened = await page.EvaluateAsync<bool>(Script, new { open = true });
 
-        Assert.Equal("none", await page.Page.EvaluateAsync<string>(
+        // Assert
+        Assert.True(opened);
+        Assert.Equal("none", await page.EvaluateAsync<string>(
             "() => getComputedStyle(document.querySelector('.pane-layout__detail')).animationName"));
     }
 
@@ -161,7 +237,7 @@ public sealed class PaneDetailSheetBrowserTests
         }
         """);
 
-    private static async Task<OpenPage> OpenAsync(int width, string design, PaneDetailPresentation presentation,
+    private async Task<IBrowserContext> OpenAsync(int width, string design, PaneDetailPresentation presentation,
         bool longDetail = false, bool reducedMotion = false)
     {
         await using var ui = new BunitContext();
@@ -186,25 +262,15 @@ public sealed class PaneDetailSheetBrowserTests
             .Add(component => component.DetailPresentation, presentation));
         var html = PaneLayoutPage.Html($"""<main style="padding: 0 12px">{layout.Markup}</main>""", design: design);
 
-        var playwright = await Playwright.CreateAsync();
-        var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
-        var page = await browser.NewPageAsync(new()
+        var context = await chromium.NewContextAsync(new()
         {
             ViewportSize = new() { Width = width, Height = 800 },
             ReducedMotion = reducedMotion ? ReducedMotion.Reduce : ReducedMotion.NoPreference,
         });
+        var page = await context.NewPageAsync();
         await page.RouteAsync("https://sheet.test/**", route => PaneLayoutPage.Serve(route, html));
         await page.GotoAsync("https://sheet.test/");
-        return new(playwright, browser, page);
-    }
-
-    private sealed record OpenPage(IPlaywright Playwright, IBrowser Browser, IPage Page) : IAsyncDisposable
-    {
-        public async ValueTask DisposeAsync()
-        {
-            await Browser.DisposeAsync();
-            Playwright.Dispose();
-        }
+        return context;
     }
 
     private sealed class SheetState

@@ -29,7 +29,8 @@ namespace TayOs.Tests;
 
 [Trait("Category", "Integration")]
 [Trait("Browser", "Chromium")]
-public sealed class AccountSetupBrowserTests
+public sealed class AccountSetupBrowserTests(ChromiumFixture chromium, AccountSetupBrowserTests.Host host)
+    : IClassFixture<ChromiumFixture>, IClassFixture<AccountSetupBrowserTests.Host>
 {
     private static readonly AccountProvider Source = new("Fixture Calendar", "/unused/connect",
         [new(TestAccountProviders.CalendarRead, ["calendar.read"]), new(TestAccountProviders.CalendarWrite, ["calendar.write"])],
@@ -44,42 +45,45 @@ public sealed class AccountSetupBrowserTests
     [InlineData(1280, "fluent")]
     [InlineData(390, "cupertino")]
     [InlineData(1280, "cupertino")]
-    public async Task AddConnectionOpensOwnerChoicesAndShowsUnavailableProviders(int width, string style)
+    public async Task AddConnectionOpensTheOwnersChoicesInTheirDesign(int width, string style)
     {
         // Arrange
-        var designs = new FakeDesignStyles();
-        designs.Save(Guid.Parse(FixtureAuthentication.Owner), style);
-        var accounts = new FixtureAccounts
-        {
-            Providers = [Source],
-            UnavailableProviders = [Other with
-            {
-                ProviderId = "fixture-mail",
-                AccountTypeHint = "Fixture personal mail",
-                UnavailableReason = "New connections are not configured on this server.",
-            }],
-        };
-        await using var app = await StartAsync(accounts, designs);
-        using var playwright = await Playwright.CreateAsync();
-        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
-        var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 850 } });
-        var origin = new Uri(app.Urls.Single());
-        await page.Context.ServeSubresourcesAsync(origin);
+        UseUnavailableMailProvider(style);
+        await using var context = await OpenAsync(width, "/connections");
+        var page = context.Pages.Single();
 
         // Act
-        await page.GotoAsync(new Uri(origin, "/connections").AbsoluteUri);
-        await page.WaitForDashboardNavigationReadyAsync();
+        await page.GetByRole(AriaRole.Link, new() { Name = "Add connection", Exact = true }).PressAsync("Enter");
 
         // Assert
         await Expect(page.Locator("html")).ToHaveAttributeAsync("data-design", style);
-        await page.GetByRole(AriaRole.Link, new() { Name = "Add connection", Exact = true }).PressAsync("Enter");
-        var chooser = page.GetByRole(AriaRole.Region, new() { Name = "What do you want to bring in?" });
-        await Expect(chooser).ToBeVisibleAsync();
+        await Expect(Chooser(page)).ToBeVisibleAsync();
         if (width < 1280)
             await Expect(page.Locator(".pane-layout__detail:popover-open .pane-layout__sheet-title")).ToBeFocusedAsync();
+    }
+
+    [BrowserTheory]
+    [InlineData(390, "material")]
+    [InlineData(1280, "material")]
+    [InlineData(390, "fluent")]
+    [InlineData(1280, "fluent")]
+    [InlineData(390, "cupertino")]
+    [InlineData(1280, "cupertino")]
+    public async Task ConnectingAnAccountFromTheChoicesShowsUnavailableProviders(int width, string style)
+    {
+        // Arrange
+        UseUnavailableMailProvider(style);
+        await using var context = await OpenAsync(width, "/connections");
+        var page = context.Pages.Single();
+        await page.GetByRole(AriaRole.Link, new() { Name = "Add connection", Exact = true }).PressAsync("Enter");
+        var chooser = Chooser(page);
+        await chooser.WaitForAsync();
+
+        // Act
         await chooser.GetByRole(AriaRole.Link, new() { Name = "Connect an account Bring in mail, calendars or tasks." }).PressAsync("Enter");
 
-        await Expect(page).ToHaveURLAsync(new Uri(origin, "/connections/accounts/add?fromChooser=true").AbsoluteUri);
+        // Assert
+        await Expect(page).ToHaveURLAsync(Url("/connections/accounts/add?fromChooser=true"));
         var unavailable = page.Locator(".connect-account__tile").Filter(new() { HasText = "Fixture personal mail" });
         await Expect(unavailable).ToContainTextAsync("New connections are not configured on this server.");
         await Expect(unavailable.GetByRole(AriaRole.Radio)).ToBeDisabledAsync();
@@ -90,47 +94,95 @@ public sealed class AccountSetupBrowserTests
     [BrowserTheory]
     [InlineData(375)]
     [InlineData(1280)]
-    public async Task SetupFitsAndSupportsKeyboardEntryAndCancel(int width)
+    public async Task GetStartedOpensAccountSetupWithoutListingAccounts(int width)
     {
         // Arrange
-        var accounts = new FixtureAccounts { Providers = [Source, Other] };
-        await using var app = await StartAsync(accounts);
-        using var playwright = await Playwright.CreateAsync();
-        await using var browser = await playwright.Chromium.LaunchAsync(new() { ExecutablePath = BrowserTheoryAttribute.Executable! });
-        var page = await browser.NewPageAsync(new() { ViewportSize = new() { Width = width, Height = 850 } });
-        var origin = new Uri(app.Urls.Single());
-        await page.Context.ServeSubresourcesAsync(origin);
+        UseAccountsFor("/");
+        await using var context = await OpenAsync(width, "/");
+        var page = context.Pages.Single();
+        var gettingStarted = await page.GetByRole(AriaRole.Heading, new() { Name = "Get started", Level = 2 }).IsVisibleAsync();
 
         // Act
-        await page.GotoAsync(new Uri(origin, "/").AbsoluteUri);
+        await page.GetByRole(AriaRole.Link, new() { Name = "Add account", Exact = true }).PressAsync("Enter");
 
         // Assert
-        await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Get started", Level = 2 })).ToBeVisibleAsync();
-        await EnterSetupAsync(page, "Add account", width);
+        Assert.True(gettingStarted);
+        await Expect(page.Locator("#add-account-heading")).ToBeVisibleAsync();
         await Expect(page.Locator(".account-card")).ToHaveCountAsync(0);
-        await CancelAsync(page, origin, "/get-started#dashboard-heading");
+    }
 
-        accounts.Accounts = [Saved("first", Other), Saved("second", Source)];
+    [BrowserTheory]
+    [InlineData(375, "/", "Add account")]
+    [InlineData(1280, "/", "Add account")]
+    [InlineData(375, "/connections", "Connect an account")]
+    [InlineData(1280, "/connections", "Connect an account")]
+    [InlineData(375, "/calendar", "Connect an account")]
+    [InlineData(1280, "/calendar", "Connect an account")]
+    public async Task OpeningSetupFromTheKeyboardFocusesItsHeadingOrSheetTitle(int width, string path, string launcher)
+    {
+        // Arrange
+        UseAccountsFor(path);
+        await using var context = await OpenAsync(width, path);
+        var page = context.Pages.Single();
+
+        // Act
+        await page.GetByRole(AriaRole.Link, new() { Name = launcher, Exact = true }).PressAsync("Enter");
+
+        // Assert
+        // A narrow window opens the add flow as a full-height sheet over the pane, which focuses the sheet's title.
+        // A wide one shows it beside the list and focuses its heading.
+        await Expect(page.Locator("#add-account-heading")).ToBeVisibleAsync();
+        await Expect(width < 1280 ? page.Locator(".pane-layout__detail:popover-open .pane-layout__sheet-title") : page.Locator("#add-account-heading"))
+            .ToBeFocusedAsync();
+    }
+
+    [BrowserTheory]
+    [InlineData(375)]
+    [InlineData(1280)]
+    public async Task AnOAuthReturnAddressSavedForSettingsStillOpensConnections(int width)
+    {
+        // Arrange
+        UseAccountsFor("/connections");
+        await using var context = await OpenAsync(width, path: null);
+        var page = context.Pages.Single();
         // An OAuth return address saved before Connections had its own destination still opens it.
-        var callback = new Uri(origin, "/settings/connections/accounts?accounts=connected").AbsoluteUri;
+        var callback = Url("/settings/connections/accounts?accounts=connected");
+
+        // Act
         await page.GotoAsync(callback);
+
+        // Assert
         await Expect(page).ToHaveURLAsync(callback);
         await Expect(page.GetByText("Account connected. Data appears after the first sync.")).ToBeVisibleAsync();
         await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Dashboard: Connections", Level = 1 })).ToBeAttachedAsync();
+    }
 
-        await page.GotoAsync(new Uri(origin, "/connections").AbsoluteUri);
-        await Expect(page.Locator(".pane-sidebar").GetByRole(AriaRole.Link, new() { Name = "Accounts", Exact = true, IncludeHidden = true }))
-            .ToHaveCountAsync(0);
-        await EnterSetupAsync(page, "Connect an account", width);
+    [BrowserTheory]
+    [InlineData(375)]
+    [InlineData(1280)]
+    public async Task ConnectionsSetupFitsAndTabsPastCancelToTheFirstProvider(int width)
+    {
+        // Arrange
+        UseAccountsFor("/connections");
+        await using var context = await OpenAsync(width, "/connections");
+        var page = context.Pages.Single();
+        await OpenSetupAsync(page, "Connect an account");
+
+        // Act
+        var closeFocused = false;
         if (width < 1280)
         {
             await page.Keyboard.PressAsync("Tab");
-            await Expect(page.GetByRole(AriaRole.Button, new() { Name = "Close", Exact = true })).ToBeFocusedAsync();
+            closeFocused = await IsFocusedAsync(page.GetByRole(AriaRole.Button, new() { Name = "Close", Exact = true }));
         }
         await page.Keyboard.PressAsync("Tab");
-        await Expect(page.GetByRole(AriaRole.Link, new() { Name = "Cancel", Exact = true })).ToBeFocusedAsync();
+        var cancelFocused = await IsFocusedAsync(page.GetByRole(AriaRole.Link, new() { Name = "Cancel", Exact = true }));
         await page.Keyboard.PressAsync("Tab");
         await page.Keyboard.PressAsync("Space");
+
+        // Assert
+        Assert.Equal(width < 1280, closeFocused);
+        Assert.True(cancelFocused);
         await Expect(page.GetByRole(AriaRole.Button, new() { Name = "Continue to Fixture Calendar sign-in" })).ToBeEnabledAsync();
         Assert.True(await page.EvaluateAsync<bool>("document.documentElement.scrollWidth <= window.innerWidth"));
         Assert.True(await page.Locator("#add-account").EvaluateAsync<bool>(
@@ -141,48 +193,155 @@ public sealed class AccountSetupBrowserTests
                 return element.getBoundingClientRect().width >= content - 1;
             }
             """));
-        await CancelAsync(page, origin, "/connections#dashboard-heading");
+        await Expect(page.Locator(".pane-sidebar").GetByRole(AriaRole.Link, new() { Name = "Accounts", Exact = true, IncludeHidden = true }))
+            .ToHaveCountAsync(0);
+    }
 
-        await page.GotoAsync(new Uri(origin, "/calendar").AbsoluteUri);
-        await EnterSetupAsync(page, "Connect an account", width);
+    [BrowserTheory]
+    [InlineData(375)]
+    [InlineData(1280)]
+    public async Task CalendarSetupOffersOnlyTheCalendarProviderWithReadAccessSelected(int width)
+    {
+        // Arrange
+        UseAccountsFor("/calendar");
+        await using var context = await OpenAsync(width, "/calendar");
+        var page = context.Pages.Single();
+
+        // Act
+        await page.GetByRole(AriaRole.Link, new() { Name = "Connect an account", Exact = true }).PressAsync("Enter");
+
+        // Assert
         await Expect(page.Locator("#add-account input[name=connect-provider]")).ToHaveCountAsync(1);
         await Expect(page.Locator("#add-account input[name='access.calendar.read'][value='calendar.read']")).ToBeCheckedAsync();
         await Expect(page.Locator("#add-account input[name='access.calendar.read'][value='calendar.write']")).Not.ToBeCheckedAsync();
-        await CancelAsync(page, origin, "/calendar#dashboard-heading");
+    }
 
-        accounts.Providers = [];
-        await page.GotoAsync(new Uri(origin, "/connections/accounts/add").AbsoluteUri);
+    [BrowserTheory]
+    [InlineData(375)]
+    [InlineData(1280)]
+    public async Task SetupWithoutProvidersExplainsThatNoneAreConfigured(int width)
+    {
+        // Arrange
+        UseAccountsFor("/connections/accounts/add");
+        await using var context = await OpenAsync(width, path: null);
+        var page = context.Pages.Single();
+
+        // Act
+        await page.GotoAsync(Url("/connections/accounts/add"));
+
+        // Assert
         await Expect(page.Locator("#add-account [role=status]")).ToContainTextAsync("No account providers are configured");
         await Expect(page.Locator("#add-account form")).ToHaveCountAsync(0);
-        await CancelAsync(page, origin, "/connections#dashboard-heading");
     }
 
-    private static async Task EnterSetupAsync(IPage page, string label, int width)
+    [BrowserTheory]
+    [InlineData(375, "/", "Add account", "/get-started#dashboard-heading")]
+    [InlineData(1280, "/", "Add account", "/get-started#dashboard-heading")]
+    [InlineData(375, "/connections", "Connect an account", "/connections#dashboard-heading")]
+    [InlineData(1280, "/connections", "Connect an account", "/connections#dashboard-heading")]
+    [InlineData(375, "/calendar", "Connect an account", "/calendar#dashboard-heading")]
+    [InlineData(1280, "/calendar", "Connect an account", "/calendar#dashboard-heading")]
+    [InlineData(375, "/connections/accounts/add", null, "/connections#dashboard-heading")]
+    [InlineData(1280, "/connections/accounts/add", null, "/connections#dashboard-heading")]
+    public async Task CancelReturnsToTheOriginatingPaneAndFocusesItsHeading(int width, string path, string? launcher, string destination)
     {
-        await page.WaitForDashboardNavigationReadyAsync();
-        var launcher = page.GetByRole(AriaRole.Link, new() { Name = label, Exact = true });
-        await launcher.PressAsync("Enter");
-        // A narrow window opens the add flow as a full-height sheet over Connections, which focuses the sheet's title.
-        // A wide one shows it beside the list and focuses its heading.
-        await Expect(page.Locator("#add-account-heading")).ToBeVisibleAsync();
-        await Expect(width < 1280 ? page.Locator(".pane-layout__detail:popover-open .pane-layout__sheet-title") : page.Locator("#add-account-heading"))
-            .ToBeFocusedAsync();
-    }
+        // Arrange
+        UseAccountsFor(path);
+        await using var context = await OpenAsync(width, path);
+        var page = context.Pages.Single();
+        if (launcher is not null)
+            await OpenSetupAsync(page, launcher);
 
-    private static async Task CancelAsync(IPage page, Uri origin, string destination)
-    {
-        await page.WaitForDashboardNavigationReadyAsync();
+        // Act
         await page.GetByRole(AriaRole.Link, new() { Name = "Cancel", Exact = true }).PressAsync("Enter");
-        await Expect(page).ToHaveURLAsync(new Uri(origin, destination).AbsoluteUri);
+
+        // Assert
+        await Expect(page).ToHaveURLAsync(Url(destination));
         await Expect(page.Locator("#dashboard-heading")).ToBeFocusedAsync();
         await Expect(page.Locator("#add-account")).ToHaveCountAsync(0);
     }
+
+    private void UseUnavailableMailProvider(string style)
+    {
+        var designs = new FakeDesignStyles();
+        designs.Save(Guid.Parse(FixtureAuthentication.Owner), style);
+        host.Use([Source], [], designs,
+        [
+            Other with
+            {
+                ProviderId = "fixture-mail",
+                AccountTypeHint = "Fixture personal mail",
+                UnavailableReason = "New connections are not configured on this server.",
+            },
+        ]);
+    }
+
+    // Get started appears before any account is saved; the add page without a launcher shows that no provider is configured.
+    private void UseAccountsFor(string path) => host.Use(
+        path.EndsWith("/add", StringComparison.Ordinal) ? [] : [Source, Other],
+        path == "/" ? [] : [Saved("first", Other), Saved("second", Source)]);
+
+    private async Task<IBrowserContext> OpenAsync(int width, string? path)
+    {
+        var context = await chromium.NewContextAsync(new() { ViewportSize = new() { Width = width, Height = 850 } });
+        await context.ServeSubresourcesAsync(host.Origin);
+        var page = await context.NewPageAsync();
+        if (path is not null)
+        {
+            await page.GotoAsync(Url(path));
+            await page.WaitForDashboardNavigationReadyAsync();
+        }
+        return context;
+    }
+
+    private static async Task OpenSetupAsync(IPage page, string launcher)
+    {
+        await page.GetByRole(AriaRole.Link, new() { Name = launcher, Exact = true }).PressAsync("Enter");
+        await page.Locator("#add-account-heading").WaitForAsync();
+        await page.WaitForFunctionAsync("() => document.activeElement?.matches('#add-account-heading, .pane-layout__sheet-title')");
+    }
+
+    private static Task<bool> IsFocusedAsync(ILocator element) => element.EvaluateAsync<bool>("element => element === document.activeElement");
+
+    private static ILocator Chooser(IPage page) => page.GetByRole(AriaRole.Region, new() { Name = "What do you want to bring in?" });
+
+    private string Url(string path) => new Uri(host.Origin, path).AbsoluteUri;
 
     private static PaneAccount Saved(string alias, AccountProvider provider) =>
         new(alias, $"Fixture {alias}", provider.Label, $"/unused/{alias}/change", $"/unused/{alias}/remove",
             MailAccountAccess.Read, provider);
 
-    private static async Task<WebApplication> StartAsync(FixtureAccounts accounts, FakeDesignStyles? designs = null)
+    /// <summary>
+    /// Serves the dashboard once for the class. Each test chooses the providers, saved accounts and design the fixture owner
+    /// sees; xUnit runs a class's tests one at a time, so they don't share that state concurrently.
+    /// </summary>
+    public sealed class Host : IAsyncLifetime
+    {
+        private WebApplication? _app;
+
+        internal FixtureAccounts Accounts { get; } = new();
+        internal FakeDesignStyles? Designs { get; private set; }
+        internal Uri Origin => new(_app!.Urls.Single());
+
+        internal void Use(AccountProvider[] providers, PaneAccount[] accounts, FakeDesignStyles? designs = null,
+            AccountProvider[]? unavailable = null)
+        {
+            Accounts.Providers = providers;
+            Accounts.Accounts = accounts;
+            Accounts.UnavailableProviders = unavailable ?? [];
+            Designs = designs;
+        }
+
+        public async Task InitializeAsync() => _app = await StartAsync(this);
+
+        public async Task DisposeAsync()
+        {
+            if (_app is not null)
+                await _app.DisposeAsync();
+        }
+    }
+
+    private static async Task<WebApplication> StartAsync(Host host)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -219,12 +378,12 @@ public sealed class AccountSetupBrowserTests
         {
             var user = new FixtureUser();
             user.Features.Set(calendars);
-            user.Features.Set<IAccountsPaneSource>(accounts);
+            user.Features.Set<IAccountsPaneSource>(host.Accounts);
             user.Features.Set(ownerChanges);
             user.Features.Set(ownerProviders);
             user.Features.Set(jobs);
             user.Features.Set(logs);
-            if (designs is not null)
+            if (host.Designs is { } designs)
                 user.Features.Set(designs.For(user.Id));
             return user;
         });
@@ -253,12 +412,12 @@ public sealed class AccountSetupBrowserTests
         }
     }
 
-    private sealed class FixtureAccounts : IAccountsPaneSource
+    internal sealed class FixtureAccounts : IAccountsPaneSource
     {
         public AccountProvider[] Providers { get; set; } = [];
         public PaneAccount[] Accounts { get; set; } = [];
         public IReadOnlyList<AccountProvider> EnabledProviders => Providers;
-        public IReadOnlyList<AccountProvider> UnavailableProviders { get; init; } = [];
+        public IReadOnlyList<AccountProvider> UnavailableProviders { get; set; } = [];
         public Task<PaneAccount[]> ListAsync(CancellationToken ct) => Task.FromResult(Accounts);
     }
 
